@@ -79,14 +79,40 @@ export function normalizeSettings(raw: AppSettings): Settings {
 /** Settings are owned by the backend; this store is a synchronised read-through cache. */
 export const settingsStore = new Store<Settings>(DEFAULT_SETTINGS);
 
-export async function loadSettings(): Promise<Settings> {
-  const settings = normalizeSettings(await api.getSettings());
-  settingsStore.set(settings);
-  return settings;
+export function loadSettings(): Promise<Settings> {
+  return serializeSettingsMutation(async () => {
+    const settings = normalizeSettings(await api.getSettings());
+    settingsStore.set(settings);
+    return settings;
+  });
 }
 
 /** Apply a change optimistically, then reconcile with what the backend actually stored. */
-export async function updateSettings(patch: SettingsPatch): Promise<Settings> {
+const mutations: (() => void)[] = [];
+let mutating = false;
+
+export function serializeSettingsMutation<T>(action: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      mutating = true;
+      void action()
+        .then(resolve, reject)
+        .finally(() => {
+          const next = mutations.shift();
+          if (next) next();
+          else mutating = false;
+        });
+    };
+    if (mutating) mutations.push(run);
+    else run();
+  });
+}
+
+export function updateSettings(patch: SettingsPatch): Promise<Settings> {
+  return serializeSettingsMutation(() => persistSettings(patch));
+}
+
+async function persistSettings(patch: SettingsPatch): Promise<Settings> {
   const before = settingsStore.get();
   const optimistic: Record<string, unknown> = { ...before };
   for (const [key, value] of Object.entries(patch)) {

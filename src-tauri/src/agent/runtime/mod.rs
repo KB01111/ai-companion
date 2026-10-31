@@ -19,7 +19,7 @@ pub mod history;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -38,7 +38,7 @@ use rig_core::{
     streaming::{Item, StreamEvent},
     DynModel,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 use tokio::sync::oneshot;
@@ -85,6 +85,30 @@ pub struct RuntimeConfig {
     pub guard: GuardConfig,
 }
 
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn expired_or_unrelated_early_cancels_do_not_cancel_a_new_run() {
+        let rt = AgentRuntime::new(
+            Db::open_in_memory().unwrap(),
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        );
+        rt.inner.early_cancels.lock().unwrap().push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
+        assert!(!rt.take_early_cancel("new"));
+        rt.cancel_run("other");
+        assert!(!rt.take_early_cancel("new"));
+        assert!(rt.take_early_cancel("other"));
+        assert!(!rt.take_early_cancel("other"));
+        rt.inner.early_cancels.lock().unwrap().push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
+        assert!(!rt.take_early_cancel("expired"));
+    }
+}
+
 impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
@@ -127,6 +151,45 @@ type FrontendKey = (String, String);
 struct ActiveRun {
     conversation_id: String,
     token: CancellationToken,
+    persistence_error: Arc<Mutex<Option<String>>>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnsavedRun {
+    pub run_id: String,
+    pub message: StoredMessage,
+    pub error: String,
+}
+
+#[derive(Clone)]
+struct PendingSave {
+    result: UnsavedRun,
+    run_status: String,
+    user_text: String,
+}
+
+async fn persist_final(db: &Db, pending: PendingSave) -> AppResult<Option<String>> {
+    db.call(move |c| {
+        let tx = c.transaction()?;
+        let msg = &pending.result.message;
+        messages::upsert(&tx, msg)?;
+        audit::run_finished(&tx, &pending.result.run_id, &pending.run_status, msg.error.as_deref())?;
+        // The new run sets the head at creation. An older run must never reclaim it.
+        let head: Option<String> =
+            tx.query_row("SELECT head_message_id FROM conversations WHERE id = ?1", [&msg.conversation_id], |r| {
+                r.get(0)
+            })?;
+        let title = if head.as_deref() == Some(&msg.id) {
+            conversations::set_head(&tx, &msg.conversation_id, &msg.id)?;
+            Some(conversations::set_auto_title(&tx, &msg.conversation_id, &history::title_from(&pending.user_text))?)
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(title)
+    })
+    .await
 }
 
 struct Inner {
@@ -138,6 +201,9 @@ struct Inner {
     guard: ProviderGuard,
     config: RuntimeConfig,
     runs: Mutex<HashMap<String, ActiveRun>>,
+    pending: Mutex<HashMap<String, PendingSave>>,
+    lifecycle: tokio::sync::Mutex<()>,
+    stopping: AtomicBool,
     early_cancels: Mutex<VecDeque<(String, Instant)>>,
     /// Frontend tool calls waiting for the webview to report a result.
     frontend_waiters: Mutex<HashMap<FrontendKey, oneshot::Sender<FrontendToolOutcome>>>,
@@ -172,6 +238,9 @@ impl AgentRuntime {
                 guard,
                 config,
                 runs: Mutex::new(HashMap::new()),
+                pending: Mutex::new(HashMap::new()),
+                lifecycle: tokio::sync::Mutex::new(()),
+                stopping: AtomicBool::new(false),
                 early_cancels: Mutex::new(VecDeque::new()),
                 frontend_waiters: Mutex::new(HashMap::new()),
             }),
@@ -214,6 +283,77 @@ impl AgentRuntime {
         self.inner.runs.lock().unwrap().len()
     }
 
+    pub fn unsaved_runs(&self) -> Vec<UnsavedRun> {
+        self.inner.pending.lock().unwrap().values().map(|p| p.result.clone()).collect()
+    }
+
+    pub fn ensure_saved(&self) -> AppResult<()> {
+        if self.inner.pending.lock().unwrap().is_empty() {
+            Ok(())
+        } else {
+            Err(AppError::InvalidInput(
+                "Answer not saved. Retry save or explicitly discard it before quitting or updating.".into(),
+            ))
+        }
+    }
+
+    pub fn resume_after_failed_exit(&self) {
+        self.inner.stopping.store(false, Ordering::SeqCst);
+    }
+
+    pub async fn retry_save(&self, run_id: &str) -> AppResult<()> {
+        let _guard = self.inner.lifecycle.lock().await;
+        let pending = self
+            .inner
+            .pending
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
+        persist_final(&self.inner.db, pending).await?;
+        self.inner.pending.lock().unwrap().remove(run_id);
+        Ok(())
+    }
+
+    pub async fn discard_unsaved(&self, run_id: &str) -> AppResult<()> {
+        let _guard = self.inner.lifecycle.lock().await;
+        let mut pending = self.inner.pending.lock().unwrap();
+        pending.remove(run_id).ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
+        Ok(())
+    }
+
+    pub async fn delete_conversation(&self, id: &str) -> AppResult<()> {
+        let _guard = self.inner.lifecycle.lock().await;
+        if self.is_running(id) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == id) {
+            return Err(AppError::InvalidInput(
+                "Stop the assistant and save or discard its answer before deleting this conversation.".into(),
+            ));
+        }
+        let id = id.to_string();
+        self.inner.db.call(move |c| conversations::delete(c, &id)).await
+    }
+
+    /// Seal new starts before cancelling, then inspect results produced during shutdown too.
+    pub async fn prepare_exit(&self) -> AppResult<()> {
+        {
+            let _guard = self.inner.lifecycle.lock().await;
+            self.inner.stopping.store(true, Ordering::SeqCst);
+        }
+        self.shutdown(Duration::from_secs(3)).await;
+        let result = self.ensure_saved().and_then(|_| {
+            if self.active_run_count() == 0 {
+                Ok(())
+            } else {
+                Err(AppError::InvalidInput("The assistant is still saving. Please try again.".into()))
+            }
+        });
+        if result.is_err() {
+            self.inner.stopping.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
     /// Request cancellation. Safe to call before `start_run` has returned or after the run ended.
     pub fn cancel_run(&self, run_id: &str) {
         let token = self.inner.runs.lock().unwrap().get(run_id).map(|r| r.token.clone());
@@ -246,9 +386,9 @@ impl AgentRuntime {
 
     fn take_early_cancel(&self, run_id: &str) -> bool {
         let mut q = self.inner.early_cancels.lock().unwrap();
-        let before = q.len();
+        let found = q.iter().any(|(id, at)| id == run_id && at.elapsed() < Duration::from_secs(60));
         q.retain(|(id, at)| id != run_id && at.elapsed() < Duration::from_secs(60));
-        q.len() != before
+        found
     }
 
     /// Cancel everything and wait (bounded) for runs to wind down. Called on quit.
@@ -274,27 +414,64 @@ impl AgentRuntime {
         decision: Decision,
     ) -> AppResult<()> {
         let run_id = self.inner.approvals.run_id(approval_id);
-        let state =
-            self.inner.approvals.resolve(approval_id, tool_call_id, params_hash, decision).map_err(AppError::from)?;
         let (id, run) = (approval_id.to_string(), run_id.clone());
         let tool_call = tool_call_id.to_string();
-        self.inner
+        let hash = params_hash.to_string();
+        let approvals = self.inner.approvals.clone();
+        let result = self
+            .inner
             .db
             .call(move |c| {
-                audit::approval_state(c, &id, state.as_str())?;
-                audit::log(
-                    c,
-                    &format!("approval.{}", state.as_str()),
-                    run.as_deref(),
-                    Some(&tool_call),
-                    json!({ "approvalId": id }),
-                )
+                approvals.resolve_after(&id, &tool_call, &hash, decision, |state| {
+                    let tx = c.transaction()?;
+                    audit::approval_state(&tx, &id, state.as_str())?;
+                    audit::log(
+                        &tx,
+                        &format!("approval.{}", state.as_str()),
+                        run.as_deref(),
+                        Some(&tool_call),
+                        json!({ "approvalId": id }),
+                    )?;
+                    tx.commit()?;
+                    Ok::<_, AppError>(())
+                })?;
+                Ok(())
             })
-            .await
+            .await;
+        if matches!(&result, Err(AppError::Database(_) | AppError::Internal(_))) {
+            if let Some(run) = run_id {
+                if let Some(active) = self.inner.runs.lock().unwrap().get(&run) {
+                    *active.persistence_error.lock().unwrap() =
+                        Some("Saving the approval decision failed. The action was not performed.".into());
+                }
+                self.cancel_run(&run);
+            }
+        }
+        result
     }
 
     pub async fn start_run(&self, req: StartRunRequest, sink: Arc<dyn EventSink>) -> AppResult<()> {
         let inner = &self.inner;
+        let _guard = inner.lifecycle.lock().await;
+        if inner.stopping.load(Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("The app is preparing to exit.".into()));
+        }
+        {
+            let pending = inner.pending.lock().unwrap();
+            if pending.values().any(|p| p.result.message.conversation_id == req.conversation_id) {
+                return Err(AppError::InvalidInput(
+                    "Answer not saved. Retry save or discard it before sending another message.".into(),
+                ));
+            }
+            if pending.len() + inner.runs.lock().unwrap().len() >= 16 {
+                return Err(AppError::InvalidInput(
+                    "Save or discard pending answers before starting another run.".into(),
+                ));
+            }
+            if pending.contains_key(&req.run_id) {
+                return Err(AppError::InvalidInput("run id is already in use".into()));
+            }
+        }
         for (label, id) in [
             ("run id", &req.run_id),
             ("conversation id", &req.conversation_id),
@@ -353,6 +530,7 @@ impl AgentRuntime {
 
         // Register the run (and supersede any run still active in this conversation).
         let token = CancellationToken::new();
+        let persistence_error = Arc::new(Mutex::new(None));
         {
             let mut runs = inner.runs.lock().unwrap();
             if runs.contains_key(&req.run_id) {
@@ -363,7 +541,11 @@ impl AgentRuntime {
             }
             runs.insert(
                 req.run_id.clone(),
-                ActiveRun { conversation_id: req.conversation_id.clone(), token: token.clone() },
+                ActiveRun {
+                    conversation_id: req.conversation_id.clone(),
+                    token: token.clone(),
+                    persistence_error: persistence_error.clone(),
+                },
             );
         }
         if self.take_early_cancel(&req.run_id) {
@@ -458,6 +640,7 @@ impl AgentRuntime {
             model_name: model_name.clone(),
             workspace,
             token,
+            persistence_error,
             tool_active: AtomicUsize::new(0),
             state: Mutex::new(RunState::default()),
         });
@@ -491,6 +674,7 @@ struct RunState {
     /// The id of the tool call Rig is dispatching right now (set by [`RunHook`]).
     current_call: Option<String>,
     produced_output: bool,
+    last_checkpoint: Option<Instant>,
 }
 
 struct RunShared {
@@ -504,6 +688,7 @@ struct RunShared {
     model_name: String,
     workspace: Option<Workspace>,
     token: CancellationToken,
+    persistence_error: Arc<Mutex<Option<String>>>,
     /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
     tool_active: AtomicUsize,
     state: Mutex<RunState>,
@@ -625,14 +810,34 @@ impl RunShared {
     }
 
     /// Persist partial progress at a meaningful boundary (not per token).
-    async fn checkpoint(&self) {
+    async fn checkpoint(&self) -> Result<(), ToolExecutionError> {
         let msg = self.assistant_message(MessageStatus::Running, None, None);
-        let _ = self.inner.db.call(move |c| messages::upsert(c, &msg)).await;
+        self.inner.db.call(move |c| messages::upsert(c, &msg)).await.map_err(|e| self.persistence_failed(e, false))?;
+        self.state.lock().unwrap().last_checkpoint = Some(Instant::now());
+        Ok(())
     }
 
-    async fn record_approval_state(&self, approval_id: &str, state: ApprovalState) {
+    fn persistence_failed(&self, error: AppError, uncertain: bool) -> ToolExecutionError {
+        let message = if uncertain {
+            format!(
+                "The action may have completed, but its result could not be recorded. Do not repeat it. {}",
+                redact(&error.to_string())
+            )
+        } else {
+            format!("Saving progress failed. Further actions were stopped. {}", redact(&error.to_string()))
+        };
+        *self.persistence_error.lock().unwrap() = Some(message.clone());
+        self.token.cancel();
+        ToolExecutionError::other(message)
+    }
+
+    async fn record_approval_state(&self, approval_id: &str, state: ApprovalState) -> Result<(), ToolExecutionError> {
         let (id, st) = (approval_id.to_string(), state.as_str());
-        let _ = self.inner.db.call(move |c| audit::approval_state(c, &id, st)).await;
+        self.inner
+            .db
+            .call(move |c| audit::approval_state(c, &id, st))
+            .await
+            .map_err(|e| self.persistence_failed(e, false))
     }
 
     /// Fail a tool call: record the error as its result, tell the UI, and hand Rig the error so
@@ -660,6 +865,10 @@ impl RunShared {
             .take()
             .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
         self.ensure_proposed(&id, name, &args);
+        if self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Run stopped"));
+        }
+        self.checkpoint().await?;
         let ctx = ToolContext { workspace: self.workspace.clone() };
 
         let Prepared { params, gate, audit_summary } = match tool.prepare(&args, &ctx).await {
@@ -685,8 +894,7 @@ impl RunShared {
                 );
                 let summary = format!("{}: {}", preview.action, preview.target);
                 let expires = pending.expires_at_ms;
-                let _ = self
-                    .inner
+                self.inner
                     .db
                     .call(move |c| {
                         audit::approval_requested(
@@ -710,7 +918,8 @@ impl RunShared {
                             json!({ "approvalId": aid, "tool": tname }),
                         )
                     })
-                    .await;
+                    .await
+                    .map_err(|e| self.persistence_failed(e, false))?;
             }
             self.emit(AgentEventPayload::ToolApprovalRequired {
                 tool_call_id: id.clone(),
@@ -730,7 +939,7 @@ impl RunShared {
             let decision = match waited {
                 None => {
                     self.inner.approvals.cancel_run(&self.run_id);
-                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await;
+                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await?;
                     let msg = "The run was cancelled while waiting for approval.".to_string();
                     return Err(self.fail_tool(
                         &id,
@@ -742,7 +951,7 @@ impl RunShared {
                 Some(Ok(Ok(d))) => d,
                 Some(Ok(Err(_))) | Some(Err(_)) => {
                     self.inner.approvals.expire(&approval_id);
-                    self.record_approval_state(&approval_id, ApprovalState::Expired).await;
+                    self.record_approval_state(&approval_id, ApprovalState::Expired).await?;
                     let msg = "The approval request expired before the user answered. The action was not performed."
                         .to_string();
                     return Err(self.fail_tool(
@@ -775,7 +984,7 @@ impl RunShared {
                             ToolExecutionError::permission_denied(msg),
                         ));
                     }
-                    self.record_approval_state(&approval_id, ApprovalState::Consumed).await;
+                    self.record_approval_state(&approval_id, ApprovalState::Consumed).await?;
                 }
             }
         }
@@ -791,10 +1000,16 @@ impl RunShared {
                 name.to_string(),
                 audit_summary.clone(),
             );
-            let _ =
-                self.inner.db.call(move |c| audit::tool_started(c, &eid, &run, &conv, &tcid, &tname, &summary)).await;
+            self.inner
+                .db
+                .call(move |c| audit::tool_started(c, &eid, &run, &conv, &tcid, &tname, &summary))
+                .await
+                .map_err(|e| self.persistence_failed(e, false))?;
         }
 
+        if self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Run stopped"));
+        }
         let result = tool.execute(&params, &ctx, &self.token).await;
         let (status, error_text) = match &result {
             Ok(_) => ("completed", None),
@@ -804,7 +1019,7 @@ impl RunShared {
         {
             let (eid, run, tcid, st, err, summary) =
                 (exec_id, self.run_id.clone(), id.clone(), status.to_string(), error_text, audit_summary);
-            let _ = self
+            let recorded = self
                 .inner
                 .db
                 .call(move |c| {
@@ -812,6 +1027,10 @@ impl RunShared {
                     audit::log(c, &format!("tool.{st}"), Some(&run), Some(&tcid), json!({ "summary": summary }))
                 })
                 .await;
+            if let Err(e) = recorded {
+                let err = self.persistence_failed(e, true);
+                return Err(self.fail_tool(&id, ToolFailureKind::Error, err.to_string(), err));
+            }
         }
 
         let outcome = match result {
@@ -825,7 +1044,7 @@ impl RunShared {
                 Err(self.fail_tool(&id, kind, e.to_string(), err))
             }
         };
-        self.checkpoint().await;
+        self.checkpoint().await?;
         outcome
     }
 }
@@ -843,7 +1062,20 @@ impl RunShared {
             .take()
             .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
         self.ensure_proposed(&id, name, &args);
+        if self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Run stopped"));
+        }
+        self.checkpoint().await?;
+        let (run, tcid, tname) = (self.run_id.clone(), id.clone(), name.to_string());
+        self.inner
+            .db
+            .call(move |c| audit::log(c, "frontend_tool.started", Some(&run), Some(&tcid), json!({ "tool": tname })))
+            .await
+            .map_err(|e| self.persistence_failed(e, false))?;
 
+        if self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Run stopped"));
+        }
         let key: FrontendKey = (self.run_id.clone(), id.clone());
         let (tx, rx) = oneshot::channel();
         self.inner.frontend_waiters.lock().unwrap().insert(key.clone(), tx);
@@ -879,8 +1111,7 @@ impl RunShared {
         };
 
         let (run, tcid, tname, ok) = (self.run_id.clone(), id.clone(), name.to_string(), outcome.ok);
-        let _ = self
-            .inner
+        self.inner
             .db
             .call(move |c| {
                 audit::log(
@@ -891,7 +1122,8 @@ impl RunShared {
                     json!({ "tool": tname }),
                 )
             })
-            .await;
+            .await
+            .map_err(|e| self.persistence_failed(e, true))?;
 
         let result = if outcome.ok {
             let value = frontend::bound_result(outcome.value.unwrap_or_else(|| json!({ "ok": true })));
@@ -902,7 +1134,7 @@ impl RunShared {
             let msg: String = outcome.error.unwrap_or_else(|| "The action failed.".into()).chars().take(500).collect();
             Err(self.fail_tool(&id, ToolFailureKind::Error, msg.clone(), ToolExecutionError::other(msg)))
         };
-        self.checkpoint().await;
+        self.checkpoint().await?;
         result
     }
 }
@@ -1129,6 +1361,15 @@ impl RunTask {
                     StreamEvent::Text { text, .. } if !text.is_empty() => {
                         s.push_text(&text);
                         s.emit(AgentEventPayload::MessageDelta { text });
+                        let due = s
+                            .state
+                            .lock()
+                            .unwrap()
+                            .last_checkpoint
+                            .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
+                        if due && s.checkpoint().await.is_err() {
+                            return Attempt::Done(Outcome::Cancelled);
+                        }
                     }
                     StreamEvent::End { content: AssistantContent::ToolCall(call), .. } => {
                         s.ensure_proposed(
@@ -1175,6 +1416,8 @@ impl RunTask {
 
     async fn finish(self, outcome: Outcome) {
         let s = &self.shared;
+        let persistence_error = s.persistence_error.lock().unwrap().clone();
+        let outcome = persistence_error.map_or(outcome, |e| Outcome::Failed(AppError::Database(e)));
         // Anything still waiting on this run can no longer be approved.
         s.inner.approvals.cancel_run(&s.run_id);
 
@@ -1192,7 +1435,16 @@ impl RunTask {
         }
 
         let (status, stop_reason, error, run_status) = match &outcome {
-            Outcome::Completed { finish } => (MessageStatus::Complete, Some(finish.clone()), None, "completed"),
+            Outcome::Completed { finish } => (
+                if matches!(finish.as_str(), "length" | "max_steps" | "content_filter") {
+                    MessageStatus::Incomplete
+                } else {
+                    MessageStatus::Complete
+                },
+                Some(finish.clone()),
+                None,
+                "completed",
+            ),
             Outcome::Cancelled => (MessageStatus::Incomplete, Some("cancelled".to_string()), None, "cancelled"),
             Outcome::Failed(e) => {
                 (MessageStatus::Error, Some("error".to_string()), Some(redact(&e.to_string())), "failed")
@@ -1200,37 +1452,42 @@ impl RunTask {
         };
 
         let msg = s.assistant_message(status, stop_reason, error.clone());
-        let (conv_id, run_id, user_text) = (s.conversation_id.clone(), s.run_id.clone(), self.user_text.clone());
-        let assistant_id = s.assistant_id.clone();
-        let title = s
-            .inner
-            .db
-            .call(move |c| {
-                messages::upsert(c, &msg)?;
-                conversations::set_head(c, &conv_id, &assistant_id)?;
-                audit::run_finished(c, &run_id, run_status, error.as_deref())?;
-                conversations::set_auto_title(c, &conv_id, &history::title_from(&user_text)).map(Some)
-            })
-            .await
-            .unwrap_or_else(|e| {
-                tracing::error!("failed to persist run result: {}", redact(&e.to_string()));
+        let mut pending = PendingSave {
+            result: UnsavedRun { run_id: s.run_id.clone(), message: msg, error: String::new() },
+            run_status: run_status.into(),
+            user_text: self.user_text.clone(),
+        };
+        let saved = persist_final(&s.inner.db, pending.clone()).await;
+        let failed_save = saved.is_err();
+        let title = match saved {
+            Ok(title) => title,
+            Err(e) => {
+                pending.result.error = redact(&e.to_string());
+                s.inner.pending.lock().unwrap().insert(s.run_id.clone(), pending);
+                s.emit(AgentEventPayload::RunUnsaved {
+                    message: "Answer not saved. Retry save or copy the answer before discarding it.".into(),
+                    parts: s.parts(),
+                });
                 None
-            });
+            }
+        };
 
         let parts = s.parts();
-        match outcome {
-            Outcome::Completed { finish } => {
-                s.emit(AgentEventPayload::RunCompleted { finish_reason: finish, title, parts })
-            }
-            Outcome::Cancelled => s.emit(AgentEventPayload::RunCancelled { parts }),
-            Outcome::Failed(e) => {
-                let retryable = matches!(&e, AppError::Provider(p) if p.retryable());
-                s.emit(AgentEventPayload::RunFailed {
-                    code: e.code(),
-                    message: redact(&e.to_string()),
-                    retryable,
-                    parts,
-                });
+        if !failed_save {
+            match outcome {
+                Outcome::Completed { finish } => {
+                    s.emit(AgentEventPayload::RunCompleted { finish_reason: finish, title, parts })
+                }
+                Outcome::Cancelled => s.emit(AgentEventPayload::RunCancelled { parts }),
+                Outcome::Failed(e) => {
+                    let retryable = matches!(&e, AppError::Provider(p) if p.retryable());
+                    s.emit(AgentEventPayload::RunFailed {
+                        code: e.code(),
+                        message: redact(&e.to_string()),
+                        retryable,
+                        parts,
+                    });
+                }
             }
         }
 

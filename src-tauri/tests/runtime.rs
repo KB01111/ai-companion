@@ -372,6 +372,10 @@ async fn a_cancel_that_arrives_before_the_run_starts_is_honoured() {
 #[tokio::test]
 async fn starting_a_new_run_supersedes_one_still_active_in_the_conversation() {
     let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_old_final BEFORE UPDATE ON runs WHEN OLD.id = 'run1' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    }).unwrap();
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(sse(text_reply(&["slow"])).set_delay(Duration::from_secs(20)))
@@ -388,8 +392,31 @@ async fn starting_a_new_run_supersedes_one_still_active_in_the_conversation() {
     wait_for(&first, "run.started", |e| matches!(e.payload, AgentEventPayload::RunStarted { .. })).await;
     let second = Arc::new(VecSink::default());
     h.rt.start_run(request("run2", "u2", Some("a1"), "a2", "two"), second.clone()).await.unwrap();
-    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunUnsaved { .. }));
     assert!(matches!(wait_terminal(&second).await.payload, AgentEventPayload::RunCompleted { .. }));
+    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
+    h.db.with(|c| {
+        c.execute_batch("DROP TRIGGER fail_old_final;")?;
+        Ok(())
+    })
+    .unwrap();
+    h.rt.retry_save("run1").await.unwrap();
+    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
+}
+
+#[tokio::test]
+async fn text_checkpoints_are_throttled_instead_of_written_per_token() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TABLE checkpoint_count (n INTEGER NOT NULL); INSERT INTO checkpoint_count VALUES (0); CREATE TRIGGER count_checkpoints AFTER UPDATE ON messages WHEN NEW.role = 'assistant' BEGIN UPDATE checkpoint_count SET n = n + 1; END;")?;
+        Ok(())
+    }).unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["one", "two", "three"]))).mount(&h.server).await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("r1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    wait_terminal(&sink).await;
+    let updates: i64 = h.db.with(|c| Ok(c.query_row("SELECT n FROM checkpoint_count", [], |r| r.get(0))?)).unwrap();
+    assert_eq!(updates, 2, "one text checkpoint plus finalization");
 }
 
 // --------------------------------------------------------------------------------------------
@@ -919,6 +946,161 @@ async fn invalid_ids_and_empty_prompts_are_rejected() {
         assert!(h.rt.start_run(bad, sink.clone()).await.is_err());
     }
     assert_eq!(h.rt.active_run_count(), 0);
+}
+
+#[tokio::test]
+async fn final_save_failure_is_terminal_unsaved_and_rolls_back_the_whole_finalization() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_final BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    })
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["keep this answer"])))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("run1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    let end = wait_terminal(&sink).await;
+    assert_eq!(end.payload.type_name(), "run.unsaved");
+    let stored = h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap();
+    assert_eq!(stored.status, MessageStatus::Running, "message update must roll back when run update fails");
+    assert!(h
+        .rt
+        .start_run(request("run2", "u2", Some("a1"), "a2", "next"), Arc::new(VecSink::default()))
+        .await
+        .is_err());
+    let retained = h.rt.unsaved_runs();
+    assert_eq!(retained.len(), 1);
+    assert!(matches!(&retained[0].message.parts[0], MessagePart::Text { text } if text == "keep this answer"));
+    assert!(h.rt.prepare_exit().await.is_err());
+    assert!(h.rt.retry_save("run1").await.is_err());
+    assert_eq!(h.rt.unsaved_runs().len(), 1);
+    h.db.with(|c| {
+        c.execute_batch("DROP TRIGGER fail_final;")?;
+        Ok(())
+    })
+    .unwrap();
+    h.rt.retry_save("run1").await.unwrap();
+    assert!(h.rt.unsaved_runs().is_empty());
+    assert_eq!(h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap().status, MessageStatus::Complete);
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "save retry must not call the provider");
+    assert!(!sink.types().contains(&"run.completed"), "unsaved results must not notify success");
+}
+
+#[tokio::test]
+async fn post_action_audit_failure_is_uncertain_and_never_replayed() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({ "path": "once.txt", "content": "once" }), "write_text_file").await;
+    let ev = wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = ev.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    let end = wait_terminal(&sink).await;
+    assert!(h.workspace.path().join("once.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn text_checkpoint_failure_stops_tools_and_keeps_the_answer() {
+    let h = harness().await;
+    h.db.with(|c| { c.execute_batch("CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?; Ok(()) }).unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["keep me"]))).mount(&h.server).await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("r1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    assert_eq!(wait_terminal(&sink).await.payload.type_name(), "run.unsaved");
+    assert_eq!(h.rt.unsaved_runs().len(), 1);
+    h.rt.discard_unsaved("r1").await.unwrap();
+    assert!(h.rt.unsaved_runs().is_empty());
+    assert!(h.rt.ensure_saved().is_ok());
+}
+
+#[tokio::test]
+async fn retained_answer_capacity_refuses_new_runs_without_evicting_answers() {
+    let mut cfg = config();
+    cfg.guard.enabled = false;
+    let h = harness_with(Db::open_in_memory().unwrap(), cfg).await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_final BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        for i in 0..17 {
+            conversations::create(c, &format!("c{i}"), Some("openai"), Some("test-model"), None)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["retained"]))).mount(&h.server).await;
+    for i in 0..16 {
+        let mut req = request(&format!("r{i}"), &format!("u{i}"), None, &format!("a{i}"), "hi");
+        req.conversation_id = format!("c{i}");
+        let sink = Arc::new(VecSink::default());
+        h.rt.start_run(req, sink.clone()).await.unwrap();
+        assert_eq!(wait_terminal(&sink).await.payload.type_name(), "run.unsaved");
+    }
+    let mut next = request("r16", "u16", None, "a16", "hi");
+    next.conversation_id = "c16".into();
+    assert!(h.rt.start_run(next, Arc::new(VecSink::default())).await.is_err());
+    assert_eq!(h.rt.unsaved_runs().len(), 16);
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 16);
+    assert!(h.rt.delete_conversation("c0").await.is_err());
+    h.rt.discard_unsaved("r0").await.unwrap();
+    assert_eq!(h.rt.unsaved_runs().len(), 15);
+    h.rt.delete_conversation("c0").await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_execution_audit_denies_the_side_effect() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_audit BEFORE INSERT ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({ "path": "denied.txt", "content": "never" }), "write_text_file").await;
+    let event =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = event.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    wait_terminal(&sink).await;
+    assert!(!h.workspace.path().join("denied.txt").exists(), "no durable intent means no side effect");
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "audit failures stop the agent");
+}
+
+#[tokio::test]
+async fn failed_approval_decision_audit_never_wakes_the_tool() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_decision BEFORE INSERT ON audit_log WHEN NEW.kind = 'approval.approved' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    }).unwrap();
+    let sink = tool_run(&h, json!({ "path": "unapproved.txt", "content": "never" }), "write_text_file").await;
+    let ev = wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = ev.payload {
+        assert!(h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.is_err());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !h.workspace.path().join("unapproved.txt").exists(),
+        "failed decision audit must never authorize execution"
+    );
+    assert!(!sink.types().contains(&"tool.started"));
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("approval decision failed"))
+    );
 }
 
 #[tokio::test]

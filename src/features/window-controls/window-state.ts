@@ -4,7 +4,11 @@ import { events } from "@/bindings";
 import { notify } from "@/features/notices/notice-store";
 import { Store, useStore } from "@/lib/store";
 import { api, errorMessage } from "@/lib/tauri";
-import { settingsStore, updateSettings } from "@/features/settings/settings-store";
+import {
+  serializeSettingsMutation,
+  settingsStore,
+  updateSettings,
+} from "@/features/settings/settings-store";
 import type { Presentation } from "@/bindings";
 
 /** Whether the companion window is on screen. Rendering work is suspended while it is not. */
@@ -47,7 +51,12 @@ export function useWindowVisible(): boolean {
   return useStore(visibilityStore);
 }
 
-export async function setPresentation(mode: Presentation): Promise<void> {
+export function setPresentation(mode: Presentation): Promise<void> {
+  return serializeSettingsMutation(() => persistPresentation(mode));
+}
+
+async function persistPresentation(mode: Presentation): Promise<void> {
+  const previous = settingsStore.get().presentation;
   settingsStore.update((s) => ({ ...s, presentation: mode }));
   try {
     await api.setPresentation(mode);
@@ -55,7 +64,7 @@ export async function setPresentation(mode: Presentation): Promise<void> {
     // Roll back to what the backend says is true.
     settingsStore.update((s) => ({
       ...s,
-      presentation: mode === "compact" ? "expanded" : "compact",
+      presentation: previous,
     }));
     throw error;
   }

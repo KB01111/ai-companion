@@ -40,6 +40,9 @@
     "allow-start-run",
     "allow-cancel-run",
     "allow-resolve-approval",
-    "allow-submit-frontend-tool-result"
+    "allow-submit-frontend-tool-result",
+    "allow-list-unsaved-runs",
+    "allow-retry-run-save",
+    "allow-discard-run-result"
   ]
 }

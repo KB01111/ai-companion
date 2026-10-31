@@ -11,10 +11,18 @@ import {
   useRemoteThreadListRuntime,
   type RemoteThreadListAdapter,
 } from "@assistant-ui/react";
-import { useMemo, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+
+import { api } from "@/lib/tauri";
 
 import { tauriChatModel } from "./tauri-adapter";
-import { createHistoryAdapter, threadListAdapter } from "./thread-adapters";
+import {
+  createHistoryAdapter,
+  resolveConversationId,
+  threadListAdapter,
+  toRepository,
+} from "./thread-adapters";
+import { UnsavedAnswers } from "./UnsavedAnswers";
 
 /** Per-thread adapters. The thread id is resolved lazily so it follows thread switches. */
 function useThreadAdapters() {
@@ -45,11 +53,32 @@ export interface AssistantRuntimeProps {
 }
 
 export function AssistantRuntime({ children, threadId, onThreadIdChange }: AssistantRuntimeProps) {
+  const currentThread = useRef(threadId);
+  useLayoutEffect(() => {
+    currentThread.current = threadId;
+  }, [threadId]);
   const runtime = useRemoteThreadListRuntime({
     runtimeHook: useThreadRuntime,
     adapter,
     threadId,
     onThreadIdChange,
   });
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      {children}
+      <UnsavedAnswers
+        onResolved={async (answer) => {
+          const id = answer.message.conversationId;
+          if (resolveConversationId(currentThread.current) !== id) return;
+          const snapshot = await api.loadThread(id);
+          if (
+            resolveConversationId(currentThread.current) === id &&
+            !runtime.thread.getState().isRunning
+          ) {
+            runtime.thread.import(toRepository(snapshot));
+          }
+        }}
+      />
+    </AssistantRuntimeProvider>
+  );
 }

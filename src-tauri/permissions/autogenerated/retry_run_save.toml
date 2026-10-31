@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-retry-run-save"
+description = "Enables the retry_run_save command without any pre-configured scope."
+commands.allow = ["retry_run_save"]
+
+[[permission]]
+identifier = "deny-retry-run-save"
+description = "Denies the retry_run_save command without any pre-configured scope."
+commands.deny = ["retry_run_save"]

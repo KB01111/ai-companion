@@ -66,6 +66,30 @@ beforeEach(() => {
 });
 
 describe("streamRun", () => {
+  it("ends on an unsaved terminal answer and retains its content", async () => {
+    const seen: AgentEvent[] = [];
+    const consume = (async () => {
+      for await (const e of streamRun(request)) seen.push(e);
+    })();
+    await tick();
+    channel().emit(
+      event(
+        {
+          type: "run.unsaved",
+          message: "Answer not saved",
+          parts: [{ type: "text", text: "keep me" }],
+        },
+        0,
+      ),
+    );
+    await consume;
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.payload).toMatchObject({
+      type: "run.unsaved",
+      parts: [{ type: "text", text: "keep me" }],
+    });
+    expect(cancelRun).not.toHaveBeenCalled();
+  });
   it("delivers events in order and ends after the terminal one, without cancelling", async () => {
     const seen: AgentEvent[] = [];
     const consume = (async () => {

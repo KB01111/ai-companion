@@ -79,6 +79,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             clear_workspace,
             list_tools,
             start_run,
+            list_unsaved_runs,
+            retry_run_save,
+            discard_run_result,
             cancel_run,
             resolve_approval,
             submit_frontend_tool_result,
@@ -111,7 +114,10 @@ pub fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(runtime) = app.try_state::<AgentRuntime>() {
-            runtime.shutdown(Duration::from_secs(3)).await;
+            if runtime.prepare_exit().await.is_err() {
+                companion::show(&app);
+                return;
+            }
         }
         let _ = app.save_window_state(STATE_FLAGS);
         app.exit(0);

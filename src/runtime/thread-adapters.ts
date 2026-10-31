@@ -38,6 +38,19 @@ type LikeStatus = NonNullable<
 
 function statusOf(message: StoredMessage): LikeStatus {
   const status: MessageStatus = message.status;
+  if (status === "complete" || status === "incomplete") {
+    switch (message.stopReason) {
+      case "length":
+        return { type: "incomplete", reason: "length" };
+      case "content_filter":
+        return { type: "incomplete", reason: "content-filter" };
+      case "cancelled":
+        return { type: "incomplete", reason: "cancelled" };
+      case "max_steps":
+      case "interrupted":
+        return { type: "incomplete", reason: "other" };
+    }
+  }
   switch (status) {
     case "complete":
       return { type: "complete", reason: "stop" };

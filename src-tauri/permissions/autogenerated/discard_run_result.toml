@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discard-run-result"
+description = "Enables the discard_run_result command without any pre-configured scope."
+commands.allow = ["discard_run_result"]
+
+[[permission]]
+identifier = "deny-discard-run-result"
+description = "Denies the discard_run_result command without any pre-configured scope."
+commands.deny = ["discard_run_result"]

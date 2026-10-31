@@ -97,14 +97,21 @@ pub async fn set_shortcut(
     shortcuts: State<'_, Arc<ShortcutManager>>,
     accelerator: String,
 ) -> CmdResult<ShortcutStatus> {
+    let _guard = shortcuts.mutation.lock().await;
+    let previous = shortcuts.status();
     let status = shortcut::change(&app, &shortcuts, accelerator.trim())?;
     let accel = accelerator.trim().to_string();
-    settings
+    let saved = settings
         .update(|s| {
             s.shortcut = accel;
             Ok(())
         })
-        .await?;
+        .await;
+    if let Err(e) = saved {
+        shortcut::restore(&app, &shortcuts, previous);
+        return Err(e.into());
+    }
+    shortcut::commit_change(&app, &previous, &status);
     Ok(status)
 }
 
@@ -147,6 +154,9 @@ pub fn quit_app(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub async fn check_for_updates(app: AppHandle, install: bool) -> CmdResult<UpdateStatus> {
+    if install {
+        app.state::<crate::agent::runtime::AgentRuntime>().ensure_saved()?;
+    }
     Ok(updates::check(&app, install).await?)
 }
 
@@ -176,11 +186,18 @@ mod updates {
             Ok(Some(update)) => {
                 let version = update.version.clone();
                 if install {
+                    use tauri::Manager;
+                    let runtime = app.state::<crate::agent::runtime::AgentRuntime>();
+                    runtime.prepare_exit().await?;
                     // Signature verification against the configured public key is always on.
-                    update
+                    let installed = update
                         .download_and_install(|_, _| {}, || {})
                         .await
-                        .map_err(|e| AppError::Internal(format!("update failed: {e}")))?;
+                        .map_err(|e| AppError::Internal(format!("update failed: {e}")));
+                    if let Err(e) = installed {
+                        runtime.resume_after_failed_exit();
+                        return Err(e);
+                    }
                     app.restart();
                 }
                 Ok(UpdateStatus {

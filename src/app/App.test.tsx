@@ -10,6 +10,7 @@ const { api, native } = vi.hoisted(() => ({
     getSettings: vi.fn(),
     listProviders: vi.fn(),
     listConversations: vi.fn(),
+    listUnsavedRuns: vi.fn(),
     hideCompanion: vi.fn(),
   },
   native: { present: true },
@@ -49,6 +50,7 @@ beforeEach(() => {
   api.getSettings.mockResolvedValue({});
   api.listProviders.mockResolvedValue([]);
   api.listConversations.mockResolvedValue([]);
+  api.listUnsavedRuns.mockResolvedValue([]);
   runtimeProps.mockReset();
   settingsStore.set(DEFAULT_SETTINGS);
   conversationStore.set({});

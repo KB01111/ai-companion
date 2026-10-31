@@ -192,12 +192,13 @@ pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
 pub struct SettingsStore {
     db: Db,
     cache: RwLock<AppSettings>,
+    mutation: tokio::sync::Mutex<()>,
 }
 
 impl SettingsStore {
     pub fn load(db: Db) -> AppResult<Self> {
         let settings = db.with(|c| load(c))?;
-        Ok(Self { db, cache: RwLock::new(settings) })
+        Ok(Self { db, cache: RwLock::new(settings), mutation: tokio::sync::Mutex::new(()) })
     }
 
     pub fn get(&self) -> AppSettings {
@@ -205,6 +206,7 @@ impl SettingsStore {
     }
 
     pub async fn update(&self, f: impl FnOnce(&mut AppSettings) -> AppResult<()>) -> AppResult<AppSettings> {
+        let _guard = self.mutation.lock().await;
         let mut next = self.get();
         f(&mut next)?;
         let to_store = next.clone();
@@ -291,5 +293,37 @@ mod tests {
         let s = store.get();
         assert_eq!(s.theme, Theme::Light);
         assert!(s.hide_on_blur);
+    }
+
+    #[tokio::test]
+    async fn concurrent_patches_preserve_both_fields_and_cache_matches_disk() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let (a, b) = tokio::join!(
+            store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }),
+            store.patch(SettingsPatch { hide_on_blur: Some(true), ..Default::default() })
+        );
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(store.get().theme, Theme::Light);
+        assert!(store.get().hide_on_blur);
+        assert_eq!(store.get(), db.with(|c| load(c)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn failed_save_keeps_cache_and_disk_at_the_previous_settings() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let before = store.get();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }).await.is_err());
+        assert_eq!(store.get(), before);
+        assert_eq!(store.get(), db.with(|c| load(c)).unwrap());
     }
 }

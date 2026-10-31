@@ -35,11 +35,15 @@ pub struct ShortcutStatusChanged {
 
 pub struct ShortcutManager {
     status: Mutex<ShortcutStatus>,
+    pub mutation: tokio::sync::Mutex<()>,
 }
 
 impl ShortcutManager {
     pub fn new(requested: &str) -> Self {
-        Self { status: Mutex::new(ShortcutStatus { requested: requested.into(), active: None, conflict: None }) }
+        Self {
+            status: Mutex::new(ShortcutStatus { requested: requested.into(), active: None, conflict: None }),
+            mutation: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub fn status(&self) -> ShortcutStatus {
@@ -92,7 +96,7 @@ pub fn register_with_fallback(app: &AppHandle, manager: &ShortcutManager, reques
     publish(app, manager, status)
 }
 
-/// Change the shortcut. The previous one stays registered unless the new one registers.
+/// Stage a shortcut change. Keep the previous registration until settings commit.
 pub fn change(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> AppResult<ShortcutStatus> {
     parse(requested)?;
     let previous = manager.status();
@@ -104,15 +108,22 @@ pub fn change(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> Ap
         ));
     }
     match try_register(app, requested) {
-        Ok(()) => {
-            release_active(app, manager);
-            Ok(publish(
-                app,
-                manager,
-                ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
-            ))
-        }
+        Ok(()) => Ok(publish(
+            app,
+            manager,
+            ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
+        )),
         Err(e) => Err(e),
+    }
+}
+
+pub fn commit_change(app: &AppHandle, previous: &ShortcutStatus, current: &ShortcutStatus) {
+    if previous.active != current.active {
+        if let Some(active) = &previous.active {
+            if let Ok(sc) = parse(active) {
+                let _ = app.global_shortcut().unregister(sc);
+            }
+        }
     }
 }
 
@@ -122,6 +133,21 @@ fn release_active(app: &AppHandle, manager: &ShortcutManager) {
             let _ = app.global_shortcut().unregister(sc);
         }
     }
+}
+
+pub fn restore(app: &AppHandle, manager: &ShortcutManager, mut previous: ShortcutStatus) {
+    if manager.status().active == previous.active {
+        publish(app, manager, previous);
+        return;
+    }
+    release_active(app, manager);
+    if let Some(active) = &previous.active {
+        if let Err(e) = try_register(app, active) {
+            previous.active = None;
+            previous.conflict = Some(format!("Could not restore the previous shortcut: {e}"));
+        }
+    }
+    publish(app, manager, previous);
 }
 
 #[cfg(test)]

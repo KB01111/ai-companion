@@ -14,6 +14,22 @@ const custom = (events: readonly unknown[], name: string) =>
   );
 
 describe("AgUiTranslator", () => {
+  it("reconciles an unsaved terminal answer as a persistence failure without requesting replay", () => {
+    const out = translate([
+      {
+        type: "run.unsaved",
+        message: "Answer not saved",
+        parts: [{ type: "text", text: "keep me" }],
+      },
+    ]);
+    expect(custom(out, CUSTOM.final)?.value).toMatchObject({
+      outcome: "failed",
+      parts: [{ type: "text", text: "keep me" }],
+      error: { code: "database", retryable: false },
+    });
+    expect(types(out)).toContain("RUN_ERROR");
+    expect(types(out)).not.toContain("RUN_FINISHED");
+  });
   it("preserves the standard AG-UI wire envelopes without a client framework", () => {
     expect(
       translate([

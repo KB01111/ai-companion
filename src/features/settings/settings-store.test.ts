@@ -57,6 +57,25 @@ describe("normalizeSettings", () => {
 });
 
 describe("settings persistence", () => {
+  it("serializes mutations so a failed earlier save cannot erase a later change", async () => {
+    let rejectFirst!: (reason: Error) => void;
+    updateSettingsCommand
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce({ theme: "dark", hideOnBlur: true });
+    const first = updateSettings({ theme: "light" });
+    const failed = expect(first).rejects.toThrow("disk full");
+    const second = updateSettings({ hideOnBlur: true });
+    expect(updateSettingsCommand).toHaveBeenCalledTimes(1);
+    rejectFirst(new Error("disk full"));
+    await failed;
+    await second;
+    expect(settingsStore.get()).toMatchObject({ theme: "dark", hideOnBlur: true });
+  });
   it("loads from the backend", async () => {
     getSettings.mockResolvedValue({ theme: "system", hideOnBlur: true });
     const loaded = await loadSettings();

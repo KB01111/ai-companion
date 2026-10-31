@@ -82,6 +82,8 @@ pub enum AgentEventPayload {
     RunCancelled { parts: Vec<MessagePart> },
     #[serde(rename = "run.failed")]
     RunFailed { code: ErrorCode, message: String, retryable: bool, parts: Vec<MessagePart> },
+    #[serde(rename = "run.unsaved")]
+    RunUnsaved { message: String, parts: Vec<MessagePart> },
 }
 
 impl AgentEventPayload {
@@ -101,11 +103,15 @@ impl AgentEventPayload {
             Self::RunCompleted { .. } => "run.completed",
             Self::RunCancelled { .. } => "run.cancelled",
             Self::RunFailed { .. } => "run.failed",
+            Self::RunUnsaved { .. } => "run.unsaved",
         }
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::RunCompleted { .. } | Self::RunCancelled { .. } | Self::RunFailed { .. })
+        matches!(
+            self,
+            Self::RunCompleted { .. } | Self::RunCancelled { .. } | Self::RunFailed { .. } | Self::RunUnsaved { .. }
+        )
     }
 }
 

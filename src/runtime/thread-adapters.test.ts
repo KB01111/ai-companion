@@ -54,6 +54,23 @@ beforeEach(() => {
 describe("toRepository", () => {
   const items = (s: ThreadSnapshot) => toRepository(s).messages.map((m) => m.message);
 
+  it("restores all incomplete stop reasons, including older complete rows", () => {
+    for (const status of ["complete", "incomplete"] as const) {
+      for (const [stopReason, reason] of [
+        ["length", "length"],
+        ["max_steps", "other"],
+        ["content_filter", "content-filter"],
+        ["cancelled", "cancelled"],
+        ["interrupted", "other"],
+      ]) {
+        const [assistant] = items(
+          snapshot([message({ role: "assistant", status, stopReason })], "m"),
+        );
+        expect(assistant?.status).toMatchObject({ type: "incomplete", reason });
+      }
+    }
+  });
+
   it("restores a conversation with its message roles and text", () => {
     const repo = items(
       snapshot(

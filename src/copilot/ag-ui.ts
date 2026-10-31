@@ -127,6 +127,17 @@ export class AgUiTranslator {
       case "usage.updated":
         return [custom(CUSTOM.usage, p.usage)];
 
+      case "run.unsaved":
+        return [
+          ...this.closeText(),
+          custom(CUSTOM.final, {
+            outcome: "failed",
+            parts: p.parts,
+            error: { code: "database", message: p.message, retryable: false },
+          }),
+          { type: "RUN_ERROR", code: "database", message: p.message },
+        ];
+
       case "run.completed":
         return [
           ...this.closeText(),

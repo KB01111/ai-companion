@@ -8,10 +8,28 @@ use crate::{
     agent::{
         events::AgentEvent,
         permissions::Decision,
-        runtime::{frontend::FrontendToolOutcome, valid_id, AgentRuntime, StartRunRequest},
+        runtime::{frontend::FrontendToolOutcome, valid_id, AgentRuntime, StartRunRequest, UnsavedRun},
     },
     error::{AppError, CmdResult},
 };
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_unsaved_runs(runtime: State<'_, AgentRuntime>) -> Vec<UnsavedRun> {
+    runtime.unsaved_runs()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn retry_run_save(runtime: State<'_, AgentRuntime>, run_id: String) -> CmdResult<()> {
+    Ok(runtime.retry_save(&run_id).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn discard_run_result(runtime: State<'_, AgentRuntime>, run_id: String) -> CmdResult<()> {
+    Ok(runtime.discard_unsaved(&run_id).await?)
+}
 
 /// Start a run. Events stream over `on_event`; the run keeps going (and persisting its result) if
 /// the window is hidden. The caller supplies `request.runId`, so it can cancel immediately,

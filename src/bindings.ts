@@ -52,6 +52,9 @@ export const commands = {
 	 *  even before this call has returned.
 	 */
 	startRun: (request: StartRunRequest, onEvent: Channel<AgentEvent>) => typedError<null, CommandError>(__TAURI_INVOKE("start_run", { request, onEvent })),
+	listUnsavedRuns: () => __TAURI_INVOKE<UnsavedRun[]>("list_unsaved_runs"),
+	retryRunSave: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("retry_run_save", { runId })),
+	discardRunResult: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("discard_run_result", { runId })),
 	cancelRun: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("cancel_run", { runId })),
 	/**
 	 *  Answer an approval request. The id, tool call id and parameter hash must be exactly those
@@ -90,7 +93,7 @@ export type AgentEventPayload = { type: "run.started"; assistantMessageId: strin
 /**  Echoed back with the decision so approval is bound to exactly what was displayed. */
 paramsHash: string; preview: ApprovalPreview; expiresAt: number } | 
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
-{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] };
+{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
 
 export type AppInfo = {
 	name: string,
@@ -342,6 +345,12 @@ export type ToolInfo = {
 	name: string,
 	description: string,
 	permission: PermissionLevel,
+};
+
+export type UnsavedRun = {
+	runId: string,
+	message: StoredMessage,
+	error: string,
 };
 
 export type UpdateStatus = {

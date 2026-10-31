@@ -5,7 +5,12 @@ import { api } from "@/lib/tauri";
 
 export function isTerminal(event: AgentEvent): boolean {
   const type = event.payload.type;
-  return type === "run.completed" || type === "run.cancelled" || type === "run.failed";
+  return (
+    type === "run.completed" ||
+    type === "run.cancelled" ||
+    type === "run.failed" ||
+    type === "run.unsaved"
+  );
 }
 
 /** After Stop, how long to wait for the backend to confirm before giving up on its stream. */

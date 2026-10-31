@@ -92,6 +92,9 @@ export const api = {
     onEvent: Parameters<typeof commands.startRun>[1],
   ) => unwrap(commands.startRun(request, onEvent)),
   cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
+  listUnsavedRuns: () => commands.listUnsavedRuns(),
+  retryRunSave: (runId: string) => unwrap(commands.retryRunSave(runId)),
+  discardRunResult: (runId: string) => unwrap(commands.discardRunResult(runId)),
   resolveApproval: (
     approvalId: string,
     toolCallId: string,
