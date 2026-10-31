@@ -31,6 +31,10 @@ struct Env {
 fn env(choice: SandboxBackendChoice) -> Option<Env> {
     let backend = default_backend();
     if !backend.available(choice) {
+        assert!(
+            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            "RELEASE GATE: {choice:?} unavailable on this machine"
+        );
         eprintln!("SKIPPED: {choice:?} is not available on this machine");
         return None;
     }

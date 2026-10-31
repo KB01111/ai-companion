@@ -13,6 +13,7 @@ export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     void api
@@ -21,10 +22,11 @@ export function AboutSettings() {
       .catch((e: unknown) => notify("error", errorMessage(e)));
   }, []);
 
-  async function check() {
+  async function check(install = false) {
+    setConfirming(false);
     setChecking(true);
     try {
-      setUpdate(await api.checkForUpdates(false));
+      setUpdate(await api.checkForUpdates(install));
     } catch (error) {
       notify("error", errorMessage(error));
     } finally {
@@ -45,8 +47,9 @@ export function AboutSettings() {
           </dd>
         </dl>
         <p className="pt-2 text-xs text-muted-foreground">
-          No telemetry or analytics. The only network traffic is to the AI provider you choose, from
-          the native backend, with your own key.
+          No telemetry or analytics. Provider requests use the native backend and your own key.
+          Configured builds also contact GitHub when you check for updates and download an
+          installer.
         </p>
       </div>
 
@@ -55,9 +58,28 @@ export function AboutSettings() {
         label="Updates"
         hint={update?.message ?? "Updates are signature-verified before they are installed."}
       >
-        <Button size="sm" variant="outline" disabled={checking} onClick={() => void check()}>
+        <Button size="sm" variant="outline" disabled={checking} onClick={() => void check(false)}>
           {checking && <Loader2 className="animate-spin" />} Check for updates
         </Button>
+        {update?.available && !confirming && (
+          <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>
+            Install update…
+          </Button>
+        )}
+        {confirming && (
+          <div role="alertdialog" aria-label="Install update" className="space-y-2">
+            <p className="text-sm">
+              Stop or finish active work and save or discard unsaved answers first. Installation
+              stops remaining work and restarts the app. A failed download can be retried.
+            </p>
+            <Button size="sm" disabled={checking} onClick={() => void check(true)}>
+              Confirm installation and restart
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </Field>
       <DataSettings />
     </div>

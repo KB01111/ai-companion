@@ -9,21 +9,25 @@
  *   pnpm tauri build --no-bundle   (or a full `pnpm tauri build`)
  *   pnpm e2e
  */
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
-const binary = resolve(import.meta.dirname, "../src-tauri/target/release/ai-companion.exe");
+const binary = resolve(
+  process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
+  "release/ai-companion.exe",
+);
 
 // This file is evaluated by the launcher and again by every worker. The launcher creates the
 // folder and passes it on through the environment, so there is exactly one, and only the process
 // that created it removes it (and only if it is really one of ours).
-const created = process.env.AI_COMPANION_E2E_DIR === undefined;
-const dataDir =
-  process.env.AI_COMPANION_E2E_DIR ?? mkdtempSync(join(tmpdir(), "ai-companion-e2e-"));
-process.env.AI_COMPANION_E2E_DIR = dataDir;
-// The service starts the app with the environment of this process.
-process.env.AI_COMPANION_DATA_DIR = dataDir;
+if (
+  !process.env.AI_COMPANION_E2E_DIR ||
+  !isAbsolute(process.env.AI_COMPANION_E2E_DIR) ||
+  process.env.AI_COMPANION_DATA_DIR !== process.env.AI_COMPANION_E2E_DIR ||
+  (process.env.AI_COMPANION_CREDENTIAL_NAMESPACE?.length ?? 0) > 80 ||
+  !/^e2e-[a-zA-Z0-9-]+$/.test(process.env.AI_COMPANION_CREDENTIAL_NAMESPACE ?? "")
+) {
+  throw new Error("Use pnpm e2e: the owned launcher must isolate data and credentials");
+}
 
 export const config = {
   runner: "local",
@@ -48,12 +52,6 @@ export const config = {
   waitforTimeout: 15_000,
   connectionRetryTimeout: 120_000,
   connectionRetryCount: 1,
-  // The profile is throwaway: remove it, and everything the app wrote, when the run ends.
-  onComplete: () => {
-    if (created && dataDir.startsWith(join(tmpdir(), "ai-companion-e2e-"))) {
-      rmSync(dataDir, { recursive: true, force: true });
-    }
-  },
   framework: "mocha",
   reporters: ["spec"],
   mochaOpts: { ui: "bdd", timeout: 90_000 },

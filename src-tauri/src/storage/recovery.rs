@@ -255,6 +255,7 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
         "restore-ready.sqlite",
         RESTORE_TRANSACTION,
         ".window-state.json",
+        "window-state.json",
     ] {
         let path = profile.join(name);
         if path.exists() {
@@ -543,6 +544,7 @@ mod tests {
     #[test]
     fn reset_is_staged_and_only_changes_its_own_profile_on_restart() {
         let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("window-state.json"), "position").unwrap();
         let db = Db::open(&dir.path().join("companion.db")).unwrap();
         db.with(|c| {
             conversations::create(c, "gone", None, None, None)?;
@@ -553,6 +555,7 @@ mod tests {
         assert!(db.with(|c| conversations::get(c, "gone")).is_ok());
         drop(db);
         apply_staged_reset(dir.path()).unwrap();
+        assert!(!dir.path().join("window-state.json").exists());
         let reset = Db::open(&dir.path().join("companion.db")).unwrap();
         assert!(reset.with(|c| conversations::get(c, "gone")).is_err());
         assert!(!dir.path().join("reset-pending.sqlite").exists());

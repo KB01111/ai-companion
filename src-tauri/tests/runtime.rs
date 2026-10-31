@@ -965,6 +965,10 @@ fn tool_names(request: &Value) -> Vec<String> {
 async fn sandboxed_commands_need_approval_run_in_the_container_and_report_back_to_the_model() {
     use ai_companion_lib::{agent::tools::sandbox::default_backend, settings::SandboxBackendChoice};
     if !default_backend().available(SandboxBackendChoice::ProcessContainer) {
+        assert!(
+            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            "RELEASE GATE: process containers unavailable"
+        );
         eprintln!("SKIPPED: process containers are not available on this machine");
         return;
     }

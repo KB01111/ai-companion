@@ -39,11 +39,13 @@ name = "ai-companion"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "dunce",
  "futures-util",
  "hex",
  "http",
  "keyring",
+ "minisign-verify",
  "mxc-sdk",
  "regex",
  "rig-agent",

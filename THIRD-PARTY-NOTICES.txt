@@ -6,7 +6,7 @@ Application code is MIT; dependencies retain their own terms. Entries reproduce 
 
 pnpm-lock.yaml SHA-256: 127e6e717554db72c05acdef443e852629852cb9c7deea4933e62143f0c1f17c
 
-src-tauri/Cargo.lock SHA-256: ce67f078c8ba40d85706f43e0d093c784118b68f6717eca1f4ec6c78c0490002
+src-tauri/Cargo.lock SHA-256: d63a1f0c42e590e0d2b8c5c187881e4a19fcba457f5fa008421bbbf1b2582c77
 
 ================================================================================
 

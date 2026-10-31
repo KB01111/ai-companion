@@ -104,11 +104,14 @@ Dependency updates arrive as Renovate pull requests (`renovate.json`).
 
 ## Signed updates
 
-The updater is **off** by default: the build has no update endpoint and no signing key, and `createUpdaterArtifacts` is
-false. To enable it you need to (1) generate a signing key pair with `pnpm tauri signer generate` and keep the private key
-out of the repository (it is in `.gitignore`), (2) add the public key and your endpoint under `plugins.updater` in
-`src-tauri/tauri.conf.json`, (3) set `createUpdaterArtifacts` to true, and (4) build with `--features updater`. Signature
-verification is never disabled. Until then, `check_for_updates` reports that updates are not configured.
+The updater is **off** in default local/PR builds. Production preparation uses a separately configured
+real updater public key and Authenticode identity, fails closed if either is missing, verifies both
+signature types and uploads prepared artifacts without publishing. About separates checking from
+explicit installation confirmation; unsaved answers block restart and failed downloads can be retried.
+See [release preparation and qualification](docs/release-qualification.md) for the exact stable endpoint,
+protected runner configuration, mandatory live-provider/sandbox checks and owner installation gates.
+No production keys or signed installed acceptance are currently supplied. Attribution provenance and
+fresh hosted billing/spending failures remain public-release blockers.
 
 ## Security model, in short
 
@@ -126,6 +129,11 @@ verification is never disabled. Until then, `check_for_updates` reports that upd
 More detail, including the reasoning behind each decision: [docs/architecture.md](docs/architecture.md).
 
 ## What is and isn't verified
+
+The list below records the original development baseline, not production acceptance for the
+current release branch. Current release gates, fresh hosted billing failure and outstanding signed
+installed/live-provider/native acceptance are documented in
+[release qualification](docs/release-qualification.md).
 
 Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, WebView2 156):
 

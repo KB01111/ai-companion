@@ -1,5 +1,8 @@
-# Shell hooks must remain executable as shell text and readable by dependency tooling on Windows.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+# Preserve source attribution bytes exactly for the pinned notice cache.
 .husky/* text eol=lf
-# Pinned source bytes are checked against their recorded SHA-256 on every notice generation.
 scripts/notice-sources/*.txt -text -whitespace
 THIRD-PARTY-NOTICES.txt text eol=lf
