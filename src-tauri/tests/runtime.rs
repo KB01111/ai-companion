@@ -47,6 +47,126 @@ struct PausedWrite {
     finished: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
+struct PausedPreparation(PausedWrite);
+
+#[async_trait::async_trait]
+impl Tool for PausedPreparation {
+    fn spec(&self) -> &ToolSpec {
+        &self.0.spec
+    }
+    async fn prepare(&self, args: &Value, ctx: &ToolContext) -> Result<Prepared, ToolError> {
+        let entered = self.0.entered.lock().unwrap().take().unwrap();
+        let release = self.0.release.lock().unwrap().take().unwrap();
+        let path = ctx.workspace()?.root().join("b.txt");
+        tokio::task::spawn_blocking(move || {
+            let _ = entered.send(());
+            release.recv().unwrap();
+            std::fs::read_to_string(path).unwrap()
+        })
+        .await
+        .unwrap();
+        self.0.prepare(args, ctx).await
+    }
+    async fn execute(&self, _: &Value, _: &ToolContext, _: &CancellationToken) -> Result<Value, ToolError> {
+        panic!("stale preparation must never execute")
+    }
+}
+
+#[tokio::test]
+async fn workspace_removal_waits_for_actual_blocking_preparation_and_invalidates_its_result() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedPreparation(PausedWrite {
+        spec: ToolSpec {
+            name: "paused_prepare",
+            description: "Test preparation",
+            input_schema: json!({"type":"object"}),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    });
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    std::fs::write(h.workspace.path().join("b.txt"), "private old workspace content").unwrap();
+    let sink = tool_run(&h, json!({}), "paused_prepare").await;
+    entered_rx.await.unwrap();
+    let rt = h.rt.clone();
+    let revoke = tokio::spawn(async move { rt.set_workspace("conv1", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let returned_early = revoke.is_finished();
+    release_tx.send(()).unwrap();
+    revoke.await.unwrap().unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(!returned_early, "preparation's native worker must finish before removal succeeds");
+    assert!(matches!(end.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(!sink.events().iter().any(|e| matches!(
+        e.payload,
+        AgentEventPayload::ToolApprovalRequired { .. } | AgentEventPayload::ToolStarted { .. }
+    )));
+}
+
+#[tokio::test]
+async fn workspace_removal_waits_for_the_actual_blocking_execution() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({"type":"object"}),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    let rt = h.rt.clone();
+    let revoke = tokio::spawn(async move { rt.set_workspace("conv1", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let returned_early = revoke.is_finished();
+    release_tx.send(()).unwrap();
+    assert!(revoke.await.unwrap().unwrap().workspace_path.is_none());
+    let end = wait_terminal(&sink).await;
+    assert!(!returned_early, "workspace removal must wait until the real blocking worker is quiescent");
+    assert!(matches!(end.payload, AgentEventPayload::RunCancelled { .. }));
+}
+
+#[tokio::test]
+async fn workspace_replacement_cancels_pending_approval_without_waiting_for_the_user() {
+    let h = harness().await;
+    let sink = tool_run(&h, json!({"path":"new.txt", "content":"secret"}), "write_text_file").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    let replacement = tempfile::tempdir().unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        h.rt.set_workspace("conv1", Some(replacement.path().to_string_lossy().into_owned())),
+    )
+    .await
+    .expect("approval must not hold an access lease")
+    .unwrap();
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        assert!(
+            h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.is_err(),
+            "the previous workspace approval must not replay"
+        );
+    }
+    assert!(matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(!h.workspace.path().join("new.txt").exists());
+    assert!(!replacement.path().join("new.txt").exists());
+}
+
 #[async_trait::async_trait]
 impl Tool for PausedWrite {
     fn spec(&self) -> &ToolSpec {

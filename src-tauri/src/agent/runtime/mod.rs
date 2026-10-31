@@ -305,6 +305,7 @@ struct Inner {
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
     lifecycle: tokio::sync::Mutex<()>,
+    workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
     stopping: AtomicBool,
     early_cancels: Mutex<VecDeque<(String, Instant)>>,
     /// Frontend tool calls waiting for the webview to report a result.
@@ -342,6 +343,7 @@ impl AgentRuntime {
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
                 lifecycle: tokio::sync::Mutex::new(()),
+                workspace_access: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
                 early_cancels: Mutex::new(VecDeque::new()),
                 frontend_waiters: Mutex::new(HashMap::new()),
@@ -434,6 +436,32 @@ impl AgentRuntime {
         }
         let id = id.to_string();
         self.inner.db.call(move |c| conversations::delete(c, &id)).await
+    }
+
+    pub async fn set_workspace(
+        &self,
+        id: &str,
+        path: Option<String>,
+    ) -> AppResult<crate::storage::models::ConversationSummary> {
+        let _admission = self.inner.lifecycle.lock().await;
+        let access = self.workspace_access(id);
+        self.cancel_conversation(id);
+        // Native tasks own read guards through their real blocking operations. Approval waits do not.
+        let mut generation = access.write().await;
+        *generation += 1;
+        self.cancel_conversation(id);
+        let id = id.to_string();
+        self.inner
+            .db
+            .call(move |c| {
+                conversations::set_workspace(c, &id, path.as_deref())?;
+                conversations::get(c, &id)
+            })
+            .await
+    }
+
+    fn workspace_access(&self, id: &str) -> Arc<tokio::sync::RwLock<u64>> {
+        self.inner.workspace_access.lock().unwrap().entry(id.to_owned()).or_default().clone()
     }
 
     /// Seal new starts before cancelling, then inspect results produced during shutdown too.
@@ -731,6 +759,8 @@ impl AgentRuntime {
             system.push_str("\n\n");
             system.push_str(&section);
         }
+        let workspace_access = self.workspace_access(&conversation.id);
+        let workspace_generation = *workspace_access.read().await;
         let shared = Arc::new(RunShared {
             inner: inner.clone(),
             sink,
@@ -741,6 +771,8 @@ impl AgentRuntime {
             provider: provider_id.as_str().to_string(),
             model_name: model_name.clone(),
             workspace,
+            workspace_access,
+            workspace_generation,
             token,
             persistence_error,
             tool_active: Arc::new(AtomicUsize::new(0)),
@@ -790,6 +822,8 @@ struct RunShared {
     provider: String,
     model_name: String,
     workspace: Option<Workspace>,
+    workspace_access: Arc<tokio::sync::RwLock<u64>>,
+    workspace_generation: u64,
     token: CancellationToken,
     persistence_error: Arc<Mutex<Option<String>>>,
     /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
@@ -1006,7 +1040,12 @@ impl RunShared {
         self.checkpoint().await?;
         let ctx = ToolContext { workspace: self.workspace.clone() };
 
-        let Prepared { params, gate, audit_summary } = match tool.prepare(&args, &ctx).await {
+        let preparation_access = self.workspace_access.read().await;
+        if *preparation_access != self.workspace_generation || self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Workspace access changed"));
+        }
+        let prepared = tool.prepare(&args, &ctx).await;
+        let Prepared { params, gate, audit_summary } = match prepared {
             Ok(p) => p,
             Err(e) => {
                 let (kind, err) = classify(&e);
@@ -1014,9 +1053,14 @@ impl RunShared {
             }
         };
 
+        if self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Workspace access changed"));
+        }
+
         if let Gate::RequireApproval(preview) = gate {
             let hash = super::tools::hash_params(&params);
             let pending = self.inner.approvals.request(&self.run_id, &id, &hash);
+            drop(preparation_access);
             let approval_id = pending.id.clone();
             {
                 let (aid, run, conv, tcid, tname, h) = (
@@ -1122,8 +1166,14 @@ impl RunShared {
                     self.record_approval_state(&approval_id, ApprovalState::Consumed).await?;
                 }
             }
+        } else {
+            drop(preparation_access);
         }
 
+        let execution_access = self.workspace_access.read().await;
+        if *execution_access != self.workspace_generation || self.token.is_cancelled() {
+            return Err(ToolExecutionError::cancelled("Workspace access changed"));
+        }
         self.emit(AgentEventPayload::ToolStarted { tool_call_id: id.clone() });
         let exec_id = uuid::Uuid::new_v4().to_string();
         {
@@ -1146,6 +1196,7 @@ impl RunShared {
             return Err(ToolExecutionError::cancelled("Run stopped"));
         }
         let result = tool.execute(&params, &ctx, &self.token).await;
+        drop(execution_access);
         let (status, error_text) = match &result {
             Ok(_) => ("completed", None),
             Err(ToolError::Cancelled) => ("cancelled", None),

@@ -152,7 +152,7 @@ pub async fn set_conversation_model(
 #[specta::specta]
 pub async fn pick_workspace(
     app: AppHandle,
-    db: State<'_, Db>,
+    runtime: State<'_, AgentRuntime>,
     window: State<'_, Arc<WindowController>>,
     id: String,
 ) -> CmdResult<Option<ConversationSummary>> {
@@ -170,25 +170,14 @@ pub async fn pick_workspace(
     };
     let workspace = Workspace::open(&path)?;
     let stored = workspace.root().to_string_lossy().into_owned();
-    Ok(Some(
-        db.call(move |c| {
-            conversations::set_workspace(c, &id, Some(&stored))?;
-            conversations::get(c, &id)
-        })
-        .await?,
-    ))
+    Ok(Some(runtime.set_workspace(&id, Some(stored)).await?))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_workspace(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
+pub async fn clear_workspace(runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
-    Ok(db
-        .call(move |c| {
-            conversations::set_workspace(c, &id, None)?;
-            conversations::get(c, &id)
-        })
-        .await?)
+    Ok(runtime.set_workspace(&id, None).await?)
 }
 
 #[tauri::command]
