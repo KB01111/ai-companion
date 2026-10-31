@@ -63,7 +63,9 @@ less restrictive about networking in Settings. A supported machine is an owner p
 temporary profile and unique credential namespace, and never falls back to the user's vault.
 Cleanup tracks descendants of the owned WDIO process and checks PID plus creation time before
 stopping leftover app/driver processes. After they exit it deletes only provider accounts in
-that isolated namespace, then removes that owned profile. No mock API key is stored in the vault.
+that isolated namespace, then removes that owned profile. Vault tests and E2E intentionally write,
+read and delete public fake provider values only in generated isolated E2E credential services;
+they never mutate the default user vault namespace.
 The suite does not change default autostart or notification settings. Its bounded loopback fixture
 stores only a public fake provider key inside the isolated namespace. It checks actual streamed
 text, native hide/same-window show, retained draft, Stop/disconnect and saved cancelled transcript.

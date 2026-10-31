@@ -1654,7 +1654,13 @@ async fn cancelling_while_the_ui_is_working_cleans_up_the_pending_call() {
     let sink = frontend_run(&h, tool_reply("call_ui", "app_set_theme", &json!({ "theme": "light" }))).await;
     wait_for(&sink, "frontend call", |e| matches!(e.payload, AgentEventPayload::ToolFrontendCall { .. })).await;
     h.rt.cancel_run("run1");
-    assert!(matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCancelled { .. }));
+    let end = tokio::time::timeout(Duration::from_secs(2), wait_terminal(&sink)).await.unwrap();
+    assert!(matches!(end.payload, AgentEventPayload::RunFailed { message, .. }
+        if message.contains("may have completed") && message.contains("Do not repeat")));
+    let stored = h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap();
+    assert_eq!(stored.status, MessageStatus::Error);
+    assert!(stored.error.unwrap().contains("may have completed"));
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "uncertain actions never replay");
     let late = FrontendToolOutcome { ok: true, value: None, error: None };
     assert!(h.rt.submit_frontend_result("run1", "call_ui", late).is_err(), "no waiter may outlive the run");
 }
