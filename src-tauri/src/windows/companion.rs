@@ -100,6 +100,16 @@ impl WindowController {
     pub fn mark_ready(&self) -> bool {
         !self.ready.swap(true, Ordering::SeqCst)
     }
+
+    fn begin_resize(&self, eligible: bool) -> Option<u64> {
+        let generation = self.resize_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        eligible.then_some(generation)
+    }
+
+    async fn resize_settled(&self, generation: u64) -> bool {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        self.resize_generation.load(Ordering::SeqCst) == generation && self.presentation() == Presentation::Expanded
+    }
 }
 
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -216,32 +226,43 @@ pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64
 /// Called on window resize events; remembers the expanded size once the user stops dragging.
 pub fn remember_expanded_size(app: &AppHandle) {
     let Some(ctl) = controller(app) else { return };
-    if ctl.presentation() != Presentation::Expanded {
-        return;
-    }
-    if let Some(w) = window(app) {
-        if w.is_maximized().unwrap_or(false) || w.is_minimized().unwrap_or(false) {
-            return;
+    let eligible = window(app).is_some_and(|w| {
+        if ctl.presentation() != Presentation::Expanded
+            || w.is_maximized().unwrap_or(true)
+            || w.is_minimized().unwrap_or(true)
+        {
+            return false;
         }
         if let Ok(size) = w.inner_size() {
             let mut constrained = ctl.constrained_size.lock().unwrap();
             if *constrained == Some((size.width, size.height)) {
-                return;
+                return false;
             }
             *constrained = None;
+            true
+        } else {
+            false
         }
-    }
-    let generation = ctl.resize_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    });
+    let Some(generation) = ctl.begin_resize(eligible) else { return };
+    let Some((width, height)) = window(app).and_then(|w| to_logical(&w)) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         let ctl = app.state::<Arc<WindowController>>();
-        if ctl.resize_generation.load(Ordering::SeqCst) != generation || ctl.presentation() != Presentation::Expanded {
+        if !ctl.resize_settled(generation).await {
             return;
         }
-        let Some((width, height)) = window(&app).and_then(|w| to_logical(&w)) else {
+        let Some(w) = window(&app) else { return };
+        if w.is_maximized().unwrap_or(true) || w.is_minimized().unwrap_or(true) {
             return;
-        };
+        }
+        if let Ok(size) = w.inner_size() {
+            if *ctl.constrained_size.lock().unwrap() == Some((size.width, size.height)) {
+                return;
+            }
+        } else {
+            return;
+        }
         let store = app.state::<Arc<SettingsStore>>();
         let _ = store
             .update(|s| {
@@ -374,6 +395,22 @@ fn clamp_into(area: Rect, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn resize_then_maximize_before_debounce_does_not_save_the_pending_dimensions() {
+        let ctl = Arc::new(WindowController::new(false, Presentation::Expanded));
+        let pending = ctl.begin_resize(true).unwrap();
+        let waiting = ctl.clone();
+        let save = tokio::spawn(async move { waiting.resize_settled(pending).await });
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_millis(200)).await;
+        // The maximize/minimize resize event invalidates pending work before its early return.
+        assert_eq!(ctl.begin_resize(false), None);
+        tokio::time::advance(std::time::Duration::from_millis(200)).await;
+        assert!(!save.await.unwrap());
+        let valid = ctl.begin_resize(true).unwrap();
+        assert!(ctl.resize_settled(valid).await, "ordinary expanded resizing still saves");
+    }
 
     #[test]
     fn direct_panel_is_420_by_600_logical_pixels() {

@@ -316,8 +316,14 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         // Closing minimises to the tray; quitting is explicit.
         WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            companion::hide(app);
+            close_or_recover(
+                app.try_state::<Arc<WindowController>>().is_some(),
+                || {
+                    api.prevent_close();
+                    companion::hide(app);
+                },
+                || app.exit(1),
+            );
         }
         WindowEvent::Focused(false) => {
             if let (Some(settings), Some(ctl)) =
@@ -339,6 +345,14 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         }
         WindowEvent::Moved(_) => companion::reconcile_geometry(app),
         _ => {}
+    }
+}
+
+fn close_or_recover(initialized: bool, hide: impl FnOnce(), exit_recovery: impl FnOnce()) {
+    if initialized {
+        hide();
+    } else {
+        exit_recovery();
     }
 }
 
@@ -436,6 +450,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_before_controller_initialization_exits_recovery_instead_of_swallowing_close() {
+        let exit = std::cell::Cell::new(false);
+        close_or_recover(false, || panic!("cannot hide or prevent close without a controller"), || exit.set(true));
+        assert!(exit.get());
+        let hidden = std::cell::Cell::new(false);
+        close_or_recover(true, || hidden.set(true), || panic!("initialized close must hide, not quit"));
+        assert!(hidden.get());
+    }
 
     /// Regenerates `src/bindings.ts`. CI runs this and fails if the file changes.
     #[test]

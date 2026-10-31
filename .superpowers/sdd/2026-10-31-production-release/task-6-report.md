@@ -83,3 +83,28 @@ Generated ACL JSON was parsed to confirm `allow-open-external -> open_external` 
 No Stage 7 work, publication, push or merge. Single-instance plugin remains first, long-lived window/runtime remain authoritative, no popover opens the native window, and no broad frontend authority was added. Legacy settings, shortcut serialization/rollback, workspace protections, recovery/paged history, bounded context and unsaved-answer lifecycle remain covered by passing suites.
 
 Native visible/hidden/focus/hotkey/tray/close/reopen, small-monitor/DPI layouts, model-link browser launch, startup-recovery dialog behavior, installed acceptance and release performance have **not** been exercised by this implementer. Root owns those checks. No mixed-monitor, sleep/resume, publisher-signing, p95 ≤200ms, hidden CPU <1% or actual compositor zero-frame pass is claimed. The Windows subclass and focus-restoration code compile and pass pure behavior tests, but their actual OS behavior still needs native acceptance.
+
+## Review fix round 1
+
+Two Important findings verified against owning source: close before controller initialization was swallowed, and a pending expanded resize could sample maximized/minimized geometry after debounce. Fix in progress with focused lifecycle regressions; no frontend source or desktop interaction planned.
+
+- Close policy now has a testable owning helper: initialized close prevents native close and hides; uninitialized recovery close exits explicitly with code 1, bypassing the normal tray-resident close interception.
+- Resize scheduling is consolidated so every resize event invalidates previous pending work, including ineligible max/min/constrained/panel events. The task captures valid logical dimensions before debounce and rechecks native max/min/constrained state after waiting.
+
+### Round 1 RED evidence
+
+Both regressions were exercised with the previous behavior preserved in the extracted owning policies before enabling fixes:
+
+- `rtk cargo test --lib close_before_controller -- --nocapture`: failed as expected, `cannot hide or prevent close without a controller`; recovery close incorrectly selected hide/prevent-close.
+- `rtk cargo test --lib resize_then_maximize -- --nocapture`: failed as expected, `assertion failed: !save.await.unwrap()`; the pending normal resize survived the ineligible maximize event at 200ms and settled at 400ms.
+
+The GREEN changes select explicit recovery exit when state is absent, and advance resize generation before returning for an ineligible event. Native checks/results follow below.
+
+### Round 1 GREEN and verification
+
+- Same two focused commands: **1 passed each**, 0 failed. The close test also confirms initialized close still hides instead of exiting; paused-time debounce test confirms a normal eligible resize still settles.
+- `rtk cargo test --all-targets`: **243 passed, 2 existing ignored, 6 suites**, 0 failed.
+- `rtk cargo clippy --all-targets -- -D warnings`: **No issues found**.
+- `rtk cargo fmt --all` and `rtk git diff --check`: passed.
+- Rust commands used the shared cached target directory and the `src-tauri` working directory. No frontend suite rerun because frontend files did not change. No desktop tools or OS settings used; root retains native acceptance ownership.
+- Source changes limited to `src-tauri/src/lib.rs`, `src-tauri/src/windows/companion.rs` and this report. Controller ledger excluded. Root was notified that a release build concurrent with source edits needs rebuilding after the fix commit for exact provenance.
