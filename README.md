@@ -1,0 +1,181 @@
+# AI Companion
+
+A floating AI assistant for Windows 11. Press **Alt+Space** from any app, ask something, press **Esc**. It talks to
+OpenAI, Anthropic or OpenRouter with **your own API key**, can read and (with your approval) edit files in a folder you
+choose, and can run a command in a Windows sandbox (again, only with your approval).
+
+- **Native and small**: Tauri 2 + Rust backend, React 19 frontend in WebView2. No Electron, no bundled browser.
+- **Private**: no telemetry, no developer keys, no remote code. API keys live in **Windows Credential Manager**, never in
+  files, the database or logs.
+- **Careful**: everything with side effects goes through an approval that is bound to the exact action shown to you.
+- **Pretty, honestly**: a WebGPU aurora background that reacts to what the assistant is _really_ doing, with a CSS fallback.
+
+> Status: first release candidate. See [What is and isn't verified](#what-is-and-isnt-verified) and
+> [Known limitations](#known-limitations) before relying on it.
+
+## Using it
+
+1. Start the app. It shows a small launcher and lives in the system tray. **Alt+Space** shows or hides it (if another
+   app already owns Alt+Space, such as PowerToys Run, it falls back to **Ctrl+Shift+Space** and tells you in Settings).
+2. **Settings → Providers**: paste an API key for OpenAI, Anthropic or OpenRouter. The key goes straight to Credential
+   Manager. A custom endpoint (LM Studio, Ollama, vLLM, any OpenAI-compatible server) can be set per provider; plain
+   `http://` is allowed only for loopback addresses.
+3. Pick a model, type, press Enter. The window grows into the conversation. Conversations are saved locally (SQLite)
+   and restored on the next start.
+4. Optional: choose a **workspace folder** (the folder button under the composer). The assistant may then list and read
+   files inside it. Writing a file always shows you a diff and waits for **Approve**.
+
+### Approvals
+
+| Action                                        | Needs approval?                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------- |
+| List a folder / read a text file in workspace | No (reads inside the workspace). Sensitive names (`.env`, keys) ask.  |
+| Write or overwrite a file                     | **Always**, with a diff. Refused if the file changed since the diff.  |
+| Run a sandboxed command                       | **Always**, showing the exact command line and the sandbox's limits.  |
+| Change the app's own settings or theme        | These are interface actions the app performs itself, not file access. |
+
+An approval is bound to a hash of the validated parameters, can be used once, and expires after 5 minutes. The Rust
+backend is the final authority: the UI only relays your click.
+
+### Sandboxed commands (Settings → Commands)
+
+The assistant can ask to run **one command line** and read what it prints.
+
+- **Process container** (default, recommended): the workspace is **read-only**, the only writable place is a private
+  scratch folder that is deleted afterwards, other folders are denied, there is **no network**, and the environment is
+  minimal (nothing is inherited from you, so keys in your own environment cannot leak into command output).
+- **Isolation session** (opt-in): a separate Windows user session that cannot see your workspace. The sandbox library
+  cannot restrict its network, so a command there **can reach the internet**. The approval card says so.
+
+Built on Microsoft's [MXC](https://github.com/microsoft/mxc) (`mxc-sdk`). Limits worth knowing: `cmd /c dir` and
+PowerShell do not run inside the process container on the machine this was tested on (use `cmd /c for %f in (*) do @echo %f`
+or the file tools). There is deliberately **no unrestricted shell** and no general computer control.
+
+## Building and running
+
+Requirements: Windows 11, [Node.js](https://nodejs.org) 22+, [pnpm](https://pnpm.io) 11, Rust **1.95** (pinned in
+`src-tauri/rust-toolchain.toml`), the Visual Studio C++ build tools, and WebView2 (already part of Windows 11).
+
+```bash
+pnpm install
+pnpm tauri dev            # app with hot reload
+pnpm tauri build          # release build + MSI and NSIS installers
+```
+
+Installers are written to `src-tauri/target/release/bundle/`. They are **unsigned** unless you configure signing, so
+SmartScreen will warn.
+
+### Development tooling (debug builds only)
+
+`pnpm tauri:dev` additionally enables two optional Cargo features. A `compile_error!` makes them impossible in a
+release build, and CI checks the release binary for their markers.
+
+- `devtools`: [CrabNebula DevTools](https://crabnebula.dev/devtools) (IPC calls, spans, logs). It prints a dashboard URL
+  on start; the dashboard is a hosted web app that connects to the local instrumentation.
+- `mcp-bridge`: lets an AI coding agent inspect and drive the running app through the
+  [Tauri MCP server](https://github.com/hypothesi/mcp-server-tauri) (configured in `.mcp.json`, installed as a pinned dev dependency). It listens on `127.0.0.1:9223` only.
+
+### Portable / isolated data
+
+Set `AI_COMPANION_DATA_DIR` to an **absolute** folder to keep the database and sandbox scratch space there instead of
+`%APPDATA%\dev.aicompanion.app`. A relative path is refused. The E2E tests use this so they never touch your real data.
+Credentials stay in Credential Manager either way.
+
+## Quality gates
+
+| Check                               | Command                                                                                                   |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Types (TypeScript 7, native `tsc`)  | `pnpm typecheck`                                                                                          |
+| Lint / format                       | `pnpm lint` / `pnpm format:check`                                                                         |
+| Unused code and dependencies (Knip) | `pnpm knip`                                                                                               |
+| Frontend tests (Vitest + RTL)       | `pnpm test`                                                                                               |
+| Rust format / lints                 | `cargo fmt --all -- --check`, `cargo clippy --all-targets --all-features -- -D warnings` (in `src-tauri`) |
+| Rust tests (cargo-nextest)          | `pnpm test:rust`                                                                                          |
+| Advisories, licences, sources       | `pnpm deny` (cargo-deny)                                                                                  |
+| End-to-end, real app (WebdriverIO)  | `pnpm tauri build --no-bundle && pnpm e2e`                                                                |
+| TypeScript bindings are current     | `pnpm bindings` then `git diff src/bindings.ts`                                                           |
+
+Git hooks (Husky): `pre-commit` runs lint-staged (ESLint, Prettier, rustfmt on staged files); `pre-push` runs the type
+check and tests. CI (`.github/workflows/ci.yml`) runs all of the above on Windows, then builds the installers.
+Dependency updates arrive as Renovate pull requests (`renovate.json`).
+
+## Signed updates
+
+The updater is **off** by default: the build has no update endpoint and no signing key, and `createUpdaterArtifacts` is
+false. To enable it you need to (1) generate a signing key pair with `pnpm tauri signer generate` and keep the private key
+out of the repository (it is in `.gitignore`), (2) add the public key and your endpoint under `plugins.updater` in
+`src-tauri/tauri.conf.json`, (3) set `createUpdaterArtifacts` to true, and (4) build with `--features updater`. Signature
+verification is never disabled. Until then, `check_for_updates` reports that updates are not configured.
+
+## Security model, in short
+
+- The webview loads only local files. The CSP allows no remote scripts or connections (`connect-src ipc:`); the
+  webview cannot make network requests at all. Only Rust talks to providers.
+- Tauri capabilities grant the main window exactly the app's own commands plus three autostart calls; a test fails if
+  the capability file and the registered commands drift apart, or if file-system, shell, HTTP or opener access appears.
+- File access is confined to the chosen workspace (no `..`, UNC paths, alternate data streams, reserved device names or
+  link escapes), re-checked at execution time, and writes are atomic.
+- Errors, logs and the audit trail are redacted (key-shaped strings, bearer tokens). The audit log records what was done,
+  never file contents or command output.
+- Provider calls go through a per-provider **circuit breaker and rate limiter** (from `tokio-prompt-orchestrator`) so a
+  provider outage or a runaway loop cannot hammer an API. A wrong API key does not count as an outage.
+
+More detail, including the reasoning behind each decision: [docs/architecture.md](docs/architecture.md).
+
+## What is and isn't verified
+
+Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, WebView2 156):
+
+- **Rust**: 179 tests via cargo-nextest in the default run: unit tests, runtime tests against mock provider servers for
+  OpenAI Chat, Anthropic Messages and OpenRouter, and **real process-container runs** (network blocked, workspace
+  read-only, output capped, timeout and cancel). Two more are opt-in because they touch the machine (`cargo nextest run
+--run-ignored ignored-only`) and both pass: a real **Windows Credential Manager** round trip, and a real **isolation
+  session** command (about 7 s). Clippy with `-D warnings` on default and on all features, `cargo fmt`, `cargo deny`
+  (advisories, bans, licences, sources all ok), and a release build with **zero warnings**.
+- **Frontend**: 222 Vitest tests (25 files), `tsc` 7.0.2 on the app, the worker and the E2E projects, ESLint with no
+  errors or warnings, Prettier, Knip.
+- **End to end, on the real release binary** (`pnpm e2e`, WebdriverIO through tauri-driver and Edge WebDriver, isolated
+  data folder): 3 of 3 pass: the launcher starts, a first message with no provider configured gets the clear
+  "Choose a provider and model" reply (this exercises the Send button, the window growing, IPC and the Rust backend),
+  and Settings → Commands shows the sandbox.
+- **The dev app driven by hand** (WebView2 debugging port, real mouse and keyboard events, a loopback mock of an
+  OpenAI-compatible API): WebGPU rendering in a worker at 60 fps on the GPU (shader compiled, no fallback needed), a
+  streamed reply, a sandbox approval, **Approve** and **Reject** each end to end, and a model list from a custom
+  endpoint. Doing this found and fixed real bugs that all the automated tests had missed; they are listed in
+  `docs/architecture.md`.
+- Both installers (MSI 12.0 MiB, NSIS 9.9 MiB) build; `pnpm tauri build` exits 0.
+
+**Not verified**, so treat as untested:
+
+- Real provider APIs with real keys (only mock servers were used), and Anthropic and OpenRouter streaming against the
+  live services.
+- **Installing** the MSI or NSIS package and running the installed app: the installers were built but not installed. The
+  release binary itself was launched and tested.
+- The global shortcut and its conflict fallback, the tray, autostart and native notifications on a clean machine;
+  multi-monitor and mixed-DPI placement; WebGPU on GPUs other than AMD RDNA 3; the updater.
+- The MCP servers (`.mcp.json`): both start from the pinned local install and answer an MCP `initialize` request in
+  1 to 2 seconds, but no AI client was used to drive the app through them. (The first configuration, `npx -y`, failed
+  to connect in time in the build session because it had to download them; they are dev dependencies now.)
+- The GitHub Actions workflow and Renovate have never run (no repository yet). The workflow's pinned action SHAs were
+  checked against GitHub's tags, and `renovate.json` passes Renovate's strict validator.
+
+## Known limitations
+
+- **CopilotKit licensing**: the app registers its native agent with CopilotKit as a self-managed agent. CopilotKit's
+  package logs a warning that this belongs to its "Enterprise Intelligence" tier and asks for a `publicLicenseKey` for
+  production use. Settings → About has a field for the key. Check CopilotKit's terms before distributing.
+- **Rig 0.44, not newer**: Rig 0.45+ needs Rust 1.97.1; this project builds on 1.95. Rig Cassette (record/replay for
+  Rig) has the same requirement, so it is not used. See `docs/architecture.md`.
+- **SQLx not used**: it cannot share a build with `rusqlite` (both link the native `sqlite3` library with incompatible
+  `libsqlite3-sys` ranges). A test compiles every SQL statement against the migrated schema instead.
+- **No unrestricted shell, no computer control, no image or audio input**: by design for this release.
+- The assistant's command sandbox cannot run `dir` or PowerShell (see above), and the isolation session has open network.
+- One conversation window, one instance, English UI only.
+- The WebdriverIO Tauri service leaves its `tauri-driver` and `msedgedriver` processes running after a local `pnpm e2e`.
+  Stop them with `Stop-Process -Name tauri-driver,msedgedriver` (CI machines are discarded anyway). It also downloads the
+  matching Edge WebDriver from Microsoft on first use.
+
+## Licence
+
+No licence has been chosen yet; all rights reserved by the author until one is added. Third-party licences are checked by
+`cargo deny` (permissive licences only).

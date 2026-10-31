@@ -1,0 +1,104 @@
+/*
+ * The single authoritative design-token layer.
+ *
+ * Everything visual derives from these variables: shadcn/ui's semantic names (--background,
+ * --primary, ...) are defined here, Tailwind reads them through `@theme inline` in index.css, and
+ * the OpenAI Apps SDK UI components we use read them through apps-sdk-bridge.css. Nothing else
+ * defines colours.
+ *
+ * Dark is the default personality (charcoal, soft neutrals, one restrained accent); light mode is
+ * the same system inverted. Colours are OKLCH so lightness steps are perceptually even.
+ */
+
+:root {
+  --radius: 0.75rem;
+
+  /* Accent: a calm teal-blue that the aurora shader also uses. */
+  --accent-h: 215;
+  --aurora-1: oklch(0.72 0.12 195); /* teal */
+  --aurora-2: oklch(0.66 0.15 265); /* indigo */
+  --aurora-3: oklch(0.7 0.13 320); /* orchid */
+
+  /* Surfaces, light theme */
+  --surface-0: oklch(0.985 0.002 250);
+  --surface-1: oklch(0.97 0.003 250);
+  --surface-2: oklch(0.94 0.004 250);
+  --surface-3: oklch(0.91 0.005 250);
+
+  --background: var(--surface-0);
+  --foreground: oklch(0.2 0.01 260);
+  --card: var(--surface-1);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.26 0.012 260);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: var(--surface-2);
+  --secondary-foreground: oklch(0.28 0.01 260);
+  --muted: var(--surface-2);
+  --muted-foreground: oklch(0.5 0.01 260);
+  --accent: var(--surface-3);
+  --accent-foreground: oklch(0.24 0.01 260);
+  --destructive: oklch(0.58 0.2 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.6 0.14 160);
+  --warning: oklch(0.72 0.15 75);
+  --border: oklch(0 0 0 / 9%);
+  --input: oklch(0 0 0 / 12%);
+  --ring: oklch(0.6 0.12 var(--accent-h) / 55%);
+
+  --shadow-color: oklch(0.2 0.02 260 / 18%);
+  --shadow-soft: 0 1px 2px var(--shadow-color), 0 8px 24px -8px var(--shadow-color);
+  --shadow-pop: 0 2px 4px var(--shadow-color), 0 16px 40px -12px var(--shadow-color);
+
+  --scroll-thumb: oklch(0 0 0 / 18%);
+
+  /* Motion. Reduced-motion users get 0ms via the media query below. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 360ms;
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-code: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+}
+
+.dark {
+  --surface-0: oklch(0.165 0.004 270);
+  --surface-1: oklch(0.195 0.005 270);
+  --surface-2: oklch(0.235 0.006 270);
+  --surface-3: oklch(0.285 0.007 270);
+
+  --background: var(--surface-0);
+  --foreground: oklch(0.955 0.003 270);
+  --card: var(--surface-1);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.215 0.006 270);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.94 0.004 270);
+  --primary-foreground: oklch(0.2 0.006 270);
+  --secondary: var(--surface-2);
+  --secondary-foreground: oklch(0.9 0.004 270);
+  --muted: var(--surface-2);
+  --muted-foreground: oklch(0.72 0.01 270);
+  --accent: var(--surface-3);
+  --accent-foreground: oklch(0.96 0.003 270);
+  --destructive: oklch(0.7 0.17 22);
+  --destructive-foreground: oklch(0.15 0.01 22);
+  --success: oklch(0.74 0.14 160);
+  --warning: oklch(0.8 0.14 80);
+  --border: oklch(1 0 0 / 8%);
+  --input: oklch(1 0 0 / 11%);
+  --ring: oklch(0.72 0.12 var(--accent-h) / 60%);
+
+  --shadow-color: oklch(0 0 0 / 45%);
+  --scroll-thumb: oklch(1 0 0 / 16%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+    --duration-slow: 0ms;
+  }
+}

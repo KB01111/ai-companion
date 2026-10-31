@@ -1,0 +1,58 @@
+// Every custom command is registered in the app manifest, which makes Tauri generate an
+// `allow-<command>` permission for each. The capability file then grants them explicitly to the
+// local main window only; nothing is reachable by default.
+//
+// Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
+const COMMANDS: &[&str] = &[
+    "app_ready",
+    "get_app_info",
+    "get_settings",
+    "get_sandbox_status",
+    "update_settings",
+    "set_shortcut",
+    "set_presentation",
+    "show_companion",
+    "hide_companion",
+    "quit_app",
+    "check_for_updates",
+    "list_providers",
+    "save_api_key",
+    "remove_api_key",
+    "test_provider",
+    "list_models",
+    "set_provider_endpoint",
+    "list_conversations",
+    "create_conversation",
+    "rename_conversation",
+    "delete_conversation",
+    "load_thread",
+    "set_conversation_model",
+    "pick_workspace",
+    "clear_workspace",
+    "list_tools",
+    "start_run",
+    "cancel_run",
+    "resolve_approval",
+    "submit_frontend_tool_result",
+];
+
+fn main() {
+    // One manifest for the app and its test executables (see app.manifest). Tauri's own
+    // manifest is disabled so the two cannot collide.
+    #[cfg(windows)]
+    {
+        let manifest =
+            std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo")).join("app.manifest");
+        println!("cargo:rerun-if-changed=app.manifest");
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+    }
+
+    let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .windows_attributes(windows)
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run the Tauri build script");
+}

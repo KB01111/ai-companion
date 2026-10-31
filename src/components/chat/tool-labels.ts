@@ -1,0 +1,38 @@
+/** Plain-language names and one-line summaries for tool calls. */
+
+const LABELS: Record<string, string> = {
+  list_directory: "List folder",
+  read_text_file: "Read file",
+  write_text_file: "Write file",
+};
+
+export function toolLabel(name: string): string {
+  if (LABELS[name]) return LABELS[name];
+  if (name.startsWith("app_")) return "App action";
+  return name.replaceAll("_", " ");
+}
+
+export function str(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+/** One line describing what a finished tool call did. */
+export function summarize(name: string, args: unknown, result: unknown): string {
+  const a = (typeof args === "object" && args !== null ? args : {}) as Record<string, unknown>;
+  const r = (typeof result === "object" && result !== null ? result : {}) as Record<
+    string,
+    unknown
+  >;
+  switch (name) {
+    case "list_directory": {
+      const count = Array.isArray(r.entries) ? r.entries.length : 0;
+      return `Listed ${count} item${count === 1 ? "" : "s"} in ${str(r.path) ?? str(a.path) ?? "."}`;
+    }
+    case "read_text_file":
+      return `Read ${str(r.path) ?? str(a.path) ?? "file"}${r.truncated ? " (truncated)" : ""}`;
+    case "write_text_file":
+      return `${r.created ? "Created" : "Updated"} ${str(r.path) ?? str(a.path) ?? "file"}`;
+    default:
+      return name.startsWith("app_") ? `Done: ${toolLabel(name).toLowerCase()}` : "Completed";
+  }
+}

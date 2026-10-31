@@ -1,0 +1,1241 @@
+//! The agent runtime: runs a conversation turn to completion, independent of any UI.
+//!
+//! The model loop itself is Rig's: [`rig_agent`] streams a completion, validates and dispatches the
+//! tool calls the model emits, feeds results back, and repeats until the model is done. This
+//! module wraps one such Rig run with what Rig deliberately leaves to the host:
+//!
+//! * **Tools** are exposed to Rig as `DynamicTool`s whose bodies go through our two-phase
+//!   (prepare → approve → execute) pipeline, so a human decision gates every sensitive call.
+//! * **Events** from Rig's stream (and from the tool bodies) are translated into the app's
+//!   versioned [`AgentEvent`] protocol.
+//! * **Persistence** of the user message, assistant checkpoints, run state and the audit trail.
+//! * **Cancellation, retries and shutdown.**
+//!
+//! A run keeps going, and persists its result, when the window is hidden or reloaded.
+
+pub mod frontend;
+pub mod history;
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+use futures_util::StreamExt;
+use rig_agent::{
+    agent::{AgentBuilder, AgentHook, DispatchAction, DispatchEvent, HookContext, MultiTurnStreamItem},
+    run::PromptError,
+    tool::{DynamicTool, ToolExecutionError, ToolOutput},
+};
+use rig_core::{
+    completion::FinishReason as RigFinish,
+    message::{AssistantContent, Message, ToolName},
+    operation::Completion,
+    streaming::{Item, StreamEvent},
+    DynModel,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use specta::Type;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+use self::frontend::{ContextItem, FrontendToolOutcome, FrontendToolSpec};
+use super::{
+    events::{AgentEvent, AgentEventPayload, EventSink, ToolFailureKind, PROTOCOL_VERSION},
+    permissions::{ApprovalError, ApprovalManager, ApprovalState, Decision},
+    providers::{
+        endpoint_overrides,
+        guard::{GuardConfig, GuardError, ProviderGuard, ProviderHealth},
+        ProviderError, ProviderErrorKind, ProviderHandle, ProviderId,
+    },
+    tools::{Gate, Prepared, Tool, ToolContext, ToolError, ToolRegistry},
+};
+use crate::{
+    error::{AppError, AppResult},
+    security::{
+        paths::Workspace,
+        redact::redact,
+        secrets::{provider_account, SecretStore},
+    },
+    storage::{
+        audit, conversations, messages,
+        models::{MessagePart, MessageRole, MessageStatus, ModelSettings, StoredMessage, Usage},
+        now_ms, Db,
+    },
+};
+
+pub type Observer = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct RuntimeConfig {
+    /// Maximum model round-trips (tool loops) in one run.
+    pub max_steps: usize,
+    /// Abort a stream that produces nothing for this long (not counted while a tool is running).
+    pub idle_timeout: Duration,
+    pub approval_ttl: Duration,
+    /// Retries for transient failures that occur before any output was produced.
+    pub max_retries: u32,
+    pub retry_base_delay: Duration,
+    /// Circuit breaker and rate limiter in front of each provider (tokio-prompt-orchestrator).
+    pub guard: GuardConfig,
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            max_steps: 8,
+            idle_timeout: Duration::from_secs(120),
+            approval_ttl: Duration::from_secs(300),
+            max_retries: 2,
+            retry_base_delay: Duration::from_millis(800),
+            guard: GuardConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UserMessageInput {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartRunRequest {
+    /// Chosen by the caller so a cancel can be issued before this call returns.
+    pub run_id: String,
+    pub conversation_id: String,
+    pub user_message: UserMessageInput,
+    pub assistant_message_id: String,
+    /// Interface tools the UI layer offers for this run (see [`frontend`]).
+    #[serde(default)]
+    pub frontend_tools: Vec<FrontendToolSpec>,
+    /// Facts about the app's current state, shown to the model as labelled data.
+    #[serde(default)]
+    pub context: Vec<ContextItem>,
+}
+
+type FrontendKey = (String, String);
+
+struct ActiveRun {
+    conversation_id: String,
+    token: CancellationToken,
+}
+
+struct Inner {
+    db: Db,
+    secrets: Arc<dyn SecretStore>,
+    tools: Arc<ToolRegistry>,
+    approvals: Arc<ApprovalManager>,
+    observer: Option<Observer>,
+    guard: ProviderGuard,
+    config: RuntimeConfig,
+    runs: Mutex<HashMap<String, ActiveRun>>,
+    early_cancels: Mutex<VecDeque<(String, Instant)>>,
+    /// Frontend tool calls waiting for the webview to report a result.
+    frontend_waiters: Mutex<HashMap<FrontendKey, oneshot::Sender<FrontendToolOutcome>>>,
+}
+
+#[derive(Clone)]
+pub struct AgentRuntime {
+    inner: Arc<Inner>,
+}
+
+pub fn valid_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 80 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+impl AgentRuntime {
+    pub fn new(
+        db: Db,
+        secrets: Arc<dyn SecretStore>,
+        tools: Arc<ToolRegistry>,
+        observer: Option<Observer>,
+        config: RuntimeConfig,
+    ) -> Self {
+        let approvals = Arc::new(ApprovalManager::new(config.approval_ttl));
+        let guard = ProviderGuard::new(config.guard.clone());
+        Self {
+            inner: Arc::new(Inner {
+                db,
+                secrets,
+                tools,
+                approvals,
+                observer,
+                guard,
+                config,
+                runs: Mutex::new(HashMap::new()),
+                early_cancels: Mutex::new(VecDeque::new()),
+                frontend_waiters: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Deliver the result of a frontend tool the webview ran. Only a call the run is actually
+    /// waiting on can be answered, and only once.
+    pub fn submit_frontend_result(
+        &self,
+        run_id: &str,
+        tool_call_id: &str,
+        outcome: FrontendToolOutcome,
+    ) -> AppResult<()> {
+        let waiter =
+            self.inner.frontend_waiters.lock().unwrap().remove(&(run_id.to_string(), tool_call_id.to_string()));
+        match waiter {
+            Some(tx) => {
+                let _ = tx.send(outcome);
+                Ok(())
+            }
+            None => Err(AppError::NotFound("no frontend tool call is waiting for that result".into())),
+        }
+    }
+
+    pub fn tools(&self) -> &ToolRegistry {
+        &self.inner.tools
+    }
+
+    /// Circuit-breaker and pacing state for a provider.
+    pub async fn provider_health(&self, provider: ProviderId) -> ProviderHealth {
+        self.inner.guard.health(provider).await
+    }
+
+    pub fn is_running(&self, conversation_id: &str) -> bool {
+        self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == conversation_id)
+    }
+
+    pub fn active_run_count(&self) -> usize {
+        self.inner.runs.lock().unwrap().len()
+    }
+
+    /// Request cancellation. Safe to call before `start_run` has returned or after the run ended.
+    pub fn cancel_run(&self, run_id: &str) {
+        let token = self.inner.runs.lock().unwrap().get(run_id).map(|r| r.token.clone());
+        match token {
+            Some(t) => {
+                t.cancel();
+                self.inner.approvals.cancel_run(run_id);
+            }
+            None => {
+                let mut q = self.inner.early_cancels.lock().unwrap();
+                q.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
+                if q.len() >= 64 {
+                    q.pop_front();
+                }
+                q.push_back((run_id.to_string(), Instant::now()));
+            }
+        }
+    }
+
+    /// Cancel every active run of a conversation (e.g. because it is being deleted).
+    pub fn cancel_conversation(&self, conversation_id: &str) {
+        let ids: Vec<String> = {
+            let runs = self.inner.runs.lock().unwrap();
+            runs.iter().filter(|(_, r)| r.conversation_id == conversation_id).map(|(id, _)| id.clone()).collect()
+        };
+        for id in ids {
+            self.cancel_run(&id);
+        }
+    }
+
+    fn take_early_cancel(&self, run_id: &str) -> bool {
+        let mut q = self.inner.early_cancels.lock().unwrap();
+        let before = q.len();
+        q.retain(|(id, at)| id != run_id && at.elapsed() < Duration::from_secs(60));
+        q.len() != before
+    }
+
+    /// Cancel everything and wait (bounded) for runs to wind down. Called on quit.
+    pub async fn shutdown(&self, timeout: Duration) {
+        let tokens: Vec<_> =
+            self.inner.runs.lock().unwrap().iter().map(|(id, r)| (id.clone(), r.token.clone())).collect();
+        for (id, t) in tokens {
+            t.cancel();
+            self.inner.approvals.cancel_run(&id);
+        }
+        let deadline = Instant::now() + timeout;
+        while self.active_run_count() > 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Record the user's approval decision. The decision must echo the binding that was shown.
+    pub async fn resolve_approval(
+        &self,
+        approval_id: &str,
+        tool_call_id: &str,
+        params_hash: &str,
+        decision: Decision,
+    ) -> AppResult<()> {
+        let run_id = self.inner.approvals.run_id(approval_id);
+        let state =
+            self.inner.approvals.resolve(approval_id, tool_call_id, params_hash, decision).map_err(AppError::from)?;
+        let (id, run) = (approval_id.to_string(), run_id.clone());
+        let tool_call = tool_call_id.to_string();
+        self.inner
+            .db
+            .call(move |c| {
+                audit::approval_state(c, &id, state.as_str())?;
+                audit::log(
+                    c,
+                    &format!("approval.{}", state.as_str()),
+                    run.as_deref(),
+                    Some(&tool_call),
+                    json!({ "approvalId": id }),
+                )
+            })
+            .await
+    }
+
+    pub async fn start_run(&self, req: StartRunRequest, sink: Arc<dyn EventSink>) -> AppResult<()> {
+        let inner = &self.inner;
+        for (label, id) in [
+            ("run id", &req.run_id),
+            ("conversation id", &req.conversation_id),
+            ("user message id", &req.user_message.id),
+            ("assistant message id", &req.assistant_message_id),
+        ] {
+            if !valid_id(id) {
+                return Err(AppError::InvalidInput(format!("invalid {label}")));
+            }
+        }
+        if let Some(p) = &req.user_message.parent_id {
+            if !valid_id(p) {
+                return Err(AppError::InvalidInput("invalid parent message id".into()));
+            }
+        }
+        let text = req.user_message.text.trim().to_string();
+        if text.is_empty() {
+            return Err(AppError::InvalidInput("message is empty".into()));
+        }
+        if text.len() > 200_000 {
+            return Err(AppError::InvalidInput("message is too long".into()));
+        }
+        if req.user_message.id == req.assistant_message_id {
+            return Err(AppError::InvalidInput("message ids must differ".into()));
+        }
+        let native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
+        frontend::validate_tools(&req.frontend_tools, &native)?;
+        frontend::validate_context(&req.context)?;
+
+        let conv_id = req.conversation_id.clone();
+        let (conversation, custom_instructions, endpoints) = inner
+            .db
+            .call(move |c| {
+                let conv = conversations::get(c, &conv_id)?;
+                let custom = crate::settings::load(c)?.custom_instructions;
+                Ok((conv, custom, endpoint_overrides(c)?))
+            })
+            .await?;
+
+        let provider_id = conversation.provider.as_deref().and_then(ProviderId::parse).ok_or_else(|| {
+            AppError::NotConfigured("Choose a provider and model for this conversation first.".into())
+        })?;
+        let model_name = conversation
+            .model
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .ok_or_else(|| AppError::NotConfigured("Choose a model for this conversation first.".into()))?;
+        let api_key = inner
+            .secrets
+            .get(&provider_account(provider_id.as_str()))?
+            .filter(|k| !k.trim().is_empty())
+            .ok_or_else(|| AppError::from(ProviderError::not_configured(provider_id)))?;
+        let model =
+            ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
+                .completion_model(&model_name);
+
+        // Register the run (and supersede any run still active in this conversation).
+        let token = CancellationToken::new();
+        {
+            let mut runs = inner.runs.lock().unwrap();
+            if runs.contains_key(&req.run_id) {
+                return Err(AppError::InvalidInput("run id is already in use".into()));
+            }
+            for other in runs.values().filter(|r| r.conversation_id == req.conversation_id) {
+                other.token.cancel();
+            }
+            runs.insert(
+                req.run_id.clone(),
+                ActiveRun { conversation_id: req.conversation_id.clone(), token: token.clone() },
+            );
+        }
+        if self.take_early_cancel(&req.run_id) {
+            token.cancel();
+        }
+
+        // Persist the user message and an in-progress assistant message.
+        let persist = {
+            let (run_id, conv_id) = (req.run_id.clone(), req.conversation_id.clone());
+            let (user_id, parent_id, assistant_id) =
+                (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
+            let (user_text, provider_name, model_label) =
+                (text.clone(), provider_id.as_str().to_string(), model_name.clone());
+            inner
+                .db
+                .call(move |c| {
+                    let tx = c.transaction()?;
+                    messages::insert_if_absent(
+                        &tx,
+                        &StoredMessage {
+                            id: user_id.clone(),
+                            conversation_id: conv_id.clone(),
+                            parent_id,
+                            role: MessageRole::User,
+                            parts: vec![MessagePart::Text { text: user_text }],
+                            status: MessageStatus::Complete,
+                            stop_reason: None,
+                            provider: None,
+                            model: None,
+                            usage: None,
+                            error: None,
+                            created_at: 0,
+                        },
+                    )?;
+                    messages::upsert(
+                        &tx,
+                        &StoredMessage {
+                            id: assistant_id.clone(),
+                            conversation_id: conv_id.clone(),
+                            parent_id: Some(user_id.clone()),
+                            role: MessageRole::Assistant,
+                            parts: vec![],
+                            status: MessageStatus::Running,
+                            stop_reason: None,
+                            provider: Some(provider_name.clone()),
+                            model: Some(model_label.clone()),
+                            usage: None,
+                            error: None,
+                            created_at: 0,
+                        },
+                    )?;
+                    conversations::set_head(&tx, &conv_id, &assistant_id)?;
+                    audit::run_started(&tx, &run_id, &conv_id, &assistant_id, &provider_name, &model_label)?;
+                    let branch = messages::branch(&tx, &conv_id, &user_id)?;
+                    tx.commit()?;
+                    Ok(branch)
+                })
+                .await
+        };
+        let branch = match persist {
+            Ok(b) => b,
+            Err(e) => {
+                inner.runs.lock().unwrap().remove(&req.run_id);
+                return Err(e);
+            }
+        };
+
+        // The branch ends with the user message just stored: it is the prompt, the rest history.
+        let mut conversation_messages = history::to_messages(&branch);
+        let prompt = conversation_messages.pop().unwrap_or_else(|| Message::user(text.clone()));
+
+        let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
+        let mut system = history::system_prompt(
+            Some(custom_instructions.as_str()),
+            workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned()).as_deref(),
+            !inner.tools.all().is_empty(),
+        );
+        for section in
+            [frontend::context_prompt(&req.context), frontend::tools_prompt(&req.frontend_tools)].into_iter().flatten()
+        {
+            system.push_str("\n\n");
+            system.push_str(&section);
+        }
+        let shared = Arc::new(RunShared {
+            inner: inner.clone(),
+            sink,
+            run_id: req.run_id,
+            conversation_id: conversation.id.clone(),
+            assistant_id: req.assistant_message_id,
+            user_id: req.user_message.id,
+            provider: provider_id.as_str().to_string(),
+            model_name: model_name.clone(),
+            workspace,
+            token,
+            tool_active: AtomicUsize::new(0),
+            state: Mutex::new(RunState::default()),
+        });
+        let task = RunTask {
+            shared,
+            provider_id,
+            model,
+            settings: conversation.model_settings.clone(),
+            system,
+            history: conversation_messages,
+            prompt,
+            user_text: text,
+            frontend_tools: req.frontend_tools,
+        };
+        tokio::spawn(task.execute());
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// State shared between the run driver and the tool bodies
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct RunState {
+    seq: u32,
+    parts: Vec<MessagePart>,
+    usage: Usage,
+    output_tokens: u32,
+    proposed: HashSet<String>,
+    /// The id of the tool call Rig is dispatching right now (set by [`RunHook`]).
+    current_call: Option<String>,
+    produced_output: bool,
+}
+
+struct RunShared {
+    inner: Arc<Inner>,
+    sink: Arc<dyn EventSink>,
+    run_id: String,
+    conversation_id: String,
+    assistant_id: String,
+    user_id: String,
+    provider: String,
+    model_name: String,
+    workspace: Option<Workspace>,
+    token: CancellationToken,
+    /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
+    tool_active: AtomicUsize,
+    state: Mutex<RunState>,
+}
+
+struct ActiveToolGuard<'a>(&'a AtomicUsize);
+
+impl<'a> ActiveToolGuard<'a> {
+    fn new(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for ActiveToolGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl RunShared {
+    fn emit(&self, payload: AgentEventPayload) {
+        let event = {
+            let mut st = self.state.lock().unwrap();
+            let event = AgentEvent {
+                v: PROTOCOL_VERSION,
+                seq: st.seq,
+                run_id: self.run_id.clone(),
+                conversation_id: self.conversation_id.clone(),
+                at: now_ms(),
+                payload,
+            };
+            st.seq += 1;
+            // Sent under the lock so events reach the sink in sequence order.
+            self.sink.emit(event.clone());
+            event
+        };
+        if let Some(obs) = &self.inner.observer {
+            obs(&event);
+        }
+    }
+
+    fn push_text(&self, delta: &str) {
+        let mut st = self.state.lock().unwrap();
+        st.produced_output = true;
+        match st.parts.last_mut() {
+            Some(MessagePart::Text { text }) => text.push_str(delta),
+            _ => st.parts.push(MessagePart::Text { text: delta.to_string() }),
+        }
+    }
+
+    /// Record a tool call as proposed (once) and tell the UI.
+    fn ensure_proposed(&self, id: &str, name: &str, args: &Value) {
+        {
+            let mut st = self.state.lock().unwrap();
+            if !st.proposed.insert(id.to_string()) {
+                return;
+            }
+            st.produced_output = true;
+            st.parts.push(MessagePart::ToolCall {
+                tool_call_id: id.to_string(),
+                tool_name: name.to_string(),
+                args: args.clone(),
+                args_text: args.to_string(),
+                result: None,
+                is_error: false,
+            });
+        }
+        self.emit(AgentEventPayload::ToolProposed {
+            tool_call_id: id.to_string(),
+            tool_name: name.to_string(),
+            args: args.clone(),
+            args_text: args.to_string(),
+        });
+    }
+
+    fn set_tool_result(&self, id: &str, result: Value, is_error: bool) {
+        let mut st = self.state.lock().unwrap();
+        for part in st.parts.iter_mut() {
+            if let MessagePart::ToolCall { tool_call_id, result: r, is_error: e, .. } = part {
+                if tool_call_id == id {
+                    *r = Some(result);
+                    *e = is_error;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn parts(&self) -> Vec<MessagePart> {
+        self.state.lock().unwrap().parts.clone()
+    }
+
+    fn produced_output(&self) -> bool {
+        self.state.lock().unwrap().produced_output
+    }
+
+    fn assistant_message(
+        &self,
+        status: MessageStatus,
+        stop_reason: Option<String>,
+        error: Option<String>,
+    ) -> StoredMessage {
+        let st = self.state.lock().unwrap();
+        StoredMessage {
+            id: self.assistant_id.clone(),
+            conversation_id: self.conversation_id.clone(),
+            parent_id: Some(self.user_id.clone()),
+            role: MessageRole::Assistant,
+            parts: st.parts.clone(),
+            status,
+            stop_reason,
+            provider: Some(self.provider.clone()),
+            model: Some(self.model_name.clone()),
+            usage: Some(st.usage.clone()).filter(|u| *u != Usage::default()),
+            error,
+            created_at: 0,
+        }
+    }
+
+    /// Persist partial progress at a meaningful boundary (not per token).
+    async fn checkpoint(&self) {
+        let msg = self.assistant_message(MessageStatus::Running, None, None);
+        let _ = self.inner.db.call(move |c| messages::upsert(c, &msg)).await;
+    }
+
+    async fn record_approval_state(&self, approval_id: &str, state: ApprovalState) {
+        let (id, st) = (approval_id.to_string(), state.as_str());
+        let _ = self.inner.db.call(move |c| audit::approval_state(c, &id, st)).await;
+    }
+
+    /// Fail a tool call: record the error as its result, tell the UI, and hand Rig the error so
+    /// the model sees why.
+    fn fail_tool(
+        &self,
+        id: &str,
+        kind: ToolFailureKind,
+        message: String,
+        error: ToolExecutionError,
+    ) -> ToolExecutionError {
+        self.set_tool_result(id, json!({ "error": message }), true);
+        self.emit(AgentEventPayload::ToolFailed { tool_call_id: id.to_string(), kind, message });
+        error
+    }
+
+    /// The body of every tool Rig dispatches: validate, gate on approval, execute, record.
+    async fn run_tool(&self, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
+        let _active = ActiveToolGuard::new(&self.tool_active);
+        let id = self
+            .state
+            .lock()
+            .unwrap()
+            .current_call
+            .take()
+            .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
+        self.ensure_proposed(&id, name, &args);
+        let ctx = ToolContext { workspace: self.workspace.clone() };
+
+        let Prepared { params, gate, audit_summary } = match tool.prepare(&args, &ctx).await {
+            Ok(p) => p,
+            Err(e) => {
+                let (kind, err) = classify(&e);
+                return Err(self.fail_tool(&id, kind, e.to_string(), err));
+            }
+        };
+
+        if let Gate::RequireApproval(preview) = gate {
+            let hash = super::tools::hash_params(&params);
+            let pending = self.inner.approvals.request(&self.run_id, &id, &hash);
+            let approval_id = pending.id.clone();
+            {
+                let (aid, run, conv, tcid, tname, h) = (
+                    approval_id.clone(),
+                    self.run_id.clone(),
+                    self.conversation_id.clone(),
+                    id.clone(),
+                    name.to_string(),
+                    hash.clone(),
+                );
+                let summary = format!("{}: {}", preview.action, preview.target);
+                let expires = pending.expires_at_ms;
+                let _ = self
+                    .inner
+                    .db
+                    .call(move |c| {
+                        audit::approval_requested(
+                            c,
+                            &audit::ApprovalRequest {
+                                id: &aid,
+                                run_id: &run,
+                                conversation_id: &conv,
+                                tool_call_id: &tcid,
+                                tool_name: &tname,
+                                params_hash: &h,
+                                summary: &summary,
+                                expires_at: expires,
+                            },
+                        )?;
+                        audit::log(
+                            c,
+                            "approval.requested",
+                            Some(&run),
+                            Some(&tcid),
+                            json!({ "approvalId": aid, "tool": tname }),
+                        )
+                    })
+                    .await;
+            }
+            self.emit(AgentEventPayload::ToolApprovalRequired {
+                tool_call_id: id.clone(),
+                approval_id: approval_id.clone(),
+                params_hash: hash.clone(),
+                preview,
+                expires_at: pending.expires_at_ms,
+            });
+
+            let token = self.token.clone();
+            let ttl = self.inner.approvals.ttl();
+            let waited = tokio::select! {
+                biased;
+                _ = token.cancelled() => None,
+                r = tokio::time::timeout(ttl, pending.decision) => Some(r),
+            };
+            let decision = match waited {
+                None => {
+                    self.inner.approvals.cancel_run(&self.run_id);
+                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await;
+                    let msg = "The run was cancelled while waiting for approval.".to_string();
+                    return Err(self.fail_tool(
+                        &id,
+                        ToolFailureKind::Cancelled,
+                        msg.clone(),
+                        ToolExecutionError::cancelled(msg),
+                    ));
+                }
+                Some(Ok(Ok(d))) => d,
+                Some(Ok(Err(_))) | Some(Err(_)) => {
+                    self.inner.approvals.expire(&approval_id);
+                    self.record_approval_state(&approval_id, ApprovalState::Expired).await;
+                    let msg = "The approval request expired before the user answered. The action was not performed."
+                        .to_string();
+                    return Err(self.fail_tool(
+                        &id,
+                        ToolFailureKind::Expired,
+                        msg.clone(),
+                        ToolExecutionError::timeout(msg),
+                    ));
+                }
+            };
+            match decision {
+                Decision::Reject => {
+                    let msg =
+                        "The user rejected this action. It was not performed. Do not retry it unless the user asks."
+                            .to_string();
+                    return Err(self.fail_tool(
+                        &id,
+                        ToolFailureKind::Rejected,
+                        msg.clone(),
+                        ToolExecutionError::refused(msg),
+                    ));
+                }
+                Decision::Approve => {
+                    if let Err(e) = self.inner.approvals.consume(&approval_id, &self.run_id, &id, &hash) {
+                        let msg = approval_error_text(&e);
+                        return Err(self.fail_tool(
+                            &id,
+                            ToolFailureKind::Denied,
+                            msg.clone(),
+                            ToolExecutionError::permission_denied(msg),
+                        ));
+                    }
+                    self.record_approval_state(&approval_id, ApprovalState::Consumed).await;
+                }
+            }
+        }
+
+        self.emit(AgentEventPayload::ToolStarted { tool_call_id: id.clone() });
+        let exec_id = uuid::Uuid::new_v4().to_string();
+        {
+            let (eid, run, conv, tcid, tname, summary) = (
+                exec_id.clone(),
+                self.run_id.clone(),
+                self.conversation_id.clone(),
+                id.clone(),
+                name.to_string(),
+                audit_summary.clone(),
+            );
+            let _ =
+                self.inner.db.call(move |c| audit::tool_started(c, &eid, &run, &conv, &tcid, &tname, &summary)).await;
+        }
+
+        let result = tool.execute(&params, &ctx, &self.token).await;
+        let (status, error_text) = match &result {
+            Ok(_) => ("completed", None),
+            Err(ToolError::Cancelled) => ("cancelled", None),
+            Err(e) => ("failed", Some(redact(&e.to_string()))),
+        };
+        {
+            let (eid, run, tcid, st, err, summary) =
+                (exec_id, self.run_id.clone(), id.clone(), status.to_string(), error_text, audit_summary);
+            let _ = self
+                .inner
+                .db
+                .call(move |c| {
+                    audit::tool_finished(c, &eid, &st, err.as_deref())?;
+                    audit::log(c, &format!("tool.{st}"), Some(&run), Some(&tcid), json!({ "summary": summary }))
+                })
+                .await;
+        }
+
+        let outcome = match result {
+            Ok(value) => {
+                self.set_tool_result(&id, value.clone(), false);
+                self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
+                Ok(ToolOutput::json(value))
+            }
+            Err(e) => {
+                let (kind, err) = classify(&e);
+                Err(self.fail_tool(&id, kind, e.to_string(), err))
+            }
+        };
+        self.checkpoint().await;
+        outcome
+    }
+}
+
+impl RunShared {
+    /// The body of a frontend (interface) tool: hand the call to the webview and wait for its
+    /// answer, bounded by a timeout and the run's cancellation.
+    async fn run_frontend_tool(&self, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
+        let _active = ActiveToolGuard::new(&self.tool_active);
+        let id = self
+            .state
+            .lock()
+            .unwrap()
+            .current_call
+            .take()
+            .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
+        self.ensure_proposed(&id, name, &args);
+
+        let key: FrontendKey = (self.run_id.clone(), id.clone());
+        let (tx, rx) = oneshot::channel();
+        self.inner.frontend_waiters.lock().unwrap().insert(key.clone(), tx);
+        self.emit(AgentEventPayload::ToolFrontendCall {
+            tool_call_id: id.clone(),
+            tool_name: name.to_string(),
+            args: args.clone(),
+        });
+
+        let token = self.token.clone();
+        let waited = tokio::select! {
+            biased;
+            _ = token.cancelled() => None,
+            r = tokio::time::timeout(Duration::from_secs(frontend::FRONTEND_TOOL_TIMEOUT_SECS), rx) => Some(r),
+        };
+        self.inner.frontend_waiters.lock().unwrap().remove(&key);
+
+        let outcome = match waited {
+            None => {
+                let msg = "The run was cancelled before the app answered.".to_string();
+                return Err(self.fail_tool(
+                    &id,
+                    ToolFailureKind::Cancelled,
+                    msg.clone(),
+                    ToolExecutionError::cancelled(msg),
+                ));
+            }
+            Some(Err(_)) | Some(Ok(Err(_))) => {
+                let msg = "The app did not respond to this interface action in time.".to_string();
+                return Err(self.fail_tool(&id, ToolFailureKind::Error, msg.clone(), ToolExecutionError::timeout(msg)));
+            }
+            Some(Ok(Ok(outcome))) => outcome,
+        };
+
+        let (run, tcid, tname, ok) = (self.run_id.clone(), id.clone(), name.to_string(), outcome.ok);
+        let _ = self
+            .inner
+            .db
+            .call(move |c| {
+                audit::log(
+                    c,
+                    if ok { "frontend_tool.completed" } else { "frontend_tool.failed" },
+                    Some(&run),
+                    Some(&tcid),
+                    json!({ "tool": tname }),
+                )
+            })
+            .await;
+
+        let result = if outcome.ok {
+            let value = frontend::bound_result(outcome.value.unwrap_or_else(|| json!({ "ok": true })));
+            self.set_tool_result(&id, value.clone(), false);
+            self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
+            Ok(ToolOutput::json(value))
+        } else {
+            let msg: String = outcome.error.unwrap_or_else(|| "The action failed.".into()).chars().take(500).collect();
+            Err(self.fail_tool(&id, ToolFailureKind::Error, msg.clone(), ToolExecutionError::other(msg)))
+        };
+        self.checkpoint().await;
+        result
+    }
+}
+
+fn classify(e: &ToolError) -> (ToolFailureKind, ToolExecutionError) {
+    let msg = e.to_string();
+    match e {
+        ToolError::Denied(_) => (ToolFailureKind::Denied, ToolExecutionError::permission_denied(msg)),
+        ToolError::InvalidArgs(_) => (ToolFailureKind::Error, ToolExecutionError::invalid_args(msg)),
+        ToolError::Failed(_) => (ToolFailureKind::Error, ToolExecutionError::other(msg)),
+        ToolError::Cancelled => (ToolFailureKind::Cancelled, ToolExecutionError::cancelled(msg)),
+    }
+}
+
+fn approval_error_text(e: &ApprovalError) -> String {
+    format!("The approval could not be used: {e}. The action was not performed.")
+}
+
+/// Tells the run which tool call Rig is about to dispatch, so the tool body (which only receives
+/// the call's arguments) can correlate its events with the model's call id. Tools run one at a
+/// time, so a single slot is enough.
+struct RunHook {
+    shared: Arc<RunShared>,
+}
+
+impl AgentHook for RunHook {
+    async fn on_dispatch(&self, _ctx: &HookContext, event: DispatchEvent<'_>) -> DispatchAction {
+        if event.tool_name().is_some() {
+            if let Some(call_id) = event.call_id {
+                self.shared.state.lock().unwrap().current_call = Some(call_id.wire().into_owned());
+            }
+        }
+        DispatchAction::Proceed
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A single run
+// ---------------------------------------------------------------------------------------------
+
+enum Outcome {
+    Completed { finish: String },
+    Cancelled,
+    Failed(AppError),
+}
+
+enum Attempt {
+    Done(Outcome),
+    Failed(AppError),
+}
+
+struct RunTask {
+    shared: Arc<RunShared>,
+    provider_id: ProviderId,
+    model: DynModel<Completion>,
+    settings: ModelSettings,
+    system: String,
+    history: Vec<Message>,
+    prompt: Message,
+    user_text: String,
+    frontend_tools: Vec<FrontendToolSpec>,
+}
+
+fn finish_label(f: Option<&RigFinish>) -> String {
+    match f {
+        Some(RigFinish::Length) => "length".into(),
+        Some(RigFinish::ToolCalls) => "tool_use".into(),
+        Some(RigFinish::ContentFilter) => "content_filter".into(),
+        Some(RigFinish::Other(s)) => s.clone(),
+        _ => "stop".into(),
+    }
+}
+
+impl RunTask {
+    async fn execute(self) {
+        let s = &self.shared;
+        s.emit(AgentEventPayload::RunStarted {
+            assistant_message_id: s.assistant_id.clone(),
+            user_message_id: s.user_id.clone(),
+            provider: s.provider.clone(),
+            model: s.model_name.clone(),
+        });
+        let outcome = self.drive().await;
+        self.finish(outcome).await;
+    }
+
+    /// A rough size of the request, for the token pacing: about four characters per token plus the
+    /// room reserved for the answer.
+    fn estimate_tokens(&self) -> u64 {
+        let chars = self.system.len()
+            + serde_json::to_string(&self.history).map_or(0, |s| s.len())
+            + serde_json::to_string(&self.prompt).map_or(0, |s| s.len());
+        chars as u64 / 4 + u64::from(self.settings.max_output_tokens.unwrap_or(1024))
+    }
+
+    /// Run the agent, retrying transient provider failures that happen before any output. The
+    /// provider guard sits around this: it paces runs up front and records each attempt's outcome
+    /// in the provider's circuit breaker. A cancelled attempt that never reached the provider is
+    /// recorded as an ordinary non-failure; that is rare and errs towards staying closed.
+    async fn drive(&self) -> Outcome {
+        let cfg = self.shared.inner.config.clone();
+        let token = self.shared.token.clone();
+        let guard = &self.shared.inner.guard;
+        if let Err(refused) = guard.admit(self.provider_id, self.estimate_tokens()) {
+            return Outcome::Failed(refused.into());
+        }
+        let mut attempt = 0u32;
+        loop {
+            let result = guard
+                .attempt(self.provider_id, || async {
+                    match self.run_agent().await {
+                        Attempt::Done(outcome) => Ok(outcome),
+                        Attempt::Failed(err) => Err(err),
+                    }
+                })
+                .await;
+            let step = match result {
+                Ok(outcome) => Attempt::Done(outcome),
+                Err(GuardError::Failed(err)) => Attempt::Failed(err),
+                // The circuit opened under us: waiting out the retry delay would be pointless.
+                Err(GuardError::Refused(refused)) => return Outcome::Failed(refused.into()),
+            };
+            match step {
+                Attempt::Done(outcome) => return outcome,
+                Attempt::Failed(err) => {
+                    let retryable = matches!(&err, AppError::Provider(p) if p.retryable());
+                    if !retryable || attempt >= cfg.max_retries || self.shared.produced_output() {
+                        return Outcome::Failed(err);
+                    }
+                    let delay = match &err {
+                        AppError::Provider(p) => p.retry_after().map(|d| d.min(Duration::from_secs(20))),
+                        _ => None,
+                    }
+                    .unwrap_or(cfg.retry_base_delay * 2u32.pow(attempt));
+                    tracing::warn!(attempt, ?delay, "provider request failed, retrying: {}", redact(&err.to_string()));
+                    attempt += 1;
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Outcome::Cancelled,
+                        _ = tokio::time::sleep(delay) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn build_tools(&self) -> Vec<DynamicTool> {
+        let native = self.shared.inner.tools.all().iter().filter(|tool| tool.available()).filter_map(|tool| {
+            let spec = tool.spec();
+            let name = ToolName::new(spec.name).ok()?;
+            let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), spec.name.to_string());
+            Some(DynamicTool::new_with_context(name, spec.description, spec.input_schema.clone(), move |_ctx, args| {
+                let (shared, tool, tool_name) = (shared.clone(), tool.clone(), tool_name.clone());
+                Box::pin(async move { shared.run_tool(tool, &tool_name, args).await })
+            }))
+        });
+        // Interface tools run in the webview; the body just waits for the UI's answer.
+        let interface = self.frontend_tools.iter().filter_map(|spec| {
+            let name = ToolName::new(spec.name.clone()).ok()?;
+            let (shared, tool_name) = (self.shared.clone(), spec.name.clone());
+            Some(DynamicTool::new_with_context(
+                name,
+                spec.description.clone(),
+                spec.parameters.clone(),
+                move |_ctx, args| {
+                    let (shared, tool_name) = (shared.clone(), tool_name.clone());
+                    Box::pin(async move { shared.run_frontend_tool(&tool_name, args).await })
+                },
+            ))
+        });
+        native.chain(interface).collect()
+    }
+
+    async fn run_agent(&self) -> Attempt {
+        let s = &self.shared;
+        let cfg = &s.inner.config;
+
+        let mut builder = AgentBuilder::new(self.model.clone()).preamble(self.system.clone());
+        if let Some(t) = self.settings.temperature {
+            builder = builder.temperature(f64::from(t));
+        }
+        if let Some(m) = self.settings.max_output_tokens {
+            builder = builder.max_tokens(u64::from(m));
+        }
+        let agent = builder.dynamic_tools(self.build_tools()).build();
+        let mut stream = agent
+            .prompt(self.prompt.clone())
+            .history(self.history.clone())
+            .max_turns(cfg.max_steps)
+            .tool_concurrency(1)
+            .max_invalid_tool_call_retries(2)
+            .add_hook(RunHook { shared: s.clone() })
+            .stream();
+
+        let token = s.token.clone();
+        let mut finish = "stop".to_string();
+        loop {
+            let next = tokio::select! {
+                biased;
+                // Returning drops the stream, which aborts the provider request.
+                _ = token.cancelled() => return Attempt::Done(Outcome::Cancelled),
+                r = tokio::time::timeout(cfg.idle_timeout, stream.next()) => r,
+            };
+            let item = match next {
+                Ok(Some(item)) => item,
+                Ok(None) => break,
+                Err(_) => {
+                    // Quiet because a tool is waiting for the user is not a stall.
+                    if s.tool_active.load(Ordering::SeqCst) > 0 {
+                        continue;
+                    }
+                    return Attempt::Failed(
+                        ProviderError::new(ProviderErrorKind::Timeout, "The model stopped responding.").into(),
+                    );
+                }
+            };
+            match item {
+                Err(PromptError::MaxTurns { .. }) => {
+                    return Attempt::Done(Outcome::Completed { finish: "max_steps".into() })
+                }
+                Err(PromptError::Cancelled { .. }) => return Attempt::Done(Outcome::Cancelled),
+                Err(e) => return Attempt::Failed(ProviderError::from_prompt(&e).into()),
+                Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(event))) => match event {
+                    StreamEvent::Text { text, .. } if !text.is_empty() => {
+                        s.push_text(&text);
+                        s.emit(AgentEventPayload::MessageDelta { text });
+                    }
+                    StreamEvent::End { content: AssistantContent::ToolCall(call), .. } => {
+                        s.ensure_proposed(
+                            &call.id.wire(),
+                            call.function.name.as_str(),
+                            &call.function.arguments_value(),
+                        );
+                    }
+                    _ => {}
+                },
+                Ok(MultiTurnStreamItem::ToolCall { tool_call }) => {
+                    s.ensure_proposed(
+                        &tool_call.id.wire(),
+                        tool_call.function.name.as_str(),
+                        &tool_call.function.arguments_value(),
+                    );
+                }
+                Ok(MultiTurnStreamItem::CompletionCall(call)) => {
+                    finish = finish_label(call.finish_reason.as_ref());
+                    let usage = {
+                        let mut st = s.state.lock().unwrap();
+                        if let Some(i) = call.usage.input_tokens {
+                            st.usage.input_tokens = Some(i as u32);
+                        }
+                        if let Some(o) = call.usage.output_tokens {
+                            st.output_tokens += o as u32;
+                            st.usage.output_tokens = Some(st.output_tokens);
+                        }
+                        st.usage.clone()
+                    };
+                    s.emit(AgentEventPayload::UsageUpdated { usage });
+                    s.emit(AgentEventPayload::MessageCompleted { finish_reason: finish.clone() });
+                }
+                Ok(MultiTurnStreamItem::FinalResponse(_)) => {
+                    return Attempt::Done(Outcome::Completed { finish });
+                }
+                Ok(_) => {}
+            }
+        }
+        Attempt::Failed(
+            ProviderError::new(ProviderErrorKind::Network, "The connection ended before the model finished.").into(),
+        )
+    }
+
+    async fn finish(self, outcome: Outcome) {
+        let s = &self.shared;
+        // Anything still waiting on this run can no longer be approved.
+        s.inner.approvals.cancel_run(&s.run_id);
+
+        // Tool calls that never produced a result must not be left dangling.
+        let unfinished: Vec<String> = s
+            .parts()
+            .iter()
+            .filter_map(|p| match p {
+                MessagePart::ToolCall { tool_call_id, result: None, .. } => Some(tool_call_id.clone()),
+                _ => None,
+            })
+            .collect();
+        for id in unfinished {
+            s.set_tool_result(&id, json!({ "error": "The run ended before this tool call completed." }), true);
+        }
+
+        let (status, stop_reason, error, run_status) = match &outcome {
+            Outcome::Completed { finish } => (MessageStatus::Complete, Some(finish.clone()), None, "completed"),
+            Outcome::Cancelled => (MessageStatus::Incomplete, Some("cancelled".to_string()), None, "cancelled"),
+            Outcome::Failed(e) => {
+                (MessageStatus::Error, Some("error".to_string()), Some(redact(&e.to_string())), "failed")
+            }
+        };
+
+        let msg = s.assistant_message(status, stop_reason, error.clone());
+        let (conv_id, run_id, user_text) = (s.conversation_id.clone(), s.run_id.clone(), self.user_text.clone());
+        let assistant_id = s.assistant_id.clone();
+        let title = s
+            .inner
+            .db
+            .call(move |c| {
+                messages::upsert(c, &msg)?;
+                conversations::set_head(c, &conv_id, &assistant_id)?;
+                audit::run_finished(c, &run_id, run_status, error.as_deref())?;
+                conversations::set_auto_title(c, &conv_id, &history::title_from(&user_text)).map(Some)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                tracing::error!("failed to persist run result: {}", redact(&e.to_string()));
+                None
+            });
+
+        let parts = s.parts();
+        match outcome {
+            Outcome::Completed { finish } => {
+                s.emit(AgentEventPayload::RunCompleted { finish_reason: finish, title, parts })
+            }
+            Outcome::Cancelled => s.emit(AgentEventPayload::RunCancelled { parts }),
+            Outcome::Failed(e) => {
+                let retryable = matches!(&e, AppError::Provider(p) if p.retryable());
+                s.emit(AgentEventPayload::RunFailed {
+                    code: e.code(),
+                    message: redact(&e.to_string()),
+                    retryable,
+                    parts,
+                });
+            }
+        }
+
+        s.inner.approvals.forget_run(&s.run_id);
+        s.inner.frontend_waiters.lock().unwrap().retain(|(run, _), _| run != &s.run_id);
+        s.inner.runs.lock().unwrap().remove(&s.run_id);
+    }
+}

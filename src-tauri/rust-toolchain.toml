@@ -1,0 +1,6 @@
+# The toolchain this project is built and tested with. Rig 0.45 needs a newer compiler (1.97.1), so
+# the Rig dependency is held at 0.44 until this is raised (see docs/architecture.md).
+[toolchain]
+channel = "1.95.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

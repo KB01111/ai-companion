@@ -1,0 +1,40 @@
+import { Store, useStore } from "@/lib/store";
+
+/**
+ * - `webgpu-worker`: rendering on an OffscreenCanvas in a Web Worker (the UI thread stays free).
+ * - `webgpu-main`: WebGPU on the main thread (no OffscreenCanvas/worker support).
+ * - `css-fallback`: WebGPU unavailable or failed; a lightweight CSS gradient is shown instead.
+ * - `off`: effects disabled by the user, reduced-motion, or the window is hidden.
+ */
+type RendererMode = "webgpu-worker" | "webgpu-main" | "css-fallback" | "off";
+
+export interface GraphicsStatus {
+  mode: RendererMode;
+  webgpuAvailable: boolean;
+  /** Why WebGPU is not in use, when it is not. */
+  failure?: string | undefined;
+  adapter?: string | undefined;
+  /** The profile actually applied after battery / reduced-motion adjustments. */
+  effectiveProfile: string;
+  targetFps: number;
+  /** Measured on the CPU side (frame-to-frame time), not GPU time. */
+  fps: number;
+  frameMs: number;
+  suspended: boolean;
+}
+
+export const initialGraphicsStatus: GraphicsStatus = {
+  mode: "off",
+  webgpuAvailable: false,
+  effectiveProfile: "balanced",
+  targetFps: 60,
+  fps: 0,
+  frameMs: 0,
+  suspended: false,
+};
+
+export const graphicsStatusStore = new Store<GraphicsStatus>(initialGraphicsStatus);
+
+export function useGraphicsStatus(): GraphicsStatus {
+  return useStore(graphicsStatusStore);
+}

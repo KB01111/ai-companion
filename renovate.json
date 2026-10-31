@@ -1,0 +1,78 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Stockholm",
+  "schedule": ["before 6am on monday"],
+  "prConcurrentLimit": 6,
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "schedule": ["at any time"],
+    "labels": ["security"]
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"]
+  },
+  "enabledManagers": ["cargo", "npm", "github-actions"],
+  "packageRules": [
+    {
+      "description": "Frontend and backend Tauri packages are versioned together; update them in one PR.",
+      "groupName": "tauri",
+      "matchPackageNames": ["/^@tauri-apps\\//", "/^tauri(-|$)/"],
+      "matchManagers": ["npm", "cargo"]
+    },
+    {
+      "description": "The assistant-ui, CopilotKit and AG-UI packages move in lockstep.",
+      "groupName": "agent ui",
+      "matchPackageNames": [
+        "/^@assistant-ui\\//",
+        "/^@copilotkit\\//",
+        "/^@ag-ui\\//",
+        "assistant-stream"
+      ]
+    },
+    {
+      "description": "Low-risk updates (patch, and minor of dev tooling) are grouped to keep the PR queue short.",
+      "groupName": "dev tooling",
+      "matchDepTypes": ["devDependencies", "dev-dependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": false
+    },
+    {
+      "description": "tauri-specta v2 only exists as a release candidate tied to an exact specta release candidate; the trio is pinned in Cargo.toml and bumped by hand together with the generated bindings.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["specta", "tauri-specta", "specta-typescript"],
+      "enabled": false
+    },
+    {
+      "description": "Rig 0.45+ needs a newer Rust toolchain than the one this project builds on. Lift this once the toolchain is raised (see docs/architecture.md).",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["rig-core", "rig-agent"],
+      "allowedVersions": "<0.45"
+    },
+    {
+      "description": "AG-UI's client is built against rxjs 7; two copies break its Observable types.",
+      "matchPackageNames": ["rxjs"],
+      "allowedVersions": "<8"
+    },
+    {
+      "description": "WebdriverIO's Tauri service has a peer range of webdriverio ^9, so the whole wdio family stays on 9 until the service supports 10.",
+      "matchPackageNames": ["webdriverio", "/^@wdio\\//", "!@wdio/tauri-service"],
+      "allowedVersions": "<10"
+    },
+    {
+      "description": "TypeScript is the native (tsgo) 7.x release and is pinned exactly; the lint toolchain carries its own private copy via .pnpmfile.cjs.",
+      "matchPackageNames": ["typescript"],
+      "rangeStrategy": "pin"
+    },
+    {
+      "description": "Dependencies that run build scripts or touch credentials get a human look: no automerge, extra label.",
+      "matchPackageNames": ["keyring", "mxc-sdk", "tokio-prompt-orchestrator"],
+      "labels": ["review-carefully"],
+      "automerge": false
+    }
+  ]
+}

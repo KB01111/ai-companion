@@ -1,0 +1,9 @@
+dist
+node_modules
+coverage
+pnpm-lock.yaml
+src-tauri
+src/bindings.ts
+src/components/ui
+src/components/assistant-ui
+.husky

@@ -1,0 +1,144 @@
+//! Global activation shortcut.
+//!
+//! The default (Alt+Space) is frequently claimed by PowerToys Run and similar launchers. A
+//! registration failure is reported rather than forced: the app falls back to a second shortcut,
+//! tells the user which one is active and why, and lets them pick another in Settings.
+
+use std::{str::FromStr, sync::Mutex};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::AppHandle;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+use tauri_specta::Event;
+
+use crate::{
+    error::{AppError, AppResult},
+    settings::FALLBACK_SHORTCUT,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    /// The shortcut the user asked for.
+    pub requested: String,
+    /// The shortcut that is actually registered, if any.
+    pub active: Option<String>,
+    /// Why the requested shortcut could not be registered.
+    pub conflict: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct ShortcutStatusChanged {
+    pub status: ShortcutStatus,
+}
+
+pub struct ShortcutManager {
+    status: Mutex<ShortcutStatus>,
+}
+
+impl ShortcutManager {
+    pub fn new(requested: &str) -> Self {
+        Self { status: Mutex::new(ShortcutStatus { requested: requested.into(), active: None, conflict: None }) }
+    }
+
+    pub fn status(&self) -> ShortcutStatus {
+        self.status.lock().unwrap().clone()
+    }
+}
+
+/// Parse and validate an accelerator string. A shortcut without a modifier would hijack a key.
+pub fn parse(accelerator: &str) -> AppResult<Shortcut> {
+    let accel = accelerator.trim();
+    if accel.is_empty() {
+        return Err(AppError::InvalidInput("shortcut is empty".into()));
+    }
+    let shortcut = Shortcut::from_str(accel)
+        .map_err(|e| AppError::InvalidInput(format!("'{accel}' is not a valid shortcut: {e}")))?;
+    if shortcut.mods.is_empty() {
+        return Err(AppError::InvalidInput("a shortcut needs at least one modifier (Ctrl, Alt, Shift or Win)".into()));
+    }
+    Ok(shortcut)
+}
+
+fn try_register(app: &AppHandle, accelerator: &str) -> AppResult<()> {
+    let shortcut = parse(accelerator)?;
+    let gs = app.global_shortcut();
+    if gs.is_registered(shortcut) {
+        return Ok(());
+    }
+    gs.register(shortcut)
+        .map_err(|e| AppError::Internal(format!("{accelerator} is already in use by another application ({e})")))
+}
+
+fn publish(app: &AppHandle, manager: &ShortcutManager, status: ShortcutStatus) -> ShortcutStatus {
+    *manager.status.lock().unwrap() = status.clone();
+    let _ = ShortcutStatusChanged { status: status.clone() }.emit(app);
+    status
+}
+
+/// Register the requested shortcut, falling back to the secondary one on conflict.
+pub fn register_with_fallback(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> ShortcutStatus {
+    release_active(app, manager);
+    let status = match try_register(app, requested) {
+        Ok(()) => ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
+        Err(e) => {
+            tracing::warn!("global shortcut {requested} unavailable: {e}");
+            let active = (requested != FALLBACK_SHORTCUT && try_register(app, FALLBACK_SHORTCUT).is_ok())
+                .then(|| FALLBACK_SHORTCUT.to_string());
+            ShortcutStatus { requested: requested.into(), active, conflict: Some(e.to_string()) }
+        }
+    };
+    publish(app, manager, status)
+}
+
+/// Change the shortcut. The previous one stays registered unless the new one registers.
+pub fn change(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> AppResult<ShortcutStatus> {
+    parse(requested)?;
+    let previous = manager.status();
+    if previous.active.as_deref() == Some(requested) {
+        return Ok(publish(
+            app,
+            manager,
+            ShortcutStatus { requested: requested.into(), active: previous.active, conflict: None },
+        ));
+    }
+    match try_register(app, requested) {
+        Ok(()) => {
+            release_active(app, manager);
+            Ok(publish(
+                app,
+                manager,
+                ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
+            ))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn release_active(app: &AppHandle, manager: &ShortcutManager) {
+    if let Some(active) = manager.status().active {
+        if let Ok(sc) = parse(&active) {
+            let _ = app.global_shortcut().unregister(sc);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_modified_shortcuts() {
+        for s in ["Alt+Space", "Ctrl+Shift+Space", "CommandOrControl+Alt+K", "Super+Shift+A"] {
+            assert!(parse(s).is_ok(), "{s} should parse");
+        }
+    }
+
+    #[test]
+    fn rejects_bare_keys_and_garbage() {
+        for s in ["", "   ", "Space", "A", "Ctrl+", "Ctrl+Banana+Space", "not a shortcut"] {
+            assert!(parse(s).is_err(), "{s:?} should be rejected");
+        }
+    }
+}

@@ -1,0 +1,31 @@
+# cargo-nextest configuration. Run with `pnpm test:rust` (or `cargo nextest run` in src-tauri).
+# nextest runs every test in its own process, which also isolates the few tests that touch
+# process-wide state (environment variables). It does not run doctests: `cargo test --doc`.
+
+[store]
+dir = "target/nextest"
+
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+# The sandbox tests start real containers and change ACLs on temp folders; keep them from
+# swamping the machine when everything else runs in parallel.
+[test-groups]
+containers = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = "binary(sandbox)"
+test-group = "containers"
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# CI: one retry (reported as flaky, never silently green), JUnit output for the test report.
+[profile.ci]
+fail-fast = false
+retries = 1
+failure-output = "immediate-final"
+final-status-level = "slow"
+slow-timeout = { period = "30s", terminate-after = 6 }
+
+[profile.ci.junit]
+path = "junit.xml"

@@ -1,0 +1,303 @@
+//! Application preferences, persisted in SQLite and cached in memory.
+
+use std::sync::RwLock;
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::{
+    error::{AppError, AppResult},
+    storage::{kv, Db},
+};
+
+const KEY: &str = "appSettings";
+
+pub const DEFAULT_SHORTCUT: &str = "Alt+Space";
+pub const FALLBACK_SHORTCUT: &str = "Ctrl+Shift+Space";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum GraphicsProfile {
+    Ultra,
+    High,
+    Balanced,
+    Eco,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum Presentation {
+    Compact,
+    Expanded,
+}
+
+/// Which Microsoft Execution Container backend runs sandboxed commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxBackendChoice {
+    /// Windows process container: the workspace is read-only, writes go to a scratch folder, and
+    /// the network is blocked. The default, and the only backend that enforces a policy.
+    ProcessContainer,
+    /// A separate Windows user session. It cannot see the workspace and its network access cannot
+    /// be restricted by the SDK, so it is opt-in.
+    IsolationSession,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppSettings {
+    pub theme: Theme,
+    pub graphics_enabled: bool,
+    pub graphics_profile: GraphicsProfile,
+    /// 0.0 to 1.0
+    pub aurora_intensity: f32,
+    pub always_on_top: bool,
+    pub hide_on_blur: bool,
+    pub shortcut: String,
+    pub notifications: bool,
+    pub custom_instructions: String,
+    /// A CopilotKit license key (public, not a secret). CopilotKit asks for one when agents run
+    /// in the app instead of behind its runtime server.
+    pub copilotkit_license_key: String,
+    /// Whether the assistant may propose sandboxed commands (each one still needs approval).
+    pub sandbox_enabled: bool,
+    pub sandbox_backend: SandboxBackendChoice,
+    pub last_conversation_id: Option<String>,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
+    pub presentation: Presentation,
+    pub expanded_width: f64,
+    pub expanded_height: f64,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            graphics_enabled: true,
+            graphics_profile: GraphicsProfile::Balanced,
+            aurora_intensity: 0.6,
+            always_on_top: false,
+            hide_on_blur: false,
+            shortcut: DEFAULT_SHORTCUT.into(),
+            notifications: true,
+            custom_instructions: String::new(),
+            copilotkit_license_key: String::new(),
+            sandbox_enabled: true,
+            sandbox_backend: SandboxBackendChoice::ProcessContainer,
+            last_conversation_id: None,
+            default_provider: None,
+            default_model: None,
+            presentation: Presentation::Compact,
+            expanded_width: 620.0,
+            expanded_height: 720.0,
+        }
+    }
+}
+
+/// A partial update. Absent fields are left alone; `lastConversationId: ""` clears it.
+#[derive(Debug, Clone, Default, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsPatch {
+    pub theme: Option<Theme>,
+    pub graphics_enabled: Option<bool>,
+    pub graphics_profile: Option<GraphicsProfile>,
+    pub aurora_intensity: Option<f32>,
+    pub always_on_top: Option<bool>,
+    pub hide_on_blur: Option<bool>,
+    pub notifications: Option<bool>,
+    pub custom_instructions: Option<String>,
+    pub copilotkit_license_key: Option<String>,
+    pub sandbox_enabled: Option<bool>,
+    pub sandbox_backend: Option<SandboxBackendChoice>,
+    pub last_conversation_id: Option<String>,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
+    pub expanded_width: Option<f64>,
+    pub expanded_height: Option<f64>,
+}
+
+impl AppSettings {
+    pub fn apply(&mut self, patch: SettingsPatch) -> AppResult<()> {
+        if let Some(v) = patch.theme {
+            self.theme = v;
+        }
+        if let Some(v) = patch.graphics_enabled {
+            self.graphics_enabled = v;
+        }
+        if let Some(v) = patch.graphics_profile {
+            self.graphics_profile = v;
+        }
+        if let Some(v) = patch.aurora_intensity {
+            if !v.is_finite() {
+                return Err(AppError::InvalidInput("aurora intensity must be a number".into()));
+            }
+            self.aurora_intensity = v.clamp(0.0, 1.0);
+        }
+        if let Some(v) = patch.always_on_top {
+            self.always_on_top = v;
+        }
+        if let Some(v) = patch.hide_on_blur {
+            self.hide_on_blur = v;
+        }
+        if let Some(v) = patch.notifications {
+            self.notifications = v;
+        }
+        if let Some(v) = patch.custom_instructions {
+            if v.chars().count() > 4000 {
+                return Err(AppError::InvalidInput("custom instructions are limited to 4000 characters".into()));
+            }
+            self.custom_instructions = v;
+        }
+        if let Some(v) = patch.copilotkit_license_key {
+            let v = v.trim();
+            if v.chars().count() > 4000 || v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                return Err(AppError::InvalidInput("the CopilotKit license key looks invalid".into()));
+            }
+            self.copilotkit_license_key = v.to_string();
+        }
+        if let Some(v) = patch.sandbox_enabled {
+            self.sandbox_enabled = v;
+        }
+        if let Some(v) = patch.sandbox_backend {
+            self.sandbox_backend = v;
+        }
+        if let Some(v) = patch.last_conversation_id {
+            self.last_conversation_id = if v.is_empty() { None } else { Some(v) };
+        }
+        if let Some(v) = patch.default_provider {
+            self.default_provider = Some(v).filter(|s| !s.is_empty());
+        }
+        if let Some(v) = patch.default_model {
+            self.default_model = Some(v).filter(|s| !s.is_empty());
+        }
+        if let Some(v) = patch.expanded_width {
+            self.expanded_width = clamp_dim(v, 480.0, 4000.0)?;
+        }
+        if let Some(v) = patch.expanded_height {
+            self.expanded_height = clamp_dim(v, 360.0, 4000.0)?;
+        }
+        Ok(())
+    }
+}
+
+fn clamp_dim(v: f64, min: f64, max: f64) -> AppResult<f64> {
+    if v.is_finite() {
+        Ok(v.clamp(min, max))
+    } else {
+        Err(AppError::InvalidInput("window size must be a number".into()))
+    }
+}
+
+pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
+    Ok(kv::get::<AppSettings>(conn, KEY)?.unwrap_or_default())
+}
+
+pub struct SettingsStore {
+    db: Db,
+    cache: RwLock<AppSettings>,
+}
+
+impl SettingsStore {
+    pub fn load(db: Db) -> AppResult<Self> {
+        let settings = db.with(|c| load(c))?;
+        Ok(Self { db, cache: RwLock::new(settings) })
+    }
+
+    pub fn get(&self) -> AppSettings {
+        self.cache.read().unwrap().clone()
+    }
+
+    pub async fn update(&self, f: impl FnOnce(&mut AppSettings) -> AppResult<()>) -> AppResult<AppSettings> {
+        let mut next = self.get();
+        f(&mut next)?;
+        let to_store = next.clone();
+        self.db.call(move |c| kv::set(c, KEY, &to_store)).await?;
+        *self.cache.write().unwrap() = next.clone();
+        Ok(next)
+    }
+
+    pub async fn patch(&self, patch: SettingsPatch) -> AppResult<AppSettings> {
+        self.update(|s| s.apply(patch)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sensible() {
+        let s = AppSettings::default();
+        assert_eq!(s.shortcut, "Alt+Space");
+        assert!(!s.always_on_top);
+        assert!(s.notifications);
+        assert_eq!(s.presentation, Presentation::Compact);
+    }
+
+    #[test]
+    fn sandbox_defaults_to_the_policy_enforcing_backend() {
+        let s = AppSettings::default();
+        assert!(s.sandbox_enabled);
+        assert_eq!(s.sandbox_backend, SandboxBackendChoice::ProcessContainer);
+        let mut s = s;
+        s.apply(SettingsPatch { sandbox_backend: Some(SandboxBackendChoice::IsolationSession), ..Default::default() })
+            .unwrap();
+        assert_eq!(s.sandbox_backend, SandboxBackendChoice::IsolationSession);
+        // Stored settings from before the sandbox existed keep the safe defaults.
+        let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(old.sandbox_backend, SandboxBackendChoice::ProcessContainer);
+    }
+
+    #[test]
+    fn missing_fields_in_stored_json_fall_back_to_defaults() {
+        let s: AppSettings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(s.theme, Theme::Light);
+        assert_eq!(s.graphics_profile, GraphicsProfile::Balanced);
+    }
+
+    #[test]
+    fn patch_validates_and_clamps() {
+        let mut s = AppSettings::default();
+        s.apply(SettingsPatch { aurora_intensity: Some(7.0), expanded_width: Some(10.0), ..Default::default() })
+            .unwrap();
+        assert_eq!(s.aurora_intensity, 1.0);
+        assert_eq!(s.expanded_width, 480.0);
+        assert!(s.apply(SettingsPatch { aurora_intensity: Some(f32::NAN), ..Default::default() }).is_err());
+        assert!(s.apply(SettingsPatch { custom_instructions: Some("x".repeat(4001)), ..Default::default() }).is_err());
+        assert!(s
+            .apply(SettingsPatch { copilotkit_license_key: Some("has space".into()), ..Default::default() })
+            .is_err());
+        s.apply(SettingsPatch { copilotkit_license_key: Some("  ck_pub_123  ".into()), ..Default::default() }).unwrap();
+        assert_eq!(s.copilotkit_license_key, "ck_pub_123");
+        s.apply(SettingsPatch { last_conversation_id: Some("abc".into()), ..Default::default() }).unwrap();
+        assert_eq!(s.last_conversation_id.as_deref(), Some("abc"));
+        s.apply(SettingsPatch { last_conversation_id: Some(String::new()), ..Default::default() }).unwrap();
+        assert_eq!(s.last_conversation_id, None);
+    }
+
+    #[tokio::test]
+    async fn settings_persist_across_restarts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        {
+            let store = SettingsStore::load(Db::open(&path).unwrap()).unwrap();
+            store
+                .patch(SettingsPatch { theme: Some(Theme::Light), hide_on_blur: Some(true), ..Default::default() })
+                .await
+                .unwrap();
+        }
+        let store = SettingsStore::load(Db::open(&path).unwrap()).unwrap();
+        let s = store.get();
+        assert_eq!(s.theme, Theme::Light);
+        assert!(s.hide_on_blur);
+    }
+}

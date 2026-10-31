@@ -1,0 +1,54 @@
+# cargo-deny policy: vulnerabilities, licences, banned crates and allowed sources.
+# Run with `pnpm deny` (or `cargo deny check` in src-tauri).
+
+[graph]
+# This is a Windows app; platform crates for other targets are not shipped.
+targets = [{ triple = "x86_64-pc-windows-msvc" }]
+
+[advisories]
+version = 2
+yanked = "deny"
+# "Unmaintained" advisories are only enforced for crates this project depends on directly: most
+# of the ones in the tree arrive through Tauri's Linux-only GTK bindings, which Windows builds
+# never compile, and are Tauri's to fix. Real vulnerabilities are denied everywhere. Nothing is
+# ignored by ID; if one must be, add it here with the reason.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# This app (publish = false) has no licence field; its dependencies are what is checked.
+private = { ignore = true }
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "0BSD",
+  "MPL-2.0",
+  # Mozilla CA root data in webpki-roots (certificate data, not code).
+  "CDLA-Permissive-2.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+  # TLS is rustls everywhere. A second TLS stack would be a second thing to patch and audit.
+  { crate = "openssl", reason = "TLS is rustls only" },
+  { crate = "openssl-sys", reason = "TLS is rustls only" },
+  { crate = "native-tls", reason = "TLS is rustls only" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

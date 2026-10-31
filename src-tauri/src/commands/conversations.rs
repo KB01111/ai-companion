@@ -1,0 +1,188 @@
+//! Conversation CRUD, thread loading and per-conversation configuration.
+
+use std::sync::Arc;
+
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::{
+    agent::{
+        providers::ProviderId,
+        runtime::{valid_id, AgentRuntime},
+        tools::ToolInfo,
+    },
+    error::{AppError, CmdResult},
+    security::paths::Workspace,
+    settings::SettingsStore,
+    storage::{
+        conversations, messages,
+        models::{ConversationSummary, ModelSettings, ThreadSnapshot},
+        Db,
+    },
+    windows::companion::WindowController,
+};
+
+fn check_id(id: &str) -> Result<(), AppError> {
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput("invalid conversation id".into()))
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_conversations(db: State<'_, Db>, query: Option<String>) -> CmdResult<Vec<ConversationSummary>> {
+    Ok(db.call(move |c| conversations::list(c, query.as_deref(), false)).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_conversation(
+    db: State<'_, Db>,
+    settings: State<'_, Arc<SettingsStore>>,
+    provider: Option<ProviderId>,
+    model: Option<String>,
+) -> CmdResult<ConversationSummary> {
+    let current = settings.get();
+    let provider = provider.map(|p| p.as_str().to_string()).or(current.default_provider.clone());
+    let model = model.or(current.default_model.clone());
+    let id = uuid::Uuid::new_v4().to_string();
+    let conv = db.call(move |c| conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)).await?;
+    let id = conv.id.clone();
+    settings
+        .update(move |s| {
+            s.last_conversation_id = Some(id);
+            Ok(())
+        })
+        .await?;
+    Ok(conv)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rename_conversation(db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
+    check_id(&id)?;
+    Ok(db.call(move |c| conversations::rename(c, &id, &title)).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_conversation(
+    db: State<'_, Db>,
+    runtime: State<'_, AgentRuntime>,
+    settings: State<'_, Arc<SettingsStore>>,
+    id: String,
+) -> CmdResult<()> {
+    check_id(&id)?;
+    runtime.cancel_conversation(&id);
+    let deleted = id.clone();
+    db.call(move |c| conversations::delete(c, &deleted)).await?;
+    if settings.get().last_conversation_id.as_deref() == Some(id.as_str()) {
+        settings
+            .update(|s| {
+                s.last_conversation_id = None;
+                Ok(())
+            })
+            .await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_thread(db: State<'_, Db>, id: String) -> CmdResult<ThreadSnapshot> {
+    check_id(&id)?;
+    Ok(db
+        .call(move |c| {
+            let conversation = conversations::get(c, &id)?;
+            let messages = messages::list_for_conversation(c, &id)?;
+            let head_id = conversations::head(c, &id)?;
+            Ok(ThreadSnapshot { conversation, messages, head_id })
+        })
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_conversation_model(
+    db: State<'_, Db>,
+    settings: State<'_, Arc<SettingsStore>>,
+    id: String,
+    provider: ProviderId,
+    model: String,
+    model_settings: ModelSettings,
+) -> CmdResult<ConversationSummary> {
+    check_id(&id)?;
+    let model = model.trim().to_string();
+    if model.is_empty() || model.chars().count() > 200 || model.chars().any(|c| c.is_control()) {
+        return Err(AppError::InvalidInput("the model identifier must be 1-200 printable characters".into()).into());
+    }
+    let (conv_id, name, m) = (id.clone(), provider.as_str().to_string(), model.clone());
+    let conv = db
+        .call(move |c| {
+            conversations::set_model(c, &conv_id, &name, &m, &model_settings)?;
+            conversations::get(c, &conv_id)
+        })
+        .await?;
+    // New conversations start with whatever was chosen last.
+    settings
+        .update(move |s| {
+            s.default_provider = Some(provider.as_str().to_string());
+            s.default_model = Some(model);
+            Ok(())
+        })
+        .await?;
+    Ok(conv)
+}
+
+/// Let the user choose the workspace folder for file tools. The native dialog is opened by the
+/// backend, so the frontend can never supply an arbitrary path.
+#[tauri::command]
+#[specta::specta]
+pub async fn pick_workspace(
+    app: AppHandle,
+    db: State<'_, Db>,
+    window: State<'_, Arc<WindowController>>,
+    id: String,
+) -> CmdResult<Option<ConversationSummary>> {
+    check_id(&id)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    window.set_dialog_open(true);
+    app.dialog().file().set_title("Choose the workspace folder the assistant may use").pick_folder(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let picked = rx.await.ok().flatten();
+    window.set_dialog_open(false);
+
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    let workspace = Workspace::open(&path)?;
+    let stored = workspace.root().to_string_lossy().into_owned();
+    Ok(Some(
+        db.call(move |c| {
+            conversations::set_workspace(c, &id, Some(&stored))?;
+            conversations::get(c, &id)
+        })
+        .await?,
+    ))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_workspace(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
+    check_id(&id)?;
+    Ok(db
+        .call(move |c| {
+            conversations::set_workspace(c, &id, None)?;
+            conversations::get(c, &id)
+        })
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
+    runtime.tools().infos()
+}

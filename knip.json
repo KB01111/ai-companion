@@ -1,0 +1,30 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/graphics/workers/render.worker.ts", "e2e/wdio.conf.ts", "e2e/specs/**/*.spec.ts"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "tests/**/*.{ts,tsx}",
+    "e2e/**/*.ts",
+    "scripts/**/*.{mjs,js,ts}"
+  ],
+  "ignore": ["src/bindings.ts"],
+  "ignoreFiles": [],
+  "ignoreIssues": {
+    "src/components/ui/**": ["exports", "types"],
+    "src/components/assistant-ui/**": ["exports", "types"],
+    "src/components/file.tsx": ["exports", "types"],
+    "src/components/image.tsx": ["exports", "types"]
+  },
+  "ignoreDependencies": [
+    "@wdio/local-runner",
+    "@wdio/spec-reporter",
+    "@wdio/tauri-service",
+    "tw-animate-css",
+    "tw-shimmer"
+  ],
+  "ignoreBinaries": ["rustfmt"],
+  "vitest": {
+    "config": ["vite.config.ts"],
+    "entry": ["src/**/*.test.{ts,tsx}", "tests/**/*.test.{ts,tsx}"]
+  }
+}

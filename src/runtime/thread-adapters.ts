@@ -1,0 +1,151 @@
+/**
+ * assistant-ui's persistence seams, backed by the Rust database.
+ *
+ * * `threadListAdapter` maps the thread list to conversations (create, rename, delete, titles).
+ * * `createHistoryAdapter` loads a conversation's message tree. It never writes: the backend
+ *   persists user and assistant messages itself while the run executes, so a hidden window or an
+ *   interrupted run still leaves a complete record, and there is exactly one writer.
+ */
+import {
+  ExportedMessageRepository,
+  type ExportedMessageRepositoryItem,
+  type RemoteThreadListAdapter,
+  type ThreadHistoryAdapter,
+} from "@assistant-ui/react";
+import { createAssistantStream } from "assistant-stream";
+
+import type { MessageStatus, StoredMessage, ThreadSnapshot } from "@/bindings";
+import {
+  getConversation,
+  putConversation,
+  putConversations,
+  removeConversation,
+} from "@/features/conversations/conversation-store";
+import { api } from "@/lib/tauri";
+
+import { fromBackendParts } from "./run-content";
+
+/** assistant-ui hands out a local id until a thread is initialised; map it to the conversation. */
+const localToRemote = new Map<string, string>();
+
+export function resolveConversationId(threadId: string | undefined): string | undefined {
+  return threadId === undefined ? undefined : (localToRemote.get(threadId) ?? threadId);
+}
+
+type LikeStatus = NonNullable<
+  Parameters<typeof ExportedMessageRepository.fromBranchableArray>[0][number]["message"]["status"]
+>;
+
+function statusOf(message: StoredMessage): LikeStatus {
+  const status: MessageStatus = message.status;
+  switch (status) {
+    case "complete":
+      return { type: "complete", reason: "stop" };
+    case "error":
+      return { type: "incomplete", reason: "error", error: message.error ?? "The run failed." };
+    case "incomplete":
+      return message.stopReason === "length"
+        ? { type: "incomplete", reason: "length" }
+        : {
+            type: "incomplete",
+            reason: message.stopReason === "cancelled" ? "cancelled" : "other",
+          };
+    case "running":
+      // A run that was still going when the app stopped; it cannot be resumed.
+      return { type: "incomplete", reason: "other" };
+  }
+}
+
+export function toRepository(snapshot: ThreadSnapshot): ExportedMessageRepository {
+  const items = snapshot.messages.map((m) => ({
+    parentId: m.parentId,
+    message:
+      m.role === "user"
+        ? ({
+            id: m.id,
+            role: "user",
+            createdAt: new Date(m.createdAt),
+            content: fromBackendParts(m.parts).filter((p) => p.type === "text"),
+          } as const)
+        : ({
+            id: m.id,
+            role: "assistant",
+            createdAt: new Date(m.createdAt),
+            content: fromBackendParts(m.parts),
+            status: statusOf(m),
+            metadata: { custom: { provider: m.provider, model: m.model, usage: m.usage } },
+          } as const),
+  }));
+  return ExportedMessageRepository.fromBranchableArray(items, { headId: snapshot.headId });
+}
+
+export function createHistoryAdapter(getRemoteId: () => string | undefined): ThreadHistoryAdapter {
+  return {
+    async load() {
+      const id = getRemoteId();
+      if (!id) return { messages: [] };
+      const snapshot = await api.loadThread(id);
+      putConversation(snapshot.conversation);
+      return toRepository(snapshot);
+    },
+    // Persisted by the backend while the run executes; intentionally a no-op.
+    append(_item: ExportedMessageRepositoryItem) {
+      return Promise.resolve();
+    },
+  };
+}
+
+export const threadListAdapter: RemoteThreadListAdapter = {
+  async list() {
+    const conversations = await api.listConversations(null);
+    putConversations(conversations);
+    return {
+      threads: conversations.map((c) => ({
+        status: "regular" as const,
+        remoteId: c.id,
+        title: c.title,
+      })),
+    };
+  },
+
+  async initialize(threadId) {
+    // The backend applies the user's current default provider and model.
+    const conversation = await api.createConversation(null, null);
+    putConversation(conversation);
+    localToRemote.set(threadId, conversation.id);
+    return { remoteId: conversation.id };
+  },
+
+  async rename(remoteId, title) {
+    await api.renameConversation(remoteId, title);
+    const known = getConversation(remoteId);
+    if (known) putConversation({ ...known, title });
+  },
+
+  archive() {
+    return Promise.reject(
+      new Error("Archiving is not supported. Delete the conversation instead."),
+    );
+  },
+
+  async delete(remoteId) {
+    await api.deleteConversation(remoteId);
+    removeConversation(remoteId);
+  },
+
+  async fetch(threadId) {
+    const { conversation } = await api.loadThread(threadId);
+    putConversation(conversation);
+    return { status: "regular" as const, remoteId: conversation.id, title: conversation.title };
+  },
+
+  // Titles are derived by the backend when the first run ends; this just reports that title.
+  generateTitle(remoteId) {
+    return Promise.resolve(
+      createAssistantStream(async (controller) => {
+        const known = getConversation(remoteId) ?? (await api.loadThread(remoteId)).conversation;
+        controller.appendText(known.title);
+      }),
+    );
+  },
+};

@@ -1,0 +1,96 @@
+[package]
+name = "ai-companion"
+version = "0.1.0"
+description = "High-performance Windows 11 AI companion"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "ai_companion_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2.4"
+tauri-plugin-autostart = "2.7"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-window-state = "2.5"
+tauri-plugin-updater = { version = "2.14", optional = true }
+tauri-plugin-notification = "2.8"
+tauri-plugin-dialog = "2.8"
+tauri-plugin-devtools = { version = "2.2", optional = true }
+tauri-plugin-mcp-bridge = { version = "0.13", optional = true }
+
+# Type-safe IPC contracts. tauri-specta v2 is only published as a release candidate and is
+# tied to a matching specta v2 release candidate, so these three are pinned together.
+tauri-specta = { version = "=2.0.0-rc.26", features = ["derive", "typescript"] }
+specta = { version = "=2.0.0-rc.26", features = ["derive", "serde_json"] }
+specta-typescript = "=0.0.13"
+
+# LLM framework (https://rig.rs). Provider clients, streaming completions, model listing and
+# the agent runtime all come from Rig; this app adds approvals, persistence and the UI protocol.
+# 0.44 is the newest release that builds on the pinned Rust 1.95 toolchain (0.45 needs 1.97.1).
+rig-core = { version = "0.44", default-features = false, features = ["reqwest", "rustls"] }
+rig-agent = { version = "0.44", default-features = false }
+http = "1"
+# Resilience primitives (circuit breaker, rate limiter) placed in front of LLM providers.
+tokio-prompt-orchestrator = { version = "2", default-features = false }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Tool argument/result schemas are derived from the Rust types that parse and produce them.
+schemars = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+rusqlite = { version = "0.41", features = ["bundled"] }
+keyring = "4.2"
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hex = "0.4"
+similar = "3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+async-trait = "0.1"
+regex = "1"
+dunce = "1"
+
+[target.'cfg(windows)'.dependencies]
+# Already part of Tauri's dependency tree; used for one narrow query (is a fullscreen app active?).
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Globalization"] }
+# Microsoft Execution Containers: in-process sandboxes for running commands the assistant proposes.
+mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
+
+[features]
+# The Tauri updater needs a signing public key and an endpoint in tauri.conf.json (see README),
+# so it is opt-in. Without it, `check_for_updates` reports that updates are not configured.
+updater = ["dep:tauri-plugin-updater"]
+# Development tooling. Both are compiled in only when asked for AND only in debug builds
+# (`cfg(debug_assertions)`), so a release build can never contain them. `pnpm tauri:dev` enables them.
+#   devtools   - CrabNebula DevTools: inspect IPC calls, spans and logs from a desktop app.
+#   mcp-bridge - lets an AI coding agent (the Tauri MCP server) inspect and drive the running app.
+devtools = ["dep:tauri-plugin-devtools"]
+mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
+
+[dev-dependencies]
+tempfile = "3"
+wiremock = "0.6"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1

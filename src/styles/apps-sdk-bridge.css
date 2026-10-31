@@ -1,0 +1,19 @@
+/*
+ * Bridge between the OpenAI Apps SDK UI components and our token layer.
+ *
+ * Apps SDK UI is built for apps embedded in ChatGPT. Its global stylesheet resets Tailwind's
+ * theme (radii, type scale, weights) and would compete with shadcn/ui, so it is deliberately NOT
+ * imported. The few components we use (ShimmerText, LoadingDots) are styled by CSS modules that
+ * only read a handful of variables; this file supplies exactly those, derived from tokens.css.
+ */
+:root {
+  --gray-200: oklch(0.88 0.004 270);
+  --gray-900: oklch(0.3 0.006 270);
+  --font-text-md-line-height: 1.5rem;
+}
+
+.dark {
+  /* ShimmerText highlights with the opposite end of the scale from the text colour. */
+  --gray-200: oklch(0.88 0.004 270);
+  --gray-900: oklch(0.78 0.006 270);
+}

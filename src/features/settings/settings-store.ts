@@ -1,0 +1,111 @@
+﻿import type {
+  AppSettings,
+  GraphicsProfile,
+  Presentation,
+  SandboxBackendChoice,
+  SettingsPatch,
+  Theme,
+} from "@/bindings";
+import { Store, useStore } from "@/lib/store";
+import { api } from "@/lib/tauri";
+
+/**
+ * The backend serialises settings with defaults for anything missing, so the generated type marks
+ * every field optional. The UI works with this fully populated shape instead.
+ */
+export type Settings = {
+  theme: Theme;
+  graphicsEnabled: boolean;
+  graphicsProfile: GraphicsProfile;
+  auroraIntensity: number;
+  alwaysOnTop: boolean;
+  hideOnBlur: boolean;
+  shortcut: string;
+  notifications: boolean;
+  customInstructions: string;
+  copilotkitLicenseKey: string;
+  sandboxEnabled: boolean;
+  sandboxBackend: SandboxBackendChoice;
+  lastConversationId: string | null;
+  defaultProvider: string | null;
+  defaultModel: string | null;
+  presentation: Presentation;
+  expandedWidth: number;
+  expandedHeight: number;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: "dark",
+  graphicsEnabled: true,
+  graphicsProfile: "balanced",
+  auroraIntensity: 0.6,
+  alwaysOnTop: false,
+  hideOnBlur: false,
+  shortcut: "Alt+Space",
+  notifications: true,
+  customInstructions: "",
+  copilotkitLicenseKey: "",
+  sandboxEnabled: true,
+  sandboxBackend: "processContainer",
+  lastConversationId: null,
+  defaultProvider: null,
+  defaultModel: null,
+  presentation: "compact",
+  expandedWidth: 620,
+  expandedHeight: 720,
+};
+
+export function normalizeSettings(raw: AppSettings): Settings {
+  const d = DEFAULT_SETTINGS;
+  return {
+    theme: raw.theme ?? d.theme,
+    graphicsEnabled: raw.graphicsEnabled ?? d.graphicsEnabled,
+    graphicsProfile: raw.graphicsProfile ?? d.graphicsProfile,
+    auroraIntensity: raw.auroraIntensity ?? d.auroraIntensity,
+    alwaysOnTop: raw.alwaysOnTop ?? d.alwaysOnTop,
+    hideOnBlur: raw.hideOnBlur ?? d.hideOnBlur,
+    shortcut: raw.shortcut ?? d.shortcut,
+    notifications: raw.notifications ?? d.notifications,
+    customInstructions: raw.customInstructions ?? d.customInstructions,
+    copilotkitLicenseKey: raw.copilotkitLicenseKey ?? d.copilotkitLicenseKey,
+    sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
+    sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
+    lastConversationId: raw.lastConversationId ?? null,
+    defaultProvider: raw.defaultProvider ?? null,
+    defaultModel: raw.defaultModel ?? null,
+    presentation: raw.presentation ?? d.presentation,
+    expandedWidth: raw.expandedWidth ?? d.expandedWidth,
+    expandedHeight: raw.expandedHeight ?? d.expandedHeight,
+  };
+}
+
+/** Settings are owned by the backend; this store is a synchronised read-through cache. */
+export const settingsStore = new Store<Settings>(DEFAULT_SETTINGS);
+
+export async function loadSettings(): Promise<Settings> {
+  const settings = normalizeSettings(await api.getSettings());
+  settingsStore.set(settings);
+  return settings;
+}
+
+/** Apply a change optimistically, then reconcile with what the backend actually stored. */
+export async function updateSettings(patch: SettingsPatch): Promise<Settings> {
+  const before = settingsStore.get();
+  const optimistic: Record<string, unknown> = { ...before };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined && value !== null && key in optimistic) optimistic[key] = value;
+  }
+  settingsStore.set(optimistic as Settings);
+  try {
+    const saved = normalizeSettings(await api.updateSettings(patch));
+    settingsStore.set(saved);
+    return saved;
+  } catch (error) {
+    settingsStore.set(before);
+    throw error;
+  }
+}
+
+export function useSettings(): Settings {
+  return useStore(settingsStore);
+}

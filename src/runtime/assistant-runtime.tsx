@@ -1,0 +1,55 @@
+/**
+ * Mounts assistant-ui's runtime on the native backend.
+ *
+ * `useLocalRuntime` + a custom `ChatModelAdapter` handles one thread; `useRemoteThreadListRuntime`
+ * layers multiple conversations on top, backed by SQLite through the thread-list adapter.
+ */
+import {
+  AssistantRuntimeProvider,
+  useAui,
+  useLocalRuntime,
+  useRemoteThreadListRuntime,
+  type RemoteThreadListAdapter,
+} from "@assistant-ui/react";
+import { useMemo, type ReactNode } from "react";
+
+import { tauriChatModel } from "./tauri-adapter";
+import { createHistoryAdapter, threadListAdapter } from "./thread-adapters";
+
+/** Per-thread adapters. The thread id is resolved lazily so it follows thread switches. */
+function useThreadAdapters() {
+  const aui = useAui();
+  return useMemo(
+    () => ({
+      history: createHistoryAdapter(() => aui.threadListItem().getState().remoteId),
+    }),
+    [aui],
+  );
+}
+
+// The adapter reference must be stable: replacing it reloads the thread list.
+const adapter: RemoteThreadListAdapter = {
+  ...threadListAdapter,
+  unstable_useAdapters: useThreadAdapters,
+};
+
+function useThreadRuntime() {
+  return useLocalRuntime(tauriChatModel);
+}
+
+export interface AssistantRuntimeProps {
+  children: ReactNode;
+  /** The conversation to show; `undefined` starts a new one. */
+  threadId: string | undefined;
+  onThreadIdChange: (threadId: string | undefined) => void;
+}
+
+export function AssistantRuntime({ children, threadId, onThreadIdChange }: AssistantRuntimeProps) {
+  const runtime = useRemoteThreadListRuntime({
+    runtimeHook: useThreadRuntime,
+    adapter,
+    threadId,
+    onThreadIdChange,
+  });
+  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+}

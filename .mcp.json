@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "tauri": {
+      "command": "pnpm",
+      "args": ["exec", "mcp-server-tauri"],
+      "env": {}
+    },
+    "knip": {
+      "command": "pnpm",
+      "args": ["exec", "knip-mcp"],
+      "env": {}
+    }
+  }
+}

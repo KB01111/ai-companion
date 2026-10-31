@@ -1,0 +1,396 @@
+﻿import { useAuiState } from "@assistant-ui/react";
+import { ChevronDown, Cpu, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import type { ModelInfo, ProviderId } from "@/bindings";
+import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { putConversation, useConversation } from "@/features/conversations/conversation-store";
+import { openSettings, setPresentation } from "@/features/window-controls/window-state";
+import { loadSettings, updateSettings, useSettings } from "@/features/settings/settings-store";
+import {
+  PROVIDER_ORDER,
+  providerLabel,
+  refreshProviders,
+  useProviders,
+} from "@/features/settings/providers-store";
+import { useStore } from "@/lib/store";
+import { api, errorMessage } from "@/lib/tauri";
+import { cn } from "@/lib/utils";
+
+import { modelPickerOpenStore as openStore } from "./picker-state";
+
+interface LoadedModels {
+  provider: ProviderId;
+  models: ModelInfo[];
+  error?: string;
+}
+
+/**
+ * A provider's model list. "Loading" is derived (nothing has arrived for this provider yet) rather
+ * than stored, so no state is set while the effect starts. Nothing is requested without a key.
+ */
+function useModels(provider: ProviderId, enabled: boolean) {
+  const [loaded, setLoaded] = useState<LoadedModels | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    api.listModels(provider, false).then(
+      (models) => {
+        if (!cancelled) setLoaded({ provider, models });
+      },
+      (error: unknown) => {
+        if (!cancelled) setLoaded({ provider, models: [], error: errorMessage(error) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, enabled]);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      setLoaded({ provider, models: await api.listModels(provider, true) });
+    } catch (error) {
+      setLoaded({ provider, models: [], error: errorMessage(error) });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [provider]);
+
+  const current = loaded?.provider === provider ? loaded : null;
+  return {
+    models: current?.models ?? [],
+    loading: enabled && (refreshing || current === null),
+    error: current?.error,
+    refresh,
+  };
+}
+
+export function ModelSelector({ compact = false }: { compact?: boolean }) {
+  const conversationId = useAuiState((s) => s.threadListItem.remoteId);
+  const conversation = useConversation(conversationId);
+  const settings = useSettings();
+  const open = useStore(openStore);
+
+  const provider = (conversation?.provider ?? settings.defaultProvider) as ProviderId | null;
+  const model = conversation?.model ?? settings.defaultModel;
+  const label = model ? `${model}` : "Choose a model";
+
+  const trigger = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+      aria-label={`Model: ${label}. Change model`}
+      onClick={compact ? () => void expandAndOpen() : undefined}
+    >
+      <Cpu className="size-3.5 shrink-0" />
+      <span className="truncate">{label}</span>
+      {provider && (
+        <span className="hidden text-muted-foreground/70 sm:inline">
+          · {providerLabel(provider)}
+        </span>
+      )}
+      <ChevronDown className="size-3 shrink-0 opacity-60" />
+    </Button>
+  );
+
+  // The compact launcher is only 120px tall, so the picker lives in the expanded view.
+  if (compact) return trigger;
+
+  return (
+    <Popover open={open} onOpenChange={(v) => openStore.set(v)}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent
+        align="start"
+        side="top"
+        className="w-[21rem] p-0"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        {/* Mounted only while open, so its search text, tab and error start fresh every time. */}
+        <PickerBody conversationId={conversationId} provider={provider} />
+      </PopoverContent>
+    </Popover>
+  );
+
+  async function expandAndOpen() {
+    await setPresentation("expanded");
+    // Wait for the window to grow before the popover measures its space.
+    window.setTimeout(() => openStore.set(true), 120);
+  }
+}
+
+function PickerBody({
+  conversationId,
+  provider,
+}: {
+  conversationId: string | undefined;
+  provider: ProviderId | null;
+}) {
+  const hasMessages = useAuiState((s) => s.thread.messages.length > 0);
+  const conversation = useConversation(conversationId);
+  const providers = useProviders();
+
+  const [browsing, setBrowsing] = useState<ProviderId>(provider ?? "openai");
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    void refreshProviders();
+  }, []);
+
+  const status = providers.find((p) => p.id === browsing);
+  const {
+    models,
+    loading,
+    error: listError,
+    refresh,
+  } = useModels(browsing, Boolean(status?.hasKey));
+  const modelSettings = conversation?.modelSettings;
+
+  const choose = useCallback(
+    async (nextProvider: ProviderId, nextModel: string) => {
+      setError(undefined);
+      try {
+        if (conversationId) {
+          const updated = await api.setConversationModel(
+            conversationId,
+            nextProvider,
+            nextModel,
+            modelSettings ?? { temperature: null, maxOutputTokens: null },
+          );
+          putConversation(updated);
+          await loadSettings(); // the backend remembers the choice for new conversations
+        } else {
+          await updateSettings({ defaultProvider: nextProvider, defaultModel: nextModel });
+        }
+        openStore.set(false);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
+    },
+    [conversationId, modelSettings],
+  );
+
+  const trimmed = typed.trim();
+  const known = useMemo(() => models.some((m) => m.id === trimmed), [models, trimmed]);
+
+  return (
+    <>
+      <div className="flex gap-1 border-b p-1.5" role="tablist" aria-label="Provider">
+        {PROVIDER_ORDER.map((id) => {
+          const p = providers.find((x) => x.id === id);
+          return (
+            <Button
+              key={id}
+              role="tab"
+              aria-selected={browsing === id}
+              size="sm"
+              variant={browsing === id ? "secondary" : "ghost"}
+              className="h-7 flex-1 gap-1 text-xs"
+              onClick={() => setBrowsing(id)}
+            >
+              {p?.label ?? id}
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  p?.hasKey ? "bg-success" : "bg-muted-foreground/40",
+                )}
+                aria-label={p?.hasKey ? "key saved" : "no key"}
+              />
+            </Button>
+          );
+        })}
+      </div>
+
+      {!status?.hasKey ? (
+        <div className="space-y-2 p-4 text-sm">
+          <p className="text-muted-foreground">
+            Add an API key for {providerLabel(browsing)} to use its models.
+          </p>
+          <Button
+            size="sm"
+            onClick={() => {
+              openStore.set(false);
+              openSettings("providers");
+            }}
+          >
+            <KeyRound /> Add API key
+          </Button>
+        </div>
+      ) : (
+        <Command shouldFilter>
+          <CommandInput
+            value={typed}
+            onValueChange={setTyped}
+            placeholder="Search or type a model id…"
+          />
+          <CommandList className="max-h-56">
+            {loading && (
+              <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" /> Loading models…
+              </div>
+            )}
+            {listError && <div className="p-3 text-xs text-destructive">{listError}</div>}
+            <CommandEmpty>No matching models.</CommandEmpty>
+            <CommandGroup>
+              {models.map((m) => (
+                <CommandItem key={m.id} value={m.id} onSelect={() => void choose(browsing, m.id)}>
+                  <span className="truncate">{m.name ?? m.id}</span>
+                  {m.name && (
+                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+                      {m.id}
+                    </span>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            {/* Its own group: cmdk hides a group with no matches, which would hide this option in
+                exactly the case it exists for (the typed id matches nothing in the list). */}
+            {trimmed && !known && (
+              <CommandGroup forceMount>
+                <CommandItem
+                  value={`use-${trimmed}`}
+                  forceMount
+                  onSelect={() => void choose(browsing, trimmed)}
+                >
+                  Use “{trimmed}”
+                </CommandItem>
+              </CommandGroup>
+            )}
+          </CommandList>
+          <div className="flex items-center justify-between border-t px-2 py-1">
+            <span className="text-[11px] text-muted-foreground">{models.length} models</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 gap-1 px-2 text-[11px]"
+              onClick={() => void refresh()}
+            >
+              <RefreshCw className="size-3" /> Refresh
+            </Button>
+          </div>
+        </Command>
+      )}
+
+      {conversation && <ParameterEditor conversationId={conversation.id} />}
+
+      {error && (
+        <p role="alert" className="border-t p-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {hasMessages && provider && browsing !== provider && (
+        <p className="border-t bg-warning/10 p-2 text-[11px] text-muted-foreground">
+          This conversation already has messages. Picking a model here sends the <em>next</em>{" "}
+          message to {providerLabel(browsing)}; earlier replies stay marked with the model that
+          wrote them.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Per-conversation sampling settings. Unset means "the provider's default". */
+function ParameterEditor({ conversationId }: { conversationId: string }) {
+  const conversation = useConversation(conversationId);
+  const [expanded, setExpanded] = useState(false);
+  const provider = conversation?.provider as ProviderId | null | undefined;
+  const model = conversation?.model;
+  const temperature = conversation?.modelSettings.temperature ?? null;
+  const maxTokens = conversation?.modelSettings.maxOutputTokens ?? null;
+
+  const save = useCallback(
+    async (next: { temperature: number | null; maxOutputTokens: number | null }) => {
+      if (!provider || !model) return;
+      putConversation(await api.setConversationModel(conversationId, provider, model, next));
+    },
+    [conversationId, provider, model],
+  );
+
+  if (!provider || !model) return null;
+  return (
+    <div className="border-t">
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <SlidersHorizontal className="size-3.5" /> Parameters
+        <ChevronDown
+          className={cn("ml-auto size-3 transition-transform", expanded && "rotate-180")}
+        />
+      </button>
+      {expanded && (
+        <div className="space-y-3 px-3 pb-3 text-xs">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label htmlFor="temp-default">Temperature</label>
+              <span className="flex items-center gap-2 text-muted-foreground">
+                {temperature === null ? "default" : temperature.toFixed(1)}
+                <Switch
+                  id="temp-default"
+                  checked={temperature !== null}
+                  onCheckedChange={(on) =>
+                    void save({ temperature: on ? 1 : null, maxOutputTokens: maxTokens })
+                  }
+                  aria-label="Override the model's default temperature"
+                />
+              </span>
+            </div>
+            <Slider
+              min={0}
+              max={2}
+              step={0.1}
+              disabled={temperature === null}
+              value={[temperature ?? 1]}
+              onValueCommit={([v]) =>
+                void save({ temperature: v ?? 1, maxOutputTokens: maxTokens })
+              }
+              aria-label="Temperature"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Some reasoning models reject a custom temperature.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="max-tokens">Max output tokens</label>
+            <Input
+              id="max-tokens"
+              type="number"
+              min={1}
+              max={200000}
+              placeholder="provider default"
+              className="h-8 text-xs"
+              defaultValue={maxTokens ?? ""}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                void save({
+                  temperature,
+                  maxOutputTokens: v ? Math.min(200000, Math.max(1, Number(v))) : null,
+                });
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

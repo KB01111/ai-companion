@@ -1,0 +1,139 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { conversation } from "../../tests/fixtures";
+
+const { api, native } = vi.hoisted(() => ({
+  api: {
+    appReady: vi.fn(),
+    getSettings: vi.fn(),
+    listProviders: vi.fn(),
+    listConversations: vi.fn(),
+    hideCompanion: vi.fn(),
+  },
+  native: { present: true },
+}));
+vi.mock("@/lib/tauri", () => ({
+  api,
+  hasNativeBackend: () => native.present,
+  errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}));
+
+const runtimeProps = vi.fn();
+vi.mock("@/runtime/assistant-runtime", () => ({
+  AssistantRuntime: (props: { threadId: string | undefined; children: React.ReactNode }) => {
+    runtimeProps(props.threadId);
+    return <div data-testid="runtime">{props.children}</div>;
+  },
+}));
+
+const crash = { on: false };
+vi.mock("./Companion", () => ({
+  Companion: () => {
+    if (crash.on) throw new Error("boom in the window");
+    return <div data-testid="companion">companion</div>;
+  },
+}));
+
+import { conversationStore } from "@/features/conversations/conversation-store";
+import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
+
+import { App } from "./App";
+
+beforeEach(() => {
+  native.present = true;
+  crash.on = false;
+  Object.values(api).forEach((f) => f.mockReset());
+  api.appReady.mockResolvedValue(undefined);
+  api.getSettings.mockResolvedValue({});
+  api.listProviders.mockResolvedValue([]);
+  api.listConversations.mockResolvedValue([]);
+  runtimeProps.mockReset();
+  settingsStore.set(DEFAULT_SETTINGS);
+  conversationStore.set({});
+  document.documentElement.className = "";
+});
+
+describe("App boot", () => {
+  it("shows the window once settings are loaded, and tells the backend the first frame is on screen", async () => {
+    render(<App />);
+    expect(await screen.findByTestId("companion")).toBeInTheDocument();
+    await waitFor(() => expect(api.appReady).toHaveBeenCalledTimes(1));
+  });
+
+  it("continues the conversation that was open last time", async () => {
+    api.getSettings.mockResolvedValue({ lastConversationId: "conv-7" });
+    api.listConversations.mockResolvedValue([
+      conversation({ id: "conv-7" }),
+      conversation({ id: "other" }),
+    ]);
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(runtimeProps).toHaveBeenLastCalledWith("conv-7");
+    expect(conversationStore.get()["conv-7"]).toBeDefined();
+  });
+
+  it("starts fresh when the remembered conversation no longer exists", async () => {
+    api.getSettings.mockResolvedValue({ lastConversationId: "deleted" });
+    api.listConversations.mockResolvedValue([conversation({ id: "other" })]);
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(runtimeProps).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("applies the saved theme", async () => {
+    api.getSettings.mockResolvedValue({ theme: "light" });
+    render(<App />);
+    await screen.findByTestId("companion");
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe("light"));
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("does not wait for the provider list to paint", async () => {
+    api.listProviders.mockReturnValue(new Promise(() => undefined));
+    render(<App />);
+    expect(await screen.findByTestId("companion")).toBeInTheDocument();
+  });
+});
+
+describe("App when startup fails", () => {
+  it("explains that the page needs the desktop app, and still reveals the window", async () => {
+    native.present = false;
+    render(<App />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/could not start/i);
+    expect(alert).toHaveTextContent(/only works inside the AI Companion app/i);
+    expect(api.getSettings).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.appReady).toHaveBeenCalled());
+  });
+
+  it("offers to try again and recovers when the backend answers", async () => {
+    api.getSettings.mockRejectedValueOnce(new Error("The database is locked."));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The database is locked.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("companion")).toBeInTheDocument();
+    expect(api.getSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets the user hide a window that cannot start", async () => {
+    api.getSettings.mockRejectedValue(new Error("nope"));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Hide" }));
+    expect(api.hideCompanion).toHaveBeenCalled();
+  });
+
+  it("keeps a rendering crash inside the window instead of leaving it blank", async () => {
+    crash.on = true;
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("boom in the window");
+    error.mockRestore();
+
+    crash.on = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("companion")).toBeInTheDocument();
+  });
+});

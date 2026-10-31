@@ -1,0 +1,141 @@
+import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { ShimmerText } from "@openai/apps-sdk-ui/components/ShimmerText";
+import {
+  AlertTriangle,
+  Ban,
+  Check,
+  ChevronRight,
+  Clock,
+  FolderOpen,
+  Hand,
+  Wrench,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { ApprovalCard } from "@/features/approvals/ApprovalCard";
+import { useToolLive } from "@/runtime/approvals-store";
+import { cn } from "@/lib/utils";
+
+import { str, summarize, toolLabel } from "./tool-labels";
+
+function pretty(value: unknown): string {
+  try {
+    const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    return text.length > 4000 ? `${text.slice(0, 4000)}\n… truncated` : text;
+  } catch {
+    return String(value);
+  }
+}
+
+function Row({ icon, tone, children }: { icon: ReactNode; tone: string; children: ReactNode }) {
+  return (
+    <div className={cn("flex items-center gap-2", tone)}>
+      <span className="shrink-0 [&_svg]:size-3.5">{icon}</span>
+      <span className="min-w-0 truncate">{children}</span>
+    </div>
+  );
+}
+
+/**
+ * How a tool call looks in the transcript. Approval requests render as an inline decision card;
+ * everything else is a compact status line that expands to show the arguments and result.
+ */
+export const ToolCard: ToolCallMessagePartComponent = ({
+  toolCallId,
+  toolName,
+  args,
+  result,
+  isError,
+}) => {
+  const live = useToolLive(toolCallId);
+  const [open, setOpen] = useState(false);
+
+  if (live?.phase === "awaiting-approval") {
+    return (
+      <ApprovalCard
+        toolCallId={toolCallId}
+        approval={live.approval}
+        deciding={live.deciding}
+        error={live.error}
+      />
+    );
+  }
+
+  const finished = result !== undefined;
+  let status: ReactNode;
+  if (!finished) {
+    status = (
+      <Row icon={<Wrench className="animate-pulse" />} tone="text-muted-foreground">
+        <ShimmerText>{`${toolLabel(toolName)}…`}</ShimmerText>
+      </Row>
+    );
+  } else if (isError || live?.phase === "failed") {
+    const kind = live?.phase === "failed" ? live.failure.kind : "error";
+    const message =
+      live?.phase === "failed"
+        ? live.failure.message
+        : (str((result as Record<string, unknown> | null)?.error) ?? "The action failed.");
+    const heading =
+      kind === "rejected"
+        ? { icon: <Hand />, text: "You rejected this action", tone: "text-muted-foreground" }
+        : kind === "expired"
+          ? { icon: <Clock />, text: "Approval expired", tone: "text-warning" }
+          : kind === "denied"
+            ? { icon: <Ban />, text: "Not allowed", tone: "text-destructive" }
+            : kind === "cancelled"
+              ? { icon: <Ban />, text: "Cancelled", tone: "text-muted-foreground" }
+              : { icon: <AlertTriangle />, text: "Failed", tone: "text-destructive" };
+    status = (
+      <Row icon={heading.icon} tone={heading.tone}>
+        <span className="font-medium">{toolLabel(toolName)}</span> · {heading.text}
+        {kind === "denied" || kind === "error" ? `: ${message}` : ""}
+      </Row>
+    );
+  } else {
+    status = (
+      <Row
+        icon={toolName === "list_directory" ? <FolderOpen /> : <Check />}
+        tone="text-muted-foreground"
+      >
+        {summarize(toolName, args, result)}
+      </Row>
+    );
+  }
+
+  return (
+    <div className="my-0.5 rounded-lg border bg-card/50 text-[13px]">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="no-drag flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent/40"
+      >
+        <ChevronRight
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            open && "rotate-90",
+          )}
+        />
+        <div className="min-w-0 flex-1">{status}</div>
+      </button>
+      {open && (
+        <div data-selectable className="space-y-2 border-t px-3 py-2 font-mono text-[12px]">
+          <div>
+            <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+              Arguments
+            </div>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{pretty(args)}</pre>
+          </div>
+          {finished && (
+            <div>
+              <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+                Result
+              </div>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{pretty(result)}</pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,207 @@
+# Architecture
+
+AI Companion is a Tauri 2 desktop app. **Rust owns everything that matters** (credentials, files, persistence, the agent
+loop, approvals, the sandbox); the React frontend is a thin, typed view that cannot reach the network or the file system
+on its own.
+
+```
+┌──────────────────────────── WebView2 (local files only, strict CSP) ────────────────────────────┐
+│  React 19 · assistant-ui (chat) · CopilotKit (interface actions) · WebGPU aurora (worker)       │
+└───────────────▲───────────────────────────────────────────────────────────────┬───────────────┘
+   typed events │ Channel<AgentEvent>                  typed commands (tauri-specta, ACL-scoped)  │
+┌───────────────┴───────────────────────────────────────────────────────────────▼───────────────┐
+│ commands/  app · chat · conversations · providers                                               │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ agent/runtime    run loop (Rig) · history · frontend tools · cancellation · retries             │
+│ agent/providers  Rig clients (OpenAI, Anthropic, OpenRouter) · circuit breaker + rate limiter   │
+│ agent/permissions approvals: one-shot, hash-bound, expiring                                     │
+│ agent/tools      list/read/write (workspace-confined) · run_sandboxed_command (mxc-sdk)         │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ security  paths · endpoint · redaction · secrets (Credential Manager)                           │
+│ storage   SQLite (rusqlite), versioned migrations · settings · audit                            │
+│ windows   companion window · global shortcut · tray                                             │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## The agent run
+
+One `start_run` call per user message. The frontend picks the `runId` itself, so **Stop works even before `start_run`
+has returned** (a cancel that arrives early is remembered for a minute).
+
+1. The backend validates ids, loads the conversation, reads the key from Credential Manager, and persists the user
+   message and an in-progress assistant message in one transaction. The history is **rebuilt from the database**
+   (walking the parent chain of the branch), so a stale or forged client-side history can never reach the model.
+2. Rig's agent streams the reply. Text deltas, tool proposals, usage and the terminal event are published as a
+   versioned (`v: 1`), contiguous-`seq` event stream over a Tauri `Channel`.
+3. A tool call goes through `prepare` (validate and canonicalise the arguments, decide whether approval is needed), then,
+   if gated, an approval, then `execute` from the _prepared_ parameters only, re-checking every precondition because the
+   world may have changed while the user was deciding.
+4. The run ends with an authoritative `parts` list that the UI prefers over its streamed copy, so nothing is dropped or
+   doubled. The assistant message is finalised even when the window was hidden or the run was interrupted; messages
+   still marked running at startup are recovered as incomplete.
+
+Failure handling: transient provider errors (network, timeout, 5xx, 429) are **retried only before any output was
+produced** (after that, retrying would duplicate text); a stream that is quiet for 120 s is aborted, except while a tool
+is waiting for the user; shutdown cancels active runs and waits for them (bounded).
+
+### Approvals
+
+`ApprovalManager` keeps pending approvals in memory (also recorded in SQLite for the audit trail). An approval is created
+for exactly one tool call and carries `hash(prepared params)`; the UI must echo the approval id **and** the hash that it
+displayed. Anything else is refused and changes nothing. An approval is consumed on use, expires after 5 minutes, and is
+cancelled when its run ends. For file writes the parameters include the SHA-256 of the file as it looked when the diff was
+shown: if it changed, nothing is written.
+
+### Interface tools (CopilotKit and AG-UI)
+
+Actions that change the app's own UI (switch theme, open Settings, rename the conversation…) are registered in the
+webview with CopilotKit's `useFrontendTool`. They are sent with the run, validated by Rust (name pattern, cannot shadow a
+native tool, at most 16, schema ≤ 8 KB), offered to the model, and when called Rust asks the webview to run the handler
+and reports the result back. CopilotKit never gets file or provider access and does not render the chat. App context
+(theme, window mode, conversation title, whether a workspace is selected) goes to the model as **labelled data**, never
+as instructions. The Rust event stream is also exposed as an AG-UI agent (`TauriAgent`), so any AG-UI consumer can use it.
+
+## Providers (Rig)
+
+[Rig](https://rig.rs) 0.44 supplies the provider clients, streaming completions, model listing and the agent loop. This
+app adds approvals, persistence and the UI protocol on top. Official OpenAI uses Rig's default (Responses API) route; a
+**custom OpenAI endpoint** uses Chat Completions, which local servers implement far more widely, and its model list is
+shown exactly as the server reports it (OpenAI's own list is narrowed to chat models). Rig and provider errors are
+mapped to one error type with a kind (`auth`, `rate_limited`, `network`, …), a redacted message and retry hints.
+
+Rig 0.45 needs Rust 1.97.1; the project builds on 1.95 (`rust-toolchain.toml`), hence 0.44.
+
+### Resilience (tokio-prompt-orchestrator)
+
+`agent/providers/guard.rs` uses two primitives from the
+[tokio-prompt-orchestrator](https://github.com/Mattbusel/tokio-prompt-orchestrator) crate in front of every provider:
+
+- a **circuit breaker** per provider: five consecutive health failures (network, timeout, server error, provider-side
+  throttling) pause that provider for 30 s, doubling after each failed probe (the crate's behaviour), instead of making
+  the user wait through retries against something that is down;
+- a **token bucket and sliding window** per provider as a local seatbelt against runaway loops and surprise bills. The
+  defaults (60 requests/min, 2 M tokens/min with a 2× burst) are generous: this is not meant to mimic the provider's
+  quota.
+
+Errors that are the user's to fix (bad key, unknown model, malformed request) never count against a provider.
+
+The crate's full pipeline (retrieve → assemble → inference → post-process → stream) is text-in/text-out. This app needs
+structured tool calls and an approval round trip in the middle of a stream, so **only the primitives are used**, not the
+pipeline.
+
+## The command sandbox (MXC)
+
+`run_sandboxed_command` runs one command line through Microsoft's `mxc-sdk` 1.0. The model chooses only the command, a
+working directory inside the workspace and a time limit (≤ 120 s); **the policy is fixed by the app**:
+
+|                  | Process container (default)                                                            | Isolation session (opt-in)                  |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Workspace        | read-only                                                                              | not visible                                 |
+| Writable         | a per-call scratch folder, deleted after                                               | the session's own profile                   |
+| Network          | denied (egress, ingress, loopback)                                                     | **unrestricted** (the SDK offers no choice) |
+| Environment      | scrubbed: nothing inherited; a few names Windows needs, pointing at the scratch folder | the session's                               |
+| Output           | read on separate threads, capped at 32 KB per stream while it is produced              | same                                        |
+| Cancel / timeout | the process is killed; timeout is a normal result                                      | same                                        |
+
+The blocking SDK calls run on blocking threads. A process container needs a workspace; an isolation session refuses a
+working directory. The approval card shows the command and all of this in words, and Settings changes made after approval
+are honoured (the approved backend must still be allowed). Output is redacted before it goes back to the model, and the
+audit log keeps the command line but not the output.
+
+`cmd /c dir` fails inside the process container even on its own writable scratch folder (so it is not the policy), and
+PowerShell cannot start in the minimal environment; the tool's description tells the model to use `list_directory` or
+`cmd /c for %f in (*) do @echo %f`. `enumerate_paths` was tried and does not help.
+
+## Storage
+
+SQLite via `rusqlite` (bundled), owned by Rust: `conversations`, `messages` (a tree: `parent_id`), `settings`,
+`model_cache`, `runs`, `tool_executions`, `approvals`, `audit_log`, with a versioned, transactional migration runner (a
+failed migration rolls back; a database from a newer version is refused). Writes go through one connection on a blocking
+thread. **No secrets are stored here**: keys are in Credential Manager, accessed by a trait (`SecretStore`) with an
+in-memory implementation for tests.
+
+`tests/sql_statements.rs` scans the source for SQL string literals (expanding the few `format!` templates it knows) and
+**compiles every statement against the migrated schema**, so a typo in a rarely-run query fails the build. It is itself
+checked: an unknown placeholder fails the test rather than being skipped, and a mutation (a misspelled column) was shown to
+be caught.
+
+## Frontend
+
+- **assistant-ui** runs the chat with `useLocalRuntime` plus a custom `ChatModelAdapter`, and `useRemoteThreadListRuntime`
+  for multiple conversations backed by SQLite. The adapter yields _cumulative_ content, throttled to about one snapshot
+  per two frames; the message tree (branching, regenerate) belongs to assistant-ui, persistence to Rust.
+- **State** outside assistant-ui is three small external stores (settings, pending approvals, conversation metadata).
+- **Typed IPC**: `tauri-specta` generates `src/bindings.ts` from the Rust commands and events (`export_bindings` test; CI
+  fails if the committed file differs). All calls go through `src/lib/tauri.ts`, which turns `{status, error}` results
+  into exceptions with the backend's error code.
+- **Styling**: Tailwind 4 and shadcn/ui; one token layer (`src/styles/tokens.css`). OpenAI's Apps SDK UI is used only for
+  its `ShimmerText`, through a CSS bridge, because importing its global CSS would reset Tailwind's theme.
+- **Windows**: one frameless, non-transparent window (`shadow: true`), compact 560×120 and expanded 620×720 sharing one
+  runtime so a draft survives switching. Closing hides to the tray; Quit is explicit. Settings opens by expanding the
+  window first, because a dialog does not fit in 120 px.
+
+### Graphics
+
+A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by `GraphicsEngine`:
+
+- runs in a **Web Worker on an `OffscreenCanvas`** when the platform supports it (capability-checked), else on the main
+  thread, else a CSS gradient; the render loop is outside React, which only sends small semantic messages;
+- profiles **Ultra / High / Balanced / Eco** set the frame cap (240/120/60/30) and render scale (1.0/0.8/0.55/0.4); on
+  battery the profile is capped at Balanced, and below 20 % charge it drops to Eco; reduced motion renders about one
+  frame per second; a hidden window stops the loop completely (not throttled);
+- the agent state drives the look, and **only from real events**: thinking (run started, tool finished), streaming (text
+  arrives), tool (a tool is running), awaiting approval (a calm, amber state), completed, error;
+- device loss is recovered up to three times, then the CSS fallback takes over; failures are reported with the reason;
+- a dev-only overlay (Ctrl+Shift+G) shows **CPU-side** numbers (frame-to-frame rate, encode time) and says plainly that GPU
+  time is not measured.
+
+## Security decisions
+
+- **No remote code, no telemetry**: the CSP is `default-src 'self'` with `connect-src ipc: http://ipc.localhost`; there are
+  no analytics, crash reporters or CDNs. CopilotKit's telemetry helper (`@scarf/scarf`) has its install script disabled
+  in `pnpm-workspace.yaml`.
+- **Capabilities**: `capabilities/default.json` grants the `main` window only the app's own commands (generated from
+  `build.rs`'s list) plus `autostart` enable/disable/is-enabled and event listen/unlisten. The test
+  `capability_grants_exactly_the_registered_commands` fails on drift, wildcards, `:default` set grants, a remote origin, or
+  any `fs:`/`shell:`/`http:`/`opener:`/`process:` permission.
+- **Paths** (`security/paths.rs`): reject `..`, UNC and device paths, alternate data streams and reserved names; resolve
+  and canonicalise the nearest existing ancestor to defeat link escapes; treat `.env`, key files and `.git` as sensitive;
+  re-check at execution time.
+- **Endpoints** (`security/endpoint.rs`): https only, except `http` for loopback; no credentials in URLs.
+- **Redaction** (`security/redact.rs`): key-shaped strings and bearer tokens are removed from errors, logs, audit entries
+  and command output.
+- **Dev tooling cannot ship**: `devtools` and `mcp-bridge` are optional features gated on `debug_assertions`, with a
+  `compile_error!` otherwise; the MCP bridge binds to 127.0.0.1 instead of its default of every interface; CI inspects the
+  release binary for their markers.
+
+## The 12-tool review
+
+| #   | Tool                          | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **tauri-specta**              | In use from the start; the generated bindings are checked for drift. Pinned to the `rc.26` release candidates (v2 has no stable release) together with `specta` and `specta-typescript`.                                                                                                                                                                                                                                                                                                                                                                       |
+| 2   | **Tauri MCP server**          | Added, dev only (`mcp-bridge` feature, `.mcp.json`). The plugin starts and listens on 127.0.0.1:9223 (seen in the app's log). The server is a pinned dev dependency (`mcp-server-tauri`) and answers an MCP handshake in about a second; no agent-driven session was run, and the real app was driven through WebView2's debugging port instead.                                                                                                                                                                                                               |
+| 3   | **CrabNebula DevTools**       | Added, dev only (`devtools` feature). Starts and prints its dashboard URL. It installs the global tracing subscriber itself, so it replaces the app's own in that mode.                                                                                                                                                                                                                                                                                                                                                                                        |
+| 4   | **WebdriverIO Tauri service** | Added with the `external` provider (tauri-driver + Edge WebDriver), which tests the **release binary** without any test plugin inside the app. Uses an isolated data folder. See "What is and isn't verified" in the README for whether it was run.                                                                                                                                                                                                                                                                                                            |
+| 5   | **SQLx**                      | **Not adopted.** It cannot coexist with `rusqlite` in one dependency graph: both link the native `sqlite3` library, and `sqlx-sqlite 0.9` needs `libsqlite3-sys < 0.38` while `rusqlite 0.41` needs `^0.39` (cargo refuses: "only one package may specify the same links value"). Moving to SQLx would be an async rewrite of the whole storage layer for compile-time query checking, which `tests/sql_statements.rs` provides. The versioned migrations are the app's own runner. Worth revisiting if the storage layer is ever rewritten for other reasons. |
+| 6   | **Schemars**                  | In use: every tool's argument and result schema is derived from the Rust type that parses or produces it (`schema_for`), inlined and stripped of meta keys and nullable noise, with tests that the schema limits equal the limits the code enforces.                                                                                                                                                                                                                                                                                                           |
+| 7   | **Renovate**                  | `renovate.json` added and validated with `renovate-config-validator --strict`. It only does anything once the Renovate GitHub app is installed on the repository. Rules hold back the pinned/incompatible set (tauri-specta trio, Rig < 0.45, rxjs < 8, the wdio family < 10) and group related packages.                                                                                                                                                                                                                                                      |
+| 8   | **Knip + MCP**                | Knip runs clean and is part of CI; it found and removed six unused dependencies, five unused UI components and several exports. The `@knip/mcp` server is configured in `.mcp.json` and answers an MCP handshake from the pinned install; it was not driven by an AI client.                                                                                                                                                                                                                                                                                   |
+| 9   | **cargo-nextest**             | In use (`.config/nextest.toml`, a `ci` profile with JUnit output, a concurrency cap for the container tests).                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 10  | **cargo-deny**                | In use (`deny.toml`): advisories, licences (permissive only), banned crates (no OpenSSL; TLS is rustls), sources.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 11  | **Rig + Rig Cassette**        | Rig is the framework (above). **Cassette not adopted**: `rig-cassette 0.46.0-rc.1` needs Rust 1.97.1 and Rig 0.46. The same code paths are tested deterministically by the wiremock-based suites; revisit when the toolchain is raised.                                                                                                                                                                                                                                                                                                                        |
+| 12  | **TypeGPU**                   | **Evaluated, not adopted.** The graphics code is one WGSL fragment shader and a 64-byte uniform; TypeGPU's typed layouts and shader generation would add a dependency and a build step for very little gain here, and the shader needs to stay a plain string a worker can compile. It becomes attractive if the effects grow to several pipelines or compute passes.                                                                                                                                                                                          |
+
+## Bugs found by running the real app (and fixed)
+
+Unit and integration tests were green when these were found by actually using the app, which is the reason the real-app
+checks exist:
+
+1. **Settings opened inside the 120 px launcher** and was unusable; opening it now expands the window first.
+2. **A pending approval could be hidden inside a collapsed "1 tool call" row** while the whole run waited. The tool group
+   now opens while any approval is pending.
+3. **The aurora was invisible behind the conversation**: the thread root had an opaque background.
+4. **Every model on a custom OpenAI-compatible endpoint was hidden** by a name filter meant only for OpenAI's own catalog.
+5. **The "use this model id" option was invisible** exactly when the typed id matched nothing in the list (cmdk hides an
+   empty group).
+6. The model picker's state is now reset by remounting instead of an effect, and several effects that set state on
+   mount were restructured.

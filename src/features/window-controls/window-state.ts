@@ -1,0 +1,106 @@
+import { useEffect } from "react";
+
+import { events } from "@/bindings";
+import { notify } from "@/features/notices/notice-store";
+import { Store, useStore } from "@/lib/store";
+import { api, errorMessage } from "@/lib/tauri";
+import { settingsStore, updateSettings } from "@/features/settings/settings-store";
+import type { Presentation } from "@/bindings";
+
+/** Whether the companion window is on screen. Rendering work is suspended while it is not. */
+export const visibilityStore = new Store<boolean>(true);
+
+export interface SettingsDialogState {
+  open: boolean;
+  section: SettingsSection;
+}
+const SETTINGS_SECTIONS = ["general", "providers", "commands", "graphics", "about"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+export function isSettingsSection(value: unknown): value is SettingsSection {
+  return typeof value === "string" && (SETTINGS_SECTIONS as readonly string[]).includes(value);
+}
+export const settingsDialogStore = new Store<SettingsDialogState>({
+  open: false,
+  section: "general",
+});
+
+export function openSettings(section: SettingsDialogState["section"] = "general"): void {
+  settingsDialogStore.set({ open: true, section });
+  // The compact launcher is 120 px tall: far too small for a dialog. Grow the window first.
+  if (settingsStore.get().presentation === "compact") {
+    void setPresentation("expanded").catch((error: unknown) => {
+      notify("error", errorMessage(error));
+    });
+  }
+}
+
+export function closeSettings(): void {
+  settingsDialogStore.update((s) => ({ ...s, open: false }));
+}
+
+export function useSettingsDialog(): SettingsDialogState {
+  return useStore(settingsDialogStore);
+}
+
+export function useWindowVisible(): boolean {
+  return useStore(visibilityStore);
+}
+
+export async function setPresentation(mode: Presentation): Promise<void> {
+  settingsStore.update((s) => ({ ...s, presentation: mode }));
+  try {
+    await api.setPresentation(mode);
+  } catch (error) {
+    // Roll back to what the backend says is true.
+    settingsStore.update((s) => ({
+      ...s,
+      presentation: mode === "compact" ? "expanded" : "compact",
+    }));
+    throw error;
+  }
+}
+
+export function togglePresentation(): Promise<void> {
+  return setPresentation(settingsStore.get().presentation === "compact" ? "expanded" : "compact");
+}
+
+export function toggleAlwaysOnTop(): Promise<unknown> {
+  return updateSettings({ alwaysOnTop: !settingsStore.get().alwaysOnTop });
+}
+
+/**
+ * Keeps UI state in step with the native window: visibility (also reported by the webview's own
+ * page-visibility signal) and presentation changes triggered from the tray or the backend.
+ */
+export function useWindowEvents(handlers: {
+  onNavigate: (target: "new-conversation" | "settings") => void;
+}): void {
+  const { onNavigate } = handlers;
+  useEffect(() => {
+    const unlisten: Array<() => void> = [];
+    let cancelled = false;
+    const track = (pending: Promise<() => void>) => {
+      void pending.then((fn) => (cancelled ? fn() : unlisten.push(fn)));
+    };
+
+    track(events.visibilityChanged.listen((e) => visibilityStore.set(e.payload.visible)));
+    track(
+      events.presentationChanged.listen((e) =>
+        settingsStore.update((s) => ({ ...s, presentation: e.payload.mode })),
+      ),
+    );
+    track(events.navigate.listen((e) => onNavigate(e.payload.target)));
+
+    const onDomVisibility = () => {
+      if (document.hidden) visibilityStore.set(false);
+    };
+    document.addEventListener("visibilitychange", onDomVisibility);
+
+    return () => {
+      cancelled = true;
+      unlisten.forEach((fn) => fn());
+      document.removeEventListener("visibilitychange", onDomVisibility);
+    };
+  }, [onNavigate]);
+}

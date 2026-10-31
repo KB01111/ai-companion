@@ -1,0 +1,110 @@
+/**
+ * Typed facade over the generated tauri-specta bindings.
+ *
+ * Generated commands return `{ status, data | error }`; the app prefers exceptions, so every
+ * result goes through `unwrap`, which throws a `CommandFailure` carrying the backend's error code.
+ * All native calls go through this module, which keeps the rest of the UI free of IPC details and
+ * gives tests a single seam to mock.
+ */
+import { commands, type CommandError, type ErrorCode } from "@/bindings";
+
+/** Whether the page is running inside the desktop app (Tauri injects its IPC bridge). */
+export function hasNativeBackend(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+class CommandFailure extends Error {
+  readonly code: ErrorCode | "unknown";
+
+  constructor(error: CommandError | { code: "unknown"; message: string }) {
+    super(error.message);
+    this.name = "CommandFailure";
+    this.code = error.code;
+  }
+}
+
+type Result<T> = { status: "ok"; data: T } | { status: "error"; error: CommandError };
+
+async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
+  let result: Result<T>;
+  try {
+    result = await pending;
+  } catch (e) {
+    // A rejection that is not a command error: the IPC layer itself failed (denied, not running).
+    throw new CommandFailure({
+      code: "unknown",
+      message: e instanceof Error ? e.message : String(e),
+    });
+  }
+  if (result.status === "error") throw new CommandFailure(result.error);
+  return result.data;
+}
+
+export const api = {
+  appReady: () => commands.appReady(),
+  getAppInfo: () => unwrap(commands.getAppInfo()),
+  getSettings: () => commands.getSettings(),
+  getSandboxStatus: () => commands.getSandboxStatus(),
+  updateSettings: (patch: Parameters<typeof commands.updateSettings>[0]) =>
+    unwrap(commands.updateSettings(patch)),
+  setShortcut: (accelerator: string) => unwrap(commands.setShortcut(accelerator)),
+  setPresentation: (mode: Parameters<typeof commands.setPresentation>[0]) =>
+    unwrap(commands.setPresentation(mode)),
+  showCompanion: () => commands.showCompanion(),
+  hideCompanion: () => commands.hideCompanion(),
+  quitApp: () => commands.quitApp(),
+  checkForUpdates: (install = false) => unwrap(commands.checkForUpdates(install)),
+
+  listProviders: () => unwrap(commands.listProviders()),
+  saveApiKey: (provider: Parameters<typeof commands.saveApiKey>[0], key: string) =>
+    unwrap(commands.saveApiKey(provider, key)),
+  removeApiKey: (provider: Parameters<typeof commands.removeApiKey>[0]) =>
+    unwrap(commands.removeApiKey(provider)),
+  testProvider: (provider: Parameters<typeof commands.testProvider>[0], key: string | null) =>
+    unwrap(commands.testProvider(provider, key)),
+  listModels: (provider: Parameters<typeof commands.listModels>[0], refresh = false) =>
+    unwrap(commands.listModels(provider, refresh)),
+  setProviderEndpoint: (
+    provider: Parameters<typeof commands.setProviderEndpoint>[0],
+    endpoint: string | null,
+  ) => unwrap(commands.setProviderEndpoint(provider, endpoint)),
+
+  listConversations: (query: string | null = null) => unwrap(commands.listConversations(query)),
+  createConversation: (
+    provider: Parameters<typeof commands.createConversation>[0] = null,
+    model: string | null = null,
+  ) => unwrap(commands.createConversation(provider, model)),
+  renameConversation: (id: string, title: string) => unwrap(commands.renameConversation(id, title)),
+  deleteConversation: (id: string) => unwrap(commands.deleteConversation(id)),
+  loadThread: (id: string) => unwrap(commands.loadThread(id)),
+  setConversationModel: (
+    id: string,
+    provider: Parameters<typeof commands.setConversationModel>[1],
+    model: string,
+    settings: Parameters<typeof commands.setConversationModel>[3],
+  ) => unwrap(commands.setConversationModel(id, provider, model, settings)),
+  pickWorkspace: (id: string) => unwrap(commands.pickWorkspace(id)),
+  clearWorkspace: (id: string) => unwrap(commands.clearWorkspace(id)),
+  listTools: () => commands.listTools(),
+
+  startRun: (
+    request: Parameters<typeof commands.startRun>[0],
+    onEvent: Parameters<typeof commands.startRun>[1],
+  ) => unwrap(commands.startRun(request, onEvent)),
+  cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
+  resolveApproval: (
+    approvalId: string,
+    toolCallId: string,
+    paramsHash: string,
+    decision: Parameters<typeof commands.resolveApproval>[3],
+  ) => unwrap(commands.resolveApproval(approvalId, toolCallId, paramsHash, decision)),
+  submitFrontendToolResult: (
+    runId: string,
+    toolCallId: string,
+    outcome: Parameters<typeof commands.submitFrontendToolResult>[2],
+  ) => unwrap(commands.submitFrontendToolResult(runId, toolCallId, outcome)),
+};
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

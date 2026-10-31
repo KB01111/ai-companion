@@ -1,0 +1,196 @@
+//! SQLite persistence. The Rust core is the only code that touches the database; the frontend
+//! can only call narrow, typed commands.
+
+pub mod audit;
+pub mod conversations;
+pub mod kv;
+pub mod messages;
+pub mod models;
+
+use std::{
+    path::Path,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use rusqlite::Connection;
+
+use crate::error::{AppError, AppResult};
+
+pub struct Migration {
+    pub version: i32,
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+pub const MIGRATIONS: &[Migration] =
+    &[Migration { version: 1, name: "init", sql: include_str!("../../migrations/0001_init.sql") }];
+
+pub fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+#[derive(Clone)]
+pub struct Db {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> AppResult<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init(conn, MIGRATIONS)
+    }
+
+    pub fn open_in_memory() -> AppResult<Self> {
+        Self::init(Connection::open_in_memory()?, MIGRATIONS)
+    }
+
+    pub fn open_with_migrations(path: &Path, migrations: &[Migration]) -> AppResult<Self> {
+        Self::init(Connection::open(path)?, migrations)
+    }
+
+    fn init(mut conn: Connection, migrations: &[Migration]) -> AppResult<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 5000;",
+        )?;
+        migrate(&mut conn, migrations)?;
+        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+    }
+
+    /// Run a closure with the connection on the current thread.
+    pub fn with<T>(&self, f: impl FnOnce(&mut Connection) -> AppResult<T>) -> AppResult<T> {
+        let mut guard = self.conn.lock().map_err(|_| AppError::Database("database lock poisoned".into()))?;
+        f(&mut guard)
+    }
+
+    /// Run a closure on a blocking thread so the async runtime is never stalled by SQLite.
+    pub async fn call<T, F>(&self, f: F) -> AppResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> AppResult<T> + Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || db.with(f))
+            .await
+            .map_err(|e| AppError::Internal(format!("database task failed: {e}")))?
+    }
+
+    pub fn schema_version(&self) -> AppResult<i32> {
+        self.with(|c| Ok(c.pragma_query_value(None, "user_version", |r| r.get(0))?))
+    }
+}
+
+/// Apply every migration newer than `PRAGMA user_version`, each in its own transaction.
+pub fn migrate(conn: &mut Connection, migrations: &[Migration]) -> AppResult<()> {
+    let current: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let latest = migrations.iter().map(|m| m.version).max().unwrap_or(0);
+    if current > latest {
+        return Err(AppError::Database(format!(
+            "database schema v{current} is newer than this application supports (v{latest})"
+        )));
+    }
+    for m in migrations.iter().filter(|m| m.version > current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(m.sql)
+            .map_err(|e| AppError::Database(format!("migration {} ({}) failed: {e}", m.version, m.name)))?;
+        tx.pragma_update(None, "user_version", m.version)?;
+        tx.commit()?;
+        tracing::info!(version = m.version, name = m.name, "applied database migration");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fresh_database_reaches_latest_version() {
+        let db = Db::open_in_memory().unwrap();
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.last().unwrap().version);
+        let tables: Vec<String> = db
+            .with(|c| {
+                let mut s = c.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")?;
+                let rows = s.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+                Ok(rows)
+            })
+            .unwrap();
+        for t in [
+            "approvals",
+            "audit_log",
+            "conversations",
+            "messages",
+            "model_cache",
+            "runs",
+            "settings",
+            "tool_executions",
+        ] {
+            assert!(tables.iter().any(|x| x == t), "missing table {t}");
+        }
+    }
+
+    #[test]
+    fn migrations_are_incremental_and_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        let v1 = &MIGRATIONS[..1];
+        let extra = [
+            Migration { version: 1, name: "init", sql: MIGRATIONS[0].sql },
+            Migration { version: 2, name: "add_note", sql: "ALTER TABLE conversations ADD COLUMN note TEXT;" },
+        ];
+
+        let db = Db::open_with_migrations(&path, v1).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 1);
+        db.with(|c| {
+            c.execute("INSERT INTO conversations (id, created_at, updated_at) VALUES ('c1', 1, 1)", [])?;
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+
+        // Upgrading keeps existing data.
+        let db = Db::open_with_migrations(&path, &extra).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 2);
+        let count: i64 = db
+            .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM conversations WHERE id = 'c1'", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(count, 1);
+        drop(db);
+
+        // Re-opening applies nothing new.
+        let db = Db::open_with_migrations(&path, &extra).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 2);
+    }
+
+    #[test]
+    fn refuses_databases_from_the_future() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("future.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        assert!(Db::open(&path).is_err());
+    }
+
+    #[test]
+    fn failed_migration_rolls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.db");
+        let bad =
+            [Migration { version: 1, name: "bad", sql: "CREATE TABLE ok (id INTEGER); SELECT * FROM nonexistent;" }];
+        assert!(Db::open_with_migrations(&path, &bad).is_err());
+        let conn = Connection::open(&path).unwrap();
+        let v: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(v, 0);
+        let exists: i64 =
+            conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'ok'", [], |r| r.get(0)).unwrap();
+        assert_eq!(exists, 0);
+    }
+}

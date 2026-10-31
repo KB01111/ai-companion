@@ -1,0 +1,501 @@
+//! LLM providers, built on [Rig](https://rig.rs).
+//!
+//! Rig supplies the provider clients (OpenAI, Anthropic, OpenRouter), request/stream encoding and
+//! decoding, model listing and credential verification. This module is the thin layer that
+//! (a) maps the app's provider identities, stored keys and endpoint overrides onto Rig clients,
+//! and (b) maps Rig's errors onto the app's error taxonomy, redacting anything key-shaped.
+
+pub mod guard;
+
+use std::{collections::HashMap, time::Duration};
+
+use http::header::RETRY_AFTER;
+use rig_agent::run::PromptError;
+use rig_core::{
+    error::{ErrorKind, ErrorReport},
+    operation::Completion,
+    providers::{
+        anthropic::{Anthropic, AnthropicConfig},
+        openai::{wire::OPENROUTER, OpenAI, OpenAIConfig},
+    },
+    DynModel,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use specta::Type;
+
+use crate::{
+    error::AppResult,
+    security::{endpoint::validate_endpoint, redact::redact},
+    storage::kv,
+};
+
+pub const ENDPOINTS_KEY: &str = "providerEndpoints";
+pub const ANTHROPIC_DEFAULT_MAX_TOKENS: u64 = 8192;
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProviderErrorKind {
+    Auth,
+    RateLimited { retry_after_secs: Option<u64> },
+    Network,
+    Timeout,
+    BadRequest,
+    ModelNotFound,
+    Server,
+    Protocol,
+    Cancelled,
+    NotConfigured,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{message}")]
+pub struct ProviderError {
+    pub kind: ProviderErrorKind,
+    pub message: String,
+}
+
+impl ProviderError {
+    pub fn new(kind: ProviderErrorKind, message: impl Into<String>) -> Self {
+        Self { kind, message: redact(&message.into()) }
+    }
+
+    pub fn protocol(message: impl Into<String>) -> Self {
+        Self::new(ProviderErrorKind::Protocol, message)
+    }
+
+    pub fn not_configured(provider: ProviderId) -> Self {
+        Self::new(
+            ProviderErrorKind::NotConfigured,
+            format!("No API key is configured for {}. Add one in Settings.", provider.label()),
+        )
+    }
+
+    /// Whether retrying the same request (before any output was produced) can help.
+    pub fn retryable(&self) -> bool {
+        matches!(
+            self.kind,
+            ProviderErrorKind::RateLimited { .. }
+                | ProviderErrorKind::Network
+                | ProviderErrorKind::Timeout
+                | ProviderErrorKind::Server
+        )
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self.kind {
+            ProviderErrorKind::RateLimited { retry_after_secs: Some(s) } => Some(Duration::from_secs(s)),
+            _ => None,
+        }
+    }
+
+    /// Classify an HTTP failure by status code.
+    pub fn from_status(status: Option<u16>, body: &str, retry_after_secs: Option<u64>) -> Self {
+        let detail = extract_error_message(body);
+        let kind = match status {
+            Some(401) | Some(403) => ProviderErrorKind::Auth,
+            Some(404) => ProviderErrorKind::ModelNotFound,
+            Some(408) => ProviderErrorKind::Timeout,
+            Some(429) => ProviderErrorKind::RateLimited { retry_after_secs },
+            Some(500..=599) => ProviderErrorKind::Server,
+            Some(_) => ProviderErrorKind::BadRequest,
+            None => ProviderErrorKind::Protocol,
+        };
+        let prefix = match (&kind, status) {
+            (ProviderErrorKind::Auth, _) => "The provider rejected the API key".to_string(),
+            (ProviderErrorKind::RateLimited { .. }, _) => "Rate limit reached".to_string(),
+            (ProviderErrorKind::ModelNotFound, _) => "Model or endpoint not found".to_string(),
+            (ProviderErrorKind::Server, Some(s)) => format!("The provider had a server error ({s})"),
+            (_, Some(s)) => format!("The provider rejected the request ({s})"),
+            (_, None) => "The provider reported an error".to_string(),
+        };
+        let message = if detail.is_empty() { prefix } else { format!("{prefix}: {detail}") };
+        Self::new(kind, message)
+    }
+
+    /// Map a Rig provider error.
+    pub fn from_rig(e: &rig_core::ProviderError) -> Self {
+        use rig_core::ProviderError as R;
+        match e {
+            R::InvalidAuthentication(resp) => Self::from_status(Some(401), &resp.body, None),
+            R::ProviderResponse(resp) => {
+                let retry = resp
+                    .headers
+                    .as_ref()
+                    .and_then(|h| h.get(RETRY_AFTER))
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.trim().parse::<u64>().ok());
+                Self::from_status(resp.status.map(|s| s.as_u16()), &resp.body, retry)
+            }
+            R::Http(inner) => {
+                let text = inner.to_string();
+                let lower = text.to_ascii_lowercase();
+                let kind = if lower.contains("timed out") || lower.contains("timeout") {
+                    ProviderErrorKind::Timeout
+                } else {
+                    ProviderErrorKind::Network
+                };
+                Self::new(kind, format!("network error: {text}"))
+            }
+            R::Truncated => {
+                Self::new(ProviderErrorKind::Network, "The connection ended before the model finished its reply.")
+            }
+            R::Relayed(report) => Self::from_report(report),
+            other => Self::protocol(other.to_string()),
+        }
+    }
+
+    /// Map the structured report Rig's agent bus relays for stream failures.
+    pub fn from_report(report: &ErrorReport) -> Self {
+        if let Some(resp) = &report.provider_response {
+            let retry = resp
+                .headers
+                .as_ref()
+                .and_then(|h| h.get(RETRY_AFTER))
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse::<u64>().ok());
+            return Self::from_status(resp.status.map(|s| s.as_u16()).or(report.http_status), &resp.body, retry);
+        }
+        if let Some(status) = report.http_status {
+            return Self::from_status(Some(status), &report.message, None);
+        }
+        let lower = report.message.to_ascii_lowercase();
+        match report.kind {
+            ErrorKind::Timeout => Self::new(ProviderErrorKind::Timeout, report.message.clone()),
+            ErrorKind::Cancelled => Self::new(ProviderErrorKind::Cancelled, report.message.clone()),
+            ErrorKind::Http if lower.contains("timed out") || lower.contains("timeout") => {
+                Self::new(ProviderErrorKind::Timeout, format!("network error: {}", report.message))
+            }
+            ErrorKind::Http => Self::new(ProviderErrorKind::Network, format!("network error: {}", report.message)),
+            _ if report.retryable => Self::new(ProviderErrorKind::Network, report.message.clone()),
+            _ => Self::protocol(report.message.clone()),
+        }
+    }
+
+    /// Map an error from Rig's agent loop.
+    pub fn from_prompt(e: &PromptError) -> Self {
+        match e {
+            PromptError::Provider(p) => Self::from_rig(p),
+            PromptError::Report(report) => Self::from_report(report),
+            PromptError::Cancelled { .. } => Self::new(ProviderErrorKind::Cancelled, "The run was cancelled."),
+            PromptError::UnknownToolCall { tool_name, .. } => {
+                Self::protocol(format!("The model tried to call an unavailable tool ('{tool_name}')."))
+            }
+            other => Self::protocol(other.to_string()),
+        }
+    }
+}
+
+/// Pull a human message out of the common `{"error": {"message": ...}}` shapes.
+pub fn extract_error_message(body: &str) -> String {
+    let trimmed = body.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        let candidates =
+            [v.pointer("/error/message"), v.pointer("/error"), v.pointer("/message"), v.pointer("/detail")];
+        for c in candidates.into_iter().flatten() {
+            if let Some(s) = c.as_str() {
+                return s.chars().take(500).collect();
+            }
+        }
+    }
+    trimmed.chars().take(300).collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Provider identities
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderId {
+    OpenAi,
+    Anthropic,
+    OpenRouter,
+}
+
+impl ProviderId {
+    pub const ALL: [ProviderId; 3] = [Self::OpenAi, Self::Anthropic, Self::OpenRouter];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::OpenAi => "openai",
+            Self::Anthropic => "anthropic",
+            Self::OpenRouter => "openrouter",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::OpenAi => "OpenAI",
+            Self::Anthropic => "Anthropic",
+            Self::OpenRouter => "OpenRouter",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+
+    pub fn default_endpoint(&self) -> &'static str {
+        match self {
+            Self::OpenAi => "https://api.openai.com/v1",
+            Self::Anthropic => "https://api.anthropic.com/v1",
+            Self::OpenRouter => "https://openrouter.ai/api/v1",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: Option<String>,
+    pub context_window: Option<u32>,
+}
+
+/// Per-provider base URL overrides chosen by the user (validated when saved).
+pub fn endpoint_overrides(conn: &rusqlite::Connection) -> AppResult<HashMap<String, String>> {
+    Ok(kv::get::<HashMap<String, String>>(conn, ENDPOINTS_KEY)?.unwrap_or_default())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rig clients
+// ---------------------------------------------------------------------------------------------
+
+/// A provider bound to a credential and optional endpoint override. Rig clients are cheap to
+/// build, so they are created per use and never hold a key longer than the operation.
+pub struct ProviderHandle {
+    pub id: ProviderId,
+    api_key: String,
+    endpoint: Option<String>,
+}
+
+enum Client {
+    OpenAi { client: Box<OpenAI>, custom_endpoint: bool },
+    Anthropic(Box<Anthropic>),
+}
+
+impl ProviderHandle {
+    pub fn new(id: ProviderId, api_key: &str, endpoint: Option<&str>) -> AppResult<Self> {
+        let endpoint = endpoint.map(str::trim).filter(|e| !e.is_empty());
+        if let Some(e) = endpoint {
+            validate_endpoint(e)?;
+        }
+        Ok(Self { id, api_key: api_key.trim().to_string(), endpoint: endpoint.map(str::to_string) })
+    }
+
+    fn client(&self) -> Client {
+        let base = self.endpoint.as_deref().map(|e| e.trim_end_matches('/').to_string());
+        match self.id {
+            ProviderId::OpenAi => {
+                let mut config = OpenAIConfig::new(self.api_key.clone());
+                if let Some(b) = &base {
+                    config = config.with_base_url(b.clone());
+                }
+                Client::OpenAi { client: Box::new(config.client()), custom_endpoint: base.is_some() }
+            }
+            ProviderId::OpenRouter => {
+                let mut config = OpenAIConfig::with_key(&OPENROUTER, self.api_key.clone());
+                if let Some(b) = &base {
+                    config = config.with_base_url(b.clone());
+                }
+                Client::OpenAi { client: Box::new(config.client()), custom_endpoint: false }
+            }
+            ProviderId::Anthropic => {
+                let mut config = AnthropicConfig::new(self.api_key.clone());
+                if let Some(b) = &base {
+                    config = config.with_base_url(b);
+                }
+                Client::Anthropic(Box::new(config.client()))
+            }
+        }
+    }
+
+    /// The streaming-capable completion model for `model`.
+    ///
+    /// Official OpenAI uses Rig's default route (the Responses API). A custom OpenAI endpoint is
+    /// assumed to be an OpenAI-compatible server and uses Chat Completions, which those servers
+    /// implement far more widely.
+    pub fn completion_model(&self, model: &str) -> DynModel<Completion> {
+        match self.client() {
+            Client::OpenAi { client, custom_endpoint: true } => client.chat(model).erase(),
+            Client::OpenAi { client, custom_endpoint: false } => client.completion(model).erase(),
+            Client::Anthropic(client) => {
+                // The Messages API requires `max_tokens`. Rig knows sensible defaults for the
+                // models it has seen; for any other id (a newer model, a typed-in name) fall back
+                // to a fixed value so the request is still valid. A conversation's own limit wins.
+                let mut model = client.completion(model);
+                if model.wire.default_max_tokens.is_none() {
+                    model.wire = model.wire.with_default_max_tokens(ANTHROPIC_DEFAULT_MAX_TOKENS);
+                }
+                model.erase()
+            }
+        }
+    }
+
+    pub async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        let list = match self.client() {
+            Client::OpenAi { client, .. } => client.list_models().await,
+            Client::Anthropic(client) => client.list_models().await,
+        }
+        .map_err(|e| ProviderError::from_rig(&e))?;
+
+        // OpenAI's own catalog mixes in embeddings, speech and image models, so it is narrowed to
+        // chat models. A custom endpoint (LM Studio, Ollama, vLLM, ...) names its models however it
+        // likes and serves what it lists, so nothing may be hidden there.
+        let narrow_to_chat = narrows_to_chat_models(self.id, self.endpoint.as_deref());
+        let mut models: Vec<ModelInfo> = list
+            .into_iter()
+            .filter(|m| !narrow_to_chat || is_openai_chat_model(&m.id))
+            .map(|m| ModelInfo { name: m.name.filter(|n| n != &m.id), context_window: m.context_length, id: m.id })
+            .collect();
+        models.sort_by(|a, b| a.id.cmp(&b.id));
+        models.dedup_by(|a, b| a.id == b.id);
+        Ok(models)
+    }
+
+    /// Check that the provider accepts the credential, without generating tokens.
+    pub async fn verify(&self) -> Result<String, ProviderError> {
+        match self.client() {
+            Client::OpenAi { client, .. } => client.verify().await,
+            Client::Anthropic(client) => client.verify().await,
+        }
+        .map_err(|e| ProviderError::from_rig(&e))?;
+        Ok(format!("Connected to {}. The API key was accepted.", self.id.label()))
+    }
+}
+
+/// Whether a provider's model list is narrowed to chat models: only OpenAI's own catalog, which
+/// is the one that mixes in other kinds. Any custom endpoint is shown as it lists itself.
+pub fn narrows_to_chat_models(provider: ProviderId, endpoint: Option<&str>) -> bool {
+    provider == ProviderId::OpenAi && endpoint.is_none()
+}
+
+/// The OpenAI catalog mixes chat models with embeddings, speech, image and moderation models.
+pub fn is_openai_chat_model(id: &str) -> bool {
+    const EXCLUDE: &[&str] = &[
+        "embedding",
+        "whisper",
+        "tts",
+        "dall-e",
+        "moderation",
+        "transcribe",
+        "realtime",
+        "audio",
+        "image",
+        "davinci",
+        "babbage",
+        "sora",
+        "search-preview",
+        "instruct",
+    ];
+    let looks_like_chat =
+        id.starts_with("gpt-") || id.starts_with("chatgpt-") || id.starts_with('o') || id.starts_with("codex");
+    looks_like_chat && !EXCLUDE.iter().any(|x| id.contains(x))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http::StatusCode;
+
+    #[test]
+    fn provider_ids_roundtrip() {
+        for p in ProviderId::ALL {
+            assert_eq!(ProviderId::parse(p.as_str()), Some(p));
+            assert_eq!(serde_json::to_string(&p).unwrap(), format!("\"{}\"", p.as_str()));
+        }
+        assert_eq!(ProviderId::parse("nope"), None);
+    }
+
+    #[test]
+    fn status_mapping_and_redaction() {
+        let e = ProviderError::from_status(
+            Some(401),
+            r#"{"error":{"message":"Incorrect API key provided: sk-abcdefghij1234567890."}}"#,
+            None,
+        );
+        assert_eq!(e.kind, ProviderErrorKind::Auth);
+        assert!(!e.message.contains("sk-abcdefghij1234567890"));
+        assert!(!e.retryable());
+
+        let e = ProviderError::from_status(Some(429), "{}", Some(7));
+        assert!(e.retryable());
+        assert_eq!(e.retry_after(), Some(Duration::from_secs(7)));
+
+        assert!(ProviderError::from_status(Some(502), "", None).retryable());
+        assert!(!ProviderError::from_status(Some(400), "", None).retryable());
+        assert_eq!(ProviderError::from_status(Some(404), "", None).kind, ProviderErrorKind::ModelNotFound);
+    }
+
+    #[test]
+    fn rig_errors_are_classified() {
+        let auth = rig_core::ProviderError::InvalidAuthentication(rig_core::ProviderResponseError::new(
+            StatusCode::UNAUTHORIZED,
+            r#"{"error":{"message":"bad key"}}"#,
+        ));
+        assert_eq!(ProviderError::from_rig(&auth).kind, ProviderErrorKind::Auth);
+
+        let limited = rig_core::ProviderError::from_http_response(StatusCode::TOO_MANY_REQUESTS, "{}");
+        assert!(matches!(ProviderError::from_rig(&limited).kind, ProviderErrorKind::RateLimited { .. }));
+
+        let server = rig_core::ProviderError::from_http_response(StatusCode::SERVICE_UNAVAILABLE, "overloaded");
+        let mapped = ProviderError::from_rig(&server);
+        assert_eq!(mapped.kind, ProviderErrorKind::Server);
+        assert!(mapped.retryable());
+
+        let cut = ProviderError::from_rig(&rig_core::ProviderError::Truncated);
+        assert_eq!(cut.kind, ProviderErrorKind::Network);
+        assert!(cut.retryable(), "a reply cut off before it started can be retried");
+    }
+
+    #[test]
+    fn endpoints_are_validated_when_a_handle_is_built() {
+        assert!(ProviderHandle::new(ProviderId::OpenAi, "k", None).is_ok());
+        assert!(ProviderHandle::new(ProviderId::OpenAi, "k", Some("http://localhost:1234/v1")).is_ok());
+        assert!(ProviderHandle::new(ProviderId::OpenAi, "k", Some("http://evil.example.com")).is_err());
+        assert!(ProviderHandle::new(ProviderId::Anthropic, "k", Some("https://user:pw@example.com")).is_err());
+    }
+
+    #[test]
+    fn openai_catalog_is_filtered_to_chat_models() {
+        for ok in ["gpt-4o", "o3-mini", "chatgpt-4o-latest", "gpt-5"] {
+            assert!(is_openai_chat_model(ok), "{ok}");
+        }
+        for no in [
+            "text-embedding-3-small",
+            "whisper-1",
+            "dall-e-3",
+            "tts-1",
+            "omni-moderation-latest",
+            "gpt-4o-realtime-preview",
+        ] {
+            assert!(!is_openai_chat_model(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn only_openai_s_own_catalog_is_narrowed_to_chat_models() {
+        assert!(narrows_to_chat_models(ProviderId::OpenAi, None));
+        // A custom endpoint (LM Studio, Ollama, vLLM...) can name models anything.
+        assert!(!narrows_to_chat_models(ProviderId::OpenAi, Some("http://localhost:1234/v1")));
+        assert!(!narrows_to_chat_models(ProviderId::Anthropic, None));
+        assert!(!narrows_to_chat_models(ProviderId::OpenRouter, None));
+        assert!(!is_openai_chat_model("llama-3.1-8b-instruct"), "the name filter alone would have hidden this");
+    }
+
+    #[test]
+    fn models_build_for_every_provider() {
+        for id in ProviderId::ALL {
+            let handle = ProviderHandle::new(id, "test-key", None).unwrap();
+            let model = handle.completion_model("some-model");
+            assert_eq!(model.id(), Some("some-model"), "{id:?}");
+        }
+        // A custom OpenAI endpoint switches to the Chat Completions route.
+        let handle = ProviderHandle::new(ProviderId::OpenAi, "k", Some("http://127.0.0.1:9/v1")).unwrap();
+        assert_eq!(handle.completion_model("local").id(), Some("local"));
+    }
+}
