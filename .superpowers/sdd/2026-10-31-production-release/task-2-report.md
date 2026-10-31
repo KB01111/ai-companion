@@ -99,3 +99,47 @@ capacity refusal without silent answer loss.
 - Vite retains its existing large-chunk warning (main JS approximately 1.42 MB / 421 KB gzip).
   No new dependencies, telemetry, hosted runtime or schema migration were introduced.
 - The parent-owned release ledger was preserved. No later release stage was started.
+
+## Independent review fixes
+
+Addressed all three findings from `task-2-review.md` in the follow-up commit with subject
+`Retain native tool work through cancellation and close admission races`.
+
+- Native dispatch now creates its activity guard synchronously and records an owned Tokio task
+  before returning the receiving future to Rig. Rig owns only a oneshot receiver. Dropping its
+  stream can no longer drop native preparation, blocking side effects, result auditing or the
+  boundary checkpoint. Finalization cancels additional dispatch/approvals, drains every owned
+  task, then reads the durability failure latch and writes the terminal result. A task panic is
+  treated as an uncertain action outcome. The active run remains registered throughout draining,
+  so quit cannot report drained work while a blocking write still owns an effect.
+- Shortcut commit, rollback and equivalent-change detection compare parsed OS shortcut identity.
+  Equivalent case, modifier aliases and modifier ordering cannot unregister the active key.
+  A registration seam test verifies equivalent changes preserve registration and a distinct
+  change releases only the old key.
+- Final SQLite persistence and unsaved-result publication now share the lifecycle admission lock.
+  A queued follow-up cannot pass admission between a failed transaction and publication of the
+  authoritative unsaved result. Superseded-head transaction behavior remains unchanged.
+
+Review-fix RED evidence:
+
+- A deterministic real blocking-worker test paused an approved write, cancelled the run and
+  requested quit. Before the fix it failed `cancel must retain ownership of the in-flight side
+  effect`: the runtime had already removed the run. The worker is always released even on RED.
+- Equivalent `Alt+Space` -> `alt+space` failed the registration seam test: the registration list
+  became empty. The GREEN test also covers `Ctrl+Shift+Space` -> `Shift+Control+Space`.
+- A DB barrier held finalization's SQLite operation while a follow-up was queued. Before the fix
+  it failed `final save and publication must exclude admission while SQLite is blocked`.
+
+Review-fix GREEN verification:
+
+- All three focused regressions passed after their fixes.
+- Added a second deterministic cancellation test paused specifically at post-action audit: the
+  real side effect completes, SQLite is held, cancellation occurs, then the selective audit
+  trigger fails. The runtime retains the pending recording continuation, emits an uncertain
+  failure after draining, and never makes another provider request.
+- `cargo test -q`: 194 passed, zero failed, two existing ignored (134 library, 7 provider,
+  37 runtime, 13 native sandbox and 3 SQL tests). Binding generation passed.
+- `cargo check --features updater`, `cargo fmt --check` and `git diff --check`: passed.
+- No frontend behavior, dependencies, schema or IPC shape changed in this fix, so the previously
+  passing frontend suite/build were not repeated. Native OS/tray/updater acceptance limitations
+  remain those listed above. The parent-owned ledger remains untouched.

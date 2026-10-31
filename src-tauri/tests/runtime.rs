@@ -5,7 +5,7 @@
 //! deterministic fixtures, so no API credentials are needed.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -21,7 +21,9 @@ use ai_companion_lib::{
             frontend::{ContextItem, FrontendToolOutcome, FrontendToolSpec},
             AgentRuntime, RuntimeConfig, StartRunRequest, UserMessageInput,
         },
-        tools::ToolRegistry,
+        tools::{
+            ApprovalPreview, Gate, PermissionLevel, Prepared, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec,
+        },
     },
     error::ErrorCode,
     security::secrets::{provider_account, MemoryStore, SecretStore},
@@ -32,10 +34,168 @@ use ai_companion_lib::{
     },
 };
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 use wiremock::{
     matchers::{method, path},
     Mock, MockServer, ResponseTemplate,
 };
+
+struct PausedWrite {
+    spec: ToolSpec,
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    finished: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+#[async_trait::async_trait]
+impl Tool for PausedWrite {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+    async fn prepare(&self, _args: &Value, _ctx: &ToolContext) -> Result<Prepared, ToolError> {
+        Ok(Prepared {
+            params: json!({}),
+            audit_summary: "paused write".into(),
+            gate: Gate::RequireApproval(ApprovalPreview {
+                action: "Write file".into(),
+                target: "owned.txt".into(),
+                params: vec![],
+                effect: "Test write".into(),
+                diff: None,
+            }),
+        })
+    }
+    async fn execute(
+        &self,
+        _params: &Value,
+        ctx: &ToolContext,
+        _cancel: &CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let entered = self.entered.lock().unwrap().take().unwrap();
+        let release = self.release.lock().unwrap().take().unwrap();
+        let path = ctx.workspace()?.root().join("owned.txt");
+        tokio::task::spawn_blocking(move || {
+            let _ = entered.send(());
+            release.recv().unwrap();
+            std::fs::write(path, "completed after cancellation").unwrap();
+        })
+        .await
+        .unwrap();
+        if let Some(finished) = self.finished.lock().unwrap().take() {
+            let _ = finished.send(());
+        }
+        Ok(json!({ "written": true }))
+    }
+}
+
+#[tokio::test]
+async fn cancellation_drains_owned_blocking_effect_and_reports_failed_result_audit() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({ "type": "object", "properties": {} }),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    h.rt.cancel_run("run1");
+    let quit_refused = h.rt.prepare_exit().await.is_err();
+    let still_running = h.rt.active_run_count() == 1;
+    let no_terminal = !sink.events().iter().any(|e| e.payload.is_terminal());
+    // Always release the real blocking worker, including on the RED path.
+    release_tx.send(()).unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(still_running, "cancel must retain ownership of the in-flight side effect");
+    assert!(quit_refused, "quit must refuse to exit while a side effect is still owned");
+    assert!(no_terminal, "no terminal result before the side effect and its audit are drained");
+    assert!(h.workspace.path().join("owned.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cancellation_during_post_action_audit_keeps_the_recording_continuation_owned() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({ "type": "object", "properties": {} }),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(Some(finished_tx)),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+    let (release_db_tx, release_db_rx) = std::sync::mpsc::channel();
+    let db = h.db.clone();
+    let held_db = std::thread::spawn(move || {
+        db.with(|_| {
+            let _ = locked_tx.send(());
+            release_db_rx.recv().unwrap();
+            Ok(())
+        })
+    });
+    locked_rx.await.unwrap();
+    release_tx.send(()).unwrap();
+    // execute() sends this immediately before returning to the blocked result-audit await.
+    finished_rx.await.unwrap();
+    h.rt.cancel_run("run1");
+    h.rt.shutdown(Duration::from_millis(100)).await;
+    let still_running = h.rt.active_run_count() == 1;
+    let no_terminal = !sink.events().iter().any(|e| e.payload.is_terminal());
+    release_db_tx.send(()).unwrap();
+    held_db.join().unwrap().unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(still_running && no_terminal, "cancellation must retain the pending post-action recording");
+    assert!(h.workspace.path().join("owned.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
 
 // --------------------------------------------------------------------------------------------
 // Fixtures

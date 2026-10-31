@@ -89,6 +89,96 @@ pub struct RuntimeConfig {
 mod cancellation_tests {
     use super::*;
 
+    #[tokio::test]
+    async fn failed_final_save_and_publication_hold_admission_until_the_answer_is_pending() {
+        let db = Db::open_in_memory().unwrap();
+        let message = StoredMessage {
+            id: "a1".into(),
+            conversation_id: "c1".into(),
+            parent_id: None,
+            role: MessageRole::Assistant,
+            parts: vec![MessagePart::Text { text: "retained".into() }],
+            status: MessageStatus::Complete,
+            stop_reason: Some("stop".into()),
+            provider: None,
+            model: None,
+            usage: None,
+            error: None,
+            created_at: 0,
+        };
+        db.with(|c| {
+            conversations::create(c, "c1", None, None, None)?;
+            messages::upsert(c, &message)?;
+            audit::run_started(c, "r1", "c1", "a1", "openai", "test")?;
+            c.execute_batch(
+                "CREATE TRIGGER fail_final BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let rt = AgentRuntime::new(
+            db.clone(),
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        );
+        let pending = PendingSave {
+            result: UnsavedRun { run_id: "r1".into(), message, error: String::new() },
+            run_status: "completed".into(),
+            user_text: "hi".into(),
+        };
+        let (locked_tx, locked_rx) = oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let held_db = db.clone();
+        let blocker = std::thread::spawn(move || {
+            held_db.with(|_| {
+                let _ = locked_tx.send(());
+                release_rx.recv().unwrap();
+                Ok(())
+            })
+        });
+        locked_rx.await.unwrap();
+        let (started_tx, started_rx) = oneshot::channel();
+        let inner = rt.inner.clone();
+        let finalizer = tokio::spawn(async move {
+            let _ = started_tx.send(());
+            retain_final(&inner, pending).await
+        });
+        // The single-thread test executor polls finalization to its blocked DB await first.
+        started_rx.await.unwrap();
+        let admission_is_held = rt.inner.lifecycle.try_lock().is_err();
+        let next_runtime = rt.clone();
+        let next = tokio::spawn(async move {
+            next_runtime
+                .start_run(
+                    StartRunRequest {
+                        run_id: "r2".into(),
+                        conversation_id: "c1".into(),
+                        user_message: UserMessageInput {
+                            id: "u2".into(),
+                            parent_id: Some("a1".into()),
+                            text: "next".into(),
+                        },
+                        assistant_message_id: "a2".into(),
+                        frontend_tools: vec![],
+                        context: vec![],
+                    },
+                    Arc::new(super::super::events::VecSink::default()),
+                )
+                .await
+        });
+        tokio::task::yield_now().await;
+        release_tx.send(()).unwrap();
+        blocker.join().unwrap().unwrap();
+        assert!(finalizer.await.unwrap().is_err());
+        let refused = next.await.unwrap().unwrap_err();
+        assert!(admission_is_held, "final save and publication must exclude admission while SQLite is blocked");
+        assert!(refused.to_string().contains("Answer not saved"), "{refused}");
+        assert_eq!(rt.unsaved_runs().len(), 1);
+        assert!(db.with(|c| messages::get(c, "u2")).unwrap().is_none());
+    }
+
     #[test]
     fn expired_or_unrelated_early_cancels_do_not_cancel_a_new_run() {
         let rt = AgentRuntime::new(
@@ -190,6 +280,18 @@ async fn persist_final(db: &Db, pending: PendingSave) -> AppResult<Option<String
         Ok(title)
     })
     .await
+}
+
+async fn retain_final(inner: &Inner, mut pending: PendingSave) -> AppResult<Option<String>> {
+    let _admission = inner.lifecycle.lock().await;
+    match persist_final(&inner.db, pending.clone()).await {
+        Ok(title) => Ok(title),
+        Err(error) => {
+            pending.result.error = redact(&error.to_string());
+            inner.pending.lock().unwrap().insert(pending.result.run_id.clone(), pending);
+            Err(error)
+        }
+    }
 }
 
 struct Inner {
@@ -641,7 +743,8 @@ impl AgentRuntime {
             workspace,
             token,
             persistence_error,
-            tool_active: AtomicUsize::new(0),
+            tool_active: Arc::new(AtomicUsize::new(0)),
+            native_work: Mutex::new(Vec::new()),
             state: Mutex::new(RunState::default()),
         });
         let task = RunTask {
@@ -690,26 +793,59 @@ struct RunShared {
     token: CancellationToken,
     persistence_error: Arc<Mutex<Option<String>>>,
     /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
-    tool_active: AtomicUsize,
+    tool_active: Arc<AtomicUsize>,
+    native_work: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     state: Mutex<RunState>,
 }
 
-struct ActiveToolGuard<'a>(&'a AtomicUsize);
+struct ActiveToolGuard(Arc<AtomicUsize>);
 
-impl<'a> ActiveToolGuard<'a> {
-    fn new(counter: &'a AtomicUsize) -> Self {
+impl ActiveToolGuard {
+    fn new(counter: &Arc<AtomicUsize>) -> Self {
         counter.fetch_add(1, Ordering::SeqCst);
-        Self(counter)
+        Self(counter.clone())
     }
 }
 
-impl Drop for ActiveToolGuard<'_> {
+impl Drop for ActiveToolGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl RunShared {
+    /// Dispatch owns the guard and task before Rig can poll or drop its receiving future.
+    fn start_native_tool(
+        self: &Arc<Self>,
+        tool: Arc<dyn Tool>,
+        name: String,
+        args: Value,
+    ) -> oneshot::Receiver<Result<ToolOutput, ToolExecutionError>> {
+        let (tx, rx) = oneshot::channel();
+        if self.token.is_cancelled() {
+            let _ = tx.send(Err(ToolExecutionError::cancelled("Run stopped")));
+            return rx;
+        }
+        let mut work = self.native_work.lock().unwrap();
+        let active = ActiveToolGuard::new(&self.tool_active);
+        let shared = self.clone();
+        work.push(tokio::spawn(async move {
+            let _active = active;
+            let outcome = shared.run_tool(tool, &name, args).await;
+            let _ = tx.send(outcome);
+        }));
+        rx
+    }
+
+    async fn drain_native_work(&self) {
+        let work = std::mem::take(&mut *self.native_work.lock().unwrap());
+        for task in work {
+            if let Err(e) = task.await {
+                self.persistence_failed(AppError::Internal(format!("Native tool task failed: {e}")), true);
+            }
+        }
+    }
+
     fn emit(&self, payload: AgentEventPayload) {
         let event = {
             let mut st = self.state.lock().unwrap();
@@ -856,7 +992,6 @@ impl RunShared {
 
     /// The body of every tool Rig dispatches: validate, gate on approval, execute, record.
     async fn run_tool(&self, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
-        let _active = ActiveToolGuard::new(&self.tool_active);
         let id = self
             .state
             .lock()
@@ -1288,7 +1423,12 @@ impl RunTask {
             let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), spec.name.to_string());
             Some(DynamicTool::new_with_context(name, spec.description, spec.input_schema.clone(), move |_ctx, args| {
                 let (shared, tool, tool_name) = (shared.clone(), tool.clone(), tool_name.clone());
-                Box::pin(async move { shared.run_tool(tool, &tool_name, args).await })
+                let result = shared.start_native_tool(tool, tool_name, args);
+                Box::pin(async move {
+                    result
+                        .await
+                        .unwrap_or_else(|_| Err(ToolExecutionError::other("Native tool task ended unexpectedly")))
+                })
             }))
         });
         // Interface tools run in the webview; the body just waits for the UI's answer.
@@ -1416,10 +1556,11 @@ impl RunTask {
 
     async fn finish(self, outcome: Outcome) {
         let s = &self.shared;
+        s.token.cancel();
+        s.inner.approvals.cancel_run(&s.run_id);
+        s.drain_native_work().await;
         let persistence_error = s.persistence_error.lock().unwrap().clone();
         let outcome = persistence_error.map_or(outcome, |e| Outcome::Failed(AppError::Database(e)));
-        // Anything still waiting on this run can no longer be approved.
-        s.inner.approvals.cancel_run(&s.run_id);
 
         // Tool calls that never produced a result must not be left dangling.
         let unfinished: Vec<String> = s
@@ -1452,18 +1593,16 @@ impl RunTask {
         };
 
         let msg = s.assistant_message(status, stop_reason, error.clone());
-        let mut pending = PendingSave {
+        let pending = PendingSave {
             result: UnsavedRun { run_id: s.run_id.clone(), message: msg, error: String::new() },
             run_status: run_status.into(),
             user_text: self.user_text.clone(),
         };
-        let saved = persist_final(&s.inner.db, pending.clone()).await;
+        let saved = retain_final(&s.inner, pending).await;
         let failed_save = saved.is_err();
         let title = match saved {
             Ok(title) => title,
-            Err(e) => {
-                pending.result.error = redact(&e.to_string());
-                s.inner.pending.lock().unwrap().insert(s.run_id.clone(), pending);
+            Err(_) => {
                 s.emit(AgentEventPayload::RunUnsaved {
                     message: "Answer not saved. Retry save or copy the answer before discarding it.".into(),
                     parts: s.parts(),
