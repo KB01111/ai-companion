@@ -13,6 +13,7 @@
 //!
 //! A run keeps going, and persists its result, when the window is hidden or reloaded.
 
+pub mod context_budget;
 pub mod frontend;
 pub mod history;
 
@@ -27,8 +28,11 @@ use std::{
 
 use futures_util::StreamExt;
 use rig_agent::{
-    agent::{AgentBuilder, AgentHook, DispatchAction, DispatchEvent, HookContext, MultiTurnStreamItem},
-    run::PromptError,
+    agent::{
+        AgentBuilder, AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent, HookContext,
+        MultiTurnStreamItem,
+    },
+    run::{patch::RequestPatch, PromptError},
     tool::{DynamicTool, ToolExecutionError, ToolOutput},
 };
 use rig_core::{
@@ -63,7 +67,7 @@ use crate::{
         secrets::{provider_account, SecretStore},
     },
     storage::{
-        audit, conversations, messages,
+        audit, conversations, kv, messages,
         models::{MessagePart, MessageRole, MessageStatus, ModelSettings, StoredMessage, Usage},
         now_ms, Db,
     },
@@ -657,6 +661,12 @@ impl AgentRuntime {
         let model =
             ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
                 .completion_model(&model_name);
+        let cached_capacity = inner.db.with(|c| {
+            Ok(kv::cached_models(c, provider_id.as_str())?
+                .and_then(|(_, json)| serde_json::from_str::<Vec<super::providers::ModelInfo>>(&json).ok())
+                .and_then(|models| models.into_iter().find(|m| m.id == model_name))
+                .and_then(|m| m.context_window))
+        })?;
 
         // Register the run (and supersede any run still active in this conversation).
         let token = CancellationToken::new();
@@ -789,6 +799,7 @@ impl AgentRuntime {
             prompt,
             user_text: text,
             frontend_tools: req.frontend_tools,
+            cached_capacity,
         };
         tokio::spawn(task.execute());
         Ok(())
@@ -1344,9 +1355,38 @@ fn approval_error_text(e: &ApprovalError) -> String {
 /// time, so a single slot is enough.
 struct RunHook {
     shared: Arc<RunShared>,
+    original_history: usize,
+    fixed_tokens: u64,
+    capacity: u64,
+    fallback: bool,
+    output: u64,
+    context_error: Arc<Mutex<Option<String>>>,
 }
 
 impl AgentHook for RunHook {
+    async fn on_completion_call(&self, _ctx: &HookContext, event: CompletionCallEvent<'_>) -> CompletionCallAction {
+        match context_budget::bounded(
+            event.history,
+            event.prompt,
+            self.original_history,
+            self.fixed_tokens,
+            self.capacity,
+            self.output,
+        ) {
+            Ok((history, omitted, _)) => {
+                self.shared.emit(AgentEventPayload::ContextUpdated {
+                    context_window: self.capacity,
+                    fallback: self.fallback,
+                    omitted_messages: omitted,
+                });
+                CompletionCallAction::patch(RequestPatch::new().history(history).max_tokens(self.output))
+            }
+            Err(error) => {
+                *self.context_error.lock().unwrap() = Some(error.clone());
+                CompletionCallAction::stop(error)
+            }
+        }
+    }
     async fn on_dispatch(&self, _ctx: &HookContext, event: DispatchEvent<'_>) -> DispatchAction {
         if event.tool_name().is_some() {
             if let Some(call_id) = event.call_id {
@@ -1382,6 +1422,7 @@ struct RunTask {
     prompt: Message,
     user_text: String,
     frontend_tools: Vec<FrontendToolSpec>,
+    cached_capacity: Option<u32>,
 }
 
 fn finish_label(f: Option<&RigFinish>) -> String {
@@ -1407,13 +1448,37 @@ impl RunTask {
         self.finish(outcome).await;
     }
 
-    /// A rough size of the request, for the token pacing: about four characters per token plus the
-    /// room reserved for the answer.
-    fn estimate_tokens(&self) -> u64 {
-        let chars = self.system.len()
-            + serde_json::to_string(&self.history).map_or(0, |s| s.len())
-            + serde_json::to_string(&self.prompt).map_or(0, |s| s.len());
-        chars as u64 / 4 + u64::from(self.settings.max_output_tokens.unwrap_or(1024))
+    fn fixed_tokens(&self) -> u64 {
+        let native = self
+            .shared
+            .inner
+            .tools
+            .all()
+            .iter()
+            .filter(|tool| tool.available())
+            .map(|tool| {
+                let spec = tool.spec();
+                context_budget::estimate(
+                    &json!({"name": spec.name, "description": spec.description, "parameters": spec.input_schema})
+                        .to_string(),
+                ) + 16
+            })
+            .sum::<u64>();
+        let frontend = self
+            .frontend_tools
+            .iter()
+            .map(|spec| {
+                context_budget::estimate(
+                    &json!({"name": spec.name, "description": spec.description, "parameters": spec.parameters})
+                        .to_string(),
+                ) + 16
+            })
+            .sum::<u64>();
+        context_budget::estimate(&self.system) + native + frontend
+    }
+
+    fn budget_capacity(&self) -> (u64, bool) {
+        context_budget::capacity(self.settings.context_window, self.cached_capacity)
     }
 
     /// Run the agent, retrying transient provider failures that happen before any output. The
@@ -1424,7 +1489,20 @@ impl RunTask {
         let cfg = self.shared.inner.config.clone();
         let token = self.shared.token.clone();
         let guard = &self.shared.inner.guard;
-        if let Err(refused) = guard.admit(self.provider_id, self.estimate_tokens()) {
+        let (capacity, fallback) = self.budget_capacity();
+        self.shared.emit(AgentEventPayload::ContextUpdated { context_window: capacity, fallback, omitted_messages: 0 });
+        let estimate = match context_budget::bounded(
+            &self.history,
+            &self.prompt,
+            self.history.len(),
+            self.fixed_tokens(),
+            capacity,
+            u64::from(self.settings.max_output_tokens.unwrap_or(1024)),
+        ) {
+            Ok((_, _, estimate)) => estimate,
+            Err(error) => return Outcome::Failed(AppError::InvalidInput(error)),
+        };
+        if let Err(refused) = guard.admit(self.provider_id, estimate) {
             return Outcome::Failed(refused.into());
         }
         let mut attempt = 0u32;
@@ -1503,6 +1581,8 @@ impl RunTask {
         let s = &self.shared;
         let cfg = &s.inner.config;
 
+        let context_error = Arc::new(Mutex::new(None));
+        let (capacity, fallback) = self.budget_capacity();
         let mut builder = AgentBuilder::new(self.model.clone()).preamble(self.system.clone());
         if let Some(t) = self.settings.temperature {
             builder = builder.temperature(f64::from(t));
@@ -1517,7 +1597,15 @@ impl RunTask {
             .max_turns(cfg.max_steps)
             .tool_concurrency(1)
             .max_invalid_tool_call_retries(2)
-            .add_hook(RunHook { shared: s.clone() })
+            .add_hook(RunHook {
+                shared: s.clone(),
+                original_history: self.history.len(),
+                fixed_tokens: self.fixed_tokens(),
+                capacity,
+                fallback,
+                output: u64::from(self.settings.max_output_tokens.unwrap_or(1024)),
+                context_error: context_error.clone(),
+            })
             .stream();
 
         let token = s.token.clone();
@@ -1529,6 +1617,9 @@ impl RunTask {
                 _ = token.cancelled() => return Attempt::Done(Outcome::Cancelled),
                 r = tokio::time::timeout(cfg.idle_timeout, stream.next()) => r,
             };
+            if let Some(error) = context_error.lock().unwrap().take() {
+                return Attempt::Failed(AppError::InvalidInput(error));
+            }
             let item = match next {
                 Ok(Some(item)) => item,
                 Ok(None) => break,

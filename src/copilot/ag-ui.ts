@@ -127,6 +127,9 @@ export class AgUiTranslator {
       case "usage.updated":
         return [custom(CUSTOM.usage, p.usage)];
 
+      case "context.updated":
+        return [];
+
       case "run.unsaved":
         return [
           ...this.closeText(),

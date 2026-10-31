@@ -85,7 +85,7 @@ export type AgentEvent = {
 	payload: AgentEventPayload,
 };
 
-export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | 
+export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | { type: "context.updated"; contextWindow: number; fallback: boolean; omittedMessages: number } | 
 /**  An incremental text chunk. Chunks are deltas; the UI accumulates them. */
 { type: "message.delta"; text: string } | 
 /**  One model response (a "step") finished; the run may continue with tool results. */
@@ -207,12 +207,13 @@ export type ModelInfo = {
 };
 
 /**
- *  Per-conversation model parameters. Every field is optional: unset means "provider default",
- *  which matters because reasoning models reject parameters like `temperature`.
+ *  Per-conversation model parameters. Unset temperature uses the provider default;
+ *  output reserves 1024 tokens and context uses cached metadata or the visible 4096 fallback.
  */
 export type ModelSettings = {
 	temperature: number | null,
 	maxOutputTokens: number | null,
+	contextWindow: number | null,
 };
 
 export type Navigate = {

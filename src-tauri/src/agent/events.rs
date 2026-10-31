@@ -48,6 +48,8 @@ pub enum ToolFailureKind {
 pub enum AgentEventPayload {
     #[serde(rename = "run.started")]
     RunStarted { assistant_message_id: String, user_message_id: String, provider: String, model: String },
+    #[serde(rename = "context.updated")]
+    ContextUpdated { context_window: u64, fallback: bool, omitted_messages: usize },
     /// An incremental text chunk. Chunks are deltas; the UI accumulates them.
     #[serde(rename = "message.delta")]
     MessageDelta { text: String },
@@ -91,6 +93,7 @@ impl AgentEventPayload {
     pub fn type_name(&self) -> &'static str {
         match self {
             Self::RunStarted { .. } => "run.started",
+            Self::ContextUpdated { .. } => "context.updated",
             Self::MessageDelta { .. } => "message.delta",
             Self::MessageCompleted { .. } => "message.completed",
             Self::ToolProposed { .. } => "tool.proposed",

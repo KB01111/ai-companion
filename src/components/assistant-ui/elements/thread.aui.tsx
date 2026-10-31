@@ -1,5 +1,7 @@
 "use client";
 
+import { ContextNotice } from "@/runtime/ContextNotice";
+
 import {
   ComposerAddAttachment,
   ComposerAttachments,
@@ -252,6 +254,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
             <ThreadHistorySkeleton />
           </AuiIf>
 
+          <ContextNotice />
           <ThreadLoadEarlier />
 
           <div

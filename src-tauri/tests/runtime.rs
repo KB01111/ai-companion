@@ -417,6 +417,157 @@ async fn harness() -> Harness {
     harness_with(Db::open_in_memory().unwrap(), config()).await
 }
 
+#[tokio::test]
+async fn context_budget_trims_each_model_round_and_keeps_full_sqlite_history() {
+    let h = harness().await;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(move |_: &wiremock::Request| match count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => sse(text_reply(&[&"old answer ".repeat(2000)])),
+            1 => sse(tool_reply("context-call-1", "list_directory", &json!({"path": "."}))),
+            2 => sse(tool_reply("context-call-2", "list_directory", &json!({"path": "."}))),
+            _ => sse(text_reply(&["done"])),
+        })
+        .mount(&h.server)
+        .await;
+    let first = Arc::new(VecSink::default());
+    h.rt.start_run(request("old-run", "old-user", None, "old-answer", "old request"), first.clone()).await.unwrap();
+    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunCompleted { .. }));
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(
+        request("new-run", "current-user", Some("old-answer"), "current-answer", "current request"),
+        sink.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }),
+        "{:?}",
+        sink.events()
+    );
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 4);
+    for body in &sent[1..] {
+        let wire = body["messages"].to_string();
+        assert!(!wire.contains("old request") && !wire.contains("old answer"));
+        assert!(wire.contains("current request"), "every round retains the real user prompt: {body}");
+        assert_eq!(body["max_tokens"], 1024);
+    }
+    let last = sent[3]["messages"].to_string();
+    assert!(last.contains("context-call-1") && last.contains("context-call-2"));
+    assert!(sink
+        .events()
+        .iter()
+        .any(|e| matches!(e.payload, AgentEventPayload::ContextUpdated { omitted_messages: 2, fallback: true, .. })));
+    let stored = h.db.with(|c| messages::list_for_conversation(c, "conv1")).unwrap();
+    assert_eq!(stored.len(), 4);
+    assert!(stored
+        .iter()
+        .find(|m| m.id == "old-answer")
+        .unwrap()
+        .parts
+        .iter()
+        .any(|p| matches!(p, MessagePart::Text { text } if text.len() > 10000)));
+}
+
+#[tokio::test]
+async fn context_budget_normal_companion_first_turn_fits_unknown_model_fallback() {
+    let h = harness().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["Hello"])))
+        .mount(&h.server)
+        .await;
+    let extras: Value = serde_json::from_str(include_str!("../../tests/companion-context.fixture.json")).unwrap();
+    let mut req = request(
+        "companion-run",
+        "companion-user",
+        None,
+        "companion-answer",
+        "Please read the README and explain this project.",
+    );
+    req.frontend_tools = serde_json::from_value(extras["tools"].clone()).unwrap();
+    req.context = serde_json::from_value(extras["context"].clone()).unwrap();
+    assert_eq!(req.frontend_tools.len(), 5);
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(req, sink.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }),
+        "{:?}",
+        sink.events()
+    );
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["tools"].as_array().unwrap().len(),
+        8,
+        "all three native and five real app schemas are advertised"
+    );
+    assert!(sent[0]["messages"].to_string().contains("Application context"));
+}
+
+#[tokio::test]
+async fn context_budget_rejects_large_tool_results_as_input_without_provider_failure() {
+    let h = harness().await;
+    std::fs::write(h.workspace.path().join("large.txt"), "界".repeat(6000)).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(tool_reply("large-result", "read_text_file", &json!({"path": "large.txt"}))))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("large-run", "u-large", None, "a-large", "read large.txt"), sink.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunFailed { code: ErrorCode::InvalidInput, message, .. } if message.contains("context window"))
+    );
+    assert_eq!(bodies(&h).await.len(), 1, "oversize result never reaches the next provider round");
+    assert_eq!(h.rt.provider_health(ProviderId::OpenAi).await.circuit, CircuitState::Closed);
+}
+
+#[tokio::test]
+async fn context_budget_uses_cached_capacity_then_explicit_override() {
+    let h = harness().await;
+    h.db.with(|c| kv::store_models(c, "openai", r#"[{"id":"test-model","name":null,"contextWindow":32768}]"#)).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["done"])))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("metadata-run", "u-meta", None, "a-meta", "hello"), sink.clone()).await.unwrap();
+    wait_terminal(&sink).await;
+    assert!(sink.events().iter().any(|e| matches!(
+        e.payload,
+        AgentEventPayload::ContextUpdated { context_window: 32768, fallback: false, .. }
+    )));
+    h.db.with(|c| {
+        conversations::set_model(
+            c,
+            "conv1",
+            "openai",
+            "test-model",
+            &ai_companion_lib::storage::models::ModelSettings {
+                context_window: Some(8192),
+                max_output_tokens: Some(256),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    let next = Arc::new(VecSink::default());
+    h.rt.start_run(request("override-run", "u-explicit", Some("a-meta"), "a-explicit", "hello"), next.clone())
+        .await
+        .unwrap();
+    wait_terminal(&next).await;
+    assert!(next
+        .events()
+        .iter()
+        .any(|e| matches!(e.payload, AgentEventPayload::ContextUpdated { context_window: 8192, fallback: false, .. })));
+    assert_eq!(bodies(&h).await[1]["max_tokens"], 256);
+}
+
 fn request(run: &str, user: &str, parent: Option<&str>, assistant: &str, text: &str) -> StartRunRequest {
     StartRunRequest {
         run_id: run.into(),

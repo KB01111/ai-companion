@@ -225,12 +225,13 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {
             create(c, "c1", None, None, None)?;
-            let ok = ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000) };
+            let ok =
+                ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000), context_window: Some(8192) };
             set_model(c, "c1", "anthropic", "m", &ok)?;
             let conv = get(c, "c1")?;
             assert_eq!(conv.provider.as_deref(), Some("anthropic"));
             assert_eq!(conv.model_settings, ok);
-            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None };
+            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None, context_window: None };
             assert!(set_model(c, "c1", "anthropic", "m", &bad).is_err());
             Ok(())
         })

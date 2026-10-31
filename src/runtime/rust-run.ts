@@ -2,6 +2,7 @@ import { Channel } from "@tauri-apps/api/core";
 
 import type { AgentEvent, StartRunRequest } from "@/bindings";
 import { api } from "@/lib/tauri";
+import { contextNotices } from "./context-notices";
 
 export function isTerminal(event: AgentEvent): boolean {
   const type = event.payload.type;
@@ -42,6 +43,10 @@ export async function* streamRun(
   const channel = new Channel<AgentEvent>();
   channel.onmessage = (event) => {
     if (closed) return;
+    if (event.payload.type === "context.updated") {
+      const notice = event.payload;
+      contextNotices.update((all) => ({ ...all, [event.conversationId]: notice }));
+    }
     queue.push(event);
     wake?.();
   };

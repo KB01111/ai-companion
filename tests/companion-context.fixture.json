@@ -1,0 +1,96 @@
+{
+  "tools": [
+    {
+      "name": "app_set_theme",
+      "description": "Switch the app's colour theme between light, dark, or following the system.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": ["light", "dark", "system"]
+          }
+        },
+        "required": ["theme"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_set_window_mode",
+      "description": "Switch the companion window between the small launcher (compact) and the full conversation view (expanded).",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["compact", "expanded"]
+          }
+        },
+        "required": ["mode"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_open_settings",
+      "description": "Open the Settings dialog, optionally on a specific section.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["general", "providers", "commands", "graphics", "about"]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_new_conversation",
+      "description": "Start a new, empty conversation. Use only when the user asks to start over.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_rename_conversation",
+      "description": "Rename the current conversation.",
+      "parameters": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "context": [
+    {
+      "description": "The app's colour theme setting",
+      "value": "system"
+    },
+    {
+      "description": "Whether the window is the small launcher (compact) or the full conversation view (expanded)",
+      "value": "expanded"
+    },
+    {
+      "description": "Title of the current conversation",
+      "value": "New conversation"
+    },
+    {
+      "description": "Whether a workspace folder is selected for the current conversation",
+      "value": "yes"
+    }
+  ]
+}

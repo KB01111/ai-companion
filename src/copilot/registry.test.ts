@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInterfaceRegistry } from "./registry";
+import companionContext from "../../tests/companion-context.fixture.json";
 
 function setup() {
   const controls = {
@@ -19,6 +20,9 @@ function setup() {
 }
 
 describe("local interface registry", () => {
+  it("keeps the native full-context request fixture aligned with actual interface schemas", () => {
+    expect(setup().registry.runExtras().tools).toEqual(companionContext.tools);
+  });
   it.each([
     ["app_set_theme", { theme: "light" }, "setTheme", "light", { theme: "light" }],
     [

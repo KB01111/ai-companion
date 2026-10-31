@@ -2,7 +2,7 @@
 import { ChevronDown, Cpu, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { ModelInfo, ProviderId } from "@/bindings";
+import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -173,7 +173,7 @@ function PickerBody({
             conversationId,
             nextProvider,
             nextModel,
-            modelSettings ?? { temperature: null, maxOutputTokens: null },
+            modelSettings ?? { temperature: null, maxOutputTokens: null, contextWindow: null },
           );
           putConversation(updated);
           await loadSettings(); // the backend remembers the choice for new conversations
@@ -315,13 +315,27 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
   const model = conversation?.model;
   const temperature = conversation?.modelSettings.temperature ?? null;
   const maxTokens = conversation?.modelSettings.maxOutputTokens ?? null;
+  const contextWindow = conversation?.modelSettings.contextWindow ?? null;
+  const [error, setError] = useState<string>();
 
   const save = useCallback(
-    async (next: { temperature: number | null; maxOutputTokens: number | null }) => {
+    async (next: Partial<ModelSettings>) => {
       if (!provider || !model) return;
-      putConversation(await api.setConversationModel(conversationId, provider, model, next));
+      try {
+        putConversation(
+          await api.setConversationModel(conversationId, provider, model, {
+            temperature,
+            maxOutputTokens: maxTokens,
+            contextWindow,
+            ...next,
+          }),
+        );
+        setError(undefined);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
     },
-    [conversationId, provider, model],
+    [conversationId, provider, model, temperature, maxTokens, contextWindow],
   );
 
   if (!provider || !model) return null;
@@ -377,7 +391,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               type="number"
               min={1}
               max={200000}
-              placeholder="provider default"
+              placeholder="1024"
               className="h-8 text-xs"
               defaultValue={maxTokens ?? ""}
               onBlur={(e) => {
@@ -389,6 +403,31 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               }}
             />
           </div>
+          <div className="space-y-1.5">
+            <label htmlFor="context-window">Context window tokens</label>
+            <Input
+              id="context-window"
+              type="number"
+              min={256}
+              max={10000000}
+              placeholder="Provider metadata or 4096 fallback"
+              className="h-8 text-xs"
+              defaultValue={contextWindow ?? ""}
+              onBlur={(e) => {
+                const value = e.target.value.trim();
+                void save({ contextWindow: value ? Number(value) : null });
+              }}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Use the model's supported limit. Older complete turns may be omitted; saved history
+              stays intact.
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
         </div>
       )}
     </div>

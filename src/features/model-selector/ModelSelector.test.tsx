@@ -88,6 +88,20 @@ async function openPicker() {
 }
 
 describe("ModelSelector", () => {
+  it("saves the conversation context window override", async () => {
+    render(<ModelSelector />);
+    await openPicker();
+    await userEvent.click(screen.getByRole("button", { name: /Parameters/ }));
+    const input = screen.getByLabelText("Context window tokens");
+    await userEvent.type(input, "8192");
+    await userEvent.tab();
+    expect(h.api.setConversationModel).toHaveBeenCalledWith(
+      "conv1",
+      "openai",
+      "gpt-test",
+      expect.objectContaining({ contextWindow: 8192 }),
+    );
+  });
   it("shows the model the conversation uses and which provider it is from", () => {
     render(<ModelSelector />);
     const trigger = screen.getByRole("button", { name: "Model: gpt-test. Change model" });
@@ -132,6 +146,7 @@ describe("ModelSelector", () => {
       expect(h.api.setConversationModel).toHaveBeenCalledWith("conv1", "openai", "gpt-other", {
         temperature: null,
         maxOutputTokens: null,
+        contextWindow: null,
       }),
     );
     await waitFor(() => expect(conversationStore.get()["conv1"]?.model).toBe("gpt-other"));
