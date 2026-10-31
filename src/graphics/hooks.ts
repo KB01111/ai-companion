@@ -20,6 +20,10 @@ export function usePrefersReducedMotion(): boolean {
   return useMediaQuery("(prefers-reduced-motion: reduce)");
 }
 
+export function useForcedColors(): boolean {
+  return useMediaQuery("(forced-colors: active)");
+}
+
 /** The theme actually on screen: "system" resolves to whatever Windows is set to. */
 export function useResolvedTheme(theme: Theme): "dark" | "light" {
   const systemDark = useMediaQuery("(prefers-color-scheme: dark)");

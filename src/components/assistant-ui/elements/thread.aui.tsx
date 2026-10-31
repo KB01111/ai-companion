@@ -1,6 +1,7 @@
 "use client";
 
 import { ContextNotice } from "@/runtime/ContextNotice";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 
 import {
   ComposerAddAttachment,
@@ -224,6 +225,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
   autoFocus,
 }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
+  const visible = useWindowVisible();
 
   return (
     <ThreadPrimitive.Root
@@ -237,9 +239,13 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
       }}
     >
       <ThreadPrimitive.Viewport
-        turnAnchor="top"
+        turnAnchor="bottom"
+        autoScroll={visible}
+        scrollToBottomOnRunStart={visible}
+        scrollToBottomOnInitialize={visible}
+        scrollToBottomOnThreadSwitch={visible}
         data-slot="aui_thread-viewport"
-        className="relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth"
+        className="relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
       >
         <div
           className={cn(

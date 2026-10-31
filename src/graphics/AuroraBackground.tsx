@@ -6,7 +6,12 @@ import { cn } from "@/lib/utils";
 
 import { useAgentVisual } from "./agent-state";
 import { GraphicsController } from "./controller";
-import { usePowerContext, usePrefersReducedMotion, useResolvedTheme } from "./hooks";
+import {
+  usePowerContext,
+  usePrefersReducedMotion,
+  useResolvedTheme,
+  useForcedColors,
+} from "./hooks";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
 import { graphicsStatusStore, useGraphicsStatus, type GraphicsStatus } from "./status";
@@ -61,6 +66,7 @@ export function AuroraBackground() {
   const visual = useAgentVisual();
   const status = useGraphicsStatus();
   const reducedMotion = usePrefersReducedMotion();
+  const forcedColors = useForcedColors();
   const power = usePowerContext();
   const theme = useResolvedTheme(settings.theme);
 
@@ -85,7 +91,7 @@ export function AuroraBackground() {
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!settings.graphicsEnabled || !container) {
+    if (!settings.graphicsEnabled || forcedColors || !container) {
       patchStatus({ mode: "off", fps: 0, frameMs: 0, failure: undefined });
       return;
     }
@@ -99,7 +105,7 @@ export function AuroraBackground() {
       controller.destroy();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [settings.graphicsEnabled]);
+  }, [settings.graphicsEnabled, forcedColors]);
 
   useEffect(() => {
     controllerRef.current?.setConfig(config);
@@ -115,8 +121,10 @@ export function AuroraBackground() {
       aria-hidden
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
     >
-      {!gpuActive && status.mode !== "off" && <CssBackdrop animated={!reducedMotion && visible} />}
-      {!settings.graphicsEnabled && <CssBackdrop animated={false} />}
+      {!forcedColors && !gpuActive && status.mode !== "off" && (
+        <CssBackdrop animated={!reducedMotion && visible} />
+      )}
+      {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}
       <PerfOverlay />
     </div>
   );

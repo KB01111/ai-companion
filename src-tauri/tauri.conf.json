@@ -15,11 +15,11 @@
       {
         "label": "main",
         "title": "AI Companion",
-        "width": 560,
-        "height": 120,
-        "minWidth": 480,
-        "minHeight": 120,
-        "resizable": false,
+        "width": 420,
+        "height": 600,
+        "minWidth": 320,
+        "minHeight": 360,
+        "resizable": true,
         "decorations": false,
         "transparent": false,
         "shadow": true,
@@ -39,7 +39,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["msi", "nsis"],
+    "targets": [
+      "msi",
+      "nsis"
+    ],
     "category": "Productivity",
     "shortDescription": "High-performance AI companion for Windows 11",
     "icon": [
@@ -51,9 +54,16 @@
     ],
     "createUpdaterArtifacts": false,
     "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper" },
-      "nsis": { "installMode": "currentUser", "displayLanguageSelector": false },
-      "wix": { "language": "en-US" }
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "en-US"
+      }
     }
   }
 }

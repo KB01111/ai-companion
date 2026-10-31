@@ -15,6 +15,7 @@ vi.mock("@/lib/tauri", () => ({
 import { awaitApproval, toolLiveStore } from "@/runtime/approvals-store";
 
 import { ApprovalCard } from "./ApprovalCard";
+import { visibilityStore } from "@/features/window-controls/window-state";
 
 const approval = (over: Partial<ApprovalRequiredValue> = {}): ApprovalRequiredValue => ({
   toolCallId: "call_1",
@@ -26,6 +27,7 @@ const approval = (over: Partial<ApprovalRequiredValue> = {}): ApprovalRequiredVa
 });
 
 beforeEach(() => {
+  visibilityStore.set(true);
   toolLiveStore.set({});
   resolveApproval.mockReset().mockResolvedValue(undefined);
 });
@@ -45,6 +47,13 @@ function show(a: ApprovalRequiredValue, props: { deciding?: boolean; error?: str
 }
 
 describe("ApprovalCard", () => {
+  it("makes long exact parameter values inspectable rather than truncating them", () => {
+    const value = "C:/" + "long-path/".repeat(80);
+    show(approval({ preview: { ...writePreview, params: [{ label: "Path", value }] } }));
+    const field = screen.getByText(value);
+    expect(field).not.toHaveClass("truncate");
+    expect(field).toHaveAttribute("tabindex", "0");
+  });
   it("shows exactly what will happen: the action, the target, the effect, the parameters and the diff", () => {
     show(approval());
     const card = screen.getByRole("region", { name: "Approval required" });

@@ -77,6 +77,14 @@ fn try_register(app: &AppHandle, accelerator: &str) -> AppResult<()> {
 
 fn publish(app: &AppHandle, manager: &ShortcutManager, status: ShortcutStatus) -> ShortcutStatus {
     *manager.status.lock().unwrap() = status.clone();
+    if let Some(tray) = app.tray_by_id("main") {
+        let label = status
+            .active
+            .as_ref()
+            .map(|key| format!("AI Companion — {key}"))
+            .unwrap_or_else(|| "AI Companion — no shortcut active; click to open".into());
+        let _ = tray.set_tooltip(Some(label));
+    }
     let _ = ShortcutStatusChanged { status: status.clone() }.emit(app);
     status
 }

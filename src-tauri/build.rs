@@ -4,6 +4,7 @@
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
+    "open_external",
     "app_ready",
     "get_app_info",
     "get_settings",

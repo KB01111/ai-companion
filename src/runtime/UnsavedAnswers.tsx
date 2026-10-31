@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { UnsavedRun } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 
 /** Kept outside individual threads so retained answers survive navigation and webview reloads. */
 export function UnsavedAnswers({
@@ -13,6 +14,7 @@ export function UnsavedAnswers({
   const [answers, setAnswers] = useState<UnsavedRun[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const visible = useWindowVisible();
   const refresh = useCallback(async () => {
     setAnswers(await api.listUnsavedRuns());
   }, []);
@@ -30,12 +32,12 @@ export function UnsavedAnswers({
         });
     };
     load();
-    const timer = setInterval(load, 1000);
+    const timer = visible ? setInterval(load, 1000) : undefined;
     return () => {
       mounted = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [visible]);
 
   async function act(action: () => Promise<unknown>) {
     setBusy(true);

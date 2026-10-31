@@ -17,13 +17,13 @@
     },
     {
       "name": "app_set_window_mode",
-      "description": "Set the window mode: compact launcher or expanded conversation.",
+      "description": "Set the window mode: chat panel or expanded conversation.",
       "parameters": {
         "type": "object",
         "properties": {
           "mode": {
             "type": "string",
-            "enum": ["compact", "expanded"]
+            "enum": ["panel", "expanded"]
           }
         },
         "required": ["mode"],
@@ -76,7 +76,7 @@
       "value": "system"
     },
     {
-      "description": "Whether the window is the small launcher (compact) or the full conversation view (expanded)",
+      "description": "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
       "value": "expanded"
     },
     {

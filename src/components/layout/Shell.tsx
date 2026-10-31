@@ -1,7 +1,6 @@
 import { useAui, useAuiState } from "@assistant-ui/react";
 import { useCallback, useState } from "react";
 
-import { CompactLauncher } from "@/components/chat/CompactLauncher";
 import { CompanionThread } from "@/components/chat/CompanionThread";
 import { ConversationDrawer } from "@/features/conversations/ConversationDrawer";
 import { NoticeHost } from "@/features/notices/NoticeHost";
@@ -12,7 +11,7 @@ import { AuroraBackground } from "@/graphics/AuroraBackground";
 import { Titlebar } from "./Titlebar";
 
 /**
- * The window's single layout. Compact and expanded are two presentations of the same runtime, so
+ * The window's single layout. Panel and expanded are two sizes of the same mounted thread, so
  * the draft in the composer and the conversation survive switching between them.
  */
 export function Shell() {
@@ -32,23 +31,17 @@ export function Shell() {
       <AuroraBackground />
       <div className="relative z-10 flex h-full min-h-0 flex-col">
         <Titlebar
-          title={expanded ? title || "New conversation" : "AI Companion"}
+          title={title || "New conversation"}
           expanded={expanded}
-          className={expanded ? "h-9" : "h-8"}
+          className="h-9"
           onToggleHistory={() => setHistoryOpen((v) => !v)}
           onNewConversation={newConversation}
         />
-        {expanded ? (
-          <main key="expanded" className="animate-fade min-h-0 flex-1" data-selectable>
-            <CompanionThread />
-          </main>
-        ) : (
-          <div key="compact" className="animate-fade flex min-h-0 flex-1 flex-col">
-            <CompactLauncher />
-          </div>
-        )}
+        <main className="min-h-0 flex-1" data-selectable>
+          <CompanionThread />
+        </main>
       </div>
-      <ConversationDrawer open={expanded && historyOpen} onClose={() => setHistoryOpen(false)} />
+      <ConversationDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
       <NoticeHost />
       <SettingsDialog />
     </div>

@@ -52,6 +52,7 @@ export const api = {
     unwrap(commands.setPresentation(mode)),
   showCompanion: () => commands.showCompanion(),
   hideCompanion: () => commands.hideCompanion(),
+  openExternal: (url: string) => unwrap(commands.openExternal(url)),
   quitApp: () => commands.quitApp(),
   checkForUpdates: (install = false) => unwrap(commands.checkForUpdates(install)),
 

@@ -40,10 +40,11 @@ pub struct UpdateStatus {
 /// The frontend has mounted: reveal the window (unless this is a background autostart).
 #[tauri::command]
 #[specta::specta]
-pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) {
+pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) -> bool {
     if controller.mark_ready() && !controller.start_hidden() {
         companion::show(&app);
     }
+    controller.is_visible()
 }
 
 #[tauri::command]
@@ -146,6 +147,15 @@ pub fn show_companion(app: AppHandle) {
 #[specta::specta]
 pub fn hide_companion(app: AppHandle) {
     companion::hide(&app);
+}
+
+/// Called by a trusted link activation, never by a model tool or navigation callback.
+#[tauri::command]
+#[specta::specta]
+pub fn open_external(url: String) -> CmdResult<()> {
+    let url = crate::security::navigation::external_url(&url)?;
+    crate::platform::windows::open_browser(url.as_str())?;
+    Ok(())
 }
 
 #[tauri::command]

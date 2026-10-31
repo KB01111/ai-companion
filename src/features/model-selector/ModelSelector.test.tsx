@@ -255,10 +255,4 @@ describe("ModelSelector", () => {
     await userEvent.click(screen.getByRole("tab", { name: /Anthropic/ }));
     expect(await screen.findByText(/already has messages/)).toHaveTextContent(/next/i);
   });
-
-  it("in the compact launcher only shows the current model: the picker lives in the expanded view", () => {
-    render(<ModelSelector compact />);
-    expect(screen.getByRole("button", { name: /Model: gpt-test/ })).toBeInTheDocument();
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
-  });
 });

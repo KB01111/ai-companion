@@ -48,7 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lastConversationId: null,
   defaultProvider: null,
   defaultModel: null,
-  presentation: "compact",
+  presentation: "panel",
   expandedWidth: 620,
   expandedHeight: 720,
 };

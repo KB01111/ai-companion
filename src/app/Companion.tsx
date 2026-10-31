@@ -95,7 +95,7 @@ export function Companion() {
       { description: "The app's colour theme setting", value: settings.theme },
       {
         description:
-          "Whether the window is the small launcher (compact) or the full conversation view (expanded)",
+          "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
         value: settings.presentation,
       },
       { description: "Title of the current conversation", value: title || "New conversation" },

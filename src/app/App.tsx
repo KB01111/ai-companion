@@ -6,6 +6,7 @@ import { putConversation } from "@/features/conversations/conversation-store";
 import { refreshProviders } from "@/features/settings/providers-store";
 import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
+import { visibilityStore } from "@/features/window-controls/window-state";
 
 import { Companion } from "./Companion";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -48,7 +49,14 @@ function useRevealWindow(show: boolean): void {
     let second = 0;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
-        void Promise.resolve(api.appReady()).catch(() => undefined);
+        void Promise.resolve(api.appReady())
+          .then((visible) => {
+            if (typeof visible === "boolean") {
+              visibilityStore.set(visible);
+              document.documentElement.dataset.windowVisible = String(visible);
+            }
+          })
+          .catch(() => undefined);
       });
     });
     return () => {

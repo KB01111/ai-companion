@@ -75,8 +75,8 @@ export function createInterfaceRegistry(
     ),
     action(
       "app_set_window_mode",
-      "Set the window mode: compact launcher or expanded conversation.",
-      z.strictObject({ mode: z.enum(["compact", "expanded"]) }),
+      "Set the window mode: chat panel or expanded conversation.",
+      z.strictObject({ mode: z.enum(["panel", "expanded"]) }),
       async ({ mode }) => {
         await controls.setWindowMode(mode);
         return { mode };

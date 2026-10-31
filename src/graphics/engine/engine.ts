@@ -129,7 +129,7 @@ export class GraphicsEngine {
     const renderer = this.renderer;
     const config = this.config;
     const canvas = this.canvas;
-    if (!renderer || !config || !canvas || this.destroyed) return;
+    if (!renderer || !config || !canvas || this.destroyed || this.suspended) return;
 
     const started = performance.now();
     const p = this.smoother.step(dt, animate && !config.reducedMotion);

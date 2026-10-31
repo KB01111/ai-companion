@@ -61,6 +61,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_presentation,
             show_companion,
             hide_companion,
+            open_external,
             quit_app,
             check_for_updates,
             list_providers,
@@ -183,6 +184,16 @@ pub fn resolve_data_dir(
     }
 }
 
+fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Option<String>, String> {
+    override_dir
+        .filter(|v| !v.is_empty())
+        .map(|dir| {
+            resolve_data_dir(std::path::PathBuf::new(), Some(dir))
+                .map(|profile| profile.join("window-state.json").to_string_lossy().into_owned())
+        })
+        .transpose()
+}
+
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let data_dir = resolve_data_dir(app.path().app_data_dir()?, std::env::var_os(DATA_DIR_ENV))?;
@@ -253,6 +264,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(runtime);
     app.manage(controller.clone());
     app.manage(shortcuts.clone());
+    windows::system_events::install(&handle)?;
 
     tray::build(&handle)?;
     shortcut::register_with_fallback(&handle, &shortcuts, &current.shortcut);
@@ -316,9 +328,16 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 }
             }
         }
+        WindowEvent::Focused(true) | WindowEvent::ScaleFactorChanged { .. } => {
+            companion::reconcile_geometry(app);
+            companion::sync_visibility(app);
+        }
         WindowEvent::Resized(_) if app.try_state::<Arc<WindowController>>().is_some() => {
+            companion::sync_visibility(app);
+            companion::reconcile_geometry(app);
             companion::remember_expanded_size(app);
         }
+        WindowEvent::Moved(_) => companion::reconcile_geometry(app),
         _ => {}
     }
 }
@@ -346,6 +365,12 @@ pub fn run() {
     }
 
     let autostart_launch = std::env::args().any(|a| a == "--autostart");
+    let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
+    if let Some(filename) =
+        window_state_filename(std::env::var_os(DATA_DIR_ENV)).expect("invalid explicit data profile")
+    {
+        window_state = window_state.with_filename(filename);
+    }
 
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
@@ -354,7 +379,12 @@ pub fn run() {
                 companion::show(app);
             }
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS).build())
+        .plugin(window_state.build())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
+                .on_navigation(|_webview, url| security::navigation::navigation_allowed(url, cfg!(debug_assertions)))
+                .build(),
+        )
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -485,6 +515,18 @@ mod data_dir_tests {
     use std::{ffi::OsString, path::PathBuf};
 
     use super::*;
+
+    #[test]
+    fn window_position_override_stays_inside_the_explicit_profile_and_default_is_unchanged() {
+        assert_eq!(window_state_filename(None).unwrap(), None);
+        assert_eq!(window_state_filename(Some(OsString::new())).unwrap(), None);
+        let profile = std::env::temp_dir().join("companion-window-profile");
+        assert_eq!(
+            window_state_filename(Some(profile.clone().into_os_string())).unwrap(),
+            Some(profile.join("window-state.json").to_string_lossy().into_owned())
+        );
+        assert!(window_state_filename(Some("relative/profile".into())).is_err());
+    }
 
     #[test]
     fn the_per_user_folder_is_used_unless_overridden() {

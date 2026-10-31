@@ -35,7 +35,8 @@ pub enum GraphicsProfile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Presentation {
-    Compact,
+    #[serde(alias = "compact")]
+    Panel,
     Expanded,
 }
 
@@ -92,7 +93,7 @@ impl Default for AppSettings {
             last_conversation_id: None,
             default_provider: None,
             default_model: None,
-            presentation: Presentation::Compact,
+            presentation: Presentation::Panel,
             expanded_width: 620.0,
             expanded_height: 720.0,
         }
@@ -225,12 +226,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_launcher_migrates_to_panel_and_preserves_expanded_size() {
+        let s: AppSettings =
+            serde_json::from_str(r#"{"presentation":"compact","expandedWidth":900,"expandedHeight":800}"#).unwrap();
+        assert_eq!(serde_json::to_value(s.presentation).unwrap(), "panel");
+        assert_eq!((s.expanded_width, s.expanded_height), (900.0, 800.0));
+        assert_eq!(serde_json::to_value(AppSettings::default().presentation).unwrap(), "panel");
+    }
+
+    #[test]
     fn defaults_are_sensible() {
         let s = AppSettings::default();
         assert_eq!(s.shortcut, "Alt+Space");
         assert!(!s.always_on_top);
         assert!(s.notifications);
-        assert_eq!(s.presentation, Presentation::Compact);
+        assert_eq!(s.presentation, Presentation::Panel);
     }
 
     #[test]

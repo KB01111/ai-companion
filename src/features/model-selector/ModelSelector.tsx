@@ -17,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
-import { openSettings, setPresentation } from "@/features/window-controls/window-state";
+import { openSettings } from "@/features/window-controls/window-state";
 import { loadSettings, updateSettings, useSettings } from "@/features/settings/settings-store";
 import {
   PROVIDER_ORDER,
@@ -81,7 +81,7 @@ function useModels(provider: ProviderId, enabled: boolean) {
   };
 }
 
-export function ModelSelector({ compact = false }: { compact?: boolean }) {
+export function ModelSelector() {
   const conversationId = useAuiState((s) => s.threadListItem.remoteId);
   const conversation = useConversation(conversationId);
   const settings = useSettings();
@@ -98,7 +98,6 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
       size="sm"
       className="no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
       aria-label={`Model: ${label}. Change model`}
-      onClick={compact ? () => void expandAndOpen() : undefined}
     >
       <Cpu className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
@@ -111,16 +110,13 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
     </Button>
   );
 
-  // The compact launcher is only 120px tall, so the picker lives in the expanded view.
-  if (compact) return trigger;
-
   return (
     <Popover open={open} onOpenChange={(v) => openStore.set(v)}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="start"
         side="top"
-        className="w-[21rem] p-0"
+        className="max-h-[calc(100vh-2rem)] w-[21rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {/* Mounted only while open, so its search text, tab and error start fresh every time. */}
@@ -128,12 +124,6 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
       </PopoverContent>
     </Popover>
   );
-
-  async function expandAndOpen() {
-    await setPresentation("expanded");
-    // Wait for the window to grow before the popover measures its space.
-    window.setTimeout(() => openStore.set(true), 120);
-  }
 }
 
 function PickerBody({

@@ -149,8 +149,21 @@ describe("Companion window behaviour", () => {
     await waitFor(() => expect(h.handlers["visibility"]).toBeDefined());
     act(() => h.handlers["visibility"]!({ payload: { visible: false } }));
     expect(visibilityStore.get()).toBe(false);
-    act(() => h.handlers["presentation"]!({ payload: { mode: "compact" } }));
-    expect(settingsStore.get().presentation).toBe("compact");
+    act(() => h.handlers["presentation"]!({ payload: { mode: "panel" } }));
+    expect(settingsStore.get().presentation).toBe("panel");
+  });
+
+  it("refocuses when raised, while ordinary native visibility reconciliation preserves control focus", async () => {
+    render(<Companion />);
+    await waitFor(() => expect(h.handlers["visibility"]).toBeDefined());
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    act(() => h.handlers["visibility"]!({ payload: { visible: true, focus_composer: false } }));
+    expect(other).toHaveFocus();
+    act(() => h.handlers["visibility"]!({ payload: { visible: true, focus_composer: true } }));
+    expect(screen.getByLabelText("composer")).toHaveFocus();
+    other.remove();
   });
 
   it("remembers which conversation is open, once", async () => {
@@ -202,8 +215,8 @@ describe("Local interface actions", () => {
     expect(h.rename).toHaveBeenCalledWith("Renamed");
     controls.newConversation();
     expect(h.switchToNewThread).toHaveBeenCalled();
-    await controls.setWindowMode("compact");
-    expect(h.api.setPresentation).toHaveBeenCalledWith("compact");
+    await controls.setWindowMode("panel");
+    expect(h.api.setPresentation).toHaveBeenCalledWith("panel");
   });
 
   it("opens only real settings sections, whatever the model asks for", async () => {

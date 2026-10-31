@@ -10,7 +10,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
-	appReady: () => __TAURI_INVOKE<void>("app_ready"),
+	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
@@ -20,6 +20,8 @@ export const commands = {
 	setPresentation: (mode: Presentation) => typedError<null, CommandError>(__TAURI_INVOKE("set_presentation", { mode })),
 	showCompanion: () => __TAURI_INVOKE<void>("show_companion"),
 	hideCompanion: () => __TAURI_INVOKE<void>("hide_companion"),
+	/**  Called by a trusted link activation, never by a model tool or navigation callback. */
+	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
 	checkForUpdates: (install: boolean) => typedError<UpdateStatus, CommandError>(__TAURI_INVOKE("check_for_updates", { install })),
 	listProviders: () => typedError<ProviderStatus[], CommandError>(__TAURI_INVOKE("list_providers")),
@@ -240,7 +242,7 @@ export type PermissionLevel =
 /**  Changes state; always requires explicit approval. */
 "write";
 
-export type Presentation = "compact" | "expanded";
+export type Presentation = "panel" | "compact" | "expanded";
 
 export type PresentationChanged = {
 	mode: Presentation,
@@ -388,6 +390,7 @@ export type Value = null | boolean | number | string | Value[] | { [key in strin
 
 export type VisibilityChanged = {
 	visible: boolean,
+	focus_composer: boolean,
 };
 
 /* Tauri Specta runtime */
