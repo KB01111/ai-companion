@@ -2,9 +2,8 @@
   "tools": [
     {
       "name": "app_set_theme",
-      "description": "Switch the app's colour theme between light, dark, or following the system.",
+      "description": "Set the app theme: light, dark or system.",
       "parameters": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "theme": {
@@ -18,9 +17,8 @@
     },
     {
       "name": "app_set_window_mode",
-      "description": "Switch the companion window between the small launcher (compact) and the full conversation view (expanded).",
+      "description": "Set the window mode: compact launcher or expanded conversation.",
       "parameters": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "mode": {
@@ -34,9 +32,8 @@
     },
     {
       "name": "app_open_settings",
-      "description": "Open the Settings dialog, optionally on a specific section.",
+      "description": "Open Settings, optionally at a section.",
       "parameters": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "section": {
@@ -49,9 +46,8 @@
     },
     {
       "name": "app_new_conversation",
-      "description": "Start a new, empty conversation. Use only when the user asks to start over.",
+      "description": "Start an empty conversation only when requested.",
       "parameters": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {},
         "additionalProperties": false
@@ -61,7 +57,6 @@
       "name": "app_rename_conversation",
       "description": "Rename the current conversation.",
       "parameters": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "title": {

@@ -13,15 +13,18 @@ pub fn static_tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(3)
 }
 
-pub fn frontend_tokens(spec: &super::frontend::FrontendToolSpec) -> u64 {
+fn reference() -> &'static serde_json::Value {
     static REFERENCE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
-    let reference = REFERENCE.get_or_init(|| {
+    REFERENCE.get_or_init(|| {
         serde_json::from_str(include_str!("../../../../src/copilot/context-budget-reference.json"))
             .expect("app-owned context reference is valid JSON")
-    });
+    })
+}
+
+pub fn frontend_tokens(spec: &super::frontend::FrontendToolSpec) -> u64 {
     let value = serde_json::json!({"name":spec.name,"description":spec.description,"parameters":spec.parameters});
     let text = value.to_string();
-    if reference["tools"].as_array().expect("reference tools").contains(&value) {
+    if reference()["tools"].as_array().expect("reference tools").contains(&value) {
         static_tokens(&text) + 16
     } else {
         estimate(&text) + 16
@@ -39,7 +42,19 @@ pub fn system_tokens(custom: Option<&str>, workspace: Option<&str>, tools_enable
 pub fn app_section_tokens(section: &str) -> u64 {
     use super::frontend::{CONTEXT_PREFIX, TOOLS_PREFIX, TOOLS_SUFFIX};
     if let Some(data) = section.strip_prefix(CONTEXT_PREFIX) {
-        static_tokens(CONTEXT_PREFIX) + estimate(data)
+        let facts = data
+            .lines()
+            .map(|line| {
+                for fact in reference()["context"].as_array().expect("reference context") {
+                    let prefix = format!("- {}: ", fact["description"].as_str().expect("fact description"));
+                    if let Some(value) = line.strip_prefix(&prefix) {
+                        return static_tokens(&prefix) + estimate(value);
+                    }
+                }
+                estimate(line)
+            })
+            .sum::<u64>();
+        static_tokens(CONTEXT_PREFIX) + facts + data.lines().count().saturating_sub(1) as u64
     } else if let Some(data) = section.strip_prefix(TOOLS_PREFIX).and_then(|s| s.strip_suffix(TOOLS_SUFFIX)) {
         static_tokens(TOOLS_PREFIX) + estimate(data) + static_tokens(TOOLS_SUFFIX)
     } else {
@@ -125,6 +140,12 @@ mod tests {
         .unwrap();
         // The renderer limits descriptions/values to 120/600 characters.
         assert!(app_section_tokens(&context) >= 720);
+        let context = super::super::frontend::context_prompt(&[super::super::frontend::ContextItem {
+            description: "Title of the current conversation".into(),
+            value: dense,
+        }])
+        .unwrap();
+        assert!(app_section_tokens(&context) >= 600, "known labels must never discount variable values");
     }
 
     #[test]
@@ -205,22 +226,22 @@ mod tests {
             serde_json::from_str(include_str!("../../../../src/copilot/context-budget-reference.json")).unwrap();
         let frontend: Vec<super::super::frontend::FrontendToolSpec> =
             serde_json::from_value(extras["tools"].clone()).unwrap();
-        let context: Vec<super::super::frontend::ContextItem> =
+        let mut context: Vec<super::super::frontend::ContextItem> =
             serde_json::from_value(extras["context"].clone()).unwrap();
+        context[2].value =
+            "Investigate normal model context budgeting for desktop tools now".chars().take(60).collect();
+        assert_eq!(context[2].value.len(), 60);
+        let workspace =
+            format!("C:\\Users\\kevin\\.codex\\worktrees\\production-release\\KB-LLM\\{}", "workspace\\".repeat(5));
+        assert!(workspace.len() >= 100);
+        let prompt = "Please read the project README and explain how the desktop application handles messages and local tools. Include the main safety checks and useful next steps now.";
+        assert!(prompt.len() >= 160);
         let definitions = definitions + frontend.iter().map(frontend_tokens).sum::<u64>();
-        let system = system_tokens(None, Some("C:\\workspace"), true)
+        let system = system_tokens(None, Some(&workspace), true)
             + app_section_tokens(&super::super::frontend::context_prompt(&context).unwrap())
             + app_section_tokens(&super::super::frontend::tools_prompt(&frontend).unwrap())
             + 4; // The runtime inserts two newlines before each app section.
-        let (_, _, total) = bounded(
-            &[],
-            &Message::user("Please read the README and explain this project."),
-            0,
-            system + definitions,
-            4096,
-            1024,
-        )
-        .unwrap();
+        let (_, _, total) = bounded(&[], &Message::user(prompt), 0, system + definitions, 4096, 1024).unwrap();
         assert!(total <= 4096);
     }
     #[test]

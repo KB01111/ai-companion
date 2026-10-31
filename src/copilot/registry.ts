@@ -20,8 +20,10 @@ function action<T extends z.ZodType>(
     args: z.output<T>,
   ) => Promise<FrontendToolOutcome["value"]> | FrontendToolOutcome["value"],
 ) {
+  const parameters = z.toJSONSchema(schema);
+  delete parameters.$schema;
   return {
-    tool: { name, description, parameters: z.toJSONSchema(schema) },
+    tool: { name, description, parameters },
     async execute(args: unknown, signal: AbortSignal): Promise<FrontendToolOutcome> {
       try {
         signal.throwIfAborted();
@@ -64,7 +66,7 @@ export function createInterfaceRegistry(
   const entries = [
     action(
       "app_set_theme",
-      "Switch the app's colour theme between light, dark, or following the system.",
+      "Set the app theme: light, dark or system.",
       z.strictObject({ theme: z.enum(["light", "dark", "system"]) }),
       async ({ theme }) => {
         await controls.setTheme(theme);
@@ -73,7 +75,7 @@ export function createInterfaceRegistry(
     ),
     action(
       "app_set_window_mode",
-      "Switch the companion window between the small launcher (compact) and the full conversation view (expanded).",
+      "Set the window mode: compact launcher or expanded conversation.",
       z.strictObject({ mode: z.enum(["compact", "expanded"]) }),
       async ({ mode }) => {
         await controls.setWindowMode(mode);
@@ -82,7 +84,7 @@ export function createInterfaceRegistry(
     ),
     action(
       "app_open_settings",
-      "Open the Settings dialog, optionally on a specific section.",
+      "Open Settings, optionally at a section.",
       z.strictObject({
         section: z.enum(["general", "providers", "commands", "graphics", "about"]).optional(),
       }),
@@ -93,7 +95,7 @@ export function createInterfaceRegistry(
     ),
     action(
       "app_new_conversation",
-      "Start a new, empty conversation. Use only when the user asks to start over.",
+      "Start an empty conversation only when requested.",
       z.strictObject({}),
       () => {
         controls.newConversation();
