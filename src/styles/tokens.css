@@ -3,7 +3,7 @@
  *
  * Everything visual derives from these variables: shadcn/ui's semantic names (--background,
  * --primary, ...) are defined here, Tailwind reads them through `@theme inline` in index.css, and
- * the OpenAI Apps SDK UI components we use read them through apps-sdk-bridge.css. Nothing else
+ * the local components share them. Nothing else
  * defines colours.
  *
  * Dark is the default personality (charcoal, soft neutrals, one restrained accent); light mode is

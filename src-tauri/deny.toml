@@ -18,7 +18,7 @@ ignore = []
 [licenses]
 version = 2
 confidence-threshold = 0.9
-# This app (publish = false) has no licence field; its dependencies are what is checked.
+# The private application is MIT; all dependency licences are checked.
 private = { ignore = true }
 allow = [
   "MIT",

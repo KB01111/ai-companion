@@ -6,9 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { writePreview } from "../../../tests/fixtures";
 
 vi.mock("@/lib/tauri", () => ({ api: { resolveApproval: vi.fn() }, errorMessage: String }));
-vi.mock("@openai/apps-sdk-ui/components/ShimmerText", () => ({
-  ShimmerText: ({ children }: { children: string }) => <span>{children}</span>,
-}));
 
 import { awaitApproval, markFailed, toolLiveStore } from "@/runtime/approvals-store";
 
@@ -35,6 +32,7 @@ describe("ToolCard", () => {
   it("shows a pending tool call as work in progress", () => {
     render(<ToolCard {...props({ result: undefined })} />);
     expect(screen.getByText("Read file…")).toBeInTheDocument();
+    expect(screen.getByText("Read file…")).toHaveClass("motion-reduce:animate-none");
   });
 
   it("summarises a finished call in one line and expands to the arguments and result", async () => {

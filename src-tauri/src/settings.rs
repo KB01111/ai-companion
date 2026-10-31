@@ -64,9 +64,6 @@ pub struct AppSettings {
     pub shortcut: String,
     pub notifications: bool,
     pub custom_instructions: String,
-    /// A CopilotKit license key (public, not a secret). CopilotKit asks for one when agents run
-    /// in the app instead of behind its runtime server.
-    pub copilotkit_license_key: String,
     /// Whether the assistant may propose sandboxed commands (each one still needs approval).
     pub sandbox_enabled: bool,
     pub sandbox_backend: SandboxBackendChoice,
@@ -90,7 +87,6 @@ impl Default for AppSettings {
             shortcut: DEFAULT_SHORTCUT.into(),
             notifications: true,
             custom_instructions: String::new(),
-            copilotkit_license_key: String::new(),
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             last_conversation_id: None,
@@ -115,7 +111,6 @@ pub struct SettingsPatch {
     pub hide_on_blur: Option<bool>,
     pub notifications: Option<bool>,
     pub custom_instructions: Option<String>,
-    pub copilotkit_license_key: Option<String>,
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub last_conversation_id: Option<String>,
@@ -156,13 +151,6 @@ impl AppSettings {
                 return Err(AppError::InvalidInput("custom instructions are limited to 4000 characters".into()));
             }
             self.custom_instructions = v;
-        }
-        if let Some(v) = patch.copilotkit_license_key {
-            let v = v.trim();
-            if v.chars().count() > 4000 || v.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return Err(AppError::InvalidInput("the CopilotKit license key looks invalid".into()));
-            }
-            self.copilotkit_license_key = v.to_string();
         }
         if let Some(v) = patch.sandbox_enabled {
             self.sandbox_enabled = v;
@@ -265,6 +253,15 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_license_fields_are_ignored_and_not_persisted() {
+        let settings: AppSettings = serde_json::from_str(r#"{"theme":"light","copilotkitLicenseKey":"old"}"#).unwrap();
+        assert_eq!(settings.theme, Theme::Light);
+        assert!(serde_json::to_value(settings).unwrap().get("copilotkitLicenseKey").is_none());
+        let patch: SettingsPatch = serde_json::from_str(r#"{"copilotkitLicenseKey":"has spaces"}"#).unwrap();
+        assert!(AppSettings::default().apply(patch).is_ok());
+    }
+
+    #[test]
     fn patch_validates_and_clamps() {
         let mut s = AppSettings::default();
         s.apply(SettingsPatch { aurora_intensity: Some(7.0), expanded_width: Some(10.0), ..Default::default() })
@@ -273,11 +270,6 @@ mod tests {
         assert_eq!(s.expanded_width, 480.0);
         assert!(s.apply(SettingsPatch { aurora_intensity: Some(f32::NAN), ..Default::default() }).is_err());
         assert!(s.apply(SettingsPatch { custom_instructions: Some("x".repeat(4001)), ..Default::default() }).is_err());
-        assert!(s
-            .apply(SettingsPatch { copilotkit_license_key: Some("has space".into()), ..Default::default() })
-            .is_err());
-        s.apply(SettingsPatch { copilotkit_license_key: Some("  ck_pub_123  ".into()), ..Default::default() }).unwrap();
-        assert_eq!(s.copilotkit_license_key, "ck_pub_123");
         s.apply(SettingsPatch { last_conversation_id: Some("abc".into()), ..Default::default() }).unwrap();
         assert_eq!(s.last_conversation_id.as_deref(), Some("abc"));
         s.apply(SettingsPatch { last_conversation_id: Some(String::new()), ..Default::default() }).unwrap();

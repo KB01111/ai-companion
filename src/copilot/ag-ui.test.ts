@@ -14,6 +14,50 @@ const custom = (events: readonly unknown[], name: string) =>
   );
 
 describe("AgUiTranslator", () => {
+  it("preserves the standard AG-UI wire envelopes without a client framework", () => {
+    expect(
+      translate([
+        {
+          type: "run.started",
+          assistantMessageId: "a1",
+          userMessageId: "u1",
+          provider: "openai",
+          model: "m",
+        },
+        { type: "message.delta", text: "Hi" },
+        {
+          type: "tool.proposed",
+          toolCallId: "t1",
+          toolName: "app_set_theme",
+          args: { theme: "light" },
+          argsText: '{"theme":"light"}',
+        },
+        { type: "tool.completed", toolCallId: "t1", result: { theme: "light" } },
+        { type: "run.completed", parts: [], title: null, finishReason: "stop" },
+      ]),
+    ).toEqual([
+      { type: "RUN_STARTED", threadId: "thread1", runId: "run1" },
+      { type: "TEXT_MESSAGE_START", messageId: "run1:text:0", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "run1:text:0", delta: "Hi" },
+      { type: "TEXT_MESSAGE_END", messageId: "run1:text:0" },
+      { type: "TOOL_CALL_START", toolCallId: "t1", toolCallName: "app_set_theme" },
+      { type: "TOOL_CALL_ARGS", toolCallId: "t1", delta: '{"theme":"light"}' },
+      { type: "TOOL_CALL_END", toolCallId: "t1" },
+      {
+        type: "TOOL_CALL_RESULT",
+        messageId: "run1:result:t1",
+        toolCallId: "t1",
+        content: '{"theme":"light"}',
+        role: "tool",
+      },
+      {
+        type: "CUSTOM",
+        name: "companion.final",
+        value: { outcome: "completed", parts: [], title: null, finishReason: "stop" },
+      },
+      { type: "RUN_FINISHED", threadId: "thread1", runId: "run1" },
+    ]);
+  });
   it("opens one text message for a burst of deltas and closes it when the step completes", () => {
     const out = translate([
       {

@@ -1,0 +1,2 @@
+# Shell hooks must remain executable as shell text and readable by dependency tooling on Windows.
+.husky/* text eol=lf

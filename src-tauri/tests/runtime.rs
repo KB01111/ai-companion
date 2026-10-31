@@ -938,7 +938,7 @@ async fn shutdown_cancels_active_runs_and_waits_for_them() {
 }
 
 // --------------------------------------------------------------------------------------------
-// Frontend (interface) tools and application context, as offered by the CopilotKit layer
+// Frontend (interface) tools and application context, as offered by the local interface registry
 // --------------------------------------------------------------------------------------------
 
 fn theme_tool() -> FrontendToolSpec {

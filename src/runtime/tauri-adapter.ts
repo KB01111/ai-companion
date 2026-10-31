@@ -9,7 +9,7 @@
  * `ChatModelAdapter` streams *cumulative* content, not deltas. `RunContent` keeps the full part
  * list and this adapter yields a snapshot at most once per frame while text is streaming.
  */
-import type { RunAgentInput } from "@ag-ui/client";
+import type { RunAgentInput } from "@/copilot/protocol";
 import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from "@assistant-ui/react";
 
 import { getAgent } from "@/copilot/tauri-agent";

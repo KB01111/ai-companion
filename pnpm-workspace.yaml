@@ -1,7 +1,5 @@
 # Dependency install scripts are opt-in. Each decision is deliberate:
 allowBuilds:
-  # CopilotKit's telemetry helper. Nothing here phones home.
-  "@scarf/scarf": false
   # WebdriverIO's Tauri service downloads a matching Edge WebDriver itself when tests run.
   edgedriver: false
   geckodriver: false

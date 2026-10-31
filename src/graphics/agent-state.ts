@@ -1,4 +1,4 @@
-import type { BaseEvent } from "@ag-ui/client";
+import type { BaseEvent } from "@/copilot/protocol";
 
 import { CUSTOM, type FinalValue } from "@/copilot/ag-ui";
 import { Store, useStore } from "@/lib/store";

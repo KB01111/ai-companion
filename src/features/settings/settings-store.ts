@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AppSettings,
   GraphicsProfile,
   Presentation,
@@ -23,7 +23,6 @@ export type Settings = {
   shortcut: string;
   notifications: boolean;
   customInstructions: string;
-  copilotkitLicenseKey: string;
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   lastConversationId: string | null;
@@ -44,7 +43,6 @@ export const DEFAULT_SETTINGS: Settings = {
   shortcut: "Alt+Space",
   notifications: true,
   customInstructions: "",
-  copilotkitLicenseKey: "",
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   lastConversationId: null,
@@ -67,7 +65,6 @@ export function normalizeSettings(raw: AppSettings): Settings {
     shortcut: raw.shortcut ?? d.shortcut,
     notifications: raw.notifications ?? d.notifications,
     customInstructions: raw.customInstructions ?? d.customInstructions,
-    copilotkitLicenseKey: raw.copilotkitLicenseKey ?? d.copilotkitLicenseKey,
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     lastConversationId: raw.lastConversationId ?? null,

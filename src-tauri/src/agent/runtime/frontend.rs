@@ -1,6 +1,6 @@
 //! Frontend tools and application context.
 //!
-//! The UI layer (CopilotKit) can tell the agent two things on every run:
+//! The local UI registry can tell the agent two things on every run:
 //!
 //! * **Context**: short facts about the app's current state ("window mode: compact").
 //! * **Frontend tools**: actions that change the app's own interface (switch theme, open

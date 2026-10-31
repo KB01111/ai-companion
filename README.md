@@ -161,9 +161,6 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
 
 ## Known limitations
 
-- **CopilotKit licensing**: the app registers its native agent with CopilotKit as a self-managed agent. CopilotKit's
-  package logs a warning that this belongs to its "Enterprise Intelligence" tier and asks for a `publicLicenseKey` for
-  production use. Settings → About has a field for the key. Check CopilotKit's terms before distributing.
 - **Rig 0.44, not newer**: Rig 0.45+ needs Rust 1.97.1; this project builds on 1.95. Rig Cassette (record/replay for
   Rig) has the same requirement, so it is not used. See `docs/architecture.md`.
 - **SQLx not used**: it cannot share a build with `rusqlite` (both link the native `sqlite3` library with incompatible
@@ -175,7 +172,10 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
   Stop them with `Stop-Process -Name tauri-driver,msedgedriver` (CI machines are discarded anyway). It also downloads the
   matching Edge WebDriver from Microsoft on first use.
 
-## Licence
+## License and dependency notices
 
-No licence has been chosen yet; all rights reserved by the author until one is added. Third-party licences are checked by
-`cargo deny` (permissive licences only).
+The application is MIT licensed; see [LICENSE](LICENSE). Dependency licences remain their owners' terms.
+Run `pnpm notices` after `pnpm install --frozen-lockfile` and `cargo fetch --manifest-path src-tauri/Cargo.toml`
+to reproduce the JavaScript and Rust inventories and bundled licence texts in `THIRD-PARTY-NOTICES.txt`.
+The Rust inventory conservatively includes build, development and optional feature dependencies for Windows x64.
+See [dependency security](docs/dependency-security.md) for the audit policy and any dated exceptions.

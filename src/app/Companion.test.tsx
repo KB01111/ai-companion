@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AppControls } from "@/copilot/CopilotLayer";
+import type { AppControls } from "@/copilot/InterfaceActions";
 
 import { conversation } from "../../tests/fixtures";
 
@@ -22,13 +22,12 @@ const h = vi.hoisted(() => {
     switchToNewThread: vi.fn(),
     rename: vi.fn(),
     api: { hideCompanion: vi.fn(), updateSettings: vi.fn(), setPresentation: vi.fn() },
-    copilotProps: {
+    interfaceProps: {
       current: undefined as
         | undefined
         | {
             controls: AppControls;
             facts: { description: string; value: string }[];
-            licenseKey: string;
           },
     },
   };
@@ -55,10 +54,10 @@ vi.mock("@/components/layout/Shell", () => ({
     </div>
   ),
 }));
-vi.mock("@/copilot/CopilotLayer", () => ({
-  default: (props: NonNullable<typeof h.copilotProps.current>) => {
-    h.copilotProps.current = props;
-    return <div data-testid="copilot" />;
+vi.mock("@/copilot/InterfaceActions", () => ({
+  default: (props: NonNullable<typeof h.interfaceProps.current>) => {
+    h.interfaceProps.current = props;
+    return <div data-testid="interface-actions" />;
   },
 }));
 
@@ -72,7 +71,7 @@ import { Companion } from "./Companion";
 beforeEach(() => {
   h.aui.remoteId = "conv1";
   h.aui.title = "Planning";
-  h.copilotProps.current = undefined;
+  h.interfaceProps.current = undefined;
   h.switchToNewThread.mockReset();
   h.rename.mockReset().mockResolvedValue(undefined);
   h.api.hideCompanion.mockReset();
@@ -167,17 +166,14 @@ describe("Companion window behaviour", () => {
   });
 });
 
-describe("CopilotKit layer", () => {
+describe("Local interface actions", () => {
   async function mounted() {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     render(<Companion />);
-    expect(screen.queryByTestId("copilot")).not.toBeInTheDocument(); // not needed to paint the composer
-    await act(async () => void (await vi.advanceTimersByTimeAsync(500)));
-    vi.useRealTimers();
-    return screen.findByTestId("copilot");
+    expect(screen.getByTestId("interface-actions")).toBeInTheDocument();
+    return screen.findByTestId("interface-actions");
   }
 
-  it("loads after first paint", async () => {
+  it("registers on first mount", async () => {
     expect(await mounted()).toBeInTheDocument();
   });
 
@@ -187,21 +183,19 @@ describe("CopilotKit layer", () => {
       ...DEFAULT_SETTINGS,
       theme: "light",
       presentation: "expanded",
-      copilotkitLicenseKey: "ck_pub_1",
     });
     await mounted();
     const facts = Object.fromEntries(
-      h.copilotProps.current!.facts.map((f) => [f.description, f.value]),
+      h.interfaceProps.current!.facts.map((f) => [f.description, f.value]),
     );
     expect(Object.values(facts)).toEqual(["light", "expanded", "Planning", "yes"]);
     // The workspace path itself is not shared: only whether one is selected.
     expect(JSON.stringify(facts)).not.toContain("proj");
-    expect(h.copilotProps.current!.licenseKey).toBe("ck_pub_1");
   });
 
   it("gives interface actions that really change the app", async () => {
     await mounted();
-    const controls = h.copilotProps.current!.controls;
+    const controls = h.interfaceProps.current!.controls;
     await controls.setTheme("light");
     expect(h.api.updateSettings).toHaveBeenCalledWith({ theme: "light" });
     await controls.renameConversation("Renamed");
@@ -214,7 +208,7 @@ describe("CopilotKit layer", () => {
 
   it("opens only real settings sections, whatever the model asks for", async () => {
     await mounted();
-    const { openSettings } = h.copilotProps.current!.controls;
+    const { openSettings } = h.interfaceProps.current!.controls;
     openSettings("providers");
     expect(settingsDialogStore.get()).toEqual({ open: true, section: "providers" });
     openSettings("../../admin");

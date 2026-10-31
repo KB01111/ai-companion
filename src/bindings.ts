@@ -112,11 +112,6 @@ export type AppSettings = {
 	shortcut?: string,
 	notifications?: boolean,
 	customInstructions?: string,
-	/**
-	 *  A CopilotKit license key (public, not a secret). CopilotKit asks for one when agents run
-	 *  in the app instead of behind its runtime server.
-	 */
-	copilotkitLicenseKey?: string,
 	/**  Whether the assistant may propose sandboxed commands (each one still needs approval). */
 	sandboxEnabled?: boolean,
 	sandboxBackend?: SandboxBackendChoice,
@@ -283,7 +278,6 @@ export type SettingsPatch = {
 	hideOnBlur?: boolean | null,
 	notifications?: boolean | null,
 	customInstructions?: string | null,
-	copilotkitLicenseKey?: string | null,
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	lastConversationId?: string | null,

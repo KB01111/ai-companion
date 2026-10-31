@@ -1,12 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./tokens.css";
-@import "./apps-sdk-bridge.css";
 @import "tw-shimmer";
-
-/* Tailwind must scan the Apps SDK UI components we use, since their classes are not in our source. */
-@source "../../node_modules/@openai/apps-sdk-ui/dist/es/components/ShimmerText";
-@source "../../node_modules/@openai/apps-sdk-ui/dist/es/components/Indicator";
 
 @custom-variant dark (&:is(.dark, .dark *));
 

@@ -1,4 +1,4 @@
-import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
+import type { BaseEvent, RunAgentInput } from "@/copilot/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentEvent, FrontendToolOutcome } from "@/bindings";
@@ -130,6 +130,60 @@ describe("buildStartRunRequest", () => {
 });
 
 describe("TauriAgent.stream", () => {
+  it("never executes interface actions for an already cancelled run", async () => {
+    let cancelledAtInvocation: boolean | undefined;
+    const detach = copilotBridge.attach({
+      runExtras: () => ({ tools: [], context: [] }),
+      runFrontendTool: async (_id, _name, _args, signal) => {
+        cancelledAtInvocation = signal.aborted;
+        return { ok: false, value: null, error: "Cancelled" };
+      },
+    });
+    streamRun.mockReturnValue(
+      events([
+        event(
+          {
+            type: "tool.frontend_call",
+            toolCallId: "c1",
+            toolName: "app_new_conversation",
+            args: {},
+          },
+          0,
+        ),
+      ]),
+    );
+    const abort = new AbortController();
+    abort.abort();
+    await collect(new TauriAgent().stream(input(), abort.signal));
+    expect(cancelledAtInvocation).toBe(true);
+    detach();
+  });
+  it("preserves malformed tool arguments for schema validation instead of turning them into an empty action", async () => {
+    let received: unknown = "not called";
+    const detach = copilotBridge.attach({
+      runExtras: () => ({ tools: [], context: [] }),
+      runFrontendTool: async (_id, _name, args) => {
+        received = args;
+        return { ok: false, value: null, error: "Invalid arguments" };
+      },
+    });
+    streamRun.mockReturnValue(
+      events([
+        event(
+          {
+            type: "tool.frontend_call",
+            toolCallId: "c1",
+            toolName: "app_new_conversation",
+            args: null,
+          },
+          0,
+        ),
+      ]),
+    );
+    await collect(new TauriAgent().stream(input()));
+    expect(received).toBe(null);
+    detach();
+  });
   it("translates the backend's events into AG-UI events", async () => {
     streamRun.mockReturnValue(
       events([
@@ -280,22 +334,7 @@ describe("TauriAgent.stream", () => {
     detach();
   });
 
-  it("exposes the same events through the AG-UI Observable contract, and unsubscribing cancels", async () => {
-    streamRun.mockImplementation((_req: unknown, signal: AbortSignal) =>
-      (async function* () {
-        yield event({ type: "message.delta", text: "x" }, 0);
-        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
-      })(),
-    );
-    const received: string[] = [];
-    const subscription = new TauriAgent().run(input()).subscribe((e) => received.push(e.type));
-    await vi.waitFor(() => expect(received).toContain("TEXT_MESSAGE_CONTENT"));
-    subscription.unsubscribe();
-    const passed = streamRun.mock.calls[0]?.[1] as AbortSignal;
-    await vi.waitFor(() => expect(passed.aborted).toBe(true));
-  });
-
-  it("shares one agent instance between the chat runtime and CopilotKit", () => {
+  it("reuses one native transport instance", () => {
     expect(getAgent()).toBe(getAgent());
   });
 });

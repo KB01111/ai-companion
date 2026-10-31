@@ -1,13 +1,5 @@
-/**
- * The seam between the always-loaded runtime and the lazily loaded CopilotKit layer.
- *
- * CopilotKit is a large dependency that is not needed to paint the composer, so it is loaded after
- * first paint (see CopilotLayer). Once it is mounted it registers a `CopilotHandle` here; runs
- * started before that simply go out without interface tools or app context.
- */
+/** Connects local interface actions and context to the AG-UI runtime. */
 import type { FrontendToolOutcome } from "@/bindings";
-
-export const AGENT_ID = "companion";
 
 export interface RunTool {
   name: string;
@@ -22,13 +14,13 @@ export interface RunContext {
 }
 
 export interface CopilotHandle {
-  /** Interface tools and app context CopilotKit currently has registered. */
+  /** Registered local interface tools and app context. */
   runExtras(): { tools: RunTool[]; context: RunContext[] };
   /** Run a registered interface tool the model asked for. Never throws. */
   runFrontendTool(
     toolCallId: string,
     name: string,
-    args: Record<string, unknown>,
+    args: unknown,
     signal: AbortSignal,
   ): Promise<FrontendToolOutcome>;
 }
@@ -51,7 +43,7 @@ export const copilotBridge = {
   async runFrontendTool(
     toolCallId: string,
     name: string,
-    args: Record<string, unknown>,
+    args: unknown,
     signal: AbortSignal,
   ): Promise<FrontendToolOutcome> {
     if (!handle) {
