@@ -1,2 +1,5 @@
 # Shell hooks must remain executable as shell text and readable by dependency tooling on Windows.
 .husky/* text eol=lf
+# Pinned source bytes are checked against their recorded SHA-256 on every notice generation.
+scripts/notice-sources/*.txt -text -whitespace
+THIRD-PARTY-NOTICES.txt text eol=lf

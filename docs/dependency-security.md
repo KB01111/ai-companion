@@ -19,6 +19,13 @@ On 2026-10-31, all five original JavaScript audit findings were removed:
 `pnpm notices` reproducibly generates `THIRD-PARTY-NOTICES.txt` from the installed production
 JavaScript graph and the locked Windows x64 Rust graph with all features. This is a conservative
 inventory including Rust build/dev/optional dependencies. It records package versions, declared
-licences, authors, source locations and distributed licence/notice texts; omitted upstream standalone
-licence files are explicitly marked. Re-run after either lockfile changes and include the notices
-alongside release distributions. Dependency licences remain separate from this application's MIT licence.
+licences, authors, source locations and distributed licence/notice texts. Missing packaged texts are
+resolved through the committed, checksum-verified [notice-source cache](../scripts/notice-sources/README.md).
+Unrecognized or missing cached notices fail generation. Re-run after either lockfile changes and include
+the notices alongside release distributions. Dependency licences remain separate from this application's MIT licence.
+
+`pnpm test:notices` checks missing text, cache integrity and release qualification. Before public
+distribution, `pnpm notices:release` must pass. It currently fails on two explicitly recorded upstream
+provenance gates: `react-remove-scroll-bar@2.3.8` has an unreachable published source revision, and
+`use-composed-ref@1.4.0` declares MIT without publishing a copyright notice. Internal notice generation
+includes pinned permission texts and visibly marks both limitations; it does not claim release qualification.

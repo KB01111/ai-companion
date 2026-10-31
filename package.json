@@ -25,7 +25,9 @@
     "e2e": "wdio run e2e/wdio.conf.ts",
     "prepare": "husky",
     "icons": "node scripts/make-icon.mjs && tauri icon src-tauri/app-icon.png",
-    "notices": "node scripts/generate-notices.mjs"
+    "notices": "node scripts/generate-notices.mjs",
+    "test:notices": "node --test scripts/notice-cache.test.mjs",
+    "notices:release": "node scripts/generate-notices.mjs --release"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",

@@ -179,3 +179,5 @@ Run `pnpm notices` after `pnpm install --frozen-lockfile` and `cargo fetch --man
 to reproduce the JavaScript and Rust inventories and bundled licence texts in `THIRD-PARTY-NOTICES.txt`.
 The Rust inventory conservatively includes build, development and optional feature dependencies for Windows x64.
 See [dependency security](docs/dependency-security.md) for the audit policy and any dated exceptions.
+Public distribution additionally requires `pnpm notices:release`; two upstream notice-provenance
+gates currently require resolution, as documented in the [notice-source cache](scripts/notice-sources/README.md).

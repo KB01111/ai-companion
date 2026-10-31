@@ -82,3 +82,42 @@ The parent handoff records its final Git hash (a commit cannot contain its own h
 - Dependencies were installed independently in this worktree. Concurrent automatic pnpm installs
   initially left six temporary package directories; those were repaired locally, and subsequent
   installs and all validation completed. No original node_modules was linked or modified.
+
+## Review fix: required upstream notices
+
+The independent review correctly rejected the original twenty-six placeholder entries. They did
+not supply the copyright and permission notices required for distributed dependencies. The earlier
+notice-coverage statement above is superseded by this fix and the explicit qualification gates below.
+
+Added a small committed notice-source cache with original bytes, source URLs, revision authorities
+and SHA-256 checksums for all twenty-six omissions. Twenty-four resolve to exact package source
+revisions (published `.cargo_vcs_info.json`) or an explicitly incorporated licence standard: selectors'
+exact source header incorporates the authoritative Mozilla MPL 2.0 text. Generation is offline with
+respect to these notice sources, and refuses missing, empty or changed cached text. No standalone
+omission placeholder remains in the generated inventory.
+
+Two production-package provenance issues remain external public-release gates:
+
+- react-remove-scroll-bar@2.3.8's npm gitHead is not available upstream (GitHub 422 / raw 404), and neither
+  release-version tag exists. The actual immutable upstream LICENSE added in commit 7301c160fda44cb8cf2b9fdfde61efad35736196
+  is included with its genuine copyright, but it postdates the package release. Upstream must verify
+  its attribution applies to 2.3.8. No mutable branch was used as release authority.
+- use-composed-ref@1.4.0's exact published gitHead ea2c9d969f2f90a349f4c99338b806423824cea2
+  contains no licence/copyright text, including the complete tree and README. The published manifest
+  declares MIT; its SPDX permission template is included from a pinned SPDX source with its template
+  placeholders preserved. This is explicitly not an invented package copyright notice. Upstream/owner
+  must supply or verify the copyright attribution before public distribution.
+
+`pnpm notices:release` deliberately fails with both package-specific provenance gates. Ordinary
+`pnpm notices` remains usable for internal development and outputs the limitations prominently.
+All Rust build/dev/optional inventory receives the same cache checks; none was silently exempted.
+
+TDD evidence: the missing-required-text test first failed with "Missing expected exception"; it
+passes after strict cache resolution. A second RED verified that unresolved release provenance was
+previously accepted, then passed after adding the release check. Three notice tests now pass,
+including checksum-tampering refusal. The real strict command returns nonzero and identifies both
+external gates. Two normal regenerations are byte-identical. No runtime code changed in this fix.
+
+Commit: the follow-up commit containing this report, subject `Resolve missing upstream notices and enforce release provenance`.
+
+Review-fix validation: three notice tests, ESLint, Knip and Prettier passed. Ordinary regeneration is byte-identical; strict release generation intentionally fails on the two documented external provenance gates. No runtime retesting was necessary for this generator-only fix.
