@@ -79,7 +79,10 @@ release build, and CI checks the release binary for their markers.
 
 Set `AI_COMPANION_DATA_DIR` to an **absolute** folder to keep the database and sandbox scratch space there instead of
 `%APPDATA%\dev.aicompanion.app`. A relative path is refused. The E2E tests use this so they never touch your real data.
-Credentials stay in Credential Manager either way.
+Credentials stay in Credential Manager either way. Tests that save or delete keys must also set
+`AI_COMPANION_CREDENTIAL_NAMESPACE` to a unique ASCII letter/digit/hyphen/underscore value (1–80 characters).
+It isolates the credential service without falling back to the default user's keys.
+See [local data and recovery](docs/data-recovery.md) for backup, restore, reset, diagnostics, and isolated cleanup.
 
 ## Quality gates
 

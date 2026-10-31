@@ -10,6 +10,7 @@ const { api, native } = vi.hoisted(() => ({
     getSettings: vi.fn(),
     listProviders: vi.fn(),
     listConversations: vi.fn(),
+    getConversation: vi.fn(),
     listUnsavedRuns: vi.fn(),
     hideCompanion: vi.fn(),
   },
@@ -50,6 +51,7 @@ beforeEach(() => {
   api.getSettings.mockResolvedValue({});
   api.listProviders.mockResolvedValue([]);
   api.listConversations.mockResolvedValue([]);
+  api.getConversation.mockRejectedValue({ code: "not_found" });
   api.listUnsavedRuns.mockResolvedValue([]);
   runtimeProps.mockReset();
   settingsStore.set(DEFAULT_SETTINGS);
@@ -66,14 +68,12 @@ describe("App boot", () => {
 
   it("continues the conversation that was open last time", async () => {
     api.getSettings.mockResolvedValue({ lastConversationId: "conv-7" });
-    api.listConversations.mockResolvedValue([
-      conversation({ id: "conv-7" }),
-      conversation({ id: "other" }),
-    ]);
+    api.getConversation.mockResolvedValue(conversation({ id: "conv-7" }));
     render(<App />);
     await screen.findByTestId("companion");
     expect(runtimeProps).toHaveBeenLastCalledWith("conv-7");
     expect(conversationStore.get()["conv-7"]).toBeDefined();
+    expect(api.listConversations).not.toHaveBeenCalled();
   });
 
   it("starts fresh when the remembered conversation no longer exists", async () => {
@@ -82,6 +82,13 @@ describe("App boot", () => {
     render(<App />);
     await screen.findByTestId("companion");
     expect(runtimeProps).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("does not turn database failures during last-thread lookup into an empty conversation", async () => {
+    api.getSettings.mockResolvedValue({ lastConversationId: "older-than-first-page" });
+    api.getConversation.mockRejectedValue(new Error("database damaged"));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("database damaged");
   });
 
   it("applies the saved theme", async () => {

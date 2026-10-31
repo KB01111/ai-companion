@@ -25,9 +25,53 @@ pub trait SecretStore: Send + Sync {
 pub struct KeyringStore;
 
 impl KeyringStore {
+    pub fn from_namespace(namespace: Option<&str>) -> AppResult<NamespacedKeyringStore> {
+        let service = match namespace {
+            None => SERVICE.to_string(),
+            Some(value)
+                if !value.is_empty()
+                    && value.len() <= 80
+                    && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+            {
+                format!("{SERVICE}:profile:{value}")
+            }
+            _ => {
+                return Err(AppError::InvalidInput(
+                    "AI_COMPANION_CREDENTIAL_NAMESPACE must contain 1-80 letters, digits, hyphens or underscores."
+                        .into(),
+                ))
+            }
+        };
+        Ok(NamespacedKeyringStore { service })
+    }
     fn entry(account: &str) -> AppResult<keyring::Entry> {
         keyring::Entry::new(SERVICE, account)
             .map_err(|e| AppError::Security(format!("credential store unavailable: {e}")))
+    }
+}
+
+/// Explicit isolated profile; never falls back to the default service when a key is absent.
+pub struct NamespacedKeyringStore {
+    service: String,
+}
+impl SecretStore for NamespacedKeyringStore {
+    fn set(&self, account: &str, secret: &str) -> AppResult<()> {
+        keyring::Entry::new(&self.service, account)
+            .and_then(|e| e.set_password(secret))
+            .map_err(|e| AppError::Security(e.to_string()))
+    }
+    fn get(&self, account: &str) -> AppResult<Option<String>> {
+        match keyring::Entry::new(&self.service, account).and_then(|e| e.get_password()) {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(AppError::Security(e.to_string())),
+        }
+    }
+    fn delete(&self, account: &str) -> AppResult<()> {
+        match keyring::Entry::new(&self.service, account).and_then(|e| e.delete_credential()) {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(AppError::Security(e.to_string())),
+        }
     }
 }
 
@@ -76,6 +120,13 @@ pub fn provider_account(provider: &str) -> String {
     format!("provider:{provider}:api-key")
 }
 
+pub fn delete_provider_credentials(store: &dyn SecretStore) -> AppResult<()> {
+    for provider in crate::agent::providers::ProviderId::ALL {
+        store.delete(&provider_account(provider.as_str()))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +145,31 @@ mod tests {
     #[test]
     fn account_names_are_namespaced() {
         assert_eq!(provider_account("openai"), "provider:openai:api-key");
+    }
+
+    #[test]
+    fn isolated_service_is_explicit_and_never_uses_default() {
+        assert_eq!(KeyringStore::from_namespace(None).unwrap().service, SERVICE);
+        assert_eq!(KeyringStore::from_namespace(Some("test-123")).unwrap().service, "ai-companion:profile:test-123");
+        assert!(KeyringStore::from_namespace(Some("")).is_err());
+        assert!(KeyringStore::from_namespace(Some("a/b")).is_err());
+    }
+
+    #[test]
+    fn reset_deletes_only_provider_credentials_from_the_given_store() {
+        let isolated = MemoryStore::default();
+        let real = MemoryStore::default();
+        real.set(&provider_account("openai"), "real-key").unwrap();
+        for provider in crate::agent::providers::ProviderId::ALL {
+            isolated.set(&provider_account(provider.as_str()), "test-key").unwrap();
+        }
+        isolated.set("unrelated", "leave alone").unwrap();
+        delete_provider_credentials(&isolated).unwrap();
+        for provider in crate::agent::providers::ProviderId::ALL {
+            assert!(!isolated.has(&provider_account(provider.as_str())).unwrap());
+        }
+        assert!(isolated.has("unrelated").unwrap());
+        assert!(real.has(&provider_account("openai")).unwrap());
     }
 
     /// Exercises the real Windows Credential Manager. Ignored by default so CI on locked-down

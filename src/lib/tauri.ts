@@ -70,6 +70,14 @@ export const api = {
   ) => unwrap(commands.setProviderEndpoint(provider, endpoint)),
 
   listConversations: (query: string | null = null) => unwrap(commands.listConversations(query)),
+  conversationPage: (query: string | null = null, after: string | null = null) =>
+    unwrap(commands.conversationPage(query, after)),
+  getConversation: (id: string) => unwrap(commands.getConversation(id)),
+  exportConversation: (id: string) => unwrap(commands.exportConversation(id)),
+  backupData: () => unwrap(commands.backupData()),
+  restoreData: () => unwrap(commands.restoreData()),
+  resetData: (deleteCredentials: boolean) => unwrap(commands.resetData(deleteCredentials)),
+  exportDiagnostics: () => unwrap(commands.exportDiagnostics()),
   createConversation: (
     provider: Parameters<typeof commands.createConversation>[0] = null,
     model: string | null = null,

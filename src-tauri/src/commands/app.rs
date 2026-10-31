@@ -9,7 +9,7 @@ use tauri_plugin_window_state::AppHandleExt;
 
 use crate::{
     agent::tools::sandbox::{SandboxHandle, SandboxPrefs, SandboxStatus},
-    error::{AppError, CmdResult},
+    error::CmdResult,
     settings::{AppSettings, Presentation, SettingsPatch, SettingsStore},
     windows::{
         companion::{self, WindowController, STATE_FLAGS},
@@ -48,8 +48,12 @@ pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_app_info(app: AppHandle, shortcuts: State<'_, Arc<ShortcutManager>>) -> CmdResult<AppInfo> {
-    let dir = app.path().app_data_dir().map_err(|e| AppError::Internal(e.to_string()))?;
+pub fn get_app_info(
+    app: AppHandle,
+    shortcuts: State<'_, Arc<ShortcutManager>>,
+    profile: State<'_, crate::storage::recovery::DataProfile>,
+) -> CmdResult<AppInfo> {
+    let dir = &profile.0;
     Ok(AppInfo {
         name: app.package_info().name.clone(),
         version: app.package_info().version.to_string(),

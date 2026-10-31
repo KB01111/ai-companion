@@ -34,6 +34,13 @@ export const commands = {
 	 */
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
+	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
+	getConversation: (id: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("get_conversation", { id })),
+	exportConversation: (id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_conversation", { id })),
+	backupData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("backup_data")),
+	restoreData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("restore_data")),
+	resetData: (deleteCredentials: boolean) => typedError<boolean, CommandError>(__TAURI_INVOKE("reset_data", { deleteCredentials })),
+	exportDiagnostics: () => typedError<boolean, CommandError>(__TAURI_INVOKE("export_diagnostics")),
 	createConversation: (provider: ProviderId | null, model: string | null) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_conversation", { provider, model })),
 	renameConversation: (id: string, title: string) => typedError<null, CommandError>(__TAURI_INVOKE("rename_conversation", { id, title })),
 	deleteConversation: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_conversation", { id })),
@@ -148,6 +155,11 @@ export type CommandError = {
 export type ContextItem = {
 	description: string,
 	value: string,
+};
+
+export type ConversationPage = {
+	conversations: ConversationSummary[],
+	nextCursor: string | null,
 };
 
 export type ConversationSummary = {

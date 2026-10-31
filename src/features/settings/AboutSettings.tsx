@@ -7,6 +7,7 @@ import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { Field } from "./Field";
+import { DataSettings } from "./DataSettings";
 
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -58,6 +59,7 @@ export function AboutSettings() {
           {checking && <Loader2 className="animate-spin" />} Check for updates
         </Button>
       </Field>
+      <DataSettings />
     </div>
   );
 }

@@ -3,9 +3,11 @@
 
 pub mod audit;
 pub mod conversations;
+pub mod diagnostics;
 pub mod kv;
 pub mod messages;
 pub mod models;
+pub mod recovery;
 
 use std::{
     path::Path,
@@ -23,8 +25,14 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const MIGRATIONS: &[Migration] =
-    &[Migration { version: 1, name: "init", sql: include_str!("../../migrations/0001_init.sql") }];
+pub const MIGRATIONS: &[Migration] = &[
+    Migration { version: 1, name: "init", sql: include_str!("../../migrations/0001_init.sql") },
+    Migration {
+        version: 2,
+        name: "history_ownership",
+        sql: include_str!("../../migrations/0002_history_ownership.sql"),
+    },
+];
 
 pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -41,6 +49,13 @@ impl Db {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(path)?;
+        let current: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if current > 0 {
+            recovery::validate(&conn)?;
+            if current < MIGRATIONS.last().unwrap().version {
+                recovery::backup_to(&conn, &path.with_file_name("pre-upgrade.sqlite"))?;
+            }
+        }
         Self::init(conn, MIGRATIONS)
     }
 
@@ -177,6 +192,47 @@ mod tests {
             conn.pragma_update(None, "user_version", 99).unwrap();
         }
         assert!(Db::open(&path).is_err());
+    }
+
+    #[test]
+    fn legacy_operational_orphans_are_removed_on_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        let db = Db::open_with_migrations(&path, &MIGRATIONS[..1]).unwrap();
+        db.with(|c| {
+            conversations::create(c, "kept", None, None, None)?;
+            audit::tool_started(c, "orphan", "missing-run", "missing-chat", "call", "read", "path")?;
+            audit::approval_requested(
+                c,
+                &audit::ApprovalRequest {
+                    id: "orphan",
+                    run_id: "missing-run",
+                    conversation_id: "missing-chat",
+                    tool_call_id: "call",
+                    tool_name: "read",
+                    params_hash: "hash",
+                    summary: "path",
+                    expires_at: 1,
+                },
+            )?;
+            audit::log(c, "test", Some("missing-run"), None, serde_json::json!({}))?;
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        db.with(|c| {
+            assert!(conversations::get(c, "kept").is_ok());
+            for sql in [
+                "SELECT count(*) FROM tool_executions",
+                "SELECT count(*) FROM approvals",
+                "SELECT count(*) FROM audit_log",
+            ] {
+                assert_eq!(c.query_row(sql, [], |r| r.get::<_, i64>(0))?, 0);
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

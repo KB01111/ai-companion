@@ -94,6 +94,34 @@ mod cancellation_tests {
     use super::*;
 
     #[tokio::test]
+    async fn data_changes_require_idle_saved_runtime_and_seal_new_starts() {
+        let db = Db::open_in_memory().unwrap();
+        let rt = AgentRuntime::new(
+            db,
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        );
+        rt.inner.runs.lock().unwrap().insert(
+            "run".into(),
+            ActiveRun {
+                conversation_id: "c".into(),
+                token: CancellationToken::new(),
+                persistence_error: Arc::new(Mutex::new(None)),
+            },
+        );
+        assert!(rt.prepare_data_change().await.is_err());
+        assert!(!rt.inner.stopping.load(Ordering::SeqCst));
+        rt.inner.runs.lock().unwrap().clear();
+        rt.prepare_data_change().await.unwrap();
+        assert!(rt.inner.stopping.load(Ordering::SeqCst));
+        assert!(rt.prepare_data_change().await.is_err());
+        rt.resume_after_failed_exit();
+        assert!(!rt.inner.stopping.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
     async fn failed_final_save_and_publication_hold_admission_until_the_answer_is_pending() {
         let db = Db::open_in_memory().unwrap();
         let message = StoredMessage {
@@ -466,6 +494,19 @@ impl AgentRuntime {
 
     fn workspace_access(&self, id: &str) -> Arc<tokio::sync::RwLock<u64>> {
         self.inner.workspace_access.lock().unwrap().entry(id.to_owned()).or_default().clone()
+    }
+
+    /// Data replacement requires an idle, saved runtime and seals admission under the same lock.
+    pub async fn prepare_data_change(&self) -> AppResult<()> {
+        let _admission = self.inner.lifecycle.lock().await;
+        self.ensure_saved()?;
+        if self.active_run_count() != 0 {
+            return Err(AppError::InvalidInput("Stop the assistant before restoring or resetting app data.".into()));
+        }
+        if self.inner.stopping.swap(true, Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("A restart or data change is already in progress.".into()));
+        }
+        Ok(())
     }
 
     /// Seal new starts before cancelling, then inspect results produced during shutdown too.

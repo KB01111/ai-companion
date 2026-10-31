@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { useConversationSearchHits } from "@/features/conversations/use-conversation-search";
+import { ConversationSearch } from "@/features/conversations/ConversationSearch";
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -44,9 +44,17 @@ export const ThreadList: FC = () => {
         <ThreadListSearch value={search} onValueChange={setSearch} />
       )}
       <ThreadListItems searchQuery={hasThreads ? search : ""} />
+      {!search.trim() && <LoadMoreThreads />}
     </ThreadListRoot>
   );
 };
+
+function LoadMoreThreads() {
+  const aui=useAui();
+  const more=useAuiState(s=>s.threads.hasMore);
+  const loading=useAuiState(s=>s.threads.isLoadingMore);
+  return more ? <Button variant="outline" disabled={loading} onClick={()=>void aui.threads().loadMore()}>{loading ? "Loading…" : "Load older conversations"}</Button> : null;
+}
 
 export const ThreadListSearch = forwardRef<
   HTMLInputElement,
@@ -102,7 +110,7 @@ export const ThreadListItems: FC<
         <ThreadListSkeleton />
       </AuiIf>
       <AuiIf condition={(s) => !s.threads.isLoading}>
-        <ThreadListItemGroups searchQuery={searchQuery} />
+        {searchQuery.trim() ? <ConversationSearch query={searchQuery.trim()} /> : <ThreadListItemGroups />}
       </AuiIf>
     </div>
   );
@@ -166,7 +174,6 @@ export const useThreadListGroups = (searchQuery = "") => {
 
   const query = searchQuery.trim().toLowerCase();
   const startOfToday = useStartOfToday();
-  const contentHits = useConversationSearchHits(searchQuery);
 
   return useMemo(() => {
     const itemsById = new Map(threadItems.map((item) => [item.id, item]));
@@ -177,7 +184,7 @@ export const useThreadListGroups = (searchQuery = "") => {
         if (!query) return true;
         const item = itemsById.get(id);
         const titleMatch = (item?.title || "New Chat").toLowerCase().includes(query);
-        return titleMatch || (item?.remoteId !== undefined && contentHits.has(item.remoteId));
+        return titleMatch;
       })
       .map(({ index }) => index);
     if (
@@ -209,7 +216,7 @@ export const useThreadListGroups = (searchQuery = "") => {
       }
     }
     return { threadIds, filteredIndices, groups: result };
-  }, [threadIds, threadItems, query, startOfToday, contentHits]);
+  }, [threadIds, threadItems, query, startOfToday]);
 };
 
 const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({

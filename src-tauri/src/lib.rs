@@ -49,7 +49,7 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, chat::*, conversations::*, providers::*};
+    use commands::{app::*, chat::*, conversations::*, data::*, providers::*};
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             app_ready,
@@ -70,6 +70,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_models,
             set_provider_endpoint,
             list_conversations,
+            conversation_page,
+            get_conversation,
+            export_conversation,
+            backup_data,
+            restore_data,
+            reset_data,
+            export_diagnostics,
             create_conversation,
             rename_conversation,
             delete_conversation,
@@ -179,14 +186,34 @@ pub fn resolve_data_dir(
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let data_dir = resolve_data_dir(app.path().app_data_dir()?, std::env::var_os(DATA_DIR_ENV))?;
-    let db = Db::open(&data_dir.join("companion.db"))?;
+    std::fs::create_dir_all(&data_dir)?;
+    let open = (|| {
+        storage::recovery::apply_staged_reset(&data_dir)?;
+        storage::recovery::apply_staged_restore(&data_dir)?;
+        Db::open(&data_dir.join("companion.db"))
+    })();
+    let db = match open {
+        Ok(db) => db,
+        Err(error) => {
+            startup_recovery(handle, data_dir, error);
+            return Ok(());
+        }
+    };
     let interrupted = db.with(|c| messages::mark_interrupted(c))?;
     if interrupted > 0 {
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
     }
+    db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
+    tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
-    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore);
+    let credential_namespace = std::env::var_os("AI_COMPANION_CREDENTIAL_NAMESPACE")
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| error::AppError::InvalidInput("Credential namespace must be valid ASCII.".into()))
+        })
+        .transpose()?;
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::from_namespace(credential_namespace.as_deref())?);
 
     // Sandboxed commands: the tool reads the user's preferences on every call and is only offered
     // to the model while the chosen backend exists on this machine.
@@ -218,6 +245,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
     app.manage(db);
+    app.manage(storage::recovery::DataProfile(data_dir));
     app.manage(settings.clone());
     app.manage(Secrets(secrets));
     app.manage(state::Http);
@@ -246,6 +274,26 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         });
     }
     Ok(())
+}
+
+/// Setup returns to the event loop before showing recovery dialogs: no blocking on the UI thread.
+fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::AppError) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a valid SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
+    let handle = app.clone();
+    app.dialog().message(message).title("AI Companion recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
+        if !accepted {handle.exit(1);return;}
+        let app=handle.clone();
+        handle.dialog().file().set_title("Choose a SQLite backup to restore").pick_file(move |picked| {
+            let Some(path)=picked.and_then(|p|p.into_path().ok()) else {app.exit(1);return;};
+            tauri::async_runtime::spawn(async move {
+                match tokio::task::spawn_blocking(move ||storage::recovery::stage_restore(&profile,&path)).await {
+                    Ok(Ok(()))=>app.restart(),
+                    _=> {let handle=app.clone();app.dialog().message("The backup could not be validated. Your original data is unchanged. Restart to try another backup.").title("Recovery failed").show(move |_|handle.exit(1));}
+                }
+            });
+        });
+    });
 }
 
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
@@ -301,7 +349,11 @@ pub fn run() {
 
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| companion::show(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if app.try_state::<Arc<WindowController>>().is_some() {
+                companion::show(app);
+            }
+        }))
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS).build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()

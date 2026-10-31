@@ -109,10 +109,11 @@ export function createHistoryAdapter(getRemoteId: () => string | undefined): Thr
 }
 
 export const threadListAdapter: RemoteThreadListAdapter = {
-  async list() {
-    const conversations = await api.listConversations(null);
+  async list(params) {
+    const { conversations, nextCursor } = await api.conversationPage(null, params?.after ?? null);
     putConversations(conversations);
     return {
+      nextCursor: nextCursor ?? undefined,
       threads: conversations.map((c) => ({
         status: "regular" as const,
         remoteId: c.id,
@@ -147,7 +148,7 @@ export const threadListAdapter: RemoteThreadListAdapter = {
   },
 
   async fetch(threadId) {
-    const { conversation } = await api.loadThread(threadId);
+    const conversation = await api.getConversation(threadId);
     putConversation(conversation);
     return { status: "regular" as const, remoteId: conversation.id, title: conversation.title };
   },
@@ -156,7 +157,7 @@ export const threadListAdapter: RemoteThreadListAdapter = {
   generateTitle(remoteId) {
     return Promise.resolve(
       createAssistantStream(async (controller) => {
-        const known = getConversation(remoteId) ?? (await api.loadThread(remoteId)).conversation;
+        const known = getConversation(remoteId) ?? (await api.getConversation(remoteId));
         controller.appendText(known.title);
       }),
     );

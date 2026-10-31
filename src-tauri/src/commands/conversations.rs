@@ -38,6 +38,23 @@ pub async fn list_conversations(db: State<'_, Db>, query: Option<String>) -> Cmd
 
 #[tauri::command]
 #[specta::specta]
+pub async fn conversation_page(
+    db: State<'_, Db>,
+    query: Option<String>,
+    after: Option<String>,
+) -> CmdResult<crate::storage::models::ConversationPage> {
+    Ok(db.call(move |c| conversations::page(c, query.as_deref(), after.as_deref())).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
+    check_id(&id)?;
+    Ok(db.call(move |c| conversations::get(c, &id)).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_conversation(
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,

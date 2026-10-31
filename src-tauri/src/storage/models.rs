@@ -165,6 +165,13 @@ pub struct ThreadSnapshot {
     pub head_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationPage {
+    pub conversations: Vec<ConversationSummary>,
+    pub next_cursor: Option<String>,
+}
+
 /// Plain-text projection of message parts used for search.
 pub fn search_text(parts: &[MessagePart]) -> String {
     let mut out = String::new();

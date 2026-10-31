@@ -6,6 +6,13 @@
     "main"
   ],
   "permissions": [
+    "allow-conversation-page",
+    "allow-get-conversation",
+    "allow-export-conversation",
+    "allow-backup-data",
+    "allow-restore-data",
+    "allow-reset-data",
+    "allow-export-diagnostics",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "autostart:allow-enable",
