@@ -28,7 +28,11 @@ answers first. The native runtime rejects a replacement while a run or unsaved a
 At restart, the staged copy is upgraded if needed and workspace paths/approvals are cleared.
 The current database is kept as `pre-restore.sqlite`, then the validated copy replaces
 `companion.db`. Select workspace folders again before using file tools. One pre-restore copy is
-kept; a later restore replaces that copy. Before schema upgrades, `pre-upgrade.sqlite` keeps a
+kept; a later restore replaces that copy. A flushed `restore-transaction.json` identifies the
+staged and prepared images before installation. Interrupted installation resumes from that record;
+an already-installed image only needs cleanup, so retries never recapture the recovery copy.
+The transaction record is removed after the pending files. If cleanup is blocked, close other apps
+using the data folder and restart before choosing another backup. Before schema upgrades, `pre-upgrade.sqlite` keeps a
 consistent copy of the previous schema. Future schema versions are refused.
 
 If the primary database is corrupt or newer than this app supports, startup shows a native

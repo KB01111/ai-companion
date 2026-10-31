@@ -3,14 +3,90 @@
 use super::{Db, MIGRATIONS};
 use crate::error::{AppError, AppResult};
 use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 pub struct DataProfile(pub PathBuf);
+
+const RESTORE_TRANSACTION: &str = "restore-transaction.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RestoreTransaction {
+    stage_sha256: String,
+    primary_sha256: String,
+}
+
+fn file_hash(path: &Path) -> AppResult<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0; 65536];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
+fn finish_restore(profile: &Path) -> AppResult<()> {
+    for name in [
+        "restore-ready.sqlite",
+        "restore-ready.sqlite-wal",
+        "restore-ready.sqlite-shm",
+        "restore-pending.sqlite",
+        "restore-pending.sqlite-wal",
+        "restore-pending.sqlite-shm",
+        RESTORE_TRANSACTION,
+    ] {
+        let path = profile.join(name);
+        if path.exists() {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Once this record exists the original recovery copy is immutable for this transaction.
+fn resume_restore(profile: &Path) -> AppResult<bool> {
+    let journal = profile.join(RESTORE_TRANSACTION);
+    if !journal.exists() {
+        return Ok(false);
+    }
+    let transaction: RestoreTransaction = serde_json::from_slice(&fs::read(journal)?)?;
+    let primary = profile.join("companion.db");
+    if primary.exists() && file_hash(&primary)? == transaction.primary_sha256 {
+        finish_restore(profile)?;
+        return Ok(true);
+    }
+    let stage = profile.join("restore-pending.sqlite");
+    let ready = profile.join("restore-ready.sqlite");
+    if !stage.exists()
+        || !ready.exists()
+        || file_hash(&stage)? != transaction.stage_sha256
+        || file_hash(&ready)? != transaction.primary_sha256
+    {
+        return Err(AppError::Database("Pending restore files changed. Preserve the data folder and recovery copy; close other apps and retry recovery.".into()));
+    }
+    let prepared = Connection::open_with_flags(&ready, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    validate(&prepared)?;
+    drop(prepared);
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = profile.join(format!("companion.db{suffix}"));
+        if sidecar.exists() {
+            fs::remove_file(sidecar)?;
+        }
+    }
+    replace_file(&ready, &primary)?;
+    finish_restore(profile)?;
+    Ok(true)
+}
 
 fn temporary(target: &Path) -> PathBuf {
     target.with_file_name(format!(".transfer-{}.tmp", uuid::Uuid::new_v4()))
@@ -44,6 +120,19 @@ pub fn atomic_write(target: &Path, content: &[u8]) -> AppResult<()> {
         file.write_all(content)?;
         file.sync_all()?;
         drop(file);
+        replace_file(&temp, target)
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+
+fn atomic_copy(source: &Path, target: &Path) -> AppResult<()> {
+    let temp = temporary(target);
+    let result = (|| {
+        let mut dest = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        std::io::copy(&mut fs::File::open(source)?, &mut dest)?;
+        dest.sync_all()?;
+        drop(dest);
         replace_file(&temp, target)
     })();
     let _ = fs::remove_file(temp);
@@ -122,6 +211,9 @@ pub fn backup_to(conn: &Connection, target: &Path) -> AppResult<()> {
 }
 
 pub fn stage_restore(profile: &Path, source: &Path) -> AppResult<()> {
+    if profile.join(RESTORE_TRANSACTION).exists() {
+        return Err(AppError::Database("A restore is already being installed. Close other apps using this data folder and restart to finish it before choosing another backup.".into()));
+    }
     let source = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     validate(&source)?;
     backup_to(&source, &profile.join("restore-pending.sqlite"))?;
@@ -161,6 +253,7 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
         "pre-upgrade.sqlite",
         "restore-pending.sqlite",
         "restore-ready.sqlite",
+        RESTORE_TRANSACTION,
         ".window-state.json",
     ] {
         let path = profile.join(name);
@@ -213,6 +306,13 @@ pub async fn maintain_operational(db: Db) {
 
 /// Runs before the primary connection is opened, including recovery from a corrupt primary.
 pub fn apply_staged_restore(profile: &Path) -> AppResult<()> {
+    apply_staged_restore_with(profile, || Ok(()))
+}
+
+fn apply_staged_restore_with(profile: &Path, after_install: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
+    if resume_restore(profile)? {
+        return Ok(());
+    }
     let staged = profile.join("restore-pending.sqlite");
     if !staged.exists() {
         return Ok(());
@@ -223,14 +323,19 @@ pub fn apply_staged_restore(profile: &Path) -> AppResult<()> {
     let working = temporary(&staged);
     backup_to(&source, &working)?;
     drop(source);
-    let result = apply_restore_copy(profile, &staged, &working);
+    let result = apply_restore_copy(profile, &staged, &working, after_install);
     for suffix in ["", "-wal", "-shm"] {
         let _ = fs::remove_file(format!("{}{suffix}", working.display()));
     }
     result
 }
 
-fn apply_restore_copy(profile: &Path, staged: &Path, working: &Path) -> AppResult<()> {
+fn apply_restore_copy(
+    profile: &Path,
+    staged: &Path,
+    working: &Path,
+    after_install: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
     let db = Db::open(working)?;
     db.with(|c| {
         validate(c)?;
@@ -244,7 +349,6 @@ fn apply_restore_copy(profile: &Path, staged: &Path, working: &Path) -> AppResul
     let primary = profile.join("companion.db");
     if primary.exists() {
         let recovery = profile.join("pre-restore.sqlite");
-        let current = Connection::open(&primary)?;
         // A previous interrupted recovery must not leave a journal beside the new recovery copy.
         for suffix in ["-wal", "-shm"] {
             let path = profile.join(format!("pre-restore.sqlite{suffix}"));
@@ -252,16 +356,22 @@ fn apply_restore_copy(profile: &Path, staged: &Path, working: &Path) -> AppResul
                 fs::remove_file(path)?;
             }
         }
+        // Even a failed SQLite validation may mutate SHM. Preserve original bytes before opening it.
+        atomic_copy(&primary, &recovery)?;
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = profile.join(format!("companion.db{suffix}"));
+            if sidecar.exists() {
+                atomic_copy(&sidecar, &profile.join(format!("pre-restore.sqlite{suffix}")))?;
+            }
+        }
+        let current = Connection::open(&primary)?;
         if validate(&current).is_ok() {
             backup_to(&current, &recovery)?;
             current.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-        } else {
-            // Preserve corrupt/newer bytes too; do not silently replace the only recovery evidence.
-            atomic_write(&recovery, &fs::read(&primary)?)?;
             for suffix in ["-wal", "-shm"] {
-                let sidecar = primary.with_file_name(format!("companion.db{suffix}"));
-                if sidecar.exists() {
-                    atomic_write(&profile.join(format!("pre-restore.sqlite{suffix}")), &fs::read(sidecar)?)?;
+                let path = profile.join(format!("pre-restore.sqlite{suffix}"));
+                if path.exists() {
+                    fs::remove_file(path)?;
                 }
             }
         }
@@ -271,6 +381,8 @@ fn apply_restore_copy(profile: &Path, staged: &Path, working: &Path) -> AppResul
     let ready = profile.join("restore-ready.sqlite");
     db.with(|c| backup_to(c, &ready))?;
     drop(db);
+    let transaction = RestoreTransaction { stage_sha256: file_hash(staged)?, primary_sha256: file_hash(&ready)? };
+    atomic_write(&profile.join(RESTORE_TRANSACTION), &serde_json::to_vec(&transaction)?)?;
     for suffix in ["-wal", "-shm"] {
         let file = profile.join(format!("companion.db{suffix}"));
         if file.exists() {
@@ -278,14 +390,102 @@ fn apply_restore_copy(profile: &Path, staged: &Path, working: &Path) -> AppResul
         }
     }
     replace_file(&ready, &primary)?;
-    fs::remove_file(staged)?;
-    Ok(())
+    after_install()?;
+    finish_restore(profile)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::storage::{conversations, Db};
+
+    #[test]
+    fn installed_restore_retry_never_recaptures_original_recovery_copy() {
+        for phase in ["installed", "stage-cleaned", "prepared"] {
+            let dir = tempfile::tempdir().unwrap();
+            let primary = dir.path().join("companion.db");
+            let db = Db::open(&primary).unwrap();
+            db.with(|c| {
+                conversations::create(c, "original", None, None, None)?;
+                Ok(())
+            })
+            .unwrap();
+            drop(db);
+            let backup = dir.path().join("backup.sqlite");
+            let db = Db::open(&backup).unwrap();
+            db.with(|c| {
+                conversations::create(c, "restored", None, None, Some("C:/private"))?;
+                Ok(())
+            })
+            .unwrap();
+            drop(db);
+            stage_restore(dir.path(), &backup).unwrap();
+            assert!(apply_staged_restore_with(dir.path(), || Err(AppError::Io(
+                "injected stop after primary replacement".into()
+            )))
+            .is_err());
+            assert!(dir.path().join("restore-pending.sqlite").exists());
+            assert!(stage_restore(dir.path(), &backup).is_err(), "pending transaction cannot be replaced");
+            let original_recovery = file_hash(&dir.path().join("pre-restore.sqlite")).unwrap();
+            match phase {
+                "stage-cleaned" => fs::remove_file(dir.path().join("restore-pending.sqlite")).unwrap(),
+                "prepared" => {
+                    replace_file(&primary, &dir.path().join("restore-ready.sqlite")).unwrap();
+                    atomic_copy(&dir.path().join("pre-restore.sqlite"), &primary).unwrap();
+                }
+                _ => {}
+            }
+            apply_staged_restore(dir.path()).unwrap();
+            assert_eq!(file_hash(&dir.path().join("pre-restore.sqlite")).unwrap(), original_recovery, "{phase}");
+            let recovery = Db::open(&dir.path().join("pre-restore.sqlite")).unwrap();
+            assert!(recovery.with(|c| conversations::get(c, "original")).is_ok());
+            assert!(recovery.with(|c| conversations::get(c, "restored")).is_err());
+            let restored = Db::open(&primary).unwrap();
+            assert_eq!(restored.with(|c| conversations::get(c, "restored")).unwrap().workspace_path, None);
+            assert!(!dir.path().join("restore-pending.sqlite").exists());
+            assert!(!dir.path().join(RESTORE_TRANSACTION).exists());
+        }
+    }
+
+    #[test]
+    fn installed_restore_retry_preserves_corrupt_original_bytes_and_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("companion.db"), b"original corrupt database").unwrap();
+        fs::write(dir.path().join("companion.db-wal"), b"original wal").unwrap();
+        fs::write(dir.path().join("companion.db-shm"), b"original shm").unwrap();
+        let backup = dir.path().join("backup.sqlite");
+        drop(Db::open(&backup).unwrap());
+        stage_restore(dir.path(), &backup).unwrap();
+        assert!(apply_staged_restore_with(dir.path(), || Err(AppError::Io("injected cleanup failure".into()))).is_err());
+        apply_staged_restore(dir.path()).unwrap();
+        assert!(fs::read(dir.path().join("pre-restore.sqlite")).unwrap() == b"original corrupt database");
+        assert!(fs::read(dir.path().join("pre-restore.sqlite-wal")).unwrap() == b"original wal");
+        assert!(fs::read(dir.path().join("pre-restore.sqlite-shm")).unwrap() == b"original shm");
+    }
+
+    #[test]
+    fn prepared_restore_from_a_future_app_is_refused_without_overwriting_primary() {
+        let dir = tempfile::tempdir().unwrap();
+        let primary = dir.path().join("companion.db");
+        drop(Db::open(&primary).unwrap());
+        let backup = dir.path().join("backup.sqlite");
+        drop(Db::open(&backup).unwrap());
+        stage_restore(dir.path(), &backup).unwrap();
+        assert!(apply_staged_restore_with(dir.path(), || Err(AppError::Io("stop".into()))).is_err());
+        let ready = dir.path().join("restore-ready.sqlite");
+        replace_file(&primary, &ready).unwrap();
+        atomic_copy(&dir.path().join("pre-restore.sqlite"), &primary).unwrap();
+        let conn = Connection::open(&ready).unwrap();
+        conn.pragma_update(None, "user_version", 999).unwrap();
+        drop(conn);
+        let journal = dir.path().join(RESTORE_TRANSACTION);
+        let mut transaction: RestoreTransaction = serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        transaction.primary_sha256 = file_hash(&ready).unwrap();
+        atomic_write(&journal, &serde_json::to_vec(&transaction).unwrap()).unwrap();
+        let original = file_hash(&primary).unwrap();
+        assert!(apply_staged_restore(dir.path()).is_err());
+        assert_eq!(file_hash(&primary).unwrap(), original);
+    }
 
     #[tokio::test(start_paused = true)]
     async fn long_lived_sessions_prune_after_a_day_without_repeating_startup() {
