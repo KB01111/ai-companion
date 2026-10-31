@@ -480,7 +480,7 @@ async fn context_budget_normal_companion_first_turn_fits_unknown_model_fallback(
         .respond_with(sse(text_reply(&["Hello"])))
         .mount(&h.server)
         .await;
-    let extras: Value = serde_json::from_str(include_str!("../../tests/companion-context.fixture.json")).unwrap();
+    let extras: Value = serde_json::from_str(include_str!("../../src/copilot/context-budget-reference.json")).unwrap();
     let mut req = request(
         "companion-run",
         "companion-user",

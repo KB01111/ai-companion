@@ -169,12 +169,14 @@ function PickerBody({
       setError(undefined);
       try {
         if (conversationId) {
-          const updated = await api.setConversationModel(
-            conversationId,
-            nextProvider,
-            nextModel,
-            modelSettings ?? { temperature: null, maxOutputTokens: null, contextWindow: null },
-          );
+          const updated = await api.setConversationModel(conversationId, nextProvider, nextModel, {
+            temperature: modelSettings?.temperature ?? null,
+            maxOutputTokens: modelSettings?.maxOutputTokens ?? null,
+            contextWindow:
+              conversation?.provider === nextProvider && conversation?.model === nextModel
+                ? (modelSettings?.contextWindow ?? null)
+                : null,
+          });
           putConversation(updated);
           await loadSettings(); // the backend remembers the choice for new conversations
         } else {
@@ -185,7 +187,7 @@ function PickerBody({
         setError(errorMessage(e));
       }
     },
-    [conversationId, modelSettings],
+    [conversationId, conversation, modelSettings],
   );
 
   const trimmed = typed.trim();

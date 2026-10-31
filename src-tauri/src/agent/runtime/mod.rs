@@ -758,14 +758,21 @@ impl AgentRuntime {
         let prompt = conversation_messages.pop().unwrap_or_else(|| Message::user(text.clone()));
 
         let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
+        let workspace_display = workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned());
+        let mut system_tokens = context_budget::system_tokens(
+            Some(custom_instructions.as_str()),
+            workspace_display.as_deref(),
+            !inner.tools.all().is_empty(),
+        );
         let mut system = history::system_prompt(
             Some(custom_instructions.as_str()),
-            workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned()).as_deref(),
+            workspace_display.as_deref(),
             !inner.tools.all().is_empty(),
         );
         for section in
             [frontend::context_prompt(&req.context), frontend::tools_prompt(&req.frontend_tools)].into_iter().flatten()
         {
+            system_tokens += context_budget::app_section_tokens(&section) + 2;
             system.push_str("\n\n");
             system.push_str(&section);
         }
@@ -795,6 +802,7 @@ impl AgentRuntime {
             model,
             settings: conversation.model_settings.clone(),
             system,
+            system_tokens,
             history: conversation_messages,
             prompt,
             user_text: text,
@@ -1418,6 +1426,7 @@ struct RunTask {
     model: DynModel<Completion>,
     settings: ModelSettings,
     system: String,
+    system_tokens: u64,
     history: Vec<Message>,
     prompt: Message,
     user_text: String,
@@ -1458,23 +1467,14 @@ impl RunTask {
             .filter(|tool| tool.available())
             .map(|tool| {
                 let spec = tool.spec();
-                context_budget::estimate(
+                context_budget::static_tokens(
                     &json!({"name": spec.name, "description": spec.description, "parameters": spec.input_schema})
                         .to_string(),
                 ) + 16
             })
             .sum::<u64>();
-        let frontend = self
-            .frontend_tools
-            .iter()
-            .map(|spec| {
-                context_budget::estimate(
-                    &json!({"name": spec.name, "description": spec.description, "parameters": spec.parameters})
-                        .to_string(),
-                ) + 16
-            })
-            .sum::<u64>();
-        context_budget::estimate(&self.system) + native + frontend
+        let frontend = self.frontend_tools.iter().map(context_budget::frontend_tokens).sum::<u64>();
+        self.system_tokens + native + frontend
     }
 
     fn budget_capacity(&self) -> (u64, bool) {

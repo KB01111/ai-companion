@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createInterfaceRegistry } from "./registry";
-import companionContext from "../../tests/companion-context.fixture.json";
+import companionContext from "./context-budget-reference.json";
 
 function setup() {
   const controls = {

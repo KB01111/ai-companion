@@ -1,9 +1,50 @@
 //! Local estimates and request-only trimming. Stored and Rig canonical history stay intact.
 use rig_core::message::{Message, UserContent};
 
-/// UTF-8 bytes penalize non-Latin text; a 25% margin and framing allowance are added below.
+/// Byte-level tokenizers cannot produce more text tokens than UTF-8 bytes.
+/// Never apply prose ratios to variable input (including code, IDs and tool results).
 pub fn estimate(text: &str) -> u64 {
-    (text.len() as u64).div_ceil(3) + text.chars().filter(|c| !c.is_ascii()).count() as u64
+    text.len() as u64
+}
+
+/// Only app-owned, fixed prose/schema definitions use this compact overhead estimate.
+/// Variable content uses the byte bound above; framing and 25% margin remain additional.
+pub fn static_tokens(text: &str) -> u64 {
+    (text.len() as u64).div_ceil(3)
+}
+
+pub fn frontend_tokens(spec: &super::frontend::FrontendToolSpec) -> u64 {
+    static REFERENCE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let reference = REFERENCE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../src/copilot/context-budget-reference.json"))
+            .expect("app-owned context reference is valid JSON")
+    });
+    let value = serde_json::json!({"name":spec.name,"description":spec.description,"parameters":spec.parameters});
+    let text = value.to_string();
+    if reference["tools"].as_array().expect("reference tools").contains(&value) {
+        static_tokens(&text) + 16
+    } else {
+        estimate(&text) + 16
+    }
+}
+
+pub fn system_tokens(custom: Option<&str>, workspace: Option<&str>, tools_enabled: bool) -> u64 {
+    let base = super::history::system_prompt(None, workspace.map(|_| ""), tools_enabled);
+    static_tokens(&base)
+        + estimate(custom.unwrap_or_default())
+        + estimate(workspace.unwrap_or_default())
+        + if custom.is_some_and(|s| !s.trim().is_empty()) { 16 } else { 0 }
+}
+
+pub fn app_section_tokens(section: &str) -> u64 {
+    use super::frontend::{CONTEXT_PREFIX, TOOLS_PREFIX, TOOLS_SUFFIX};
+    if let Some(data) = section.strip_prefix(CONTEXT_PREFIX) {
+        static_tokens(CONTEXT_PREFIX) + estimate(data)
+    } else if let Some(data) = section.strip_prefix(TOOLS_PREFIX).and_then(|s| s.strip_suffix(TOOLS_SUFFIX)) {
+        static_tokens(TOOLS_PREFIX) + estimate(data) + static_tokens(TOOLS_SUFFIX)
+    } else {
+        estimate(section)
+    }
 }
 
 fn message_tokens(message: &Message) -> u64 {
@@ -47,6 +88,57 @@ pub fn bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn variable_text_is_bounded_by_utf8_bytes_even_near_capacity() {
+        for text in
+            ["aZ9_Q2x7".repeat(438), "fn dense_identifier42(x:u64)->u64{x^0xDEADBEEF}".repeat(70), "界😀é".repeat(350)]
+        {
+            assert!(estimate(&text) >= text.len() as u64);
+            // Content plus output alone exceeds this window, before protocol overhead.
+            let capacity = text.len() as u64 + 1024 - 1;
+            assert!(bounded(&[], &Message::user(text), 0, 0, capacity, 1024).is_err());
+        }
+    }
+
+    #[test]
+    fn custom_instructions_and_frontend_schema_strings_keep_the_byte_bound() {
+        let dense = "aZ9_Q2x7".repeat(438);
+        let base = system_tokens(None, Some(""), true);
+        assert!(system_tokens(Some(&dense), Some(&dense), true) >= base + 2 * dense.len() as u64);
+        let reference: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../src/copilot/context-budget-reference.json")).unwrap();
+        for field in ["description", "parameters"] {
+            let mut value = reference["tools"][0].clone();
+            // Even an otherwise built-in tool loses its compact allowance when changed.
+            if field == "description" {
+                value["description"] = serde_json::json!(dense);
+            } else {
+                value["parameters"]["description"] = serde_json::json!(dense);
+            }
+            let spec: super::super::frontend::FrontendToolSpec = serde_json::from_value(value.clone()).unwrap();
+            assert!(frontend_tokens(&spec) >= value.to_string().len() as u64);
+        }
+        let context = super::super::frontend::context_prompt(&[super::super::frontend::ContextItem {
+            description: dense.clone(),
+            value: dense.clone(),
+        }])
+        .unwrap();
+        // The renderer limits descriptions/values to 120/600 characters.
+        assert!(app_section_tokens(&context) >= 720);
+    }
+
+    #[test]
+    fn dense_current_tool_result_cannot_fit_below_its_byte_bound() {
+        use rig_core::message::{ToolCall, ToolFunction, ToolName, ToolResultContent};
+        let dense = "aZ9_Q2x7".repeat(438);
+        let call = ToolCall::from_wire(
+            "call1",
+            ToolFunction::new(ToolName::new("read_text_file").unwrap(), serde_json::json!({})),
+        );
+        let result = Message::tool_results(vec![call.result(vec![ToolResultContent::text(&dense)])]);
+        assert!(bounded(&[], &result, 0, 0, dense.len() as u64 + 1023, 1024).is_err());
+    }
+
     #[test]
     fn omits_complete_old_turns_without_mutating_history() {
         let history = vec![
@@ -103,36 +195,28 @@ mod tests {
             .iter()
             .map(|t| {
                 let s = t.spec();
-                estimate(
+                static_tokens(
                     &serde_json::json!({"name":s.name,"description":s.description,"parameters":s.input_schema})
                         .to_string(),
                 ) + 16
             })
             .sum::<u64>();
         let extras: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../tests/companion-context.fixture.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../src/copilot/context-budget-reference.json")).unwrap();
         let frontend: Vec<super::super::frontend::FrontendToolSpec> =
             serde_json::from_value(extras["tools"].clone()).unwrap();
         let context: Vec<super::super::frontend::ContextItem> =
             serde_json::from_value(extras["context"].clone()).unwrap();
-        let definitions = definitions
-            + frontend
-                .iter()
-                .map(|s| {
-                    estimate(
-                        &serde_json::json!({"name":s.name,"description":s.description,"parameters":s.parameters})
-                            .to_string(),
-                    ) + 16
-                })
-                .sum::<u64>();
-        let mut system = super::super::history::system_prompt(None, Some("C:\\workspace"), true);
-        system.push_str(&super::super::frontend::context_prompt(&context).unwrap());
-        system.push_str(&super::super::frontend::tools_prompt(&frontend).unwrap());
+        let definitions = definitions + frontend.iter().map(frontend_tokens).sum::<u64>();
+        let system = system_tokens(None, Some("C:\\workspace"), true)
+            + app_section_tokens(&super::super::frontend::context_prompt(&context).unwrap())
+            + app_section_tokens(&super::super::frontend::tools_prompt(&frontend).unwrap())
+            + 4; // The runtime inserts two newlines before each app section.
         let (_, _, total) = bounded(
             &[],
             &Message::user("Please read the README and explain this project."),
             0,
-            estimate(&system) + definitions,
+            system + definitions,
             4096,
             1024,
         )
