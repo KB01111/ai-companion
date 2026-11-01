@@ -89,6 +89,14 @@ entry JavaScript. These sizes do not establish startup, rendering latency or mem
 
 ## Remaining release gates
 
+- Full development-tool audit: **13 findings (7 high, 5 moderate, 1 low)** remain; the production
+  audit has zero findings. The latest MCP parent exactly pins vulnerable `ws`; the advertised
+  compatible `extract-zip` patch is unpublished in the checked npm registry. No dependency or
+  runtime source changed. Normalized production name/version graphs before/after match (216
+  pairs including the root), so the executable hash and prior 266-test/6-scenario evidence above
+  still apply to the same application. A fresh rerun of the unchanged Rust suite had 245 passed,
+  4 skipped. See [dependency security](dependency-security.md) for exact applicability and the
+  2026-12-01 follow-up expiry. Owner review is required before provisioning signing material.
 - Hosted final-source CI: the historical-source retry was blocked before jobs by account billing/spending.
 - Two third-party notice provenance failures; the strict public-release notice gate remains enabled.
 - Real Authenticode identity and updater signing keys; signed MSI/NSIS and installed-update qualification.
