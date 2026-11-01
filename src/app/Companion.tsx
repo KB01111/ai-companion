@@ -117,7 +117,7 @@ export function Companion() {
           notify("info", `Interface actions are unavailable: ${errorMessage(error)}`)
         }
       >
-        <InterfaceActions controls={controls} facts={facts} />
+        <InterfaceActions controls={controls} facts={facts} conversationId={remoteId} />
       </ErrorBoundary>
     </>
   );

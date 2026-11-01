@@ -73,6 +73,7 @@ export class TauriAgent {
             toolName,
             args,
             interfaceTools.signal,
+            request.conversationId,
           );
         }
         for (const out of translator.translate(event)) yield out;
@@ -89,8 +90,15 @@ export class TauriAgent {
     name: string,
     args: unknown,
     signal: AbortSignal,
+    conversationId: string,
   ): Promise<void> {
-    const outcome = await copilotBridge.runFrontendTool(toolCallId, name, args, signal);
+    const outcome = await copilotBridge.runFrontendTool(
+      toolCallId,
+      name,
+      args,
+      signal,
+      conversationId,
+    );
     try {
       await api.submitFrontendToolResult(runId, toolCallId, outcome);
     } catch (error) {

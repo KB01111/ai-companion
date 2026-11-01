@@ -13,6 +13,7 @@ export function UnsavedAnswers({
 }) {
   const [answers, setAnswers] = useState<UnsavedRun[]>([]);
   const [error, setError] = useState<string>();
+  const [loadError, setLoadError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const visible = useWindowVisible();
   const refresh = useCallback(async () => {
@@ -25,10 +26,13 @@ export function UnsavedAnswers({
       void api
         .listUnsavedRuns()
         .then((pending) => {
-          if (mounted) setAnswers(pending);
+          if (mounted) {
+            setAnswers(pending);
+            setLoadError(undefined);
+          }
         })
         .catch((e: unknown) => {
-          if (mounted) setError(errorMessage(e));
+          if (mounted) setLoadError(errorMessage(e));
         });
     };
     load();
@@ -52,17 +56,22 @@ export function UnsavedAnswers({
     }
   }
 
-  if (answers.length === 0) return null;
+  const failure = error ?? loadError;
+  if (answers.length === 0 && !failure) return null;
   return (
     <section
       role="alert"
       className="no-drag absolute inset-x-2 top-9 z-50 max-h-[80vh] overflow-auto rounded-lg border bg-background p-3 shadow-lg"
     >
-      <p className="text-sm font-medium">Answer not saved</p>
-      <p className="text-xs text-muted-foreground">
-        Keep the app open. Retry save, or copy the answer before discarding it. Sending another
-        message in this conversation is blocked.
-      </p>
+      {answers.length > 0 && (
+        <>
+          <p className="text-sm font-medium">Answer not saved</p>
+          <p className="text-xs text-muted-foreground">
+            Keep the app open. Retry save, or copy the answer before discarding it. Sending another
+            message in this conversation is blocked.
+          </p>
+        </>
+      )}
       {answers.map((answer) => {
         const text = answer.message.parts
           .map((p) => (p.type === "text" ? p.text : JSON.stringify(p)))
@@ -114,7 +123,7 @@ export function UnsavedAnswers({
           </div>
         );
       })}
-      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+      {failure && <p className="mt-2 text-xs text-destructive">{failure}</p>}
     </section>
   );
 }

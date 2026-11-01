@@ -6,13 +6,15 @@ export type { AppControls, ContextFact } from "./registry";
 export default function InterfaceActions({
   controls,
   facts,
+  conversationId,
 }: {
   controls: AppControls;
   facts: readonly ContextFact[];
+  conversationId: string | undefined;
 }) {
   useLayoutEffect(
-    () => copilotBridge.attach(createInterfaceRegistry(controls, facts)),
-    [controls, facts],
+    () => copilotBridge.attach(createInterfaceRegistry(controls, facts), conversationId),
+    [controls, facts, conversationId],
   );
   return null;
 }

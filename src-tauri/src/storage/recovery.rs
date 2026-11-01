@@ -251,8 +251,14 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
         "pre-restore.sqlite-wal",
         "pre-restore.sqlite-shm",
         "pre-upgrade.sqlite",
+        "pre-upgrade.sqlite-wal",
+        "pre-upgrade.sqlite-shm",
         "restore-pending.sqlite",
+        "restore-pending.sqlite-wal",
+        "restore-pending.sqlite-shm",
         "restore-ready.sqlite",
+        "restore-ready.sqlite-wal",
+        "restore-ready.sqlite-shm",
         RESTORE_TRANSACTION,
         ".window-state.json",
         "window-state.json",
@@ -544,6 +550,17 @@ mod tests {
     #[test]
     fn reset_is_staged_and_only_changes_its_own_profile_on_restart() {
         let dir = tempfile::tempdir().unwrap();
+        let stale_sidecars = [
+            "pre-upgrade.sqlite-wal",
+            "pre-upgrade.sqlite-shm",
+            "restore-pending.sqlite-wal",
+            "restore-pending.sqlite-shm",
+            "restore-ready.sqlite-wal",
+            "restore-ready.sqlite-shm",
+        ];
+        for name in stale_sidecars {
+            fs::write(dir.path().join(name), b"private recovery data").unwrap();
+        }
         fs::write(dir.path().join("window-state.json"), "position").unwrap();
         let db = Db::open(&dir.path().join("companion.db")).unwrap();
         db.with(|c| {
@@ -559,6 +576,9 @@ mod tests {
         let reset = Db::open(&dir.path().join("companion.db")).unwrap();
         assert!(reset.with(|c| conversations::get(c, "gone")).is_err());
         assert!(!dir.path().join("reset-pending.sqlite").exists());
+        for name in stale_sidecars {
+            assert!(!dir.path().join(name).exists(), "reset retained {name}");
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { visibilityStore } from "@/features/window-controls/window-state";
 
 const h = vi.hoisted(() => ({ list: vi.fn(), retry: vi.fn(), discard: vi.fn() }));
 vi.mock("@/lib/tauri", () => ({
@@ -9,6 +10,7 @@ vi.mock("@/lib/tauri", () => ({
 import { UnsavedAnswers } from "./UnsavedAnswers";
 
 beforeEach(() => {
+  visibilityStore.set(false);
   h.list.mockReset().mockResolvedValue([
     {
       runId: "r1",
@@ -59,4 +61,21 @@ it("copies the retained answer without saving or discarding it", async () => {
   await waitFor(() => expect(writeText).toHaveBeenCalledWith("Retained answer"));
   expect(h.retry).not.toHaveBeenCalled();
   expect(h.discard).not.toHaveBeenCalled();
+});
+
+it("shows a loading failure even when no retained answers have loaded", async () => {
+  h.list.mockRejectedValue(new Error("Recovery unavailable"));
+  render(<UnsavedAnswers />);
+  expect(await screen.findByText("Recovery unavailable")).toBeInTheDocument();
+  expect(screen.queryByText("Answer not saved")).not.toBeInTheDocument();
+});
+
+it("clears a transient loading error after the next successful refresh", async () => {
+  visibilityStore.set(true);
+  h.list.mockRejectedValueOnce(new Error("Recovery unavailable")).mockResolvedValue([]);
+  render(<UnsavedAnswers />);
+  expect(await screen.findByText("Recovery unavailable")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument(), {
+    timeout: 2500,
+  });
 });

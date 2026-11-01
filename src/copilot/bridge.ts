@@ -26,10 +26,12 @@ export interface CopilotHandle {
 }
 
 let handle: CopilotHandle | null = null;
+let activeConversationId: string | undefined;
 
 export const copilotBridge = {
-  attach(next: CopilotHandle): () => void {
+  attach(next: CopilotHandle, conversationId: string | undefined): () => void {
     handle = next;
+    activeConversationId = conversationId;
     return () => {
       if (handle === next) handle = null;
     };
@@ -45,12 +47,20 @@ export const copilotBridge = {
     name: string,
     args: unknown,
     signal: AbortSignal,
+    conversationId: string,
   ): Promise<FrontendToolOutcome> {
     if (!handle) {
       return {
         ok: false,
         value: null,
         error: "The app is not ready to run interface actions yet.",
+      };
+    }
+    if (conversationId !== activeConversationId) {
+      return {
+        ok: false,
+        value: null,
+        error: "The active conversation changed. The interface action was not performed.",
       };
     }
     return handle.runFrontendTool(toolCallId, name, args, signal);
