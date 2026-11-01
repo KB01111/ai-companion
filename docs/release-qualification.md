@@ -1,5 +1,8 @@
 # Release preparation and qualification
 
+See [the 2026-11-01 verification record](verification-2026-11-01.md) for local test counts,
+the rebuilt artifact hash, actual panel screenshot, idle CPU/memory sample and remaining gates.
+
 Local and PR builds are unsigned development artifacts; their updater is off and About says
 updates are unconfigured. They must not be distributed as a production release. PR CI requires
 frontend checks, production dependency audit, deterministic notices, Rust checks/audit/bindings,
