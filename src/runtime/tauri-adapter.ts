@@ -81,6 +81,7 @@ export const tauriChatModel: ChatModelAdapter = {
     const parentId = messages.length >= 2 ? (messages[messages.length - 2]?.id ?? null) : null;
     const extras = copilotBridge.runExtras();
     const conversation = getConversation(conversationId);
+    const assistantMessageId = unstable_assistantMessageId ?? newId();
     const input: RunAgentInput = {
       threadId: conversationId,
       runId: newId(),
@@ -92,15 +93,15 @@ export const tauriChatModel: ChatModelAdapter = {
         conversationId,
         userMessageId: last.id,
         parentId,
-        assistantMessageId: unstable_assistantMessageId ?? newId(),
+        assistantMessageId,
       },
     };
 
     const custom = { provider: conversation?.provider ?? null, model: conversation?.model ?? null };
     const content = new RunContent({
-      onApproval: awaitApproval,
-      onToolStarted: markRunning,
-      onToolFailed: markFailed,
+      onApproval: (approval) => awaitApproval(approval, assistantMessageId),
+      onToolStarted: (id) => markRunning(id, assistantMessageId),
+      onToolFailed: (failure) => markFailed(failure, assistantMessageId),
     });
     const snapshot = (): ChatModelRunResult => ({
       content: content.snapshot() as ChatModelRunResult["content"],
@@ -150,7 +151,7 @@ export const tauriChatModel: ChatModelAdapter = {
     }
 
     // Prefer the backend's final content: it is authoritative (nothing dropped, nothing doubled).
-    forgetTools(content.toolCallIds());
+    forgetTools(content.toolCallIds(), assistantMessageId);
     if (abortSignal.aborted) setAgentVisual("idle");
     yield {
       content: content.reconciled() as ChatModelRunResult["content"],

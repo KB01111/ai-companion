@@ -36,7 +36,9 @@ type LikeStatus = NonNullable<
   Parameters<typeof ExportedMessageRepository.fromBranchableArray>[0][number]["message"]["status"]
 >;
 
-function statusOf(message: StoredMessage): LikeStatus {
+export function statusOf(
+  message: Pick<StoredMessage, "status" | "stopReason" | "error">,
+): LikeStatus {
   const status: MessageStatus = message.status;
   if (status === "complete" || status === "incomplete") {
     switch (message.stopReason) {
@@ -108,9 +110,22 @@ export function createHistoryAdapter(getRemoteId: () => string | undefined): Thr
   };
 }
 
+let loadedThreadCount = 0;
 export const threadListAdapter: RemoteThreadListAdapter = {
   async list(params) {
-    const { conversations, nextCursor } = await api.conversationPage(null, params?.after ?? null);
+    const page = await api.conversationPage(null, params?.after ?? null);
+    const conversations = [...page.conversations];
+    let nextCursor = page.nextCursor;
+    // A shared invalidation refreshes every already-loaded page without collapsing history.
+    if (!params?.after) {
+      while (nextCursor && conversations.length < loadedThreadCount) {
+        const next = await api.conversationPage(null, nextCursor);
+        conversations.push(...next.conversations);
+        if (next.nextCursor === nextCursor) break;
+        nextCursor = next.nextCursor;
+      }
+      loadedThreadCount = conversations.length;
+    } else loadedThreadCount += conversations.length;
     putConversations(conversations);
     return {
       nextCursor: nextCursor ?? undefined,

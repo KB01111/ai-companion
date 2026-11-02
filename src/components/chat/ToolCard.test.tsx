@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { render as renderTesting, screen } from "@testing-library/react";
+import { AssistantRuntimeProvider, ThreadPrimitive, useLocalRuntime } from "@assistant-ui/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { writePreview } from "../../../tests/fixtures";
@@ -13,6 +14,23 @@ import { ToolCard } from "./ToolCard";
 import { summarize, toolLabel } from "./tool-labels";
 
 type Props = ComponentProps<typeof ToolCard>;
+const messageId = "tool-message";
+function ToolMessage({ children }: { children: ReactNode }) {
+  const runtime = useLocalRuntime(
+    { run: vi.fn() },
+    {
+      initialMessages: [
+        { id: messageId, role: "assistant", content: [{ type: "text", text: "Tool transcript" }] },
+      ],
+    },
+  );
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadPrimitive.Messages components={{ Message: () => children }} />
+    </AssistantRuntimeProvider>
+  );
+}
+const render = (children: ReactNode) => renderTesting(<ToolMessage>{children}</ToolMessage>);
 const props = (over: Partial<Props>): Props =>
   ({
     type: "tool-call",
@@ -46,13 +64,16 @@ describe("ToolCard", () => {
   });
 
   it("turns into the approval card while the backend waits for the user", () => {
-    awaitApproval({
-      toolCallId: "c1",
-      approvalId: "ap",
-      paramsHash: "h",
-      preview: writePreview,
-      expiresAt: Date.now() + 60_000,
-    });
+    awaitApproval(
+      {
+        toolCallId: "c1",
+        approvalId: "ap",
+        paramsHash: "h",
+        preview: writePreview,
+        expiresAt: Date.now() + 60_000,
+      },
+      messageId,
+    );
     render(<ToolCard {...props({ toolName: "write_text_file", result: undefined })} />);
     expect(screen.getByRole("region", { name: "Approval required" })).toBeInTheDocument();
     expect(screen.queryByText("Write file…")).not.toBeInTheDocument();
@@ -65,7 +86,7 @@ describe("ToolCard", () => {
     ["cancelled", "Cancelled"],
     ["error", "Failed"],
   ] as const)("explains a %s call", (kind, heading) => {
-    markFailed({ toolCallId: "c1", kind, message: "the reason" });
+    markFailed({ toolCallId: "c1", kind, message: "the reason" }, messageId);
     render(
       <ToolCard
         {...props({ toolName: "write_text_file", result: { error: "the reason" }, isError: true })}
@@ -75,13 +96,16 @@ describe("ToolCard", () => {
   });
 
   it("includes the reason for a denied or failed call, but not for a plain rejection", () => {
-    markFailed({ toolCallId: "c1", kind: "denied", message: "outside the workspace" });
+    markFailed({ toolCallId: "c1", kind: "denied", message: "outside the workspace" }, messageId);
     const { unmount } = render(
       <ToolCard {...props({ result: { error: "outside the workspace" }, isError: true })} />,
     );
     expect(screen.getByText(/outside the workspace/)).toBeInTheDocument();
     unmount();
-    markFailed({ toolCallId: "c1", kind: "rejected", message: "The user rejected this action." });
+    markFailed(
+      { toolCallId: "c1", kind: "rejected", message: "The user rejected this action." },
+      messageId,
+    );
     render(<ToolCard {...props({ result: { error: "x" }, isError: true })} />);
     expect(screen.queryByText(/The user rejected this action\./)).not.toBeInTheDocument();
   });

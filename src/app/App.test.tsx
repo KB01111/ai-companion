@@ -1,25 +1,58 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import type { Navigate } from "@/bindings";
+import { useWindowEvents } from "@/features/window-controls/window-state";
 
 import { conversation } from "../../tests/fixtures";
 
 const { api, native } = vi.hoisted(() => ({
   api: {
     appReady: vi.fn(),
+    setNavigationReady: vi.fn(),
     getSettings: vi.fn(),
     listProviders: vi.fn(),
     listConversations: vi.fn(),
     getConversation: vi.fn(),
     listUnsavedRuns: vi.fn(),
     hideCompanion: vi.fn(),
+    controlMain: vi.fn(),
   },
-  native: { present: true },
+  native: { present: true, role: "main" },
 }));
+const windowEvents = vi.hoisted(() => {
+  const handlers: Record<string, (event: { payload: unknown }) => void> = {};
+  const listen = (name: string) => (handler: (event: { payload: unknown }) => void) => {
+    const install = () => {
+      handlers[name] = handler;
+      return () => delete handlers[name];
+    };
+    return windowEvents.registration
+      ? windowEvents.registration.then(install)
+      : Promise.resolve(install());
+  };
+  return {
+    handlers,
+    registration: undefined as Promise<void> | undefined,
+    events: {
+      visibilityChanged: () => ({ listen: listen("visibility") }),
+      presentationChanged: () => ({ listen: listen("presentation") }),
+      navigate: () => ({ listen: listen("navigate") }),
+    },
+  };
+});
+vi.mock("@/bindings", () => ({ events: windowEvents.events }));
 vi.mock("@/lib/tauri", () => ({
   api,
   hasNativeBackend: () => native.present,
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}));
+vi.mock("@/features/window-controls/window-role", () => ({
+  windowRole: () => native.role,
+  conversationSelectionKey: () =>
+    native.role === "main" ? "lastMainConversationId" : "lastCompanionConversationId",
+  nativeEventWindow: () => ({ label: native.role }),
 }));
 
 const runtimeProps = vi.fn();
@@ -34,7 +67,11 @@ const crash = { on: false };
 vi.mock("./Companion", () => ({
   Companion: () => {
     if (crash.on) throw new Error("boom in the window");
-    return <div data-testid="companion">companion</div>;
+    const [destination, setDestination] = useState<Navigate>();
+    useWindowEvents({ onNavigate: setDestination });
+    return (
+      <div data-testid="companion">{destination ? JSON.stringify(destination) : "companion"}</div>
+    );
   },
 }));
 
@@ -45,9 +82,12 @@ import { App } from "./App";
 
 beforeEach(() => {
   native.present = true;
+  native.role = "main";
   crash.on = false;
   Object.values(api).forEach((f) => f.mockReset());
   api.appReady.mockResolvedValue(undefined);
+  api.setNavigationReady.mockResolvedValue(undefined);
+  windowEvents.registration = undefined;
   api.getSettings.mockResolvedValue({});
   api.listProviders.mockResolvedValue([]);
   api.listConversations.mockResolvedValue([]);
@@ -60,6 +100,28 @@ beforeEach(() => {
 });
 
 describe("App boot", () => {
+  it("bootstraps companion from its own last thread without taking main's selection", async () => {
+    native.role = "companion";
+    api.getSettings.mockResolvedValue({
+      lastMainConversationId: "large",
+      lastCompanionConversationId: "small",
+    });
+    api.getConversation.mockResolvedValue(conversation({ id: "small" }));
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(api.getConversation).toHaveBeenCalledWith("small");
+    expect(runtimeProps).toHaveBeenLastCalledWith("small");
+    expect(settingsStore.get().lastMainConversationId).toBe("large");
+  });
+
+  it("does not migrate the legacy main thread into companion", async () => {
+    native.role = "companion";
+    api.getSettings.mockResolvedValue({ lastConversationId: "legacy" });
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(api.getConversation).not.toHaveBeenCalled();
+    expect(runtimeProps).toHaveBeenLastCalledWith(undefined);
+  });
   it("shows the window once settings are loaded, and tells the backend the first frame is on screen", async () => {
     render(<App />);
     expect(await screen.findByTestId("companion")).toBeInTheDocument();
@@ -107,6 +169,31 @@ describe("App boot", () => {
 });
 
 describe("App when startup fails", () => {
+  it("shows startup failure without accepting navigation, then handles the queued destination after retry subscribes", async () => {
+    let registered!: () => void;
+    windowEvents.registration = new Promise<void>((resolve) => {
+      registered = resolve;
+    });
+    api.getSettings.mockRejectedValueOnce(new Error("The database is locked."));
+    api.setNavigationReady.mockImplementation((ready: boolean) => {
+      if (ready)
+        windowEvents.handlers["navigate"]!({
+          payload: { target: "settings", section: "providers" },
+        });
+      return Promise.resolve();
+    });
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The database is locked.");
+    await waitFor(() => expect(api.appReady).toHaveBeenCalled());
+    expect(api.setNavigationReady).not.toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("companion")).toHaveTextContent("companion");
+    expect(api.setNavigationReady).not.toHaveBeenCalledWith(true);
+    registered();
+    await waitFor(() =>
+      expect(screen.getByTestId("companion")).toHaveTextContent('"section":"providers"'),
+    );
+  });
   it("explains that the page needs the desktop app, and still reveals the window", async () => {
     native.present = false;
     render(<App />);
@@ -131,7 +218,7 @@ describe("App when startup fails", () => {
     api.getSettings.mockRejectedValue(new Error("nope"));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Hide" }));
-    expect(api.hideCompanion).toHaveBeenCalled();
+    expect(api.controlMain).toHaveBeenCalledWith("hide");
   });
 
   it("keeps a rendering crash inside the window instead of leaving it blank", async () => {

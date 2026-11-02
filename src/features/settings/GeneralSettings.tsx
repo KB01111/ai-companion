@@ -1,7 +1,7 @@
 import { disable, enable, isEnabled } from "@tauri-apps/plugin-autostart";
 import { useEffect, useState } from "react";
 
-import type { ShortcutStatus, Theme } from "@/bindings";
+import type { ShortcutStatus } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -19,12 +19,6 @@ import {
   useSettings,
 } from "./settings-store";
 
-const THEMES: readonly { value: Theme; label: string }[] = [
-  { value: "dark", label: "Dark" },
-  { value: "light", label: "Light" },
-  { value: "system", label: "System" },
-];
-
 async function safe(action: Promise<unknown>): Promise<void> {
   try {
     await action;
@@ -41,7 +35,10 @@ function ShortcutField() {
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    void api.getAppInfo().then((info) => setStatus(info.shortcut));
+    void api
+      .getAppInfo()
+      .then((info) => setStatus(info.shortcut))
+      .catch((e: unknown) => setError(errorMessage(e)));
   }, []);
   if (seenShortcut !== shortcut) {
     // The saved shortcut changed underneath the field (applied, or fell back): show the new one.
@@ -116,29 +113,11 @@ export function GeneralSettings() {
 
   return (
     <div className="divide-y">
-      <Field id="theme" label="Theme">
-        <div className="inline-flex rounded-lg border p-0.5" role="radiogroup" aria-label="Theme">
-          {THEMES.map((t) => (
-            <Button
-              key={t.value}
-              role="radio"
-              aria-checked={s.theme === t.value}
-              size="sm"
-              variant={s.theme === t.value ? "secondary" : "ghost"}
-              className="h-7 px-3 text-xs"
-              onClick={() => void safe(updateSettings({ theme: t.value }))}
-            >
-              {t.label}
-            </Button>
-          ))}
-        </div>
-      </Field>
-
       <ShortcutField />
 
       <Field
         id="always-on-top"
-        label="Keep on top of other windows"
+        label="Keep the companion on top"
         control={
           <Switch
             id="always-on-top"
@@ -149,8 +128,8 @@ export function GeneralSettings() {
       />
       <Field
         id="hide-on-blur"
-        label="Hide when I click elsewhere"
-        hint="Behaves like a launcher: the window disappears when it loses focus."
+        label="Hide the companion when I click elsewhere"
+        hint="The full workspace stays open. Menus and native dialogs keep the companion visible."
         control={
           <Switch
             id="hide-on-blur"

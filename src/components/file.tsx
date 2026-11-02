@@ -2,15 +2,13 @@
 
 import { memo, type FC } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import {
-  FileIcon,
-  FileTextIcon,
-  ImageIcon,
-  MusicIcon,
-  VideoIcon,
-  BracesIcon,
-  DownloadIcon,
-} from "lucide-react";
+import { FileIcon } from "@phosphor-icons/react/dist/csr/File";
+import { FileTextIcon } from "@phosphor-icons/react/dist/csr/FileText";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { MusicNoteIcon as MusicIcon } from "@phosphor-icons/react/dist/csr/MusicNote";
+import { VideoCameraIcon as VideoIcon } from "@phosphor-icons/react/dist/csr/VideoCamera";
+import { BracketsCurlyIcon as BracesIcon } from "@phosphor-icons/react/dist/csr/BracketsCurly";
+import { DownloadSimpleIcon as DownloadIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import type { FileMessagePartComponent } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 import { AudioPlayer, VideoPlayer } from "@/components/assistant-ui/elements/media-player";

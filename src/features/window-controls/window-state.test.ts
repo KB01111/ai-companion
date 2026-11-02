@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const setPresentationCommand = vi.fn();
+const role = vi.hoisted(() => ({ current: "main" }));
+vi.mock("./window-role", () => ({ windowRole: () => role.current }));
 vi.mock("@/lib/tauri", () => ({
   api: {
     setPresentation: (mode: unknown) => setPresentationCommand(mode),
@@ -23,6 +25,7 @@ import {
 } from "./window-state";
 
 beforeEach(() => {
+  role.current = "main";
   settingsStore.set(DEFAULT_SETTINGS);
   settingsDialogStore.set({ open: false, section: "general" });
   noticeStore.set([]);
@@ -55,6 +58,16 @@ describe("openSettings", () => {
 });
 
 describe("presentation", () => {
+  beforeEach(() => {
+    role.current = "companion";
+  });
+  it("ignores legacy panel mode changes in main", async () => {
+    role.current = "main";
+    settingsStore.set({ ...DEFAULT_SETTINGS, presentation: "expanded" });
+    await setPresentation("panel");
+    expect(settingsStore.get().presentation).toBe("expanded");
+    expect(setPresentationCommand).not.toHaveBeenCalled();
+  });
   it("applies a change at once and rolls back when the backend refuses it", async () => {
     setPresentationCommand.mockRejectedValue(new Error("nope"));
     await expect(setPresentation("expanded")).rejects.toThrow("nope");

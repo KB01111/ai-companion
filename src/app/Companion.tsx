@@ -7,12 +7,14 @@ import { notify } from "@/features/notices/notice-store";
 import { settingsStore, updateSettings, useSettings } from "@/features/settings/settings-store";
 import {
   isSettingsSection,
+  closeSettings,
   openSettings,
-  setPresentation,
   useWindowEvents,
   useWindowVisible,
 } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
+import type { Navigate } from "@/bindings";
+import { conversationSelectionKey, windowRole } from "@/features/window-controls/window-role";
 
 import { Shell } from "@/components/layout/Shell";
 
@@ -34,34 +36,60 @@ export function Companion() {
   const conversation = useConversation(remoteId);
 
   const newConversation = useCallback(() => {
+    closeSettings();
     void aui.threads().switchToNewThread();
   }, [aui]);
 
   const onNavigate = useCallback(
-    (target: "new-conversation" | "settings") => {
-      if (target === "settings") openSettings();
-      else newConversation();
+    (navigation: Navigate) => {
+      if (navigation.target === "settings") openSettings(navigation.section);
+      else if (navigation.target === "conversation") {
+        closeSettings();
+        void aui.threads().switchToThread(navigation.id);
+      } else newConversation();
     },
-    [newConversation],
+    [aui, newConversation],
   );
   useWindowEvents({ onNavigate });
 
   // Remember which conversation is open so the next launch continues it.
   useEffect(() => {
-    if (remoteId && remoteId !== settingsStore.get().lastConversationId) {
-      void updateSettings({ lastConversationId: remoteId }).catch(() => undefined);
+    const key = conversationSelectionKey();
+    if (remoteId && remoteId !== settingsStore.get()[key]) {
+      void updateSettings({ [key]: remoteId }).catch(() => undefined);
     }
   }, [remoteId]);
 
   // Escape hides the window, unless something on top of it is using Escape.
   useEffect(() => {
+    if (windowRole() !== "companion") return;
+    let overlayOpen = false;
+    const syncOverlay = () => {
+      const open = Boolean(document.querySelector(OVERLAY_SELECTOR));
+      if (open !== overlayOpen) {
+        overlayOpen = open;
+        void api.setOverlayOpen(open).catch(() => undefined);
+      }
+    };
+    const observer = new MutationObserver(syncOverlay);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["role"],
+    });
+    syncOverlay();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector(OVERLAY_SELECTOR)) return;
       void api.hideCompanion();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", onKey);
+      if (overlayOpen) void api.setOverlayOpen(false).catch(() => undefined);
+    };
   }, []);
 
   // Summoning the window from anywhere should land the cursor in the composer.
@@ -78,7 +106,11 @@ export function Companion() {
       setTheme: async (theme) => {
         await updateSettings({ theme });
       },
-      setWindowMode: (mode) => setPresentation(mode),
+      setWindowMode: async (mode) => {
+        if (mode === "expanded")
+          await api.showMain(remoteId ? { target: "conversation", id: remoteId } : null);
+        else await api.showCompanion();
+      },
       openSettings: (section) => openSettings(isSettingsSection(section) ? section : "general"),
       newConversation,
       renameConversation: (name) => {
@@ -86,7 +118,7 @@ export function Companion() {
         return Promise.resolve();
       },
     }),
-    [aui, newConversation],
+    [aui, newConversation, remoteId],
   );
 
   const hasWorkspace = Boolean(conversation?.workspacePath);
@@ -94,9 +126,8 @@ export function Companion() {
     () => [
       { description: "The app's colour theme setting", value: settings.theme },
       {
-        description:
-          "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
-        value: settings.presentation,
+        description: "The current window: main desktop workspace or companion",
+        value: windowRole(),
       },
       { description: "Title of the current conversation", value: title || "New conversation" },
       {
@@ -104,7 +135,7 @@ export function Companion() {
         value: hasWorkspace ? "yes" : "no",
       },
     ],
-    [settings.theme, settings.presentation, title, hasWorkspace],
+    [settings.theme, title, hasWorkspace],
   );
 
   return (

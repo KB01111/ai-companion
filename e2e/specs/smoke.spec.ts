@@ -1,177 +1,366 @@
 import { $, $$, browser, expect } from "@wdio/globals";
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
-import { readFile } from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { mockProvider, PUBLIC_FIXTURE_KEY } from "../mock-provider";
+import { closeEmulation, reducedMotion, viewport } from "../emulation";
 
-async function showExistingPanel() {
-  const binary = resolve(
-    process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
-    "release/ai-companion.exe",
-  );
-  await new Promise<void>((done, reject) =>
-    execFile(binary, [], { env: process.env, windowsHide: true, timeout: 15_000 }, (error) =>
-      error ? reject(new Error("owned single-instance show failed", { cause: error })) : done(),
-    ),
-  );
+const handles = new Map<string, string>();
+const input = () => $("textarea[aria-label='Message input']");
+const reply = () => $("[data-role='assistant']");
+const settings = () => $("section[aria-label='Settings']");
+const binary = resolve(
+  process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
+  "release/ai-companion.exe",
+);
+const images = resolve("docs/images/desktop-workspace-2026-11-02");
+
+async function select(role: "main" | "companion") {
+  await browser.switchToWindow(handles.get(role)!);
+  await expect($(`[data-window-role='${role}']`)).toExist();
+}
+async function visible(value: boolean) {
   await browser.waitUntil(
     async () =>
-      (await browser.execute(() => document.documentElement.dataset.windowVisible)) === "true",
+      (await browser.execute(() => document.documentElement.dataset.windowVisible)) ===
+      String(value),
   );
-  expect(await browser.getWindowHandles()).toHaveLength(1);
+}
+async function activate(args: string[] = []) {
+  await new Promise<void>((done, reject) =>
+    execFile(binary, args, { env: process.env, windowsHide: true, timeout: 15_000 }, (error) =>
+      error ? reject(new Error("owned activation failed", { cause: error })) : done(),
+    ),
+  );
+}
+async function capture(name: string) {
+  await mkdir(images, { recursive: true });
+  await browser.saveScreenshot(join(images, `${name}.png`));
+}
+async function assistantContains(text: string) {
+  await browser.waitUntil(async () =>
+    browser.execute(
+      (expected) =>
+        [...document.querySelectorAll("[data-role='assistant']")].some((element) =>
+          element.textContent?.includes(expected),
+        ),
+      text,
+    ),
+  );
+}
+async function openSettings() {
+  for (const button of await $$("button=Settings")) {
+    if (await button.isDisplayed()) {
+      await button.click();
+      break;
+    }
+  }
+  await settings().waitForDisplayed();
+}
+async function configure(endpoint: string, key = false) {
+  await select("main");
+  await openSettings();
+  await settings().$("[role='tab']=Providers").click();
+  let card = settings().$("section[aria-label='OpenAI']");
+  await card.$("summary").click();
+  await card.$("input[aria-label='OpenAI endpoint']").setValue(endpoint);
+  await card.$("details").$("button=Save").click();
+  await expect($("span=Endpoint saved.")).toExist();
+  if (key) {
+    card = settings().$("section[aria-label='OpenAI']");
+    await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
+    await card.$("button=Save").click();
+    await expect(card).toHaveText(expect.stringContaining("Key saved"));
+  }
+  await $("button=Back to chat").click();
+}
+async function chooseModel() {
+  await $("button[aria-label^='Model:']").click();
+  await $("[cmdk-item]=e2e-local-model").click();
+}
+async function stop() {
+  const observer = $("button[aria-label='Stop responding']");
+  if (await observer.isExisting()) await observer.click();
+  else await $("button[aria-label='Stop generating']").click();
 }
 
-/**
- * A first run of the real app: it starts, shows the chat panel, opens Settings, and reports a
- * missing provider clearly instead of failing silently. Needs no network and no API key.
- */
-describe("AI Companion (first run)", () => {
+describe("AI Companion (two persistent native windows)", () => {
+  let fixture: Awaited<ReturnType<typeof mockProvider>>;
   before(async () => {
-    // Before every command the service otherwise asks a test plugin, which this app deliberately
-    // does not contain, which window is active, and waits for an answer that never comes.
-    // Selecting the (only) window explicitly turns that off for the session.
-    const [handle] = await browser.getWindowHandles();
-    await browser.switchToWindow(handle!);
+    fixture = await mockProvider();
+    // Explicit handles avoid the service's automatic active-window IPC (no test plugin ships).
+    for (const handle of await browser.getWindowHandles()) {
+      await browser.switchToWindow(handle);
+      await browser.waitUntil(async () =>
+        Boolean(
+          await browser.execute(() =>
+            document.querySelector("[data-window-role]")?.getAttribute("data-window-role"),
+          ),
+        ),
+      );
+      const role = await browser.execute(() =>
+        document.querySelector("[data-window-role]")!.getAttribute("data-window-role")!,
+      );
+      handles.set(role, handle);
+    }
+    expect([...handles.keys()].sort()).toEqual(["companion", "main"]);
+    await select("main");
+  });
+  after(async () => {
+    closeEmulation();
+    await fixture?.close();
   });
 
-  it("starts and shows the chat panel", async () => {
-    await $("textarea[aria-label='Message input']").waitForDisplayed();
+  it("keeps primary and secondary autostart quiet and ordinary reopen reveals main only", async () => {
+    await visible(false);
+    await activate(["--autostart"]);
+    await visible(false);
+    await select("companion");
+    await visible(false);
+    await activate();
+    await select("main");
+    await visible(true);
+    await input().waitForDisplayed();
     await expect(browser).toHaveTitle("AI Companion");
-    await expect($("textarea[aria-label='Message input']")).toHaveAttribute(
-      "placeholder",
-      "Send a message...",
-    );
     await expect($("button[aria-label='Add Attachment']")).not.toExist();
     await expect($("input[type='file']")).not.toExist();
+    await capture("main-empty");
+    await select("companion");
+    await visible(false);
+    await select("main");
   });
 
-  it("tells the user to choose a model before the first message can be sent", async () => {
-    const input = $("textarea[aria-label='Message input']");
-    await input.click();
-    await input.addValue("hello");
+  it("fills the native frame through maximize/restore, Escape and independent closing", async () => {
+    const size = await browser.execute(() => [innerWidth, innerHeight]);
+    await $("button=Maximize").click();
+    await $("button=Restore").waitForDisplayed();
+    await browser.waitUntil(async () => (await browser.execute(() => innerWidth)) > size[0]!);
+    await capture("main-maximized");
+    await $("button=Restore").click();
+    await $("button=Maximize").waitForDisplayed();
+    await browser.waitUntil(
+      async () =>
+        JSON.stringify(await browser.execute(() => [innerWidth, innerHeight])) ===
+        JSON.stringify(size),
+    );
+    await browser.keys("Escape");
+    await visible(true);
+    await $("button=Minimize").click();
+    await visible(false);
+    await activate();
+    await visible(true);
+    await $("button*=Open companion").click();
+    await select("companion");
+    await visible(true);
+    await select("main");
+    await $("button=Close window").click();
+    await visible(false);
+    await select("companion");
+    await visible(true);
+    await $("button=Hide (keeps running in the tray)").click();
+    await visible(false);
+    await activate();
+    await select("main");
+    await visible(true);
+    await select("companion");
+    await visible(false);
+    await select("main");
+  });
+
+  it("shows configuration guidance and real settings/data controls", async () => {
+    await input().setValue("hello");
     await $("button[aria-label='Send message']").click();
-
-    // The backend validation answer is shown in the persistent chat thread.
-    const reply = $("[data-role='assistant']");
-    await reply.waitForDisplayed({ timeout: 20_000 });
-    await expect(reply).toHaveText(expect.stringContaining("Choose a"));
-  });
-
-  it("opens Settings on the Commands tab and explicitly reports sandbox availability", async () => {
-    await $("button=Settings").click();
-    const dialog = await $("[role='dialog']");
-    await dialog.waitForDisplayed();
-    await dialog.$("[role='tab']=Commands").click();
-    await expect(dialog).toHaveText(expect.stringContaining("Allow sandboxed commands"));
-    await expect(dialog).toHaveText(expect.stringContaining("Process container"));
-    await expect(dialog.$("p[role='status']")).toHaveText(
+    await browser.waitUntil(async () =>
+      browser.execute(
+        () =>
+          document.querySelector("[data-role='assistant']")?.textContent?.includes("Choose a") ??
+          false,
+      ),
+    );
+    await openSettings();
+    await settings().$("[role='tab']=Commands").click();
+    await expect(settings()).toHaveText(expect.stringContaining("Process container"));
+    await expect(settings().$("p[role='status']")).toHaveText(
       expect.stringMatching(/can propose commands|not available on this computer/),
     );
+    await settings().$("[role='tab']=About").click();
+    await expect(settings().$("button=Check for updates")).toBeDisplayed();
+    await settings().$("[role='tab']=Data").click();
+    await expect(settings().$("button=Back up data")).toBeDisplayed();
+    await expect(settings().$("button=Restore backup…")).toBeDisplayed();
+    await $("button=Back to chat").click();
+    await configure(fixture.endpoint, true);
   });
 
-  it("shows update and recovery controls without mutating the profile or OS settings", async () => {
-    const dialog = await $("[role='dialog']");
-    await dialog.$("[role='tab']=About").click();
-    await expect(dialog.$("button=Check for updates")).toBeDisplayed();
-    await expect(dialog.$("section[aria-label='Data and recovery']")).toBeDisplayed();
-    await expect(dialog.$("button=Back up data")).toBeDisplayed();
-    await expect(dialog.$("button=Restore backup…")).toBeDisplayed();
+  it("keeps independent drafts through settings at 760px, focus restoration and unsent handoff", async () => {
+    await $("button=New conversation").click();
+    await input().setValue("MAIN_DRAFT survives settings and companion handoff");
+    await viewport("main", 760, 700);
+    expect(await browser.execute(() => window.innerWidth)).toBe(760);
+    await openSettings();
+    await expect($("button=Back to chat")).toBeFocused();
+    await settings().$("[role='tab']=Appearance").click();
+    await settings().$("[role='radio']=Dark").click();
+    await capture("main-settings-dark-760");
+    await browser.keys("Escape");
+    await expect(input()).toBeFocused();
+    await expect(input()).toHaveValue("MAIN_DRAFT survives settings and companion handoff");
+    await openSettings();
+    await $("button=Back to chat").click();
+    await expect(input()).toBeFocused();
+    await viewport("main");
+    await $("button*=Open companion").click();
+    await select("companion");
+    await visible(true);
+    await input().setValue("COMPANION_DRAFT stays independent");
+    await $("button=Open in app").click();
+    await select("main");
+    await expect(input()).toHaveValue("MAIN_DRAFT survives settings and companion handoff");
+    await select("companion");
+    await expect(input()).toHaveValue("COMPANION_DRAFT stays independent");
+    await capture("companion-empty-dark");
   });
 
-  it("keeps a real streamed reply and draft across native hide/show, cancels and restores saved text", async () => {
-    const fixture = await mockProvider();
-    try {
-      const dialog = $("[role='dialog']");
-      await dialog.$("[role='tab']=Providers").click();
-      let card = dialog.$("section[aria-label='OpenAI']");
-      await card.$("summary").click();
-      await card.$("input[aria-label='OpenAI endpoint']").setValue(fixture.endpoint);
-      await card.$("details").$("button=Save").click();
-      await expect($("span=Endpoint saved.")).toExist();
-      card = dialog.$("section[aria-label='OpenAI']");
-      await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
-      await card.$("button=Save").click();
-      await expect(card).toHaveText(expect.stringContaining("Key saved"));
-      await browser.keys("Escape");
-      await $("button=New conversation").click();
-      await $("button[aria-label^='Model:']").click();
-      await $("[cmdk-item]=e2e-local-model").click();
-      const input = $("textarea[aria-label='Message input']");
-      await input.setValue("stream for hide and cancellation qualification");
-      await $("button[aria-label='Send message']").click();
-      const reply = $("[data-role='assistant']");
-      await expect(reply).toHaveText(expect.stringContaining("STREAM_ALPHA"));
-      await input.setValue("draft survives native hide");
-      await $("button=Hide (keeps running in the tray)").click();
-      await browser.waitUntil(
-        async () =>
-          (await browser.execute(() => document.documentElement.dataset.windowVisible)) === "false",
-      );
-      const hiddenAt = fixture.state().chunks;
-      await browser.waitUntil(() => fixture.state().chunks >= hiddenAt + 2);
-      await showExistingPanel();
-      await expect(input).toHaveValue("draft survives native hide");
-      await expect(reply).toHaveText(expect.stringContaining(`tick-${hiddenAt + 1}`));
-      await $("button[aria-label='Stop generating']").click();
-      await browser.waitUntil(() => fixture.state().cancelled);
-      await expect($("button[aria-label='Stop generating']")).not.toExist();
-      expect(fixture.state().authenticated).toBe(true);
-      expect(fixture.state().requests).toBe(1);
-      const saved = await reply.getText();
-      await browser.refresh();
-      await expect($("[data-role='assistant']")).toHaveText(saved);
-    } finally {
-      await fixture.close();
-    }
+  it("attaches main during a companion stream without duplicate requests and stops from the passive window", async () => {
+    await chooseModel();
+    await input().setValue("stream for dual-window handoff qualification");
+    await $("button[aria-label='Send message']").click();
+    await assistantContains("STREAM_ALPHA");
+    await input().setValue("COMPANION_STREAM_DRAFT");
+    await $("button=Open in app").click();
+    await select("main");
+    await assistantContains("STREAM_ALPHA");
+    await expect(input()).toHaveValue("");
+    await $("button=New conversation").click();
+    await expect(input()).toHaveValue("MAIN_DRAFT survives settings and companion handoff");
+    await select("companion");
+    await $("button=Open in app").click();
+    await select("main");
+    await assistantContains("STREAM_ALPHA");
+    await expect($("button[aria-label='Send message']")).toBeDisabled();
+    await expect($("button[aria-label='Stop responding']")).toBeDisplayed();
+    await input().setValue("MAIN_OBSERVER_DRAFT");
+    await input().click();
+    await browser.keys("Enter");
+    await expect(input()).toHaveValue("MAIN_OBSERVER_DRAFT");
+    expect(fixture.state().requests).toBe(1);
+    const chunks = fixture.state().streams[0]!.chunks;
+    await browser.waitUntil(() => fixture.state().streams[0]!.chunks >= chunks + 2);
+    await expect(reply()).toHaveText(expect.stringContaining(`tick-${chunks + 1}`));
+    await capture("main-passive-stream-dark");
+    await select("companion");
+    await expect(input()).toHaveValue("COMPANION_STREAM_DRAFT");
+    await $("button=Hide (keeps running in the tray)").click();
+    await visible(false);
+    await select("main");
+    await assistantContains("STREAM_ALPHA");
+    await stop();
+    await browser.waitUntil(() => fixture.state().streams[0]!.cancelled);
+    await expect($("button[aria-label='Stop responding']")).not.toExist();
+    await select("companion");
+    await expect($("button[aria-label='Stop generating']")).not.toExist();
+    await select("main");
+    await browser.refresh();
+    await assistantContains("STREAM_ALPHA");
+    const saved = await reply().getText();
+    await browser.refresh();
+    await expect(reply()).toHaveText(saved);
+    expect(fixture.state().requests).toBe(1);
+    expect(fixture.state().authenticated).toBe(true);
   });
 
-  it("retains a sensitive-read approval across native hide/show and denies without disclosure", async () => {
-    const fixture = await mockProvider("approval");
+  it("runs distinct conversations concurrently and keeps shared light theme and history", async () => {
+    await $("button=New conversation").click();
+    await chooseModel();
+    await input().setValue("main concurrent stream");
+    await $("button[aria-label='Send message']").click();
+    await assistantContains("STREAM_ALPHA");
+    await $("button*=Open companion").click();
+    await select("companion");
+    await $("button=New conversation").click();
+    await chooseModel();
+    await input().setValue("companion concurrent stream");
+    await $("button[aria-label='Send message']").click();
+    await assistantContains("STREAM_ALPHA");
+    await browser.waitUntil(() => fixture.state().requests === 3);
+    expect(fixture.state().streams[1]!.cancelled).toBe(false);
+    expect(fixture.state().streams[2]!.cancelled).toBe(false);
+    await input().setValue("independent concurrent draft");
+    await capture("companion-stream-dark");
+    await stop();
+    await browser.waitUntil(() => fixture.state().streams[2]!.cancelled);
+    await select("main");
+    await expect($("button[aria-label='Stop generating']")).toBeDisplayed();
+    await stop();
+    await browser.waitUntil(() => fixture.state().streams[1]!.cancelled);
+    await openSettings();
+    await settings().$("[role='tab']=Appearance").click();
+    await settings().$("[role='radio']=Light").click();
+    await capture("main-settings-light");
+    await $("button=Back to chat").click();
+    await capture("main-populated-light");
+    await viewport("main", 760, 700);
+    await capture("main-chat-light-760");
+    await viewport("main");
+    await select("companion");
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => document.documentElement.classList.contains("dark"))) ===
+        false,
+    );
+    await expect(input()).toHaveValue("independent concurrent draft");
+    await capture("companion-populated-light");
+    await viewport("companion", 320, 600);
+    await $("button=Conversations").click();
+    await expect($("[role='dialog']")).toBeDisplayed();
+    await expect($("[role='dialog'] input[aria-label='Search threads']")).toBeDisplayed();
+    await capture("companion-history-light-320");
+    await browser.keys("Escape");
+    await visible(true);
+    await expect($("button=Conversations")).toBeFocused();
+    await capture("companion-chat-light-320");
+    await viewport("companion");
+  });
+
+  it("shares a retained sensitive-read approval and rejects it without disclosure", async () => {
+    const approvalFixture = await mockProvider("approval");
     try {
       await new Promise<void>((done, reject) =>
         execFile(
-          "cargo",
-          ["run", "--quiet", "--example", "seed-e2e-approval"],
-          { cwd: resolve("src-tauri"), env: process.env, windowsHide: true, timeout: 60_000 },
+          resolve(
+            process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
+            "debug/examples/seed-e2e-approval.exe",
+          ),
+          [],
+          { env: process.env, windowsHide: true, timeout: 15_000 },
           (error) =>
-            error
-              ? reject(new Error("owned approval fixture seeding failed", { cause: error }))
-              : done(),
+            error ? reject(new Error("owned fixture seeding failed", { cause: error })) : done(),
         ),
       );
+      await configure(approvalFixture.endpoint);
       await browser.refresh();
-      await $("button=Settings").click();
-      const dialog = $("[role='dialog']");
-      await dialog.$("[role='tab']=Providers").click();
-      const card = dialog.$("section[aria-label='OpenAI']");
-      await card.$("summary").click();
-      await card.$("input[aria-label='OpenAI endpoint']").setValue(fixture.endpoint);
-      await card.$("details").$("button=Save").click();
-      await expect($("span=Endpoint saved.")).toExist();
-      await browser.keys("Escape");
-      await $("button=Conversations").click();
       await $("[data-slot='aui_thread-list-item-trigger']=E2E approval fixture").click();
-      const input = $("textarea[aria-label='Message input']");
-      await input.setValue("request the owned sensitive read approval");
+      await input().setValue("request the owned sensitive read approval");
       await $("button[aria-label='Send message']").click();
+      await expect($("section[aria-label='Approval required']")).toBeDisplayed();
+      await $("button*=Open companion").click();
+      await select("companion");
+      await $("button=Conversations").click();
+      await $("[role='dialog']")
+        .$("[data-slot='aui_thread-list-item-trigger']=E2E approval fixture")
+        .click();
       const approval = $("section[aria-label='Approval required']");
       await expect(approval).toBeDisplayed();
-      await expect(approval).toHaveText(expect.stringContaining(".env"));
-      expect(fixture.state().requests).toBe(1);
-      await $("button=Hide (keeps running in the tray)").click();
-      await browser.waitUntil(
-        async () =>
-          (await browser.execute(() => document.documentElement.dataset.windowVisible)) === "false",
-      );
-      await showExistingPanel();
-      await expect(approval).toBeDisplayed();
       await expect($$("section[aria-label='Approval required']")).toBeElementsArrayOfSize(1);
-      expect(fixture.state().requests).toBe(1);
+      expect(approvalFixture.state().requests).toBe(1);
+      await capture("companion-approval-light");
       await approval.$("button=Reject").click();
-      await expect($("[data-role='assistant']")).toHaveText(expect.stringContaining("DENIED_OK"));
-      expect(fixture.state().requests).toBe(2);
-      expect(fixture.state().denied).toBe(true);
-      expect(fixture.state().leaked).toBe(false);
+      await assistantContains("DENIED_OK");
+      await select("main");
+      await assistantContains("DENIED_OK");
+      expect(approvalFixture.state().requests).toBe(2);
+      expect(approvalFixture.state().denied).toBe(true);
+      expect(approvalFixture.state().leaked).toBe(false);
       expect(
         await readFile(
           resolve(process.env.AI_COMPANION_DATA_DIR!, "approval-workspace/.env"),
@@ -179,7 +368,54 @@ describe("AI Companion (first run)", () => {
         ),
       ).toBe("SYNTHETIC_SECRET_MUST_NOT_LEAVE_TEST");
     } finally {
-      await fixture.close();
+      await approvalFixture.close();
     }
+  });
+
+  it("honors reduced motion through owned WebView2 media emulation", async () => {
+    try {
+      await reducedMotion(true);
+      await select("main");
+      expect(
+        await browser.execute(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+      ).toBe(true);
+      expect(
+        await browser.execute(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--duration-base").trim(),
+        ),
+      ).toMatch(/^0(?:ms|s)$/);
+      await capture("main-reduced-motion");
+      await select("companion");
+      expect(
+        await browser.execute(() => matchMedia("(prefers-reduced-motion: reduce)").matches),
+      ).toBe(true);
+    } finally {
+      await reducedMotion(false);
+    }
+  });
+
+  it("retains the owned session for optional native tray/hotkey acceptance", async function () {
+    if (process.env.AI_COMPANION_NATIVE_ACCEPTANCE !== "1") return;
+    this.timeout(1_200_000);
+    await select("main");
+    await openSettings();
+    await settings().$("[role='tab']=General").click();
+    const profile = process.env.AI_COMPANION_E2E_DIR!;
+    await writeFile(
+      join(profile, "native-ready.json"),
+      JSON.stringify({ profile, binary, handles: Object.fromEntries(handles) }),
+    );
+    console.warn(`Native acceptance ready: ${profile}`);
+    await browser.waitUntil(
+      async () => {
+        try {
+          await access(join(profile, "native-done"));
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 1_100_000, interval: 1000 },
+    );
   });
 });

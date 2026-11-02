@@ -1,6 +1,9 @@
 //! Application preferences, persisted in SQLite and cached in memory.
 
-use std::sync::RwLock;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, RwLock,
+};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -69,6 +72,9 @@ pub struct AppSettings {
     pub sandbox_enabled: bool,
     pub sandbox_backend: SandboxBackendChoice,
     pub last_conversation_id: Option<String>,
+    pub last_main_conversation_id: Option<String>,
+    pub last_companion_conversation_id: Option<String>,
+    pub main_geometry_migrated: bool,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub presentation: Presentation,
@@ -91,6 +97,9 @@ impl Default for AppSettings {
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             last_conversation_id: None,
+            last_main_conversation_id: None,
+            last_companion_conversation_id: None,
+            main_geometry_migrated: false,
             default_provider: None,
             default_model: None,
             presentation: Presentation::Panel,
@@ -115,6 +124,8 @@ pub struct SettingsPatch {
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub last_conversation_id: Option<String>,
+    pub last_main_conversation_id: Option<String>,
+    pub last_companion_conversation_id: Option<String>,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub expanded_width: Option<f64>,
@@ -162,6 +173,12 @@ impl AppSettings {
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = if v.is_empty() { None } else { Some(v) };
         }
+        if let Some(v) = patch.last_main_conversation_id {
+            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty());
+        }
+        if let Some(v) = patch.last_companion_conversation_id {
+            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty());
+        }
         if let Some(v) = patch.default_provider {
             self.default_provider = Some(v).filter(|s| !s.is_empty());
         }
@@ -187,19 +204,38 @@ fn clamp_dim(v: f64, min: f64, max: f64) -> AppResult<f64> {
 }
 
 pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
-    Ok(kv::get::<AppSettings>(conn, KEY)?.unwrap_or_default())
+    let Some(raw) = kv::get::<serde_json::Value>(conn, KEY)? else { return Ok(AppSettings::default()) };
+    let mut settings: AppSettings = serde_json::from_value(raw.clone()).unwrap_or_default();
+    // Presence matters: an explicitly cleared main selection must not resurrect a legacy thread.
+    if raw.get("lastMainConversationId").is_none() {
+        settings.last_main_conversation_id = settings.last_conversation_id.clone();
+    }
+    Ok(settings)
 }
 
+type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;
 pub struct SettingsStore {
     db: Db,
     cache: RwLock<AppSettings>,
     mutation: tokio::sync::Mutex<()>,
+    revision: AtomicU64,
+    committed: RwLock<Option<CommittedSettings>>,
 }
 
 impl SettingsStore {
     pub fn load(db: Db) -> AppResult<Self> {
         let settings = db.with(|c| load(c))?;
-        Ok(Self { db, cache: RwLock::new(settings), mutation: tokio::sync::Mutex::new(()) })
+        Ok(Self {
+            db,
+            cache: RwLock::new(settings),
+            mutation: tokio::sync::Mutex::new(()),
+            revision: AtomicU64::new(0),
+            committed: RwLock::new(None),
+        })
+    }
+
+    pub fn on_commit(&self, observer: CommittedSettings) {
+        *self.committed.write().unwrap() = Some(observer);
     }
 
     pub fn get(&self) -> AppSettings {
@@ -213,6 +249,10 @@ impl SettingsStore {
         let to_store = next.clone();
         self.db.call(move |c| kv::set(c, KEY, &to_store)).await?;
         *self.cache.write().unwrap() = next.clone();
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(observer) = self.committed.read().unwrap().as_ref() {
+            observer(revision, next.clone());
+        }
         Ok(next)
     }
 
@@ -224,6 +264,67 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incompatible_settings_fall_back_to_defaults() {
+        let db = Db::open_in_memory().unwrap();
+        for raw in [
+            serde_json::json!({"theme":"obsolete", "lastConversationId":"legacy"}),
+            serde_json::json!({"graphicsEnabled":"yes"}),
+        ] {
+            db.with(|c| kv::set(c, KEY, &raw)).unwrap();
+            assert_eq!(db.with(|c| load(c)).unwrap(), AppSettings::default());
+        }
+    }
+
+    #[tokio::test]
+    async fn observers_only_receive_committed_settings_in_revision_order() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let disk = db.clone();
+        store.on_commit(Arc::new(move |revision, settings| {
+            assert_eq!(settings, disk.with(|c| load(c)).unwrap());
+            record.lock().unwrap().push(revision);
+        }));
+        let (first, second) = tokio::join!(
+            store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }),
+            store.patch(SettingsPatch { hide_on_blur: Some(true), ..Default::default() }),
+        );
+        first.unwrap();
+        second.unwrap();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(store.patch(SettingsPatch { theme: Some(Theme::Dark), ..Default::default() }).await.is_err());
+        assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+        assert_eq!(store.get().theme, Theme::Light);
+    }
+
+    #[test]
+    fn legacy_selection_seeds_main_only_and_cleared_main_stays_cleared() {
+        // Use the actual schema and settings load path, including JSON field presence.
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"lastConversationId":"legacy"}))).unwrap();
+        let loaded = db.with(|c| load(c)).unwrap();
+        assert_eq!(loaded.last_main_conversation_id.as_deref(), Some("legacy"));
+        assert_eq!(loaded.last_companion_conversation_id, None);
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"lastConversationId":"legacy", "lastMainConversationId":null, "lastCompanionConversationId":"small"}))).unwrap();
+        let mut loaded = db.with(|c| load(c)).unwrap();
+        assert_eq!(loaded.last_main_conversation_id, None);
+        loaded.apply(SettingsPatch { last_main_conversation_id: Some("large".into()), ..Default::default() }).unwrap();
+        assert_eq!(loaded.last_companion_conversation_id.as_deref(), Some("small"));
+        loaded
+            .apply(SettingsPatch { last_companion_conversation_id: Some(String::new()), ..Default::default() })
+            .unwrap();
+        assert_eq!(loaded.last_main_conversation_id.as_deref(), Some("large"));
+        assert_eq!(loaded.last_companion_conversation_id, None);
+    }
 
     #[test]
     fn legacy_launcher_migrates_to_panel_and_preserves_expanded_size() {

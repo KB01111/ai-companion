@@ -8,6 +8,9 @@ import { fileURLToPath } from "node:url";
 import { descendants, desktopBusy } from "../scripts/owned-processes.mjs";
 
 if (process.platform !== "win32") throw new Error("Release desktop E2E requires Windows");
+const nativeOnly = process.argv.includes("--native");
+if (process.argv.slice(2).some((arg) => arg !== "--native"))
+  throw new Error("Unknown E2E launcher argument");
 function inventory() {
   return JSON.parse(
     execFileSync(
@@ -26,17 +29,41 @@ if (desktopBusy(inventory())) {
     "Close AI Companion and desktop test drivers before E2E; single-instance redirection is unsafe",
   );
 }
+// Build helpers before starting the desktop session; live Cargo compilation can outlast a
+// WebDriver command timeout after a formatter or another build touches the Rust sources.
+execFileSync(
+  "cargo",
+  [
+    "build",
+    "--manifest-path",
+    "src-tauri/Cargo.toml",
+    "--example",
+    "cleanup-profile",
+    "--example",
+    "seed-e2e-approval",
+  ],
+  { stdio: "inherit", windowsHide: true },
+);
+if (desktopBusy(inventory()))
+  throw new Error(
+    "AI Companion or a desktop driver started while preparing E2E; refusing shared-instance activation",
+  );
+const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
 const profile = mkdtempSync(join(tmpdir(), "ai-companion-e2e-"));
 const namespace = `e2e-${randomUUID()}`;
 process.stdout.write(`Isolated E2E profile: ${profile}; credential namespace: ${namespace}\n`);
 const tracked = new Map();
 const child = spawn(
-  process.execPath,
-  [
-    resolve(dirname(fileURLToPath(import.meta.resolve("@wdio/cli"))), "../bin/wdio.js"),
-    "run",
-    "e2e/wdio.conf.ts",
-  ],
+  nativeOnly
+    ? resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/ai-companion.exe")
+    : process.execPath,
+  nativeOnly
+    ? []
+    : [
+        resolve(dirname(fileURLToPath(import.meta.resolve("@wdio/cli"))), "../bin/wdio.js"),
+        "run",
+        "e2e/wdio.conf.ts",
+      ],
   {
     stdio: "inherit",
     windowsHide: true,
@@ -48,10 +75,19 @@ const child = spawn(
     },
   },
 );
+if (nativeOnly)
+  process.stdout.write(
+    `Owned native acceptance app PID: ${child.pid}; quit through the tray when finished\n`,
+  );
 let samplingError;
 const timer = setInterval(() => {
   try {
-    descendants(inventory(), child.pid, tracked);
+    const rows = inventory();
+    if (nativeOnly) {
+      const root = rows.find((row) => row.pid === child.pid);
+      if (root && !tracked.has(root.pid)) tracked.set(root.pid, root.started);
+    }
+    descendants(rows, child.pid, tracked);
   } catch (error) {
     samplingError = error;
   }
@@ -67,7 +103,7 @@ try {
 }
 function cleanup() {
   clearInterval(timer);
-  // Stop only identities observed below our WDIO child, with creation time rechecked in PowerShell.
+  // Stop only our native root/descendants, with creation time rechecked in PowerShell.
   for (const p of descendants(inventory(), undefined, tracked).reverse()) {
     if (!/^(ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name)) continue;
     execFileSync(
@@ -87,8 +123,7 @@ function cleanup() {
     throw new Error(
       "Desktop processes still running; retained isolated profile without touching unrelated processes",
     );
-  execFileSync("cargo", ["run", "--quiet", "--example", "cleanup-profile", "--", namespace], {
-    cwd: resolve("src-tauri"),
+  execFileSync(join(target, "debug/examples/cleanup-profile.exe"), [namespace], {
     stdio: "inherit",
     windowsHide: true,
   });

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use specta::Type;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_window_state::AppHandleExt;
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     error::CmdResult,
     settings::{AppSettings, Presentation, SettingsPatch, SettingsStore},
     windows::{
-        companion::{self, WindowController, STATE_FLAGS},
+        companion::{self, Navigate, WindowController, MAIN, STATE_FLAGS},
         shortcut::{self, ShortcutManager, ShortcutStatus},
     },
 };
@@ -40,11 +40,62 @@ pub struct UpdateStatus {
 /// The frontend has mounted: reveal the window (unless this is a background autostart).
 #[tauri::command]
 #[specta::specta]
-pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) -> bool {
-    if controller.mark_ready() && !controller.start_hidden() {
-        companion::show(&app);
+pub fn app_ready(app: AppHandle, caller: WebviewWindow) -> bool {
+    companion::ready(&app, caller.label())
+}
+
+/// Functional navigation can begin only after this caller's event listeners are installed.
+#[tauri::command]
+#[specta::specta]
+pub fn set_navigation_ready(app: AppHandle, caller: WebviewWindow, ready: bool) {
+    companion::navigation_ready(&app, caller.label(), ready);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_overlay_open(caller: WebviewWindow, controller: State<'_, Arc<WindowController>>, open: bool) {
+    controller.state(caller.label()).overlay_open.store(open, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn show_main(app: AppHandle, navigation: Option<Navigate>) -> CmdResult<()> {
+    if let Some(Navigate::Conversation { id }) = &navigation {
+        if !crate::agent::runtime::valid_id(id) {
+            return Err(crate::error::AppError::InvalidInput("invalid conversation id".into()).into());
+        }
     }
-    controller.is_visible()
+    companion::show_main(&app, navigation);
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, serde::Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum MainWindowAction {
+    Minimize,
+    Maximize,
+    Restore,
+    Hide,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn control_main(app: AppHandle, action: MainWindowAction) -> CmdResult<()> {
+    let w = app
+        .get_webview_window(MAIN)
+        .ok_or_else(|| crate::error::AppError::Internal("Main window is missing".into()))?;
+    let result = match action {
+        MainWindowAction::Minimize => w.minimize(),
+        MainWindowAction::Maximize => w.maximize(),
+        MainWindowAction::Restore => w.unmaximize().and_then(|_| w.unminimize()),
+        MainWindowAction::Hide => {
+            companion::hide_for(&app, MAIN);
+            return Ok(());
+        }
+    };
+    result.map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+    companion::sync_visibility(&app, MAIN);
+    Ok(())
 }
 
 #[tauri::command]
@@ -146,6 +197,9 @@ pub fn show_companion(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn hide_companion(app: AppHandle) {
+    if app.state::<Arc<WindowController>>().state(companion::COMPANION).dialog_open() {
+        return;
+    }
     companion::hide(&app);
 }
 

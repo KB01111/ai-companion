@@ -1,23 +1,32 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { events } from "@/bindings";
 import { Store, useStore } from "@/lib/store";
-import { api } from "@/lib/tauri";
+import { api, errorMessage } from "@/lib/tauri";
+import { notify } from "@/features/notices/notice-store";
 import {
   serializeSettingsMutation,
   settingsStore,
   updateSettings,
 } from "@/features/settings/settings-store";
-import type { Presentation } from "@/bindings";
+import type { Navigate, Presentation } from "@/bindings";
+import { nativeEventWindow, windowRole } from "./window-role";
 
-/** Whether the companion window is on screen. Rendering work is suspended while it is not. */
+/** Visibility belongs to this webview only; its renderer sleeps independently of the other window. */
 export const visibilityStore = new Store<boolean>(false);
 
 export interface SettingsDialogState {
   open: boolean;
   section: SettingsSection;
 }
-const SETTINGS_SECTIONS = ["general", "providers", "commands", "graphics", "about"] as const;
+const SETTINGS_SECTIONS = [
+  "general",
+  "providers",
+  "commands",
+  "graphics",
+  "data",
+  "about",
+] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function isSettingsSection(value: unknown): value is SettingsSection {
@@ -29,8 +38,22 @@ export const settingsDialogStore = new Store<SettingsDialogState>({
 });
 
 export function openSettings(section: SettingsDialogState["section"] = "general"): void {
+  if (windowRole() === "companion") {
+    void api
+      .showMain({ target: "settings", section })
+      .catch((error: unknown) => notify("info", errorMessage(error)));
+    return;
+  }
   settingsDialogStore.set({ open: true, section });
 }
+
+export function hideCurrentWindow(): Promise<unknown> {
+  return windowRole() === "main" ? api.controlMain("hide") : api.hideCompanion();
+}
+
+export const minimizeMain = () => api.controlMain("minimize");
+export const maximizeMain = () => api.controlMain("maximize");
+export const restoreMain = () => api.controlMain("restore");
 
 export function closeSettings(): void {
   settingsDialogStore.update((s) => ({ ...s, open: false }));
@@ -45,6 +68,7 @@ export function useWindowVisible(): boolean {
 }
 
 export function setPresentation(mode: Presentation): Promise<void> {
+  if (windowRole() === "main") return Promise.resolve();
   return serializeSettingsMutation(() => persistPresentation(mode));
 }
 
@@ -75,19 +99,23 @@ export function toggleAlwaysOnTop(): Promise<unknown> {
  * Keeps UI state in step with the native window: visibility (also reported by the webview's own
  * page-visibility signal) and presentation changes triggered from the tray or the backend.
  */
-export function useWindowEvents(handlers: {
-  onNavigate: (target: "new-conversation" | "settings") => void;
-}): void {
-  const { onNavigate } = handlers;
+export function useWindowEvents(handlers: { onNavigate: (navigation: Navigate) => void }): void {
+  const onNavigate = useRef(handlers.onNavigate);
+  useLayoutEffect(() => {
+    onNavigate.current = handlers.onNavigate;
+  }, [handlers.onNavigate]);
   useEffect(() => {
     const unlisten: Array<() => void> = [];
     let cancelled = false;
     const track = (pending: Promise<() => void>) => {
-      void pending.then((fn) => (cancelled ? fn() : unlisten.push(fn)));
+      return pending.then((fn) => {
+        if (cancelled) fn();
+        else unlisten.push(fn);
+      });
     };
 
-    track(
-      events.visibilityChanged.listen((e) => {
+    const visibility = track(
+      events.visibilityChanged(nativeEventWindow()).listen((e) => {
         visibilityStore.set(e.payload.visible);
         document.documentElement.dataset.windowVisible = String(e.payload.visible);
         // Raising an already-visible window must focus the composer too.
@@ -95,12 +123,20 @@ export function useWindowEvents(handlers: {
           document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
       }),
     );
-    track(
-      events.presentationChanged.listen((e) =>
-        settingsStore.update((s) => ({ ...s, presentation: e.payload.mode })),
-      ),
+    const presentation = track(
+      events
+        .presentationChanged(nativeEventWindow())
+        .listen((e) => settingsStore.update((s) => ({ ...s, presentation: e.payload.mode }))),
     );
-    track(events.navigate.listen((e) => onNavigate(e.payload.target)));
+    const navigation = track(
+      events.navigate(nativeEventWindow()).listen((e) => onNavigate.current(e.payload)),
+    );
+    // Native show readiness also covers error screens; functional navigation needs installed listeners.
+    void Promise.all([visibility, presentation, navigation])
+      .then(() => {
+        if (!cancelled) return api.setNavigationReady(true);
+      })
+      .catch((error: unknown) => notify("info", errorMessage(error)));
 
     const onDomVisibility = () => {
       if (document.hidden) {
@@ -112,8 +148,9 @@ export function useWindowEvents(handlers: {
 
     return () => {
       cancelled = true;
+      void api.setNavigationReady(false).catch(() => undefined);
       unlisten.forEach((fn) => fn());
       document.removeEventListener("visibilitychange", onDomVisibility);
     };
-  }, [onNavigate]);
+  }, []);
 }

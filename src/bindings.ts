@@ -11,6 +11,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
+	/**  Functional navigation can begin only after this caller's event listeners are installed. */
+	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
@@ -20,6 +22,9 @@ export const commands = {
 	setPresentation: (mode: Presentation) => typedError<null, CommandError>(__TAURI_INVOKE("set_presentation", { mode })),
 	showCompanion: () => __TAURI_INVOKE<void>("show_companion"),
 	hideCompanion: () => __TAURI_INVOKE<void>("hide_companion"),
+	showMain: (navigation: Navigate | null) => typedError<null, CommandError>(__TAURI_INVOKE("show_main", { navigation })),
+	controlMain: (action: MainWindowAction) => typedError<null, CommandError>(__TAURI_INVOKE("control_main", { action })),
+	setOverlayOpen: (open: boolean) => __TAURI_INVOKE<void>("set_overlay_open", { open }),
 	/**  Called by a trusted link activation, never by a model tool or navigation callback. */
 	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
@@ -61,6 +66,7 @@ export const commands = {
 	 *  even before this call has returned.
 	 */
 	startRun: (request: StartRunRequest, onEvent: Channel<AgentEvent>) => typedError<null, CommandError>(__TAURI_INVOKE("start_run", { request, onEvent })),
+	activeRunSnapshot: (conversationId: string) => typedError<ActiveRunSnapshot | null, CommandError>(__TAURI_INVOKE("active_run_snapshot", { conversationId })),
 	listUnsavedRuns: () => __TAURI_INVOKE<UnsavedRun[]>("list_unsaved_runs"),
 	retryRunSave: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("retry_run_save", { runId })),
 	discardRunResult: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("discard_run_result", { runId })),
@@ -76,13 +82,31 @@ export const commands = {
 
 /** Events */
 export const events = {
+	agentObservation: makeEvent<AgentObservation, AgentObservation>("agent-observation"),
 	navigate: makeEvent<Navigate, Navigate>("navigate"),
 	presentationChanged: makeEvent<PresentationChanged, PresentationChanged>("presentation-changed"),
+	sharedStateChanged: makeEvent<SharedStateChanged, SharedStateChanged>("shared-state-changed"),
 	shortcutStatusChanged: makeEvent<ShortcutStatusChanged, ShortcutStatusChanged>("shortcut-status-changed"),
 	visibilityChanged: makeEvent<VisibilityChanged, VisibilityChanged>("visibility-changed"),
 };
 
 /* Types */
+export type ActiveRunSnapshot = {
+	runId: string,
+	conversationId: string,
+	ownerWindow: string,
+	assistantMessageId: string,
+	userMessageId: string,
+	provider: string | null,
+	model: string | null,
+	lastSeq: number | null,
+	parts: MessagePart[],
+	approvals: AgentEventPayload[],
+	context: AgentEventPayload | null,
+	usage: Usage | null,
+	terminal: AgentEventPayload | null,
+};
+
 export type AgentEvent = {
 	v: number,
 	/**  Monotonic per run, starting at 0. */
@@ -103,6 +127,11 @@ export type AgentEventPayload = { type: "run.started"; assistantMessageId: strin
 paramsHash: string; preview: ApprovalPreview; expiresAt: number } | 
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
 { type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
+
+export type AgentObservation = {
+	ownerWindow: string,
+	event: AgentEvent,
+};
 
 export type AppInfo = {
 	name: string,
@@ -128,6 +157,9 @@ export type AppSettings = {
 	sandboxEnabled?: boolean,
 	sandboxBackend?: SandboxBackendChoice,
 	lastConversationId?: string | null,
+	lastMainConversationId?: string | null,
+	lastCompanionConversationId?: string | null,
+	mainGeometryMigrated?: boolean,
 	defaultProvider?: string | null,
 	defaultModel?: string | null,
 	presentation?: Presentation,
@@ -204,6 +236,8 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
+export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+
 /**
  *  One piece of message content. The shape mirrors assistant-ui's content parts so the frontend
  *  can use it directly.
@@ -230,11 +264,7 @@ export type ModelSettings = {
 	contextWindow: number | null,
 };
 
-export type Navigate = {
-	target: NavigateTarget,
-};
-
-export type NavigateTarget = "new-conversation" | "settings";
+export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
 
 export type PermissionLevel = 
 /**  Reads inside the approved workspace; runs without asking. */
@@ -299,11 +329,17 @@ export type SettingsPatch = {
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	lastConversationId?: string | null,
+	lastMainConversationId?: string | null,
+	lastCompanionConversationId?: string | null,
 	defaultProvider?: string | null,
 	defaultModel?: string | null,
 	expandedWidth?: number | null,
 	expandedHeight?: number | null,
 };
+
+export type SettingsSection = "general" | "providers" | "commands" | "graphics" | "data" | "about";
+
+export type SharedStateChanged = { kind: "settings"; revision: number; settings: AppSettings } | { kind: "providers" } | { kind: "history"; conversationId: string; deleted: boolean } | { kind: "unsaved" };
 
 export type ShortcutStatus = {
 	/**  The shortcut the user asked for. */

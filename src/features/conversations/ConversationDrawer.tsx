@@ -2,6 +2,7 @@ import type { MouseEvent } from "react";
 
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { closeSettings } from "@/features/window-controls/window-state";
 
 interface ConversationDrawerProps {
   open: boolean;
@@ -17,8 +18,10 @@ export function ConversationDrawer({ open, onClose }: ConversationDrawerProps) {
       target.closest(
         '[data-slot="aui_thread-list-item-trigger"], [data-slot="aui_thread-list-new"]',
       )
-    )
+    ) {
+      closeSettings();
       onClose();
+    }
   };
 
   return (

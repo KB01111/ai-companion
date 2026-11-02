@@ -46,13 +46,19 @@ export const config = {
       },
     ],
   ],
-  capabilities: [{ browserName: "tauri", "tauri:options": { application: binary } }],
-  logLevel: "warn",
+  capabilities: [
+    { browserName: "tauri", "tauri:options": { application: binary, args: ["--autostart"] } },
+  ],
+  logLevel: "info",
   outputDir: resolve(import.meta.dirname, "logs"),
   waitforTimeout: 15_000,
   connectionRetryTimeout: 120_000,
   connectionRetryCount: 1,
   framework: "mocha",
   reporters: ["spec"],
-  mochaOpts: { ui: "bdd", timeout: 90_000 },
+  mochaOpts: {
+    ui: "bdd",
+    timeout: process.env.AI_COMPANION_NATIVE_ACCEPTANCE === "1" ? 1_200_000 : 90_000,
+    bail: true,
+  },
 };

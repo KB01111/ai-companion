@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -56,6 +56,8 @@ pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<Conver
 #[tauri::command]
 #[specta::specta]
 pub async fn create_conversation(
+    app: AppHandle,
+    caller: WebviewWindow,
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
     provider: Option<ProviderId>,
@@ -66,10 +68,16 @@ pub async fn create_conversation(
     let model = model.or(current.default_model.clone());
     let id = uuid::Uuid::new_v4().to_string();
     let conv = db.call(move |c| conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &conv.id, false);
     let id = conv.id.clone();
+    let main = caller.label() == crate::windows::companion::MAIN;
     settings
         .update(move |s| {
-            s.last_conversation_id = Some(id);
+            if main {
+                s.last_main_conversation_id = Some(id);
+            } else {
+                s.last_companion_conversation_id = Some(id);
+            }
             Ok(())
         })
         .await?;
@@ -78,28 +86,53 @@ pub async fn create_conversation(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn rename_conversation(db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
+pub async fn rename_conversation(app: AppHandle, db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
     check_id(&id)?;
-    Ok(db.call(move |c| conversations::rename(c, &id, &title)).await?)
+    let changed = id.clone();
+    db.call(move |c| conversations::rename(c, &id, &title)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &changed, false);
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversation(
+    app: AppHandle,
     runtime: State<'_, AgentRuntime>,
     settings: State<'_, Arc<SettingsStore>>,
     id: String,
 ) -> CmdResult<()> {
     check_id(&id)?;
     runtime.delete_conversation(&id).await?;
-    if settings.get().last_conversation_id.as_deref() == Some(id.as_str()) {
-        settings
-            .update(|s| {
-                s.last_conversation_id = None;
-                Ok(())
-            })
-            .await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, true);
+    clear_deleted_selection(&settings, &id).await
+}
+
+async fn clear_deleted_selection(settings: &SettingsStore, id: &str) -> CmdResult<()> {
+    let current = settings.get();
+    if ![
+        current.last_main_conversation_id.as_deref(),
+        current.last_companion_conversation_id.as_deref(),
+        current.last_conversation_id.as_deref(),
+    ]
+    .contains(&Some(id))
+    {
+        return Ok(());
     }
+    settings
+        .update(|s| {
+            if s.last_main_conversation_id.as_deref() == Some(id) {
+                s.last_main_conversation_id = None;
+            }
+            if s.last_companion_conversation_id.as_deref() == Some(id) {
+                s.last_companion_conversation_id = None;
+            }
+            if s.last_conversation_id.as_deref() == Some(id) {
+                s.last_conversation_id = None;
+            }
+            Ok(())
+        })
+        .await?;
     Ok(())
 }
 
@@ -133,6 +166,7 @@ pub async fn load_thread(db: State<'_, Db>, runtime: State<'_, AgentRuntime>, id
 #[tauri::command]
 #[specta::specta]
 pub async fn set_conversation_model(
+    app: AppHandle,
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
     id: String,
@@ -152,6 +186,7 @@ pub async fn set_conversation_model(
             conversations::get(c, &conv_id)
         })
         .await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
     // New conversations start with whatever was chosen last.
     settings
         .update(move |s| {
@@ -171,34 +206,91 @@ pub async fn pick_workspace(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
     id: String,
 ) -> CmdResult<Option<ConversationSummary>> {
     check_id(&id)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    window.set_dialog_open(true);
-    app.dialog().file().set_title("Choose the workspace folder the assistant may use").pick_folder(move |picked| {
-        let _ = tx.send(picked);
-    });
+    let window = window.state(caller.label());
+    let _dialog_guard = window.native_dialog();
+    app.dialog().file().set_parent(&caller).set_title("Choose the workspace folder the assistant may use").pick_folder(
+        move |picked| {
+            let _ = tx.send(picked);
+        },
+    );
     let picked = rx.await.ok().flatten();
-    window.set_dialog_open(false);
 
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
     let workspace = Workspace::open(&path)?;
     let stored = workspace.root().to_string_lossy().into_owned();
-    Ok(Some(runtime.set_workspace(&id, Some(stored)).await?))
+    let changed = runtime.set_workspace(&id, Some(stored)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
+    Ok(Some(changed))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_workspace(runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ConversationSummary> {
+pub async fn clear_workspace(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    id: String,
+) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
-    Ok(runtime.set_workspace(&id, None).await?)
+    let changed = runtime.set_workspace(&id, None).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
+    Ok(changed)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
     runtime.tools().infos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SettingsPatch;
+
+    #[tokio::test]
+    async fn deleting_unselected_conversation_does_not_write_settings() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = SettingsStore::load(db.clone()).unwrap();
+        settings
+            .patch(SettingsPatch { last_main_conversation_id: Some("kept".into()), ..Default::default() })
+            .await
+            .unwrap();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        clear_deleted_selection(&settings, "unselected").await.unwrap();
+        assert_eq!(settings.get().last_main_conversation_id.as_deref(), Some("kept"));
+    }
+
+    #[tokio::test]
+    async fn deletion_clears_each_matching_selection_and_preserves_others() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = SettingsStore::load(db).unwrap();
+        settings
+            .patch(SettingsPatch {
+                last_conversation_id: Some("deleted".into()),
+                last_main_conversation_id: Some("deleted".into()),
+                last_companion_conversation_id: Some("kept".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        clear_deleted_selection(&settings, "deleted").await.unwrap();
+        assert_eq!(settings.get().last_conversation_id, None);
+        assert_eq!(settings.get().last_main_conversation_id, None);
+        assert_eq!(settings.get().last_companion_conversation_id.as_deref(), Some("kept"));
+        clear_deleted_selection(&settings, "kept").await.unwrap();
+        assert_eq!(settings.get().last_companion_conversation_id, None);
+    }
 }

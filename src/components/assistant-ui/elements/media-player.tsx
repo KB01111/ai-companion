@@ -7,7 +7,8 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { PauseIcon, PlayIcon } from "lucide-react";
+import { PauseIcon } from "@phosphor-icons/react/dist/csr/Pause";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { cn } from "@/lib/utils";
 import { field, inkButton, mono, paper } from "./surfaces";
 

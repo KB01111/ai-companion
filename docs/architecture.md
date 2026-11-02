@@ -136,9 +136,20 @@ be caught.
   into exceptions with the backend's error code.
 - **Styling**: Tailwind 4 and shadcn/ui; one token layer (`src/styles/tokens.css`). Status labels reuse
   the existing assistant-ui shimmer component, including its reduced-motion support.
-- **Windows**: one frameless, non-transparent window (`shadow: true`), compact 560×120 and expanded 620×720 sharing one
-  runtime so a draft survives switching. Closing hides to the tray; Quit is explicit. Settings opens by expanding the
-  window first, because a dialog does not fit in 120 px.
+  Phosphor icons use direct per-icon imports; a shared IconContext keeps decorative SVGs out of
+  accessible names while their controls retain explicit labels.
+- **Windows**: two persistent frameless, non-transparent webviews, `main` (1180×800, minimum 760×560) and
+  `companion` (420×600, minimum 320×360). Native state tracks each window's readiness, pending navigation,
+  visibility, focus restoration, geometry and dialog/overlay protection separately. Ordinary startup/reopen targets
+  main; autostart stays hidden; shortcut activation targets companion. Close hides only its caller and Quit remains
+  explicit. Main settings is a dedicated view; chat and draft stay mounted underneath it. Each window suspends its
+  own graphics while hidden. Geometry persists by native label and is clamped to the current work area.
+- **Shared conversations**: selections and drafts remain local to each webview, with independent saved main/companion
+  selection IDs. Committed history/settings/provider metadata changes are broadcast without credentials. The backend
+  admits one active run per conversation atomically, while distinct conversations can run concurrently. Passive views
+  subscribe before attaching a sequence-numbered snapshot and reconcile gaps/terminal content. Open in app navigates
+  to an existing ID without copying drafts or restarting the request. Only the initiating window executes frontend
+  interface tools; Stop, exact-parameter approvals and unsaved-answer protections remain backend-owned.
 
 ### Graphics
 
@@ -160,7 +171,7 @@ A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by
 - **No remote code, no telemetry**: the CSP is `default-src 'self'` with `connect-src ipc: http://ipc.localhost`; there are
   no analytics, crash reporters or CDNs. Dependency installation scripts are opt-in
   in `pnpm-workspace.yaml`.
-- **Capabilities**: `capabilities/default.json` grants the `main` window only the app's own commands (generated from
+- **Capabilities**: `capabilities/default.json` grants only the local `main` and `companion` windows the app's own commands (generated from
   `build.rs`'s list) plus `autostart` enable/disable/is-enabled and event listen/unlisten. The test
   `capability_grants_exactly_the_registered_commands` fails on drift, wildcards, `:default` set grants, a remote origin, or
   any `fs:`/`shell:`/`http:`/`opener:`/`process:` permission.

@@ -1,26 +1,57 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
-const togglePresentation = vi.hoisted(() => vi.fn());
+import { beforeEach, expect, it, vi } from "vitest";
+const h = vi.hoisted(() => ({
+  role: "main",
+  minimize: vi.fn(),
+  maximize: vi.fn(),
+  restore: vi.fn(),
+  hide: vi.fn(),
+  showMain: vi.fn(),
+  settings: vi.fn(),
+  pin: vi.fn(),
+}));
+vi.mock("@/features/window-controls/window-role", () => ({ windowRole: () => h.role }));
 vi.mock("@/features/window-controls/window-state", () => ({
-  togglePresentation,
-  toggleAlwaysOnTop: vi.fn(),
-  openSettings: vi.fn(),
+  minimizeMain: h.minimize,
+  maximizeMain: h.maximize,
+  restoreMain: h.restore,
+  hideCurrentWindow: h.hide,
+  toggleAlwaysOnTop: h.pin,
+  openSettings: h.settings,
+}));
+vi.mock("@/lib/tauri", () => ({
+  api: { showMain: h.showMain },
+  hasNativeBackend: () => false,
+  errorMessage: String,
 }));
 import { Titlebar } from "./Titlebar";
-it("exposes native drag regions on title chrome and keeps every chat control available in panel mode", () => {
-  render(
-    <Titlebar
-      title="My chat"
-      expanded={false}
-      onToggleHistory={() => {}}
-      onNewConversation={() => {}}
-    />,
-  );
+beforeEach(() => {
+  h.role = "main";
+  for (const fn of [h.minimize, h.maximize, h.restore, h.hide, h.showMain, h.settings, h.pin])
+    fn.mockReset().mockResolvedValue(undefined);
+});
+it("gives main real window controls without companion mode or pin controls", () => {
+  render(<Titlebar title="My chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
   expect(screen.getByRole("banner")).toHaveAttribute("data-tauri-drag-region");
-  expect(screen.getByText("My chat")).toHaveAttribute("data-tauri-drag-region");
-  // Tauri's native bootstrap owns double-click maximize; React must not also switch modes.
-  fireEvent.doubleClick(screen.getByText("My chat"));
-  expect(togglePresentation).not.toHaveBeenCalled();
-  for (const name of ["Conversations", "New conversation", "Settings", "Larger view"])
-    expect(screen.getByRole("button", { name })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(h.settings).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+  fireEvent.click(screen.getByRole("button", { name: "Maximize" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close window" }));
+  expect(h.minimize).toHaveBeenCalledOnce();
+  expect(h.maximize).toHaveBeenCalledOnce();
+  expect(h.hide).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "Keep on top" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Chat panel" })).not.toBeInTheDocument();
+});
+it("opens a persisted companion conversation in main, leaving an unpersisted draft alone", () => {
+  h.role = "companion";
+  const props = { title: "Quick chat", onToggleHistory: () => {}, onNewConversation: () => {} };
+  const { rerender } = render(<Titlebar {...props} conversationId="saved-chat" />);
+  fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
+  expect(h.showMain).toHaveBeenLastCalledWith({ target: "conversation", id: "saved-chat" });
+  expect(screen.queryByRole("button", { name: "Minimize" })).not.toBeInTheDocument();
+  rerender(<Titlebar {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
+  expect(h.showMain).toHaveBeenLastCalledWith(null);
 });

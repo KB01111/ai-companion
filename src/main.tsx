@@ -2,6 +2,7 @@ import "./styles/index.css";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { IconContext } from "@phosphor-icons/react/dist/lib/context";
 
 import { App } from "./app/App";
 
@@ -10,6 +11,8 @@ if (!root) throw new Error("#root element is missing");
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    <IconContext.Provider value={{ "aria-hidden": true }}>
+      <App />
+    </IconContext.Provider>
   </StrictMode>,
 );

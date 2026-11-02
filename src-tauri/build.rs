@@ -1,11 +1,12 @@
 // Every custom command is registered in the app manifest, which makes Tauri generate an
 // `allow-<command>` permission for each. The capability file then grants them explicitly to the
-// local main window only; nothing is reachable by default.
+// local main and companion windows only; nothing is reachable by default.
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
     "open_external",
     "app_ready",
+    "set_navigation_ready",
     "get_app_info",
     "get_settings",
     "get_sandbox_status",
@@ -14,6 +15,9 @@ const COMMANDS: &[&str] = &[
     "set_presentation",
     "show_companion",
     "hide_companion",
+    "show_main",
+    "control_main",
+    "set_overlay_open",
     "quit_app",
     "check_for_updates",
     "list_providers",
@@ -39,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "clear_workspace",
     "list_tools",
     "start_run",
+    "active_run_snapshot",
     "list_unsaved_runs",
     "retry_run_save",
     "discard_run_result",

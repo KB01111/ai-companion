@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-control-main"
+description = "Enables the control_main command without any pre-configured scope."
+commands.allow = ["control_main"]
+
+[[permission]]
+identifier = "deny-control-main"
+description = "Denies the control_main command without any pre-configured scope."
+commands.deny = ["control_main"]

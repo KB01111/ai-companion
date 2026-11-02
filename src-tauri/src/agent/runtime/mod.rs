@@ -16,6 +16,7 @@
 pub mod context_budget;
 pub mod frontend;
 pub mod history;
+pub mod observation;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -93,6 +94,46 @@ pub struct RuntimeConfig {
 mod cancellation_tests {
     use super::*;
     use std::future::Future;
+
+    #[tokio::test]
+    async fn busy_conversation_rejects_before_persistence_without_cancelling_owner() {
+        let db = Db::open_in_memory().unwrap();
+        let rt = AgentRuntime::new(
+            db.clone(),
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        );
+        let token = CancellationToken::new();
+        rt.inner.runs.lock().unwrap().insert(
+            "owner".into(),
+            ActiveRun {
+                conversation_id: "busy".into(),
+                token: token.clone(),
+                persistence_error: Arc::new(Mutex::new(None)),
+            },
+        );
+        let request = |conversation_id: &str| StartRunRequest {
+            run_id: "second".into(),
+            conversation_id: conversation_id.into(),
+            user_message: UserMessageInput { id: "u".into(), parent_id: None, text: "hello".into() },
+            assistant_message_id: "a".into(),
+            frontend_tools: vec![],
+            context: vec![],
+        };
+        let result = rt.start_run(request("busy"), Arc::new(super::super::events::VecSink::default())).await;
+        assert!(result.unwrap_err().to_string().contains("already responding"));
+        assert!(!token.is_cancelled());
+        assert_eq!(
+            db.with(|c| Ok(c.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?)).unwrap(),
+            0
+        );
+        assert!(matches!(
+            rt.start_run(request("independent"), Arc::new(super::super::events::VecSink::default())).await,
+            Err(AppError::NotFound(_))
+        ));
+    }
 
     #[tokio::test]
     async fn exit_deadline_cannot_miss_finalization_published_between_observations() {
@@ -498,6 +539,7 @@ struct Inner {
     early_cancels: Mutex<VecDeque<(String, Instant)>>,
     /// Frontend tool calls waiting for the webview to report a result.
     frontend_waiters: Mutex<HashMap<FrontendKey, oneshot::Sender<FrontendToolOutcome>>>,
+    observations: Arc<Mutex<HashMap<String, observation::ActiveRunSnapshot>>>,
     #[cfg(test)]
     exit_observed: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -537,6 +579,7 @@ impl AgentRuntime {
                 stopping: AtomicBool::new(false),
                 early_cancels: Mutex::new(VecDeque::new()),
                 frontend_waiters: Mutex::new(HashMap::new()),
+                observations: Arc::new(Mutex::new(HashMap::new())),
                 #[cfg(test)]
                 exit_observed: Mutex::new(None),
             }),
@@ -790,8 +833,34 @@ impl AgentRuntime {
     }
 
     pub async fn start_run(&self, req: StartRunRequest, sink: Arc<dyn EventSink>) -> AppResult<()> {
+        self.start_run_owned(req, sink, "main").await
+    }
+
+    pub fn active_run_snapshot(&self, conversation_id: &str) -> Option<observation::ActiveRunSnapshot> {
+        self.inner.observations.lock().unwrap().values().find(|s| s.conversation_id == conversation_id).cloned()
+    }
+
+    pub fn check_frontend_owner(&self, run_id: &str, caller: &str) -> AppResult<()> {
+        if self
+            .inner
+            .observations
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .is_some_and(|s| s.owner_window == caller && s.terminal.is_none())
+        {
+            Ok(())
+        } else {
+            Err(AppError::Security("Only the window that started this run may answer its interface tools.".into()))
+        }
+    }
+
+    pub async fn start_run_owned(&self, req: StartRunRequest, sink: Arc<dyn EventSink>, owner: &str) -> AppResult<()> {
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
+        if self.is_running(&req.conversation_id) {
+            return Err(AppError::InvalidInput("The assistant is already responding in this conversation. Stop it or wait before sending another message.".into()));
+        }
         if inner.stopping.load(Ordering::SeqCst) {
             return Err(AppError::InvalidInput("The app is preparing to exit.".into()));
         }
@@ -873,16 +942,13 @@ impl AgentRuntime {
                 .and_then(|m| m.context_window))
         })?;
 
-        // Register the run (and supersede any run still active in this conversation).
+        // Admission is held through registration and persistence; a second caller cannot supersede it.
         let token = CancellationToken::new();
         let persistence_error = Arc::new(Mutex::new(None));
         {
             let mut runs = inner.runs.lock().unwrap();
             if runs.contains_key(&req.run_id) {
                 return Err(AppError::InvalidInput("run id is already in use".into()));
-            }
-            for other in runs.values().filter(|r| r.conversation_id == req.conversation_id) {
-                other.token.cancel();
             }
             runs.insert(
                 req.run_id.clone(),
@@ -983,6 +1049,7 @@ impl AgentRuntime {
         }
         let workspace_access = self.workspace_access(&conversation.id);
         let workspace_generation = *workspace_access.read().await;
+        let sink = Arc::new(observation::ObservationSink::new(&req, owner, sink, inner.observations.clone()));
         let shared = Arc::new(RunShared {
             inner: inner.clone(),
             sink,

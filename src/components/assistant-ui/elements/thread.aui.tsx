@@ -1,6 +1,8 @@
 "use client";
 
 import { ContextNotice } from "@/runtime/ContextNotice";
+import { ConversationRunProvider, PassiveMessages } from "@/runtime/PassiveMessages";
+import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 
 import { UserMessageAttachments } from "@/components/assistant-ui/elements/attachment.aui";
@@ -43,25 +45,23 @@ import {
   type ToolCallMessagePartComponent,
   useAuiState,
 } from "@assistant-ui/react";
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  AudioLinesIcon,
-  CheckIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CopyIcon,
-  DownloadIcon,
-  MicIcon,
-  MoreHorizontalIcon,
-  PencilIcon,
-  PhoneIcon,
-  RefreshCwIcon,
-  SquareIcon,
-  PlayIcon,
-  ThumbsDownIcon,
-  ThumbsUpIcon,
-} from "lucide-react";
+import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
+import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
+import { WaveformIcon as AudioLinesIcon } from "@phosphor-icons/react/dist/csr/Waveform";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CaretLeftIcon as ChevronLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
+import { CaretRightIcon as ChevronRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { DownloadSimpleIcon as DownloadIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
+import { MicrophoneIcon as MicIcon } from "@phosphor-icons/react/dist/csr/Microphone";
+import { DotsThreeIcon as MoreHorizontalIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PencilSimpleIcon as PencilIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
+import { PhoneIcon } from "@phosphor-icons/react/dist/csr/Phone";
+import { ArrowClockwiseIcon as RefreshCwIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
+import { SquareIcon } from "@phosphor-icons/react/dist/csr/Square";
+import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
+import { ThumbsDownIcon } from "@phosphor-icons/react/dist/csr/ThumbsDown";
+import { ThumbsUpIcon } from "@phosphor-icons/react/dist/csr/ThumbsUp";
 import {
   createContext,
   useContext,
@@ -211,7 +211,7 @@ export const Thread: FC<ThreadProps> = ({
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} />
+      <ConversationRunProvider><ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} /></ConversationRunProvider>
     </ThreadComponentsContext.Provider>
   );
 };
@@ -227,7 +227,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
-        ["--thread-max-width" as string]: "44rem",
+        ["--thread-max-width" as string]: "var(--workspace-thread-width, 44rem)",
         ["--composer-bg" as string]:
           "color-mix(in oklab, var(--color-muted) 30%, transparent)",
         ["--composer-radius" as string]: "1rem",
@@ -263,9 +263,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
             data-slot="aui_message-group"
             className="mb-14 flex flex-col gap-y-6 empty:hidden"
           >
-            <ThreadPrimitive.Messages>
+            <PassiveMessages><ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
-            </ThreadPrimitive.Messages>
+            </ThreadPrimitive.Messages></PassiveMessages>
           </div>
 
           <ThreadPrimitive.ViewportFooter
@@ -531,13 +531,29 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+  const run = useDisplayedConversationRun();
+  const blocked = run?.isBusy && run.isRemoteOwner;
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+    <ComposerPrimitive.Root
+      className="aui-composer-root relative flex w-full flex-col"
+      onSubmitCapture={(e) => {
+        if (blocked) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
         <div
           data-slot="aui_composer-shell"
           className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
         >
           <ComposerPrimitive.Input
+            onKeyDownCapture={(e) => {
+              if (blocked && e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             placeholder="Send a message..."
             className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
             rows={1}
@@ -552,6 +568,8 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
 };
 
 const ComposerAction: FC = () => {
+  const run = useDisplayedConversationRun();
+  const blocked = !!run?.isBusy && run.isRemoteOwner;
   const { ComposerExtra } = useContext(ThreadComponentsContext);
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
@@ -563,7 +581,7 @@ const ComposerAction: FC = () => {
   return (
     <div className="aui-composer-action-wrapper relative flex items-center justify-between">
       {ComposerExtra && (
-        <div className="aui-composer-action-start flex items-center gap-1.5">
+        <div className="aui-composer-action-start flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <ComposerExtra />
         </div>
       )}
@@ -617,11 +635,13 @@ const ComposerAction: FC = () => {
               size="icon"
               className="aui-composer-send size-7 rounded-full"
               aria-label="Send message"
+              disabled={blocked}
             >
               <ArrowUpIcon className="aui-composer-send-icon size-4" />
             </TooltipIconButton>
           </ComposerPrimitive.Send>
         </AuiIf>
+        {blocked && <Button type="button" size="icon" aria-label="Stop responding" onClick={() => void run.stop()}><SquareIcon className="size-4" /></Button>}
         <AuiIf condition={shouldShowComposerResume}>
           <ComposerPrimitive.Resume asChild>
             <TooltipIconButton

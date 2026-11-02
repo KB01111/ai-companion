@@ -4,6 +4,8 @@ import type { UnsavedRun } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { useWindowVisible } from "@/features/window-controls/window-state";
+import { useStore } from "@/lib/store";
+import { unsavedRevision } from "./shared-state";
 
 /** Kept outside individual threads so retained answers survive navigation and webview reloads. */
 export function UnsavedAnswers({
@@ -16,6 +18,7 @@ export function UnsavedAnswers({
   const [loadError, setLoadError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const visible = useWindowVisible();
+  const revision = useStore(unsavedRevision);
   const refresh = useCallback(async () => {
     setAnswers(await api.listUnsavedRuns());
   }, []);
@@ -41,7 +44,7 @@ export function UnsavedAnswers({
       mounted = false;
       clearInterval(timer);
     };
-  }, [visible]);
+  }, [visible, revision]);
 
   async function act(action: () => Promise<unknown>) {
     setBusy(true);

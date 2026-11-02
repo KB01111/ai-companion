@@ -210,7 +210,7 @@ describe("tauriChatModel", () => {
   });
 
   it("forgets the live approval state of this run's tool calls once it ends", async () => {
-    toolLiveStore.set({ c1: { phase: "running" }, other: { phase: "running" } });
+    toolLiveStore.set({ "a-new:c1": { phase: "running" }, other: { phase: "running" } });
     stream.mockReturnValue(
       backendRun([
         {

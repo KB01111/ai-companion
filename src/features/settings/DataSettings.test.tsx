@@ -32,5 +32,5 @@ it("exports the selected ID and surfaces native refusal without reporting succes
   render(<DataSettings />);
   await userEvent.click(screen.getByRole("button", { name: "Export current conversation" }));
   expect(api.exportConversation).toHaveBeenCalledWith("selected-chat");
-  expect(await screen.findByRole("status")).toHaveTextContent("Stop the assistant first");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Stop the assistant first");
 });

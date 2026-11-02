@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { visibilityStore } from "@/features/window-controls/window-state";
 
@@ -8,6 +8,7 @@ vi.mock("@/lib/tauri", () => ({
   errorMessage: (e: Error) => e.message,
 }));
 import { UnsavedAnswers } from "./UnsavedAnswers";
+import { unsavedRevision } from "./shared-state";
 
 beforeEach(() => {
   visibilityStore.set(false);
@@ -24,6 +25,16 @@ beforeEach(() => {
   ]);
   h.retry.mockReset().mockRejectedValue(new Error("still full"));
   h.discard.mockReset().mockResolvedValue(undefined);
+});
+
+it("refreshes a hidden window immediately when another window resolves an unsaved answer", async () => {
+  render(<UnsavedAnswers />);
+  expect(await screen.findByDisplayValue("Retained answer")).toBeInTheDocument();
+  h.list.mockResolvedValue([]);
+  act(() => unsavedRevision.update((revision) => revision + 1));
+  await waitFor(() => expect(screen.queryByText("Answer not saved")).not.toBeInTheDocument());
+  expect(h.retry).not.toHaveBeenCalled();
+  expect(h.discard).not.toHaveBeenCalled();
 });
 
 it("recovers retained answers after mounting and only retries persistence", async () => {

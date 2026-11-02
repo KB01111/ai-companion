@@ -17,6 +17,7 @@ import {
   normalizeSettings,
   settingsStore,
   updateSettings,
+  acceptCommittedSettings,
 } from "./settings-store";
 
 beforeEach(() => {
@@ -26,6 +27,22 @@ beforeEach(() => {
 });
 
 describe("normalizeSettings", () => {
+  it("seeds only main from the legacy conversation and preserves separate selections", () => {
+    expect(normalizeSettings({ lastConversationId: "legacy" })).toMatchObject({
+      lastMainConversationId: "legacy",
+      lastCompanionConversationId: null,
+    });
+    expect(
+      normalizeSettings({
+        lastConversationId: "legacy",
+        lastMainConversationId: null,
+        lastCompanionConversationId: "small",
+      }),
+    ).toMatchObject({
+      lastMainConversationId: null,
+      lastCompanionConversationId: "small",
+    });
+  });
   it("fills everything the backend left out with the defaults", () => {
     expect(normalizeSettings({})).toEqual(DEFAULT_SETTINGS);
   });
@@ -57,6 +74,21 @@ describe("normalizeSettings", () => {
 });
 
 describe("settings persistence", () => {
+  it("keeps a newer committed settings event when an older save response arrives", async () => {
+    let finish!: (settings: AppSettings) => void;
+    updateSettingsCommand.mockReturnValue(
+      new Promise<AppSettings>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const pending = updateSettings({ theme: "light" });
+    acceptCommittedSettings(100, { theme: "system", hideOnBlur: true });
+    finish({ theme: "light", hideOnBlur: false });
+    await pending;
+    expect(settingsStore.get()).toMatchObject({ theme: "system", hideOnBlur: true });
+    acceptCommittedSettings(99, { theme: "dark" });
+    expect(settingsStore.get().theme).toBe("system");
+  });
   it("serializes mutations so a failed earlier save cannot erase a later change", async () => {
     let rejectFirst!: (reason: Error) => void;
     updateSettingsCommand

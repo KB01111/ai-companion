@@ -26,6 +26,8 @@ export type Settings = {
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   lastConversationId: string | null;
+  lastMainConversationId: string | null;
+  lastCompanionConversationId: string | null;
   defaultProvider: string | null;
   defaultModel: string | null;
   presentation: Presentation;
@@ -46,6 +48,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   lastConversationId: null,
+  lastMainConversationId: null,
+  lastCompanionConversationId: null,
   defaultProvider: null,
   defaultModel: null,
   presentation: "panel",
@@ -68,6 +72,11 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     lastConversationId: raw.lastConversationId ?? null,
+    lastMainConversationId:
+      raw.lastMainConversationId === undefined
+        ? (raw.lastConversationId ?? null)
+        : raw.lastMainConversationId,
+    lastCompanionConversationId: raw.lastCompanionConversationId ?? null,
     defaultProvider: raw.defaultProvider ?? null,
     defaultModel: raw.defaultModel ?? null,
     presentation: raw.presentation ?? d.presentation,
@@ -79,11 +88,19 @@ export function normalizeSettings(raw: AppSettings): Settings {
 /** Settings are owned by the backend; this store is a synchronised read-through cache. */
 export const settingsStore = new Store<Settings>(DEFAULT_SETTINGS);
 
+let committedRevision = 0;
+export function acceptCommittedSettings(revision: number, settings: AppSettings): void {
+  if (revision <= committedRevision) return;
+  committedRevision = revision;
+  settingsStore.set(normalizeSettings(settings));
+}
+
 export function loadSettings(): Promise<Settings> {
   return serializeSettingsMutation(async () => {
+    const revision = committedRevision;
     const settings = normalizeSettings(await api.getSettings());
-    settingsStore.set(settings);
-    return settings;
+    if (revision === committedRevision) settingsStore.set(settings);
+    return settingsStore.get();
   });
 }
 
@@ -113,6 +130,7 @@ export function updateSettings(patch: SettingsPatch): Promise<Settings> {
 }
 
 async function persistSettings(patch: SettingsPatch): Promise<Settings> {
+  const revision = committedRevision;
   const before = settingsStore.get();
   const optimistic: Record<string, unknown> = { ...before };
   for (const [key, value] of Object.entries(patch)) {
@@ -121,10 +139,10 @@ async function persistSettings(patch: SettingsPatch): Promise<Settings> {
   settingsStore.set(optimistic as Settings);
   try {
     const saved = normalizeSettings(await api.updateSettings(patch));
-    settingsStore.set(saved);
-    return saved;
+    if (revision === committedRevision) settingsStore.set(saved);
+    return settingsStore.get();
   } catch (error) {
-    settingsStore.set(before);
+    if (revision === committedRevision) settingsStore.set(before);
     throw error;
   }
 }

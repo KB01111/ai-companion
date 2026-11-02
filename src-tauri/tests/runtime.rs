@@ -801,38 +801,45 @@ async fn a_cancel_that_arrives_before_the_run_starts_is_honoured() {
 }
 
 #[tokio::test]
-async fn starting_a_new_run_supersedes_one_still_active_in_the_conversation() {
+async fn simultaneous_starts_admit_one_owner_and_independent_conversations_continue() {
     let h = harness().await;
-    h.db.with(|c| {
-        c.execute_batch("CREATE TRIGGER fail_old_final BEFORE UPDATE ON runs WHEN OLD.id = 'run1' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
-        Ok(())
-    }).unwrap();
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(sse(text_reply(&["slow"])).set_delay(Duration::from_secs(20)))
-        .up_to_n_times(1)
-        .mount(&h.server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .respond_with(sse(text_reply(&["quick"])))
         .mount(&h.server)
         .await;
     let first = Arc::new(VecSink::default());
-    h.rt.start_run(request("run1", "u1", None, "a1", "one"), first.clone()).await.unwrap();
-    wait_for(&first, "run.started", |e| matches!(e.payload, AgentEventPayload::RunStarted { .. })).await;
     let second = Arc::new(VecSink::default());
-    h.rt.start_run(request("run2", "u2", Some("a1"), "a2", "two"), second.clone()).await.unwrap();
-    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunUnsaved { .. }));
-    assert!(matches!(wait_terminal(&second).await.payload, AgentEventPayload::RunCompleted { .. }));
-    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
-    h.db.with(|c| {
-        c.execute_batch("DROP TRIGGER fail_old_final;")?;
-        Ok(())
-    })
-    .unwrap();
-    h.rt.retry_save("run1").await.unwrap();
-    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
+    let (one, two) = tokio::join!(
+        h.rt.start_run_owned(request("run1", "u1", None, "a1", "one"), first.clone(), "main"),
+        h.rt.start_run_owned(request("run2", "u2", None, "a2", "two"), second.clone(), "companion"),
+    );
+    assert_ne!(one.is_ok(), two.is_ok());
+    let (owner, sink, rejected, window) = match (one, two) {
+        (Ok(()), Err(error)) => ("run1", &first, error, "main"),
+        (Err(error), Ok(())) => ("run2", &second, error, "companion"),
+        _ => panic!("exactly one simultaneous request must be admitted"),
+    };
+    assert!(rejected.to_string().contains("already responding"));
+    wait_for(sink, "started", |e| matches!(e.payload, AgentEventPayload::RunStarted { .. })).await;
+    let snapshot = h.rt.active_run_snapshot("conv1").unwrap();
+    assert_eq!(snapshot.run_id, owner);
+    assert_eq!(snapshot.owner_window, window);
+    assert!(h.rt.check_frontend_owner(owner, window).is_ok());
+    assert!(h.rt.check_frontend_owner(owner, if window == "main" { "companion" } else { "main" }).is_err());
+    assert_eq!(h.db.with(|c| messages::list_for_conversation(c, "conv1")).unwrap().len(), 2);
+    assert!(!sink.events().iter().any(|event| event.payload.is_terminal()));
+    h.db.with(|c| conversations::create(c, "conv2", Some("openai"), Some("test-model"), None)).unwrap();
+    let mut independent = request("run3", "u3", None, "a3", "independent");
+    independent.conversation_id = "conv2".into();
+    let third = Arc::new(VecSink::default());
+    h.rt.start_run_owned(independent, third.clone(), "companion").await.unwrap();
+    assert_eq!(h.rt.active_run_count(), 2);
+    h.rt.cancel_run(owner);
+    assert!(matches!(wait_terminal(sink).await.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(h.rt.is_running("conv2"));
+    h.rt.cancel_run("run3");
+    assert!(matches!(wait_terminal(&third).await.payload, AgentEventPayload::RunCancelled { .. }));
 }
 
 #[tokio::test]

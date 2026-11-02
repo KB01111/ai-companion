@@ -9,14 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  AlertCircleIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  CircleMinusIcon,
-  LoaderIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { WarningCircleIcon as AlertCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
+import { CaretDownIcon as ChevronDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { MinusCircleIcon as CircleMinusIcon } from "@phosphor-icons/react/dist/csr/MinusCircle";
+import { SpinnerGapIcon as LoaderIcon } from "@phosphor-icons/react/dist/csr/SpinnerGap";
+import { XCircleIcon } from "@phosphor-icons/react/dist/csr/XCircle";
 import {
   toolApprovalAcceptsText,
   useAuiState,

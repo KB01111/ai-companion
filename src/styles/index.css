@@ -205,3 +205,52 @@ html:not([data-window-visible="true"]) *::after {
     transform: translate3d(6%, 8%, 0) scale(1.08);
   }
 }
+
+/* Two native windows, one visual system. The reading surface stays quiet over the aurora. */
+[data-window-role="main"] {
+  --workspace-thread-width: 50rem;
+}
+.app-titlebar {
+  background: color-mix(in oklch, var(--background) 94%, transparent);
+}
+[data-window-role="main"] [data-slot="aui_thread-viewport"] > div {
+  padding-top: 1.5rem;
+}
+[data-window-role="main"] .aui-thread-root {
+  font-size: 15px;
+  line-height: 1.7;
+}
+[data-window-role="main"] [data-slot="aui_composer-shell"] {
+  background: var(--card);
+  box-shadow: var(--shadow-soft);
+}
+[data-window-role="companion"] .aui-composer-input {
+  font-size: 14px;
+}
+.aui-composer-action-wrapper {
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+.aui-composer-action-start > button {
+  max-width: 100%;
+}
+.workspace-sidebar [data-slot="aui_thread-list-new"] {
+  height: 2.5rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--background);
+  font-weight: 500;
+}
+.workspace-sidebar [data-slot="aui_thread-list-item"] {
+  height: 2.4rem;
+  border-radius: 0.625rem;
+}
+.workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
+  font-size: 13px;
+}
+.settings-page [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--secondary);
+  color: var(--foreground);
+  box-shadow: none;
+}

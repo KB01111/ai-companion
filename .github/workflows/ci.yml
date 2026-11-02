@@ -96,7 +96,9 @@ jobs:
   installers:
     name: Release desktop tests (local unsigned build, not distributable)
     needs: [frontend, rust]
-    runs-on: windows-latest
+    # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
+    # https://github.com/actions/runner-images/issues/14738
+    runs-on: windows-2022
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,6 +135,13 @@ jobs:
         run: |
           cargo install tauri-driver --locked
           pnpm e2e
+      - name: Desktop test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-test-logs
+          path: e2e/logs/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers

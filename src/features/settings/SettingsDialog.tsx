@@ -1,47 +1,132 @@
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { useEffect, useRef } from "react";
+import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { PaintBrushIcon as Brush } from "@phosphor-icons/react/dist/csr/PaintBrush";
+import { DatabaseIcon as Database } from "@phosphor-icons/react/dist/csr/Database";
+import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
+import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
+import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
+import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   closeSettings,
   openSettings,
   useSettingsDialog,
-  type SettingsDialogState,
+  settingsDialogStore,
+  type SettingsSection,
 } from "@/features/window-controls/window-state";
-
 import { AboutSettings } from "./AboutSettings";
+import { AppearanceSettings } from "./AppearanceSettings";
+import { DataSettings } from "./DataSettings";
 import { GeneralSettings } from "./GeneralSettings";
-import { GraphicsSettings } from "./GraphicsSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { SandboxSettings } from "./SandboxSettings";
+const sections = [
+  {
+    id: "general",
+    label: "General",
+    icon: Settings,
+    description: "Make the app work the way you do.",
+  },
+  {
+    id: "providers",
+    label: "Providers",
+    icon: KeyRound,
+    description: "Connect your models with your own API keys.",
+  },
+  {
+    id: "commands",
+    label: "Commands",
+    icon: Shield,
+    description: "Control the commands your assistant can propose.",
+  },
+  {
+    id: "graphics",
+    label: "Appearance",
+    icon: Brush,
+    description: "Choose your theme and background.",
+  },
+  {
+    id: "data",
+    label: "Data",
+    icon: Database,
+    description: "Export, back up and recover your conversations.",
+  },
+  {
+    id: "about",
+    label: "About",
+    icon: Info,
+    description: "App information and signed update status.",
+  },
+] as const;
 
+/** Kept under its existing import name; settings are now a full main-window view. */
 export function SettingsDialog() {
   const { open, section } = useSettingsDialog();
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    back.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !document.querySelector(
+          '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]',
+        )
+      )
+        closeSettings();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      requestAnimationFrame(() => {
+        if (!settingsDialogStore.get().open)
+          document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
+      });
+    };
+  }, [open]);
+  if (!open) return null;
+  const current = sections.find((s) => s.id === section) ?? sections[0];
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? openSettings(section) : closeSettings())}>
-      <DialogContent className="flex max-h-[calc(100%-2rem)] w-[calc(100%-1.5rem)] max-w-xl flex-col gap-3 p-4 sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription className="sr-only">Configure AI Companion</DialogDescription>
-        </DialogHeader>
-        <Tabs
-          value={section}
-          onValueChange={(v) => openSettings(v as SettingsDialogState["section"])}
-          className="flex min-h-0 flex-1 flex-col"
+    <section aria-label="Settings" className="settings-page flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0 px-7 pt-5 pb-5">
+        <Button
+          ref={back}
+          variant="ghost"
+          size="sm"
+          className="-ml-2 mb-4 gap-2 text-muted-foreground"
+          onClick={closeSettings}
         >
-          <TabsList className="grid w-full grid-cols-5">
-            <TabsTrigger value="general">General</TabsTrigger>
-            <TabsTrigger value="providers">Providers</TabsTrigger>
-            <TabsTrigger value="commands">Commands</TabsTrigger>
-            <TabsTrigger value="graphics">Graphics</TabsTrigger>
-            <TabsTrigger value="about">About</TabsTrigger>
-          </TabsList>
-          <ScrollArea className="mt-2 min-h-0 flex-1 pr-3">
+          <ArrowLeft className="size-4" />
+          Back to chat
+        </Button>
+        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+      </div>
+      <Tabs
+        orientation="vertical"
+        value={section}
+        onValueChange={(value) => openSettings(value as SettingsSection)}
+        className="flex min-h-0 flex-1 flex-row gap-6 px-7 pb-7"
+      >
+        <TabsList
+          aria-label="Settings sections"
+          className="h-fit w-36 shrink-0 flex-col items-stretch gap-1 bg-transparent p-0"
+        >
+          {sections.map(({ id, label, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} className="h-10 justify-start gap-2.5 rounded-lg px-3">
+              <Icon className="size-4" />
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <ScrollArea className="min-h-0 min-w-0 flex-1 pr-3">
+          <div className="mx-auto w-full max-w-2xl">
+            <div className="mb-4 border-b pb-5">
+              <h2 className="text-lg font-semibold">{current.label}</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{current.description}</p>
+            </div>
             <TabsContent value="general">
               <GeneralSettings />
             </TabsContent>
@@ -52,14 +137,17 @@ export function SettingsDialog() {
               <SandboxSettings />
             </TabsContent>
             <TabsContent value="graphics">
-              <GraphicsSettings />
+              <AppearanceSettings />
+            </TabsContent>
+            <TabsContent value="data">
+              <DataSettings />
             </TabsContent>
             <TabsContent value="about">
               <AboutSettings />
             </TabsContent>
-          </ScrollArea>
-        </Tabs>
-      </DialogContent>
-    </Dialog>
+          </div>
+        </ScrollArea>
+      </Tabs>
+    </section>
   );
 }

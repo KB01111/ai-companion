@@ -1,15 +1,13 @@
-import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { ShimmerLabel } from "@/components/assistant-ui/elements/surfaces";
-import {
-  AlertTriangle,
-  Ban,
-  Check,
-  ChevronRight,
-  Clock,
-  FolderOpen,
-  Hand,
-  Wrench,
-} from "lucide-react";
+import { WarningIcon as AlertTriangle } from "@phosphor-icons/react/dist/csr/Warning";
+import { ProhibitIcon as Ban } from "@phosphor-icons/react/dist/csr/Prohibit";
+import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
+import { CaretRightIcon as ChevronRight } from "@phosphor-icons/react/dist/csr/CaretRight";
+import { ClockIcon as Clock } from "@phosphor-icons/react/dist/csr/Clock";
+import { FolderOpenIcon as FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
+import { HandPalmIcon as Hand } from "@phosphor-icons/react/dist/csr/HandPalm";
+import { WrenchIcon as Wrench } from "@phosphor-icons/react/dist/csr/Wrench";
 import { useState, type ReactNode } from "react";
 
 import { ApprovalCard } from "@/features/approvals/ApprovalCard";
@@ -47,13 +45,15 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   result,
   isError,
 }) => {
-  const live = useToolLive(toolCallId);
+  const messageId = useAuiState((s) => s.message.id);
+  const live = useToolLive(toolCallId, messageId);
   const [open, setOpen] = useState(false);
 
   if (live?.phase === "awaiting-approval") {
     return (
       <ApprovalCard
         toolCallId={toolCallId}
+        messageId={messageId}
         approval={live.approval}
         deciding={live.deciding}
         error={live.error}

@@ -42,6 +42,7 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 
 export const api = {
   appReady: () => commands.appReady(),
+  setNavigationReady: (ready: boolean) => commands.setNavigationReady(ready),
   getAppInfo: () => unwrap(commands.getAppInfo()),
   getSettings: () => commands.getSettings(),
   getSandboxStatus: () => commands.getSandboxStatus(),
@@ -52,6 +53,11 @@ export const api = {
     unwrap(commands.setPresentation(mode)),
   showCompanion: () => commands.showCompanion(),
   hideCompanion: () => commands.hideCompanion(),
+  showMain: (navigation: Parameters<typeof commands.showMain>[0] = null) =>
+    unwrap(commands.showMain(navigation)),
+  controlMain: (action: Parameters<typeof commands.controlMain>[0]) =>
+    unwrap(commands.controlMain(action)),
+  setOverlayOpen: (open: boolean) => commands.setOverlayOpen(open),
   openExternal: (url: string) => unwrap(commands.openExternal(url)),
   quitApp: () => commands.quitApp(),
   checkForUpdates: (install = false) => unwrap(commands.checkForUpdates(install)),
@@ -101,6 +107,7 @@ export const api = {
     onEvent: Parameters<typeof commands.startRun>[1],
   ) => unwrap(commands.startRun(request, onEvent)),
   cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
+  activeRunSnapshot: (conversationId: string) => unwrap(commands.activeRunSnapshot(conversationId)),
   listUnsavedRuns: () => commands.listUnsavedRuns(),
   retryRunSave: (runId: string) => unwrap(commands.retryRunSave(runId)),
   discardRunResult: (runId: string) => unwrap(commands.discardRunResult(runId)),

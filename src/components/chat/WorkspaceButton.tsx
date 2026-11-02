@@ -1,5 +1,7 @@
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { FolderOpen, Loader2, X } from "lucide-react";
+import { FolderOpenIcon as FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
+import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";

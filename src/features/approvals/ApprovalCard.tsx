@@ -1,4 +1,6 @@
-import { Check, ShieldAlert, X } from "lucide-react";
+import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
+import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react/dist/csr/ShieldWarning";
+import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +27,7 @@ function formatRemaining(ms: number): string {
 }
 
 interface ApprovalCardProps {
+  messageId?: string;
   toolCallId: string;
   approval: ApprovalRequiredValue;
   deciding: boolean;
@@ -36,7 +39,13 @@ interface ApprovalCardProps {
  * bound the approval to (a hash of the validated parameters), and the click only relays the
  * decision: the backend verifies it and is the final authority.
  */
-export function ApprovalCard({ toolCallId, approval, deciding, error }: ApprovalCardProps) {
+export function ApprovalCard({
+  toolCallId,
+  messageId,
+  approval,
+  deciding,
+  error,
+}: ApprovalCardProps) {
   const { preview } = approval;
   const remaining = useRemaining(approval.expiresAt);
   const expired = remaining === 0;
@@ -85,7 +94,7 @@ export function ApprovalCard({ toolCallId, approval, deciding, error }: Approval
         <Button
           size="sm"
           disabled={deciding || expired}
-          onClick={() => void decide(toolCallId, "approve")}
+          onClick={() => void decide(toolCallId, "approve", messageId)}
           autoFocus
         >
           <Check /> Approve
@@ -94,7 +103,7 @@ export function ApprovalCard({ toolCallId, approval, deciding, error }: Approval
           size="sm"
           variant="outline"
           disabled={deciding || expired}
-          onClick={() => void decide(toolCallId, "reject")}
+          onClick={() => void decide(toolCallId, "reject", messageId)}
         >
           <X /> Reject
         </Button>
