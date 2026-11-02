@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 const backup = vi.hoisted(() => vi.fn());
@@ -23,4 +23,18 @@ it("puts working backup controls in a dedicated Data section", async () => {
   expect(backup).toHaveBeenCalledOnce();
   await userEvent.click(screen.getByRole("button", { name: "Back to chat" }));
   expect(settingsDialogStore.get().open).toBe(false);
+});
+it("returns keyboard focus to the composer after Back or Escape", async () => {
+  render(
+    <>
+      <textarea aria-label="Draft" className="aui-composer-input" />
+      <SettingsDialog />
+    </>,
+  );
+  const input = screen.getByRole("textbox", { name: "Draft" });
+  await userEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+  await waitFor(() => expect(input).toHaveFocus());
+  act(() => settingsDialogStore.set({ open: true, section: "general" }));
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(input).toHaveFocus());
 });

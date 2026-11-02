@@ -165,6 +165,14 @@ export function Titlebar({
         ) : (
           <>
             <TooltipIconButton
+              tooltip="Settings"
+              side="bottom"
+              className={cn(iconButton, "min-[960px]:hidden")}
+              onClick={() => openSettings()}
+            >
+              <Settings />
+            </TooltipIconButton>
+            <TooltipIconButton
               tooltip="Minimize"
               className={cn(iconButton, "h-9 w-10")}
               onClick={() => safe(minimizeMain())}

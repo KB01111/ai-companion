@@ -7,6 +7,7 @@ import {
   closeSettings,
   openSettings,
   useSettingsDialog,
+  settingsDialogStore,
   type SettingsSection,
 } from "@/features/window-controls/window-state";
 import { AboutSettings } from "./AboutSettings";
@@ -72,7 +73,13 @@ export function SettingsDialog() {
         closeSettings();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      requestAnimationFrame(() => {
+        if (!settingsDialogStore.get().open)
+          document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
+      });
+    };
   }, [open]);
   if (!open) return null;
   const current = sections.find((s) => s.id === section) ?? sections[0];

@@ -33,6 +33,8 @@ beforeEach(() => {
 it("gives main real window controls without companion mode or pin controls", () => {
   render(<Titlebar title="My chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
   expect(screen.getByRole("banner")).toHaveAttribute("data-tauri-drag-region");
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(h.settings).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
   fireEvent.click(screen.getByRole("button", { name: "Maximize" }));
   fireEvent.click(screen.getByRole("button", { name: "Close window" }));
