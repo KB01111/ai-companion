@@ -534,12 +534,26 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const run = useDisplayedConversationRun();
   const blocked = run?.isBusy && run.isRemoteOwner;
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col" onSubmitCapture={(e) => { if (blocked) { e.preventDefault(); e.stopPropagation(); } }} onKeyDownCapture={(e) => { if (blocked && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); } }}>
+    <ComposerPrimitive.Root
+      className="aui-composer-root relative flex w-full flex-col"
+      onSubmitCapture={(e) => {
+        if (blocked) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }}
+    >
         <div
           data-slot="aui_composer-shell"
           className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
         >
           <ComposerPrimitive.Input
+            onKeyDownCapture={(e) => {
+              if (blocked && e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                e.stopPropagation();
+              }
+            }}
             placeholder="Send a message..."
             className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
             rows={1}

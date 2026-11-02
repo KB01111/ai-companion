@@ -3,6 +3,7 @@ import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { Store, useStore } from "@/lib/store";
 import type { ActiveRunSnapshot } from "@/bindings";
+import userEvent from "@testing-library/user-event";
 
 const { runStore, stop, model } = vi.hoisted(() => {
   const runStore: { current: unknown } = { current: null };
@@ -64,7 +65,9 @@ it("preserves the original composer draft while passive text streams and only en
   expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(model).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stop responding" }));
+  const stopButton = screen.getByRole("button", { name: "Stop responding" });
+  stopButton.focus();
+  await userEvent.keyboard("{Enter}");
   expect(stop).toHaveBeenCalledTimes(1);
   act(() =>
     (runStore.current as Store<Run>).set({

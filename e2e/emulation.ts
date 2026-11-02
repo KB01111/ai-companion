@@ -62,14 +62,19 @@ async function page(role: Role): Promise<Page> {
           socket.addEventListener("message", receive);
           socket.send(JSON.stringify({ id, method, params }));
         });
-      const result = (await send("Runtime.evaluate", {
-        expression: "document.querySelector('[data-window-role]')?.dataset.windowRole",
-        returnByValue: true,
-      })) as { result?: { value?: unknown } };
-      const windowRole = result.result?.value;
-      if ((windowRole === "main" || windowRole === "companion") && !pages.has(windowRole)) {
-        pages.set(windowRole, { socket, send });
-      } else socket.close();
+      try {
+        const result = (await send("Runtime.evaluate", {
+          expression: "document.querySelector('[data-window-role]')?.dataset.windowRole",
+          returnByValue: true,
+        })) as { result?: { value?: unknown } };
+        const windowRole = result.result?.value;
+        if ((windowRole === "main" || windowRole === "companion") && !pages.has(windowRole)) {
+          pages.set(windowRole, { socket, send });
+        } else socket.close();
+      } catch (error) {
+        socket.close();
+        throw error;
+      }
     }
   }
   const result = pages.get(role);

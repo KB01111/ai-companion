@@ -31,6 +31,13 @@ function reduceObservation(
     return previous;
   const next = { ...previous, lastSeq: event.seq, parts: [...previous.parts] };
   switch (p.type) {
+    case "run.started":
+      next.provider = p.provider;
+      next.model = p.model;
+      next.assistantMessageId = p.assistantMessageId;
+      next.userMessageId = p.userMessageId;
+      next.ownerWindow = ownerWindow;
+      break;
     case "message.delta": {
       const last = next.parts.at(-1);
       if (last?.type === "text")
@@ -90,6 +97,7 @@ export class RunAttachment {
   private buffer: AgentObservation[] = [];
   private pending: Promise<void> | undefined;
   private unlisten: (() => void) | undefined;
+  private subscribe: Subscribe | undefined;
   private disposed = false;
   private attaching = true;
   constructor(
@@ -97,19 +105,22 @@ export class RunAttachment {
     private publish: (snapshot: ActiveRunSnapshot | null) => void,
   ) {}
   async start(subscribe: Subscribe): Promise<void> {
-    const unlisten = await subscribe(this.receive);
-    if (this.disposed) {
-      unlisten();
-      return;
-    }
-    this.unlisten = unlisten;
+    this.subscribe = subscribe;
     await this.refresh();
   }
   refresh = (): Promise<void> => {
-    if (this.disposed || !this.unlisten) return Promise.resolve();
+    if (this.disposed || !this.subscribe) return Promise.resolve();
     if (this.pending) return this.pending;
     this.attaching = true;
     const reconcile = async () => {
+      if (!this.unlisten) {
+        const unlisten = await this.subscribe!(this.receive);
+        if (this.disposed) {
+          unlisten();
+          return;
+        }
+        this.unlisten = unlisten;
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         const snapshot = await this.load();
         if (this.disposed) return;

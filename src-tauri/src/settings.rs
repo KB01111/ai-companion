@@ -205,7 +205,7 @@ fn clamp_dim(v: f64, min: f64, max: f64) -> AppResult<f64> {
 
 pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
     let Some(raw) = kv::get::<serde_json::Value>(conn, KEY)? else { return Ok(AppSettings::default()) };
-    let mut settings: AppSettings = serde_json::from_value(raw.clone())?;
+    let mut settings: AppSettings = serde_json::from_value(raw.clone()).unwrap_or_default();
     // Presence matters: an explicitly cleared main selection must not resurrect a legacy thread.
     if raw.get("lastMainConversationId").is_none() {
         settings.last_main_conversation_id = settings.last_conversation_id.clone();
@@ -264,6 +264,18 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incompatible_settings_fall_back_to_defaults() {
+        let db = Db::open_in_memory().unwrap();
+        for raw in [
+            serde_json::json!({"theme":"obsolete", "lastConversationId":"legacy"}),
+            serde_json::json!({"graphicsEnabled":"yes"}),
+        ] {
+            db.with(|c| kv::set(c, KEY, &raw)).unwrap();
+            assert_eq!(db.with(|c| load(c)).unwrap(), AppSettings::default());
+        }
+    }
 
     #[tokio::test]
     async fn observers_only_receive_committed_settings_in_revision_order() {

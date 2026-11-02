@@ -105,15 +105,29 @@ pub async fn delete_conversation(
     check_id(&id)?;
     runtime.delete_conversation(&id).await?;
     crate::shared_state::SharedStateChanged::history(&app, &id, true);
+    clear_deleted_selection(&settings, &id).await
+}
+
+async fn clear_deleted_selection(settings: &SettingsStore, id: &str) -> CmdResult<()> {
+    let current = settings.get();
+    if ![
+        current.last_main_conversation_id.as_deref(),
+        current.last_companion_conversation_id.as_deref(),
+        current.last_conversation_id.as_deref(),
+    ]
+    .contains(&Some(id))
+    {
+        return Ok(());
+    }
     settings
         .update(|s| {
-            if s.last_main_conversation_id.as_deref() == Some(id.as_str()) {
+            if s.last_main_conversation_id.as_deref() == Some(id) {
                 s.last_main_conversation_id = None;
             }
-            if s.last_companion_conversation_id.as_deref() == Some(id.as_str()) {
+            if s.last_companion_conversation_id.as_deref() == Some(id) {
                 s.last_companion_conversation_id = None;
             }
-            if s.last_conversation_id.as_deref() == Some(id.as_str()) {
+            if s.last_conversation_id.as_deref() == Some(id) {
                 s.last_conversation_id = None;
             }
             Ok(())
@@ -233,4 +247,50 @@ pub async fn clear_workspace(
 #[specta::specta]
 pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
     runtime.tools().infos()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SettingsPatch;
+
+    #[tokio::test]
+    async fn deleting_unselected_conversation_does_not_write_settings() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = SettingsStore::load(db.clone()).unwrap();
+        settings
+            .patch(SettingsPatch { last_main_conversation_id: Some("kept".into()), ..Default::default() })
+            .await
+            .unwrap();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        clear_deleted_selection(&settings, "unselected").await.unwrap();
+        assert_eq!(settings.get().last_main_conversation_id.as_deref(), Some("kept"));
+    }
+
+    #[tokio::test]
+    async fn deletion_clears_each_matching_selection_and_preserves_others() {
+        let db = Db::open_in_memory().unwrap();
+        let settings = SettingsStore::load(db).unwrap();
+        settings
+            .patch(SettingsPatch {
+                last_conversation_id: Some("deleted".into()),
+                last_main_conversation_id: Some("deleted".into()),
+                last_companion_conversation_id: Some("kept".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        clear_deleted_selection(&settings, "deleted").await.unwrap();
+        assert_eq!(settings.get().last_conversation_id, None);
+        assert_eq!(settings.get().last_main_conversation_id, None);
+        assert_eq!(settings.get().last_companion_conversation_id.as_deref(), Some("kept"));
+        clear_deleted_selection(&settings, "kept").await.unwrap();
+        assert_eq!(settings.get().last_companion_conversation_id, None);
+    }
 }

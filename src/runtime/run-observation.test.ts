@@ -30,6 +30,91 @@ const delta = (seq: number, text: string): AgentObservation => ({
 });
 
 describe("passive run attachment", () => {
+  it("retries a rejected subscription on refresh and coalesces concurrent retries", async () => {
+    const unlisten = vi.fn();
+    const subscribe = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(unlisten);
+    const load = vi.fn().mockResolvedValue(snapshot());
+    const publish = vi.fn();
+    const attachment = new RunAttachment(load, publish);
+    await expect(attachment.start(subscribe)).rejects.toThrow("offline");
+    expect(load).not.toHaveBeenCalled();
+    await Promise.all([attachment.refresh(), attachment.refresh()]);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenLastCalledWith(snapshot());
+    await attachment.refresh();
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(2);
+    attachment.dispose();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up a subscription that completes after disposal without loading", async () => {
+    let subscribed!: (unlisten: () => void) => void;
+    const unlisten = vi.fn();
+    const load = vi.fn();
+    const attachment = new RunAttachment(load, vi.fn());
+    const ready = attachment.start(
+      () =>
+        new Promise((resolve) => {
+          subscribed = resolve;
+        }),
+    );
+    attachment.dispose();
+    subscribed(unlisten);
+    await ready;
+    await attachment.refresh();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("applies a buffered start to an existing snapshot without losing content", async () => {
+    let listener!: (event: AgentObservation) => void;
+    const initial = { ...snapshot(), lastSeq: null, provider: null, model: null };
+    const publish = vi.fn();
+    const attachment = new RunAttachment(async () => initial, publish);
+    await attachment.start(async (cb) => {
+      listener = cb;
+      cb({
+        ...delta(0, ""),
+        event: {
+          ...delta(0, "").event,
+          payload: {
+            type: "run.started",
+            assistantMessageId: "a",
+            userMessageId: "u",
+            provider: "openai",
+            model: "model",
+          },
+        },
+      });
+      return () => {};
+    });
+    expect(publish).toHaveBeenLastCalledWith({
+      ...initial,
+      lastSeq: 0,
+      provider: "openai",
+      model: "model",
+    });
+    listener({
+      ...delta(0, ""),
+      event: {
+        ...delta(0, "").event,
+        payload: {
+          type: "run.started",
+          assistantMessageId: "a",
+          userMessageId: "u",
+          provider: "other",
+          model: "stale",
+        },
+      },
+    });
+    expect(publish).toHaveBeenCalledTimes(1);
+    attachment.dispose();
+  });
   it("refetches a gap discovered in the attachment buffer instead of accepting missing deltas", async () => {
     let listener!: (event: AgentObservation) => void;
     let release!: (value: ActiveRunSnapshot) => void;
@@ -57,6 +142,7 @@ describe("passive run attachment", () => {
   });
   it("subscribes before loading, buffers deltas and ignores snapshot duplicates", async () => {
     let listener!: (event: AgentObservation) => void;
+    let subscribed!: () => void;
     let release!: (value: ActiveRunSnapshot) => void;
     const load = vi.fn(
       () =>
@@ -68,10 +154,18 @@ describe("passive run attachment", () => {
     const attachment = new RunAttachment(load, publish);
     const ready = attachment.start(async (cb) => {
       listener = cb;
+      await new Promise<void>((resolve) => {
+        subscribed = resolve;
+      });
       return () => {};
     });
     await Promise.resolve();
+    expect(load).not.toHaveBeenCalled();
     listener(delta(1, "a"));
+    subscribed();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(load).toHaveBeenCalledTimes(1);
     listener(delta(2, "b"));
     release(snapshot());
     await ready;

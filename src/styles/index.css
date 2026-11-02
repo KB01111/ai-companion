@@ -213,7 +213,7 @@ html:not([data-window-visible="true"]) *::after {
 .app-titlebar {
   background: color-mix(in oklch, var(--background) 94%, transparent);
 }
-[data-window-role="main"] .aui-thread-viewport > div {
+[data-window-role="main"] [data-slot="aui_thread-viewport"] > div {
   padding-top: 1.5rem;
 }
 [data-window-role="main"] .aui-thread-root {

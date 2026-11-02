@@ -63,7 +63,9 @@ describe("presentation", () => {
   });
   it("ignores legacy panel mode changes in main", async () => {
     role.current = "main";
+    settingsStore.set({ ...DEFAULT_SETTINGS, presentation: "expanded" });
     await setPresentation("panel");
+    expect(settingsStore.get().presentation).toBe("expanded");
     expect(setPresentationCommand).not.toHaveBeenCalled();
   });
   it("applies a change at once and rolls back when the backend refuses it", async () => {
