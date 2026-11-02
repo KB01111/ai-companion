@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ConversationSearch } from "@/features/conversations/ConversationSearch";
+import { errorMessage } from "@/lib/tauri";
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -36,14 +37,19 @@ import {
 export const ThreadList: FC = () => {
   const [search, setSearch] = useState("");
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
+  const loading = useAuiState((s) => s.threads.isLoading);
+  const error = useAuiState((s) => s.threads.loadError);
+  const switchError = useAuiState((s) => s.threads.switchError);
+  const aui = useAui();
 
   return (
     <ThreadListRoot>
       <ThreadListNew />
-      {hasThreads && (
-        <ThreadListSearch value={search} onValueChange={setSearch} />
-      )}
-      <ThreadListItems searchQuery={hasThreads ? search : ""} />
+      <ThreadListSearch value={search} onValueChange={setSearch} />
+      {!search.trim() && error != null && <div className="space-y-2 px-2.5 py-3"><p role="alert" className="text-xs text-destructive">{errorMessage(error)}</p><Button size="sm" variant="outline" onClick={() => void Promise.resolve().then(() => aui.threads().reload()).catch(() => undefined)}>Try again</Button></div>}
+      {switchError && <div className="space-y-2 px-2.5 py-3"><p role="alert" className="text-xs text-destructive">{errorMessage(switchError.error)}</p><Button size="sm" variant="outline" onClick={() => void aui.threads().switchToThread(switchError.threadId)}>Try opening again</Button></div>}
+      <ThreadListItems searchQuery={search} />
+      {!search.trim() && !hasThreads && !loading && error == null && <p className="px-2.5 py-5 text-xs leading-5 text-muted-foreground">Your conversations will appear here.</p>}
       {!search.trim() && <LoadMoreThreads />}
     </ThreadListRoot>
   );
@@ -53,7 +59,7 @@ function LoadMoreThreads() {
   const aui=useAui();
   const more=useAuiState(s=>s.threads.hasMore);
   const loading=useAuiState(s=>s.threads.isLoadingMore);
-  return more ? <Button variant="outline" disabled={loading} onClick={()=>void aui.threads().loadMore()}>{loading ? "Loading…" : "Load older conversations"}</Button> : null;
+  return more ? <Button variant="outline" disabled={loading} onClick={()=>void aui.threads().loadMore().catch(() => undefined)}>{loading ? "Loading…" : "Load older conversations"}</Button> : null;
 }
 
 export const ThreadListSearch = forwardRef<
@@ -292,7 +298,7 @@ export const ThreadListNew = forwardRef<
               data-slot="aui_thread-list-new-label"
               className={cn("whitespace-nowrap", labelClassName)}
             >
-              New Thread
+              New conversation
             </span>
           </>
         )}

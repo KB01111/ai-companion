@@ -75,7 +75,7 @@ export function createInterfaceRegistry(
     ),
     action(
       "app_set_window_mode",
-      "Set the window mode: chat panel or expanded conversation.",
+      "Open the companion (panel) or the full app (expanded).",
       z.strictObject({ mode: z.enum(["panel", "expanded"]) }),
       async ({ mode }) => {
         await controls.setWindowMode(mode);
@@ -86,7 +86,9 @@ export function createInterfaceRegistry(
       "app_open_settings",
       "Open Settings, optionally at a section.",
       z.strictObject({
-        section: z.enum(["general", "providers", "commands", "graphics", "about"]).optional(),
+        section: z
+          .enum(["general", "providers", "commands", "graphics", "data", "about"])
+          .optional(),
       }),
       ({ section }) => {
         controls.openSettings(section);

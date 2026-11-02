@@ -337,7 +337,7 @@ export type SettingsPatch = {
 	expandedHeight?: number | null,
 };
 
-export type SettingsSection = "general" | "providers" | "commands" | "graphics" | "about";
+export type SettingsSection = "general" | "providers" | "commands" | "graphics" | "data" | "about";
 
 export type SharedStateChanged = { kind: "settings"; revision: number; settings: AppSettings } | { kind: "providers" } | { kind: "history"; conversationId: string; deleted: boolean } | { kind: "unsaved" };
 

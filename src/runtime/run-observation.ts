@@ -4,7 +4,7 @@ const terminalEvent = (observation: AgentObservation) =>
   observation.event.payload.type.startsWith("run.") &&
   observation.event.payload.type !== "run.started";
 
-export function reduceObservation(
+function reduceObservation(
   previous: ActiveRunSnapshot | null,
   observation: AgentObservation,
 ): ActiveRunSnapshot | null {

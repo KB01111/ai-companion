@@ -62,7 +62,7 @@ function publish(id: string, next: ActiveRunSnapshot | null) {
   if (entry && entry.refs === 0 && (!next || next.terminal)) disposeObservation(id);
 }
 
-export function retainConversationObservation(id: string): () => void {
+function retainConversationObservation(id: string): () => void {
   const existing = attachments.get(id);
   if (existing) {
     existing.refs++;

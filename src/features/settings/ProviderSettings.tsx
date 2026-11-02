@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
-import { refreshProviders, useProviders } from "./providers-store";
+import { refreshProviders, useProviders, useProviderLoadState } from "./providers-store";
 
 type Outcome = { kind: "ok" | "error"; text: string } | null;
 
@@ -182,12 +182,30 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
 
 export function ProviderSettings() {
   const providers = useProviders();
+  const load = useProviderLoadState();
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         Keys are stored in the Windows Credential Manager. They are never written to the database,
         settings, or logs, and the interface can only learn whether a key exists, not read it back.
       </p>
+      {load.loading && providers.length === 0 && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading providers…
+        </p>
+      )}
+      {load.error && (
+        <div role="alert" className="space-y-2 rounded-xl border border-destructive/30 p-3 text-sm">
+          <p>{load.error}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void refreshProviders().catch(() => undefined)}
+          >
+            Try again
+          </Button>
+        </div>
+      )}
       {providers.map((p) => (
         <ProviderCard key={`${p.id}:${p.endpoint}`} provider={p} />
       ))}

@@ -19,7 +19,14 @@ export interface SettingsDialogState {
   open: boolean;
   section: SettingsSection;
 }
-const SETTINGS_SECTIONS = ["general", "providers", "commands", "graphics", "about"] as const;
+const SETTINGS_SECTIONS = [
+  "general",
+  "providers",
+  "commands",
+  "graphics",
+  "data",
+  "about",
+] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export function isSettingsSection(value: unknown): value is SettingsSection {

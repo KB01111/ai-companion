@@ -53,6 +53,7 @@ pub enum SettingsSection {
     Providers,
     Commands,
     Graphics,
+    Data,
     About,
 }
 

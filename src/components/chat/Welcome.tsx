@@ -1,46 +1,73 @@
 import { KeyRound, Sparkles } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
-import { useProviders } from "@/features/settings/providers-store";
-import { useSettings } from "@/features/settings/settings-store";
+import {
+  refreshProviders,
+  useProviders,
+  useProviderLoadState,
+} from "@/features/settings/providers-store";
 import { openSettings } from "@/features/window-controls/window-state";
 
-/** Empty-conversation state. Doubles as first-run onboarding while no provider has a key. */
 export function Welcome() {
   const providers = useProviders();
-  const { shortcut } = useSettings();
+  const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
-
   return (
-    <div className="animate-enter mx-auto flex max-w-sm flex-col items-center gap-3 py-8 text-center">
+    <div className="animate-enter mx-auto flex w-full max-w-md flex-col items-center gap-4 px-3 py-10 text-center">
       <div
         aria-hidden
-        className="grid size-12 place-items-center rounded-2xl border bg-card/70 shadow-soft"
+        className="grid size-14 place-items-center rounded-2xl border bg-card shadow-soft"
         style={{
           backgroundImage:
-            "radial-gradient(circle at 30% 25%, color-mix(in oklch, var(--aurora-1) 55%, transparent), transparent 60%), radial-gradient(circle at 75% 80%, color-mix(in oklch, var(--aurora-2) 55%, transparent), transparent 60%)",
+            "radial-gradient(circle at 25% 20%, color-mix(in oklch, var(--aurora-1) 20%, transparent), transparent 65%),radial-gradient(circle at 80% 85%, color-mix(in oklch, var(--aurora-2) 22%, transparent), transparent 65%)",
         }}
       >
-        <Sparkles className="size-5 text-foreground/90" />
+        <Sparkles className="size-6 text-foreground/90" />
       </div>
-      <h2 className="text-lg font-semibold tracking-tight">How can I help?</h2>
-      {ready ? (
-        <p className="text-sm text-muted-foreground">
-          Ask anything. Press{" "}
-          <kbd className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-            {shortcut}
-          </kbd>{" "}
-          from any app to bring me back.
+      <div>
+        <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
+          A little space to think
+        </p>
+        <h2 className="text-2xl font-semibold tracking-tight">How can I help?</h2>
+      </div>
+      {load.error ? (
+        <>
+          <p role="alert" className="text-sm text-destructive">
+            {load.error}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void refreshProviders().catch(() => undefined)}
+          >
+            Try again
+          </Button>
+        </>
+      ) : load.loading && providers.length === 0 ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading your providers…
+        </p>
+      ) : ready ? (
+        <p className="max-w-xs text-sm leading-6 text-muted-foreground">
+          A question, an idea, a project. Start here, or call up the companion from any app with
+          your activation shortcut.
         </p>
       ) : (
         <>
-          <p className="text-sm text-muted-foreground">
-            Connect an AI provider to get started. Your API key is stored in Windows Credential
-            Manager and never leaves this device except to call the provider.
+          <p className="max-w-xs text-sm leading-6 text-muted-foreground">
+            Connect an AI provider to begin. Choose your own model and keep your conversations on
+            this device.
           </p>
-          <Button size="sm" onClick={() => openSettings("providers")}>
-            <KeyRound /> Add an API key
+          <Button
+            className="mt-1 rounded-lg px-4"
+            size="sm"
+            onClick={() => openSettings("providers")}
+          >
+            <KeyRound />
+            Add an API key
           </Button>
+          <p className="text-[11px] text-muted-foreground">
+            Your key is stored in Windows Credential Manager.
+          </p>
         </>
       )}
     </div>

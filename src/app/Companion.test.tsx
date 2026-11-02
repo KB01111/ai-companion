@@ -29,6 +29,7 @@ const h = vi.hoisted(() => {
     rename: vi.fn(),
     api: {
       hideCompanion: vi.fn(),
+      showCompanion: vi.fn(),
       showMain: vi.fn(),
       setOverlayOpen: vi.fn(),
       setNavigationReady: vi.fn(),
@@ -92,6 +93,7 @@ beforeEach(() => {
   h.registration = undefined;
   h.api.setNavigationReady.mockReset().mockResolvedValue(undefined);
   h.api.showMain.mockReset().mockResolvedValue(undefined);
+  h.api.showCompanion.mockReset().mockResolvedValue(undefined);
   h.api.setOverlayOpen.mockReset().mockResolvedValue(undefined);
   h.switchToThread.mockReset();
   h.aui.remoteId = "conv1";
@@ -280,7 +282,7 @@ describe("Local interface actions", () => {
     const facts = Object.fromEntries(
       h.interfaceProps.current!.facts.map((f) => [f.description, f.value]),
     );
-    expect(Object.values(facts)).toEqual(["light", "expanded", "Planning", "yes"]);
+    expect(Object.values(facts)).toEqual(["light", "companion", "Planning", "yes"]);
     // The workspace path itself is not shared: only whether one is selected.
     expect(JSON.stringify(facts)).not.toContain("proj");
   });
@@ -295,7 +297,9 @@ describe("Local interface actions", () => {
     controls.newConversation();
     expect(h.switchToNewThread).toHaveBeenCalled();
     await controls.setWindowMode("panel");
-    expect(h.api.setPresentation).toHaveBeenCalledWith("panel");
+    expect(h.api.showCompanion).toHaveBeenCalled();
+    await controls.setWindowMode("expanded");
+    expect(h.api.showMain).toHaveBeenCalledWith({ target: "conversation", id: "conv1" });
   });
 
   it("opens only real settings sections, whatever the model asks for", async () => {

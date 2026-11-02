@@ -8,12 +8,15 @@ export function DataSettings() {
   const [deleteCredentials, setDeleteCredentials] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState(false);
   async function run(action: () => Promise<boolean>) {
     setBusy(true);
     setMessage("");
+    setFailed(false);
     try {
       if (await action()) setMessage("Saved successfully.");
     } catch (error) {
+      setFailed(true);
       setMessage(errorMessage(error));
     } finally {
       setBusy(false);
@@ -83,7 +86,10 @@ export function DataSettings() {
         Reset app data…
       </Button>
       {message && (
-        <p role="status" className="text-xs">
+        <p
+          role={failed ? "alert" : "status"}
+          className={failed ? "text-xs text-destructive" : "text-xs text-success"}
+        >
           {message}
         </p>
       )}

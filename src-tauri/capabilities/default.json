@@ -17,6 +17,7 @@
     "allow-export-diagnostics",
     "core:event:allow-listen",
     "core:window:allow-start-dragging",
+    "core:window:allow-is-maximized",
     "core:window:allow-internal-toggle-maximize",
     "core:event:allow-unlisten",
     "autostart:allow-enable",

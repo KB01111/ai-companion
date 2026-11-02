@@ -1,0 +1,26 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+const backup = vi.hoisted(() => vi.fn());
+vi.mock("@assistant-ui/react", () => ({ useAuiState: () => "conversation" }));
+vi.mock("@/lib/tauri", () => ({ api: { backupData: backup }, errorMessage: String }));
+vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => null }));
+import { settingsDialogStore } from "@/features/window-controls/window-state";
+import { SettingsDialog } from "./SettingsDialog";
+beforeEach(() => {
+  settingsDialogStore.set({ open: true, section: "general" });
+  backup.mockReset().mockResolvedValue(true);
+});
+it("renders dedicated settings instead of covering the workspace with a modal", () => {
+  render(<SettingsDialog />);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back to chat" })).toBeInTheDocument();
+});
+it("puts working backup controls in a dedicated Data section", async () => {
+  render(<SettingsDialog />);
+  await userEvent.click(screen.getByRole("tab", { name: "Data" }));
+  await userEvent.click(screen.getByRole("button", { name: "Back up data" }));
+  expect(backup).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+  expect(settingsDialogStore.get().open).toBe(false);
+});

@@ -7,8 +7,8 @@ import { notify } from "@/features/notices/notice-store";
 import { settingsStore, updateSettings, useSettings } from "@/features/settings/settings-store";
 import {
   isSettingsSection,
+  closeSettings,
   openSettings,
-  setPresentation,
   useWindowEvents,
   useWindowVisible,
 } from "@/features/window-controls/window-state";
@@ -36,15 +36,17 @@ export function Companion() {
   const conversation = useConversation(remoteId);
 
   const newConversation = useCallback(() => {
+    closeSettings();
     void aui.threads().switchToNewThread();
   }, [aui]);
 
   const onNavigate = useCallback(
     (navigation: Navigate) => {
       if (navigation.target === "settings") openSettings(navigation.section);
-      else if (navigation.target === "conversation")
+      else if (navigation.target === "conversation") {
+        closeSettings();
         void aui.threads().switchToThread(navigation.id);
-      else newConversation();
+      } else newConversation();
     },
     [aui, newConversation],
   );
@@ -104,7 +106,11 @@ export function Companion() {
       setTheme: async (theme) => {
         await updateSettings({ theme });
       },
-      setWindowMode: (mode) => setPresentation(mode),
+      setWindowMode: async (mode) => {
+        if (mode === "expanded")
+          await api.showMain(remoteId ? { target: "conversation", id: remoteId } : null);
+        else await api.showCompanion();
+      },
       openSettings: (section) => openSettings(isSettingsSection(section) ? section : "general"),
       newConversation,
       renameConversation: (name) => {
@@ -112,7 +118,7 @@ export function Companion() {
         return Promise.resolve();
       },
     }),
-    [aui, newConversation],
+    [aui, newConversation, remoteId],
   );
 
   const hasWorkspace = Boolean(conversation?.workspacePath);
@@ -120,9 +126,8 @@ export function Companion() {
     () => [
       { description: "The app's colour theme setting", value: settings.theme },
       {
-        description:
-          "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
-        value: settings.presentation,
+        description: "The current window: main desktop workspace or companion",
+        value: windowRole(),
       },
       { description: "Title of the current conversation", value: title || "New conversation" },
       {
@@ -130,7 +135,7 @@ export function Companion() {
         value: hasWorkspace ? "yes" : "no",
       },
     ],
-    [settings.theme, settings.presentation, title, hasWorkspace],
+    [settings.theme, title, hasWorkspace],
   );
 
   return (
