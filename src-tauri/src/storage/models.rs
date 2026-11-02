@@ -152,6 +152,9 @@ pub struct ConversationSummary {
     pub model_settings: ModelSettings,
     pub workspace_path: Option<String>,
     pub archived: bool,
+    pub pinned: bool,
+    pub last_message_at: Option<i64>,
+    pub matched_excerpt: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -163,6 +166,25 @@ pub struct ThreadSnapshot {
     pub conversation: ConversationSummary,
     pub messages: Vec<StoredMessage>,
     pub head_id: Option<String>,
+}
+
+/// Branch controls never need alternate message bodies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchHead {
+    pub id: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchPage {
+    pub conversation: ConversationSummary,
+    pub messages: Vec<StoredMessage>,
+    pub head_id: Option<String>,
+    /// The first displayed message keeps its canonical parent; this cursor fetches that earlier turn.
+    pub next_cursor: Option<String>,
+    pub branches: Vec<BranchHead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]

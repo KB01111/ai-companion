@@ -48,6 +48,96 @@ pub async fn conversation_page(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn archived_conversation_page(
+    db: State<'_, Db>,
+    after: Option<String>,
+) -> CmdResult<crate::storage::models::ConversationPage> {
+    Ok(db.call(move |c| conversations::archived_page(c, after.as_deref())).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_conversation_archived(app: AppHandle, db: State<'_, Db>, id: String, archived: bool) -> CmdResult<()> {
+    check_id(&id)?;
+    let changed = id.clone();
+    db.call(move |c| conversations::set_archived(c, &id, archived)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &changed, false);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_conversation_pinned(app: AppHandle, db: State<'_, Db>, id: String, pinned: bool) -> CmdResult<()> {
+    check_id(&id)?;
+    let changed = id.clone();
+    db.call(move |c| conversations::set_pinned(c, &id, pinned)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &changed, false);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn select_branch(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    id: String,
+    head_id: String,
+) -> CmdResult<()> {
+    check_id(&id)?;
+    check_id(&head_id)?;
+    runtime.select_branch(id.clone(), head_id).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn fork_conversation(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    id: String,
+    head_id: String,
+) -> CmdResult<ConversationSummary> {
+    check_id(&id)?;
+    check_id(&head_id)?;
+    let fork = runtime.fork_conversation(id, head_id).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &fork.id, false);
+    Ok(fork)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn load_branch_page(
+    db: State<'_, Db>,
+    runtime: State<'_, AgentRuntime>,
+    id: String,
+    head_id: Option<String>,
+    before: Option<String>,
+    limit: Option<u32>,
+) -> CmdResult<crate::storage::models::BranchPage> {
+    check_id(&id)?;
+    let pending = runtime.unsaved_runs();
+    let mut page = db
+        .call(move |c| {
+            messages::branch_page(c, &id, head_id.as_deref(), before.as_deref(), limit.unwrap_or(40) as usize)
+        })
+        .await?;
+    for retained in pending {
+        if retained.message.conversation_id == page.conversation.id {
+            if let Some(existing) = page.messages.iter_mut().find(|m| m.id == retained.message.id) {
+                let mut msg = retained.message;
+                msg.created_at = existing.created_at;
+                msg.status = crate::storage::models::MessageStatus::Error;
+                msg.error = Some("Answer not saved. Retry save or discard the retained answer.".into());
+                *existing = msg;
+            }
+        }
+    }
+    Ok(page)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
     Ok(db.call(move |c| conversations::get(c, &id)).await?)

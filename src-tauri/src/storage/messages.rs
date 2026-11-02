@@ -119,6 +119,110 @@ pub fn branch(conn: &Connection, conversation_id: &str, leaf_id: &str) -> AppRes
     Ok(chain)
 }
 
+/// Walk only IDs/roles to locate the page, then decode bodies for complete turns on that page.
+pub fn branch_page(
+    conn: &Connection,
+    conversation_id: &str,
+    head_id: Option<&str>,
+    before: Option<&str>,
+    limit: usize,
+) -> AppResult<super::models::BranchPage> {
+    use super::{
+        conversations,
+        models::{BranchHead, BranchPage},
+    };
+    let conversation = conversations::get(conn, conversation_id)?;
+    let head_id = head_id.map(str::to_owned).or(conversations::head(conn, conversation_id)?);
+    let mut stmt=conn.prepare("SELECT m.id,m.created_at FROM messages m WHERE m.conversation_id=?1 AND NOT EXISTS (SELECT 1 FROM messages child WHERE child.conversation_id=?1 AND child.parent_id=m.id) ORDER BY m.created_at,m.rowid")?;
+    let mut branches = stmt
+        .query_map([conversation_id], |r| Ok(BranchHead { id: r.get(0)?, created_at: r.get(1)? }))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut cursor = head_id.clone();
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    let mut found = before.is_none();
+    let mut next_cursor = None;
+    while let Some(id) = cursor {
+        if !seen.insert(id.clone()) || seen.len() > 10_000 {
+            return Err(AppError::Database("message tree contains a cycle or is too deep".into()));
+        }
+        let node: Option<(String, Option<String>, String)> = conn
+            .query_row("SELECT conversation_id,parent_id,role FROM messages WHERE id=?1", [&id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
+        let (owner, parent, role) = node.ok_or_else(|| AppError::NotFound("branch message not found".into()))?;
+        if owner != conversation_id {
+            return Err(AppError::Security("branch belongs to a different conversation".into()));
+        }
+        if before == Some(id.as_str()) {
+            found = true;
+        }
+        if found {
+            ids.push(id);
+            if ids.len() >= limit.clamp(2, 200) && role == "user" {
+                next_cursor = parent;
+                break;
+            }
+        }
+        cursor = parent;
+    }
+    if !found {
+        return Err(AppError::InvalidInput("cursor is not on the selected branch".into()));
+    }
+    ids.reverse();
+    let messages = ids
+        .iter()
+        .map(|id| get(conn, id)?.ok_or_else(|| AppError::NotFound("message not found".into())))
+        .collect::<AppResult<Vec<_>>>()?;
+    if let Some(head) = &head_id {
+        if !branches.iter().any(|b| &b.id == head) {
+            let at = conn.query_row("SELECT created_at FROM messages WHERE id=?1", [head], |r| r.get(0))?;
+            branches.push(BranchHead { id: head.clone(), created_at: at });
+        }
+    }
+    Ok(BranchPage { conversation, messages, head_id, next_cursor, branches })
+}
+
+/// Fork only the selected ancestry. Fresh message IDs leave both conversations independent.
+/// Asset ownership can be copied here transactionally when message assets are introduced.
+pub fn fork(conn: &Connection, conversation_id: &str, head_id: &str) -> AppResult<super::models::ConversationSummary> {
+    use super::conversations;
+    let source = conversations::get(conn, conversation_id)?;
+    let chain = branch(conn, conversation_id, head_id)?;
+    let tx = conn.unchecked_transaction()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    conversations::create(
+        &tx,
+        &id,
+        source.provider.as_deref(),
+        source.model.as_deref(),
+        source.workspace_path.as_deref(),
+    )?;
+    tx.execute(
+        "UPDATE conversations SET title=?2,title_is_custom=1,model_settings_json=?3 WHERE id=?1",
+        params![id, format!("{} (branch)", source.title), serde_json::to_string(&source.model_settings)?],
+    )?;
+    let mut parent = None;
+    for mut message in chain {
+        message.id = uuid::Uuid::new_v4().to_string();
+        message.conversation_id = id.clone();
+        message.parent_id = parent;
+        if message.status == MessageStatus::Running {
+            message.status = MessageStatus::Incomplete;
+            message.stop_reason = Some("interrupted".into());
+        }
+        upsert(&tx, &message)?;
+        parent = Some(message.id);
+    }
+    if let Some(head) = parent {
+        conversations::set_head(&tx, &id, &head)?;
+    }
+    let result = conversations::get(&tx, &id)?;
+    tx.commit()?;
+    Ok(result)
+}
+
 /// Recover from a crash or quit mid-run. Partial assistant content is kept but flagged.
 pub fn mark_interrupted(conn: &Connection) -> AppResult<usize> {
     let now = now_ms();
@@ -160,6 +264,49 @@ mod tests {
         })
         .unwrap();
         db
+    }
+
+    #[test]
+    fn pages_complete_turns_and_forks_with_independent_ids() {
+        let db = setup();
+        db.with(|c| {
+            let mut parent = None;
+            for n in 0..130 {
+                let id = format!("m{n:03}");
+                upsert(
+                    c,
+                    &msg(
+                        &id,
+                        parent.as_deref(),
+                        if n % 2 == 0 { MessageRole::User } else { MessageRole::Assistant },
+                        "text",
+                    ),
+                )?;
+                parent = Some(id);
+            }
+            upsert(c, &msg("alternate", Some("m128"), MessageRole::Assistant, "different"))?;
+            conversations::set_head(c, "c1", "m129")?;
+            let newest = branch_page(c, "c1", None, None, 25)?;
+            assert_eq!(newest.messages.len(), 26);
+            assert_eq!(newest.messages[0].id, "m104");
+            assert_eq!(newest.messages[0].parent_id.as_deref(), Some("m103"));
+            assert_eq!(newest.branches.len(), 2);
+            let older = branch_page(c, "c1", Some("m129"), newest.next_cursor.as_deref(), 25)?;
+            assert_eq!(older.messages.last().unwrap().id, "m103");
+            assert_eq!(older.messages.first().unwrap().role, MessageRole::User);
+            assert!(branch_page(c, "c2", Some("m129"), None, 25).is_err());
+            assert!(branch_page(c, "c1", Some("alternate"), Some("m129"), 25).is_err());
+            let fork = fork(c, "c1", "alternate")?;
+            let copied = branch(c, &fork.id, &conversations::head(c, &fork.id)?.unwrap())?;
+            assert_eq!(copied.len(), 130);
+            assert!(copied
+                .iter()
+                .all(|m| m.conversation_id == fork.id && !m.id.starts_with('m') && m.id != "alternate"));
+            conversations::delete(c, "c1")?;
+            assert_eq!(list_for_conversation(c, &fork.id)?.len(), 130);
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

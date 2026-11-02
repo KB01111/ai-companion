@@ -22,6 +22,7 @@ import { copilotBridge } from "@/copilot/bridge";
 import { awaitApproval, forgetTools, markFailed, markRunning } from "./approvals-store";
 import { RunContent } from "./run-content";
 import { resolveConversationId } from "./thread-adapters";
+import { canonicalParent } from "./paged-history";
 
 /** Minimum time between content snapshots while text streams (about two frames). */
 const FRAME_MS = 32;
@@ -78,7 +79,10 @@ export const tauriChatModel: ChatModelAdapter = {
     if (!conversationId) throw new Error("The conversation has not been created yet.");
     if (last?.role !== "user") throw new Error("There is no user message to answer.");
 
-    const parentId = messages.length >= 2 ? (messages[messages.length - 2]?.id ?? null) : null;
+    const parentId = canonicalParent(
+      conversationId,
+      messages.length >= 2 ? (messages[messages.length - 2]?.id ?? null) : null,
+    );
     const extras = copilotBridge.runExtras();
     const conversation = getConversation(conversationId);
     const assistantMessageId = unstable_assistantMessageId ?? newId();

@@ -32,6 +32,7 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "history_ownership",
         sql: include_str!("../../migrations/0002_history_ownership.sql"),
     },
+    Migration { version: 3, name: "chat_navigation", sql: include_str!("../../migrations/0003_chat_navigation.sql") },
 ];
 
 pub fn now_ms() -> i64 {
@@ -200,7 +201,7 @@ mod tests {
         let path = dir.path().join("app.db");
         let db = Db::open_with_migrations(&path, &MIGRATIONS[..1]).unwrap();
         db.with(|c| {
-            conversations::create(c, "kept", None, None, None)?;
+            c.execute("INSERT INTO conversations(id,created_at,updated_at) VALUES('kept',1,1)", [])?;
             audit::tool_started(c, "orphan", "missing-run", "missing-chat", "call", "read", "path")?;
             audit::approval_requested(
                 c,

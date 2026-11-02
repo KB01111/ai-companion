@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAui, useAuiState, type AssistantRuntime } from "@assistant-ui/react";
 import { events } from "@/bindings";
-import { api, hasNativeBackend } from "@/lib/tauri";
+import { hasNativeBackend } from "@/lib/tauri";
 import { nativeEventWindow } from "@/features/window-controls/window-role";
 import { putConversation } from "@/features/conversations/conversation-store";
 import { loadSettings } from "@/features/settings/settings-store";
@@ -9,6 +9,7 @@ import { refreshProviders } from "@/features/settings/providers-store";
 import { visibilityStore } from "@/features/window-controls/window-state";
 import { acceptSharedState, historyChanges } from "./shared-state";
 import { toRepository } from "./thread-adapters";
+import { loadPagedHistory } from "./paged-history";
 import { conversationRuns, releaseReconciledRun } from "./conversation-run";
 
 /** Refreshes caches in place; never remounts/replaces a runtime or imports into a live owner. */
@@ -47,7 +48,7 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
         return;
       }
       const completed = conversationRuns.get()[id];
-      const snapshot = await api.loadThread(id);
+      const snapshot = await loadPagedHistory(id);
       if (disposed || token !== generation || aui.threadListItem().getState().remoteId !== id)
         return;
       putConversation(snapshot.conversation);

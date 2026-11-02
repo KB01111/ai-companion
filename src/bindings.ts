@@ -42,6 +42,12 @@ export const commands = {
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
 	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
+	archivedConversationPage: (after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("archived_conversation_page", { after })),
+	setConversationArchived: (id: string, archived: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_conversation_archived", { id, archived })),
+	setConversationPinned: (id: string, pinned: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_conversation_pinned", { id, pinned })),
+	selectBranch: (id: string, headId: string) => typedError<null, CommandError>(__TAURI_INVOKE("select_branch", { id, headId })),
+	forkConversation: (id: string, headId: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("fork_conversation", { id, headId })),
+	loadBranchPage: (id: string, headId: string | null, before: string | null, limit: number | null) => typedError<BranchPage, CommandError>(__TAURI_INVOKE("load_branch_page", { id, headId, before, limit })),
 	getConversation: (id: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("get_conversation", { id })),
 	exportConversation: (id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_conversation", { id })),
 	backupData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("backup_data")),
@@ -144,6 +150,7 @@ export type AppInfo = {
 
 export type AppSettings = {
 	theme?: Theme,
+	textSize?: number,
 	graphicsEnabled?: boolean,
 	graphicsProfile?: GraphicsProfile,
 	/**  0.0 to 1.0 */
@@ -180,6 +187,21 @@ export type ApprovalPreview = {
 	diff: DiffPreview | null,
 };
 
+/**  Branch controls never need alternate message bodies. */
+export type BranchHead = {
+	id: string,
+	createdAt: number,
+};
+
+export type BranchPage = {
+	conversation: ConversationSummary,
+	messages: StoredMessage[],
+	headId: string | null,
+	/**  The first displayed message keeps its canonical parent; this cursor fetches that earlier turn. */
+	nextCursor: string | null,
+	branches: BranchHead[],
+};
+
 /**  The error shape the frontend receives. */
 export type CommandError = {
 	code: ErrorCode,
@@ -204,6 +226,9 @@ export type ConversationSummary = {
 	modelSettings: ModelSettings,
 	workspacePath: string | null,
 	archived: boolean,
+	pinned: boolean,
+	lastMessageAt: number | null,
+	matchedExcerpt: string | null,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -319,6 +344,7 @@ export type SandboxStatus = {
 /**  A partial update. Absent fields are left alone; `lastConversationId: ""` clears it. */
 export type SettingsPatch = {
 	theme?: Theme | null,
+	textSize?: number | null,
 	graphicsEnabled?: boolean | null,
 	graphicsProfile?: GraphicsProfile | null,
 	auroraIntensity?: number | null,

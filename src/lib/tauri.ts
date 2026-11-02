@@ -79,6 +79,20 @@ export const api = {
   listConversations: (query: string | null = null) => unwrap(commands.listConversations(query)),
   conversationPage: (query: string | null = null, after: string | null = null) =>
     unwrap(commands.conversationPage(query, after)),
+  archivedConversationPage: (after: string | null = null) =>
+    unwrap(commands.archivedConversationPage(after)),
+  setConversationArchived: (id: string, archived: boolean) =>
+    unwrap(commands.setConversationArchived(id, archived)),
+  setConversationPinned: (id: string, pinned: boolean) =>
+    unwrap(commands.setConversationPinned(id, pinned)),
+  selectBranch: (id: string, headId: string) => unwrap(commands.selectBranch(id, headId)),
+  forkConversation: (id: string, headId: string) => unwrap(commands.forkConversation(id, headId)),
+  loadBranchPage: (
+    id: string,
+    headId: string | null = null,
+    before: string | null = null,
+    limit: number | null = null,
+  ) => unwrap(commands.loadBranchPage(id, headId, before, limit)),
   getConversation: (id: string) => unwrap(commands.getConversation(id)),
   exportConversation: (id: string) => unwrap(commands.exportConversation(id)),
   backupData: () => unwrap(commands.backupData()),

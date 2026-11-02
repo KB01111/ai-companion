@@ -12,7 +12,8 @@ const { api } = vi.hoisted(() => ({
     createConversation: vi.fn(),
     renameConversation: vi.fn(),
     deleteConversation: vi.fn(),
-    loadThread: vi.fn(),
+    loadBranchPage: vi.fn(),
+    setConversationArchived: vi.fn(),
   },
 }));
 vi.mock("@/lib/tauri", () => ({ api }));
@@ -234,16 +235,20 @@ describe("toRepository", () => {
 
 describe("history adapter", () => {
   it("loads the stored thread and remembers its conversation metadata", async () => {
-    api.loadThread.mockResolvedValue(snapshot([message({ id: "u1" })], "u1"));
+    api.loadBranchPage.mockResolvedValue({
+      ...snapshot([message({ id: "u1" })], "u1"),
+      nextCursor: null,
+      branches: [],
+    });
     const result = await createHistoryAdapter(() => "conv1").load();
-    expect(api.loadThread).toHaveBeenCalledWith("conv1");
+    expect(api.loadBranchPage).toHaveBeenCalledWith("conv1");
     expect(result.messages).toHaveLength(1);
     expect(getConversation("conv1")?.model).toBe("gpt-test");
   });
 
   it("loads nothing for a thread that has no conversation yet", async () => {
     expect(await createHistoryAdapter(() => undefined).load()).toEqual({ messages: [] });
-    expect(api.loadThread).not.toHaveBeenCalled();
+    expect(api.loadBranchPage).not.toHaveBeenCalled();
   });
 
   it("never writes: the backend is the only writer of messages", async () => {
@@ -263,8 +268,8 @@ describe("thread list adapter", () => {
     });
     const { threads } = await threadListAdapter.list();
     expect(threads).toEqual([
-      { status: "regular", remoteId: "a", title: "A" },
-      { status: "regular", remoteId: "b", title: "B" },
+      { status: "regular", remoteId: "a", title: "A", lastMessageAt: new Date(1_700_000_000_000) },
+      { status: "regular", remoteId: "b", title: "B", lastMessageAt: new Date(1_700_000_000_000) },
     ]);
     expect(getConversation("b")?.title).toBe("B");
   });
@@ -290,8 +295,14 @@ describe("thread list adapter", () => {
     expect(getConversation("c1")).toBeUndefined();
   });
 
-  it("does not support archiving, and says so", async () => {
-    await expect(threadListAdapter.archive("c1")).rejects.toThrow(/not supported/i);
+  it("archives and restores through the backend", async () => {
+    conversationStore.set({ c1: conversation({ id: "c1" }) });
+    await threadListAdapter.archive("c1");
+    expect(api.setConversationArchived).toHaveBeenLastCalledWith("c1", true);
+    expect(getConversation("c1")?.archived).toBe(true);
+    await threadListAdapter.unarchive!("c1");
+    expect(api.setConversationArchived).toHaveBeenLastCalledWith("c1", false);
+    expect(getConversation("c1")?.archived).toBe(false);
   });
 
   it("fetches a single thread's header", async () => {
@@ -300,6 +311,7 @@ describe("thread list adapter", () => {
       status: "regular",
       remoteId: "conv1",
       title: "New chat",
+      lastMessageAt: new Date(1_700_000_000_000),
     });
   });
 });

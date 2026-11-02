@@ -16,10 +16,12 @@ function SearchRow({
   conversation: c,
   onChanged,
   onDeleted,
+  onRemoved,
 }: {
   conversation: ConversationSummary;
   onChanged: (c: ConversationSummary) => void;
   onDeleted: (id: string) => void;
+  onRemoved: (id: string) => void;
 }) {
   const aui = useAui();
   const selected = useAuiState((s) => s.threadListItem.remoteId);
@@ -51,6 +53,19 @@ function SearchRow({
     try {
       await api.deleteConversation(c.id);
       onDeleted(c.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function archive() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.setConversationArchived(c.id, !c.archived);
+      onRemoved(c.id);
+      await aui.threads().reload();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -140,6 +155,42 @@ function SearchRow({
           </>
         )}
       </div>
+      {c.matchedExcerpt && (
+        <p className="px-2.5 pb-1 text-xs text-muted-foreground">{c.matchedExcerpt}</p>
+      )}
+      <div className="flex gap-1 px-2">
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 px-1 text-[11px]"
+          disabled={busy}
+          onClick={() => void archive()}
+        >
+          {c.archived ? "Restore" : "Archive"}
+        </Button>
+        {!c.archived && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 px-1 text-[11px]"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true);
+              setError("");
+              void api
+                .setConversationPinned(c.id, !c.pinned)
+                .then(() => {
+                  onChanged({ ...c, pinned: !c.pinned });
+                  return aui.threads().reload();
+                })
+                .catch((e: unknown) => setError(errorMessage(e)))
+                .finally(() => setBusy(false));
+            }}
+          >
+            {c.pinned ? "Unpin" : "Pin"}
+          </Button>
+        )}
+      </div>
       {error && (
         <p role="alert" className="px-2 py-1 text-xs text-destructive">
           {error}
@@ -150,7 +201,13 @@ function SearchRow({
 }
 
 /** Search has its own cursor and can open IDs outside the already-loaded history pages. */
-export function ConversationSearch({ query }: { query: string }) {
+export function ConversationSearch({
+  query,
+  archived = false,
+}: {
+  query: string;
+  archived?: boolean;
+}) {
   const revision = useStore(historyRevision);
   const generation = useRef(0);
   const [retry, setRetry] = useState(0);
@@ -161,8 +218,7 @@ export function ConversationSearch({ query }: { query: string }) {
     const token = ++generation.current;
     const timer = window.setTimeout(() => {
       setState({ query, conversations: [], nextCursor: null, loading: true, error: "" });
-      void api
-        .conversationPage(query)
+      void (archived ? api.archivedConversationPage() : api.conversationPage(query))
         .then((page) => {
           if (generation.current !== token) return;
           putConversations(page.conversations);
@@ -183,12 +239,14 @@ export function ConversationSearch({ query }: { query: string }) {
       generation.current = token + 1;
       window.clearTimeout(timer);
     };
-  }, [query, revision, retry]);
+  }, [query, archived, revision, retry]);
   async function more() {
     const token = generation.current;
     setState((s) => ({ ...s, loading: true, error: "" }));
     try {
-      const page = await api.conversationPage(query, state.nextCursor);
+      const page = await (archived
+        ? api.archivedConversationPage(state.nextCursor)
+        : api.conversationPage(query, state.nextCursor));
       if (token !== generation.current) return;
       putConversations(page.conversations);
       setState((s) => ({
@@ -228,6 +286,9 @@ export function ConversationSearch({ query }: { query: string }) {
               conversations: s.conversations.filter((old) => old.id !== id),
             }))
           }
+          onRemoved={(id) =>
+            setState((s) => ({ ...s, conversations: s.conversations.filter((c) => c.id !== id) }))
+          }
         />
       ))}
       {state.loading && (
@@ -250,7 +311,7 @@ export function ConversationSearch({ query }: { query: string }) {
       )}
       {state.nextCursor && (
         <Button variant="outline" size="sm" disabled={state.loading} onClick={() => void more()}>
-          More search results
+          {archived ? "More archived conversations" : "More search results"}
         </Button>
       )}
     </>

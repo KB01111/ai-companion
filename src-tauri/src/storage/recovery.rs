@@ -700,7 +700,7 @@ mod tests {
         let primary = dir.path().join("companion.db");
         let db = Db::open_with_migrations(&primary, &crate::storage::MIGRATIONS[..1]).unwrap();
         db.with(|c| {
-            conversations::create(c, "kept", None, None, None)?;
+            c.execute("INSERT INTO conversations(id,created_at,updated_at) VALUES('kept',1,1)", [])?;
             Ok(())
         })
         .unwrap();

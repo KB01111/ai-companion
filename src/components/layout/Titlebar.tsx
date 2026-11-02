@@ -31,6 +31,7 @@ interface TitlebarProps {
   conversationId?: string | undefined;
   onToggleHistory: () => void;
   onNewConversation: () => void;
+  navigationOpen?: boolean;
 }
 const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-accent-foreground";
 const safe = (action: Promise<unknown>) =>
@@ -41,6 +42,7 @@ export function Titlebar({
   conversationId,
   onToggleHistory,
   onNewConversation,
+  navigationOpen,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
   const { alwaysOnTop } = useSettings();
@@ -82,6 +84,7 @@ export function Titlebar({
         <div className="no-drag flex items-center gap-1">
           <TooltipIconButton
             tooltip="Conversations"
+            aria-expanded={navigationOpen}
             className={iconButton}
             onClick={onToggleHistory}
           >
@@ -108,7 +111,8 @@ export function Titlebar({
           </span>
           <TooltipIconButton
             tooltip="Conversations"
-            className={cn(iconButton, "ml-auto min-[960px]:hidden")}
+            aria-expanded={navigationOpen}
+            className={cn(iconButton, "ml-auto")}
             onClick={onToggleHistory}
           >
             <History />

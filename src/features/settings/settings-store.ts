@@ -15,6 +15,7 @@ import { api } from "@/lib/tauri";
  */
 export type Settings = {
   theme: Theme;
+  textSize: number;
   graphicsEnabled: boolean;
   graphicsProfile: GraphicsProfile;
   auroraIntensity: number;
@@ -37,6 +38,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
+  textSize: 0,
   graphicsEnabled: true,
   graphicsProfile: "balanced",
   auroraIntensity: 0.6,
@@ -61,6 +63,7 @@ export function normalizeSettings(raw: AppSettings): Settings {
   const d = DEFAULT_SETTINGS;
   return {
     theme: raw.theme ?? d.theme,
+    textSize: raw.textSize ?? d.textSize,
     graphicsEnabled: raw.graphicsEnabled ?? d.graphicsEnabled,
     graphicsProfile: raw.graphicsProfile ?? d.graphicsProfile,
     auroraIntensity: raw.auroraIntensity ?? d.auroraIntensity,

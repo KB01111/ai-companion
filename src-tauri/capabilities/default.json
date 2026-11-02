@@ -9,6 +9,12 @@
   "permissions": [
     "allow-open-external",
     "allow-conversation-page",
+    "allow-archived-conversation-page",
+    "allow-set-conversation-archived",
+    "allow-set-conversation-pinned",
+    "allow-select-branch",
+    "allow-fork-conversation",
+    "allow-load-branch-page",
     "allow-get-conversation",
     "allow-export-conversation",
     "allow-backup-data",

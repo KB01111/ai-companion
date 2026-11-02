@@ -319,6 +319,38 @@ mod cancellation_tests {
     }
 
     #[tokio::test]
+    async fn branch_navigation_cannot_change_an_active_runs_ancestry() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            conversations::create(c, "c", None, None, None)?;
+            c.execute("INSERT INTO messages(id,conversation_id,role,created_at) VALUES('head','c','user',1)", [])?;
+            conversations::set_head(c, "c", "head")?;
+            Ok(())
+        })
+        .unwrap();
+        let rt = AgentRuntime::new(
+            db.clone(),
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        );
+        rt.inner.runs.lock().unwrap().insert(
+            "run".into(),
+            ActiveRun {
+                conversation_id: "c".into(),
+                token: CancellationToken::new(),
+                persistence_error: Arc::new(Mutex::new(None)),
+            },
+        );
+        assert!(rt.select_branch("c".into(), "head".into()).await.is_err());
+        assert!(rt.fork_conversation("c".into(), "head".into()).await.is_err());
+        rt.inner.runs.lock().unwrap().clear();
+        rt.select_branch("c".into(), "head".into()).await.unwrap();
+        assert!(rt.fork_conversation("c".into(), "head".into()).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn failed_final_save_and_publication_hold_admission_until_the_answer_is_pending() {
         let db = Db::open_in_memory().unwrap();
         let message = StoredMessage {
@@ -693,6 +725,30 @@ impl AgentRuntime {
                 conversations::get(c, &id)
             })
             .await
+    }
+
+    pub async fn select_branch(&self, id: String, head: String) -> AppResult<()> {
+        let _guard = self.inner.lifecycle.lock().await;
+        if self.is_running(&id) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == id) {
+            return Err(AppError::InvalidInput(
+                "Stop the assistant and save or discard its answer before switching branches.".into(),
+            ));
+        }
+        self.inner.db.call(move |c| conversations::set_head(c, &id, &head)).await
+    }
+
+    pub async fn fork_conversation(
+        &self,
+        id: String,
+        head: String,
+    ) -> AppResult<crate::storage::models::ConversationSummary> {
+        let _guard = self.inner.lifecycle.lock().await;
+        if self.is_running(&id) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == id) {
+            return Err(AppError::InvalidInput(
+                "Stop the assistant and save or discard its answer before forking.".into(),
+            ));
+        }
+        self.inner.db.call(move |c| messages::fork(c, &id, &head)).await
     }
 
     fn workspace_access(&self, id: &str) -> Arc<tokio::sync::RwLock<u64>> {

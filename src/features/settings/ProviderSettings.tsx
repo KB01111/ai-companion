@@ -4,14 +4,17 @@ import { EyeSlashIcon as EyeOff } from "@phosphor-icons/react/dist/csr/EyeSlash"
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { TrashIcon as Trash2 } from "@phosphor-icons/react/dist/csr/Trash";
 import { useState } from "react";
+import { useAuiState } from "@assistant-ui/react";
 
-import type { ProviderId, ProviderStatus } from "@/bindings";
+import type { ModelInfo, ProviderId, ProviderStatus } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { refreshProviders, useProviders, useProviderLoadState } from "./providers-store";
+import { updateSettings } from "./settings-store";
+import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 
 type Outcome = { kind: "ok" | "error"; text: string } | null;
 
@@ -22,11 +25,15 @@ const KEY_HELP: Record<ProviderId, string> = {
 };
 
 function ProviderCard({ provider }: { provider: ProviderStatus }) {
+  const conversationId = useAuiState((s) => s.threadListItem.remoteId);
+  const conversation = useConversation(conversationId);
   const [key, setKey] = useState("");
   const [reveal, setReveal] = useState(false);
-  const [busy, setBusy] = useState<"test" | "save" | "remove" | null>(null);
+  const [busy, setBusy] = useState<"test" | "save" | "remove" | "setup" | "model" | null>(null);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [endpoint, setEndpoint] = useState(provider.customEndpoint ? provider.endpoint : "");
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [model, setModel] = useState("");
 
   async function run<T>(
     kind: NonNullable<typeof busy>,
@@ -55,6 +62,9 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
         )}
       </div>
       <p className="text-xs text-muted-foreground">{KEY_HELP[provider.id]}</p>
+      <p className="text-xs text-muted-foreground">
+        1. Enter a key. 2. Test the connection. 3. Choose your chat model.
+      </p>
 
       <div className="flex gap-2">
         <div className="relative flex-1">
@@ -132,6 +142,101 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
           </Button>
         )}
       </div>
+
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy !== null || (!key.trim() && !provider.hasKey)}
+        onClick={() =>
+          void run(
+            "setup",
+            async () => {
+              await api.testProvider(provider.id, key.trim() || null);
+              if (key.trim()) {
+                await api.saveApiKey(provider.id, key.trim());
+                setKey("");
+                await refreshProviders();
+              }
+              const available = await api.listModels(provider.id, true);
+              setModels(available);
+              setModel("");
+            },
+            () => ({
+              kind: "ok",
+              text: "Connection verified. Choose a model below, then use it to start chatting.",
+            }),
+          )
+        }
+      >
+        Test and choose model
+      </Button>
+      {models && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="text-xs text-muted-foreground">
+            Chat model
+            <select
+              className="ml-2 max-w-72 rounded-lg border bg-background p-2 text-foreground"
+              aria-label={`${provider.label} chat model`}
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+            >
+              <option value="">Choose a model</option>
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name || m.id}
+                </option>
+              ))}
+            </select>
+          </label>
+          {models.length === 0 && (
+            <p className="text-xs text-muted-foreground">
+              This server did not list models. Enter its model identifier.
+            </p>
+          )}
+          {models.length === 0 && (
+            <Input
+              aria-label={`${provider.label} model identifier`}
+              value={model}
+              maxLength={200}
+              onChange={(e) => setModel(e.target.value)}
+            />
+          )}
+          <Button
+            size="sm"
+            disabled={busy !== null || !model.trim()}
+            onClick={() =>
+              void run(
+                "model",
+                async () => {
+                  if (conversationId)
+                    putConversation(
+                      await api.setConversationModel(
+                        conversationId,
+                        provider.id,
+                        model.trim(),
+                        conversation?.modelSettings ?? {
+                          temperature: null,
+                          maxOutputTokens: null,
+                          contextWindow: null,
+                        },
+                      ),
+                    );
+                  await updateSettings({
+                    defaultProvider: provider.id,
+                    defaultModel: model.trim(),
+                  });
+                },
+                () => ({
+                  kind: "ok",
+                  text: "Model selected. Use Back to chat to send your first message.",
+                }),
+              )
+            }
+          >
+            Use model
+          </Button>
+        </div>
+      )}
 
       {outcome && (
         <p

@@ -1,0 +1,63 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, expect, it, vi } from "vitest";
+const h = vi.hoisted(() => ({
+  testProvider: vi.fn(),
+  saveApiKey: vi.fn(),
+  listModels: vi.fn(),
+  updateSettings: vi.fn(),
+  listProviders: vi.fn(),
+}));
+vi.mock("@assistant-ui/react", () => ({ useAuiState: () => undefined }));
+vi.mock("@/lib/tauri", () => ({ api: h, errorMessage: (e: unknown) => String(e) }));
+import { ProviderSettings } from "./ProviderSettings";
+import { refreshProviders } from "./providers-store";
+import { settingsStore, DEFAULT_SETTINGS } from "./settings-store";
+const provider = {
+  id: "openai",
+  label: "OpenAI",
+  hasKey: false,
+  endpoint: "https://api.openai.com/v1",
+  defaultEndpoint: "https://api.openai.com/v1",
+  customEndpoint: false,
+};
+beforeEach(async () => {
+  Object.values(h).forEach((fn) => fn.mockReset());
+  h.listProviders.mockResolvedValue([provider]);
+  h.testProvider.mockResolvedValue("Connected");
+  h.saveApiKey.mockResolvedValue(undefined);
+  h.listModels.mockResolvedValue([
+    { id: "chosen-model", name: "Chosen model", contextWindow: null },
+  ]);
+  h.updateSettings.mockResolvedValue({
+    ...DEFAULT_SETTINGS,
+    defaultProvider: "openai",
+    defaultModel: "chosen-model",
+  });
+  settingsStore.set(DEFAULT_SETTINGS);
+  await refreshProviders();
+});
+it("guides a new key through testing, secure save and choosing a default chat model", async () => {
+  render(<ProviderSettings />);
+  await userEvent.type(screen.getByLabelText("OpenAI API key"), "new-secret");
+  await userEvent.click(screen.getByRole("button", { name: "Test and choose model" }));
+  await screen.findByLabelText("OpenAI chat model");
+  expect(h.testProvider).toHaveBeenCalledWith("openai", "new-secret");
+  expect(h.saveApiKey).toHaveBeenCalledWith("openai", "new-secret");
+  expect(h.testProvider.mock.invocationCallOrder[0]).toBeLessThan(
+    h.saveApiKey.mock.invocationCallOrder[0]!,
+  );
+  await userEvent.selectOptions(screen.getByLabelText("OpenAI chat model"), "chosen-model");
+  await userEvent.click(screen.getByRole("button", { name: "Use model" }));
+  await waitFor(() => expect(settingsStore.get().defaultModel).toBe("chosen-model"));
+  expect(screen.getByLabelText("OpenAI API key")).toHaveValue("");
+});
+it("does not save or discover models after a failed connectivity test", async () => {
+  h.testProvider.mockRejectedValue(new Error("Unauthorized"));
+  render(<ProviderSettings />);
+  await userEvent.type(screen.getByLabelText("OpenAI API key"), "bad-secret");
+  await userEvent.click(screen.getByRole("button", { name: "Test and choose model" }));
+  await screen.findByRole("alert");
+  expect(h.saveApiKey).not.toHaveBeenCalled();
+  expect(h.listModels).not.toHaveBeenCalled();
+});

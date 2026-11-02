@@ -219,7 +219,7 @@ html:not([data-window-visible="true"]) *::after {
   padding-top: 1.5rem;
 }
 [data-window-role="main"] .aui-thread-root {
-  font-size: 15px;
+  font-size: var(--chat-text-size, 15px);
   line-height: 1.7;
 }
 [data-window-role="main"] [data-slot="aui_composer-shell"] {
@@ -227,7 +227,37 @@ html:not([data-window-visible="true"]) *::after {
   box-shadow: var(--shadow-soft);
 }
 [data-window-role="companion"] .aui-composer-input {
-  font-size: 14px;
+  font-size: var(--chat-text-size, 14px);
+}
+[data-text-size="custom"] .aui-thread-root,
+[data-text-size="custom"] .aui-composer-input,
+[data-text-size="custom"] .aui-edit-composer-input,
+[data-text-size="custom"] .aui-assistant-message-content,
+[data-text-size="custom"] .aui-user-message-content {
+  font-size: var(--chat-text-size);
+}
+.aui-md .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.aui-md .hljs-keyword,
+.aui-md .hljs-selector-tag,
+.aui-md .hljs-built_in {
+  color: var(--link);
+}
+.aui-md .hljs-string,
+.aui-md .hljs-attr {
+  color: var(--success);
+}
+.aui-md .hljs-number,
+.aui-md .hljs-literal,
+.aui-md .hljs-title {
+  color: var(--link);
+}
+.aui-md .hljs-comment {
+  color: var(--muted-foreground);
+  font-style: italic;
 }
 .aui-composer-action-wrapper {
   align-items: flex-end;

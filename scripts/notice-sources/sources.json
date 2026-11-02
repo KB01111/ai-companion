@@ -359,5 +359,31 @@
         "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
       }
     ]
+  },
+  "JavaScript/remark-math/6.0.0": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
+    "revisionAuthority": "npm remark-math@6.0.0 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
+  },
+  "JavaScript/rehype-katex/7.0.1": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "88a9497e1ede93b958237c85edbf5651faeca7af",
+    "revisionAuthority": "npm rehype-katex@7.0.1 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
   }
 }

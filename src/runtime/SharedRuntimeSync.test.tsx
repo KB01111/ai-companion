@@ -27,7 +27,11 @@ const aui = {
 };
 vi.mock("@/lib/tauri", () => ({
   hasNativeBackend: () => true,
-  api: { loadThread: h.loadThread, getSettings: async () => ({}), listProviders: async () => [] },
+  api: {
+    loadBranchPage: h.loadThread,
+    getSettings: async () => ({}),
+    listProviders: async () => [],
+  },
 }));
 vi.mock("@/bindings", () => ({
   events: {
@@ -52,6 +56,8 @@ const snapshot = (title: string) => ({
   conversation: conversation({ title }),
   messages: [],
   headId: null,
+  nextCursor: null,
+  branches: [],
 });
 beforeEach(() => {
   conversationRuns.set({});

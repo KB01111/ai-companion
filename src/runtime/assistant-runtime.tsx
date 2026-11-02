@@ -13,7 +13,7 @@ import {
 } from "@assistant-ui/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
-import { api } from "@/lib/tauri";
+import { loadPagedHistory } from "./paged-history";
 
 import { tauriChatModel } from "./tauri-adapter";
 import {
@@ -72,7 +72,7 @@ export function AssistantRuntime({ children, threadId, onThreadIdChange }: Assis
         onResolved={async (answer) => {
           const id = answer.message.conversationId;
           if (resolveConversationId(currentThread.current) !== id) return;
-          const snapshot = await api.loadThread(id);
+          const snapshot = await loadPagedHistory(id);
           if (
             resolveConversationId(currentThread.current) === id &&
             !runtime.thread.getState().isRunning

@@ -16,6 +16,7 @@ import { putConversation, conversationStore } from "@/features/conversations/con
 
 import { toolLiveStore } from "./approvals-store";
 import { tauriChatModel } from "./tauri-adapter";
+import { historyPages } from "./paged-history";
 
 /** What the backend sends for a run, translated the way TauriAgent does. */
 function backendRun(
@@ -80,11 +81,29 @@ const completed: AgentEventPayload = {
 };
 
 beforeEach(() => {
+  historyPages.set({});
   stream.mockReset();
   toolLiveStore.set({});
   conversationStore.set({});
   putConversation(conversation({ id: "conv1", provider: "openai", model: "gpt-test" }));
   setAgentVisual("idle");
+});
+
+it("sends edits and regenerations at a truncated page boundary with their real backend parent", async () => {
+  historyPages.set({
+    conv1: {
+      conversation: conversation(),
+      messages: [{ id: "boundary", parentId: "hidden-parent" } as never],
+      headId: "answer",
+      nextCursor: "hidden-parent",
+      branches: [],
+    },
+  });
+  stream.mockImplementation(() => backendRun([completed]));
+  await drain(options([user("edited-user-id", "edited question")]));
+  expect(stream.mock.calls[0]![0].forwardedProps).toMatchObject({ parentId: "hidden-parent" });
+  await drain(options([user("boundary", "original question")]));
+  expect(stream.mock.calls[1]![0].forwardedProps).toMatchObject({ parentId: "hidden-parent" });
 });
 
 describe("tauriChatModel", () => {

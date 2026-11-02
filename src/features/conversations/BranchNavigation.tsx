@@ -1,0 +1,120 @@
+import { useRef, useState } from "react";
+import { useAui, useAuiState } from "@assistant-ui/react";
+import { Button } from "@/components/ui/button";
+import { api, errorMessage } from "@/lib/tauri";
+import { useStore } from "@/lib/store";
+import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
+import { earlierHistory, historyPages, loadPagedHistory } from "@/runtime/paged-history";
+import { toRepository } from "@/runtime/thread-adapters";
+import { putConversation } from "./conversation-store";
+
+/** An app-owned picker uses lightweight leaf metadata instead of loading alternate bodies. */
+export function BranchNavigation() {
+  const aui = useAui();
+  const id = useAuiState((s) => s.threadListItem.remoteId);
+  const running = useAuiState((s) => s.thread.isRunning);
+  const observed = useDisplayedConversationRun();
+  const pages = useStore(historyPages);
+  const page = id ? pages[id] : undefined;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const controls = useRef<HTMLDivElement>(null);
+  const disabled = busy || running || !!observed?.isBusy;
+  const current = () => aui.threadListItem().getState().remoteId === id;
+  async function act(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      if (current()) setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!id || !page?.headId) return null;
+  return (
+    <div
+      ref={controls}
+      className="mb-3 flex flex-wrap items-center gap-2 text-xs"
+      aria-label="Conversation branches"
+    >
+      {page.nextCursor && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={disabled}
+          onClick={() =>
+            void act(async () => {
+              const viewport = controls.current?.closest<HTMLElement>(
+                '[data-slot="aui_thread-viewport"]',
+              );
+              const top = viewport?.scrollTop ?? 0;
+              const height = viewport?.scrollHeight ?? 0;
+              const older = await earlierHistory(id);
+              if (current() && !aui.thread().getState().isRunning) {
+                aui.thread().import(toRepository(older));
+                requestAnimationFrame(() => {
+                  if (!current()) return;
+                  if (viewport) viewport.scrollTop = top + viewport.scrollHeight - height;
+                  if (!older.nextCursor)
+                    controls.current
+                      ?.querySelector<HTMLElement>("select:not(:disabled),button:not(:disabled)")
+                      ?.focus();
+                });
+              }
+            })
+          }
+        >
+          Load earlier messages
+        </Button>
+      )}
+      {page.branches.length > 1 && (
+        <label className="flex items-center gap-2 text-muted-foreground">
+          Branch
+          <select
+            aria-label="Selected branch"
+            className="max-w-52 rounded-md border bg-background p-1.5 text-foreground"
+            value={page.headId}
+            disabled={disabled}
+            onChange={(e) => {
+              const head = e.target.value;
+              void act(async () => {
+                await api.selectBranch(id, head);
+                const selected = await loadPagedHistory(id, true);
+                if (current() && !aui.thread().getState().isRunning)
+                  aui.thread().import(toRepository(selected));
+              });
+            }}
+          >
+            {page.branches.map((branch, index) => (
+              <option key={branch.id} value={branch.id}>
+                {index + 1} · {new Date(branch.createdAt).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={disabled}
+        onClick={() =>
+          void act(async () => {
+            const fork = await api.forkConversation(id, page.headId!);
+            putConversation(fork);
+            await aui.threads().reload();
+            if (current()) aui.threads().switchToThread(fork.id);
+          })
+        }
+      >
+        New chat from branch
+      </Button>
+      {error && (
+        <p role="alert" className="w-full text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
