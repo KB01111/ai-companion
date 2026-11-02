@@ -145,6 +145,10 @@ describe("AI Companion (two persistent native windows)", () => {
     );
     await browser.keys("Escape");
     await visible(true);
+    await $("button=Minimize").click();
+    await visible(false);
+    await activate();
+    await visible(true);
     await $("button*=Open companion").click();
     await select("companion");
     await visible(true);
@@ -323,9 +327,12 @@ describe("AI Companion (two persistent native windows)", () => {
     try {
       await new Promise<void>((done, reject) =>
         execFile(
-          "cargo",
-          ["run", "--quiet", "--example", "seed-e2e-approval"],
-          { cwd: resolve("src-tauri"), env: process.env, windowsHide: true, timeout: 90_000 },
+          resolve(
+            process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
+            "debug/examples/seed-e2e-approval.exe",
+          ),
+          [],
+          { env: process.env, windowsHide: true, timeout: 15_000 },
           (error) =>
             error ? reject(new Error("owned fixture seeding failed", { cause: error })) : done(),
         ),

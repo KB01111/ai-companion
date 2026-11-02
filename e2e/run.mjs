@@ -29,6 +29,26 @@ if (desktopBusy(inventory())) {
     "Close AI Companion and desktop test drivers before E2E; single-instance redirection is unsafe",
   );
 }
+// Build helpers before starting the desktop session; live Cargo compilation can outlast a
+// WebDriver command timeout after a formatter or another build touches the Rust sources.
+execFileSync(
+  "cargo",
+  [
+    "build",
+    "--manifest-path",
+    "src-tauri/Cargo.toml",
+    "--example",
+    "cleanup-profile",
+    "--example",
+    "seed-e2e-approval",
+  ],
+  { stdio: "inherit", windowsHide: true },
+);
+if (desktopBusy(inventory()))
+  throw new Error(
+    "AI Companion or a desktop driver started while preparing E2E; refusing shared-instance activation",
+  );
+const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
 const profile = mkdtempSync(join(tmpdir(), "ai-companion-e2e-"));
 const namespace = `e2e-${randomUUID()}`;
 process.stdout.write(`Isolated E2E profile: ${profile}; credential namespace: ${namespace}\n`);
@@ -103,8 +123,7 @@ function cleanup() {
     throw new Error(
       "Desktop processes still running; retained isolated profile without touching unrelated processes",
     );
-  execFileSync("cargo", ["run", "--quiet", "--example", "cleanup-profile", "--", namespace], {
-    cwd: resolve("src-tauri"),
+  execFileSync(join(target, "debug/examples/cleanup-profile.exe"), [namespace], {
     stdio: "inherit",
     windowsHide: true,
   });

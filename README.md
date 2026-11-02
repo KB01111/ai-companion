@@ -1,6 +1,6 @@
 # AI Companion
 
-A floating AI assistant for Windows 11. Press **Alt+Space** from any app, ask something, press **Esc**. It talks to
+A desktop AI workspace with a separate floating companion for Windows 11. Press **Alt+Space** from any app, ask something, press **Esc**. It talks to
 OpenAI, Anthropic or OpenRouter with **your own API key**, can read and (with your approval) edit files in a folder you
 choose, and can run a command in a Windows sandbox (again, only with your approval).
 
@@ -15,15 +15,25 @@ choose, and can run a command in a Windows sandbox (again, only with your approv
 
 ## Using it
 
-1. Start the app. It shows a small launcher and lives in the system tray. **Alt+Space** shows or hides it (if another
+1. Start the app to open the full workspace. **Alt+Space** shows or hides the separate companion (if another
    app already owns Alt+Space, such as PowerToys Run, it falls back to **Ctrl+Shift+Space** and tells you in Settings).
 2. **Settings → Providers**: paste an API key for OpenAI, Anthropic or OpenRouter. The key goes straight to Credential
    Manager. A custom endpoint (LM Studio, Ollama, vLLM, any OpenAI-compatible server) can be set per provider; plain
    `http://` is allowed only for loopback addresses.
-3. Pick a model, type, press Enter. The window grows into the conversation. Conversations are saved locally (SQLite)
-   and restored on the next start.
+3. Pick a model, type, press Enter. Both windows keep their own selected conversation and draft, with shared history
+   and settings. **Open in app** selects the companion's conversation in the workspace, including an active reply,
+   without restarting it. Either view can Stop or resolve an approval; a second send to a busy conversation is refused.
 4. Optional: choose a **workspace folder** (the folder button under the composer). The assistant may then list and read
    files inside it. Writing a file always shows you a diff and waits for **Approve**.
+
+Closing either window hides just that window; **Quit AI Companion** in the tray exits the app. Tray left-click and
+ordinary reopen show the workspace. The tray's **Open companion window** action and the shortcut show the companion.
+Escape and optional hide-on-blur apply to the companion; pinning affects only the companion. Windows autostart stays
+quiet in the tray, including a second `--autostart` launch while the app is already running.
+
+The workspace has persistent conversation navigation, with a keyboard-accessible drawer below 960px. Settings is a
+dedicated workspace view: General, Providers, Commands, Appearance, Data and About. Back to chat or Escape restores
+the composer and its draft. Companion Settings opens that workspace view.
 
 ### Approvals
 
@@ -117,7 +127,7 @@ fresh hosted billing/spending failures remain public-release blockers.
 
 - The webview loads only local files. The CSP allows no remote scripts or connections (`connect-src ipc:`); the
   webview cannot make network requests at all. Only Rust talks to providers.
-- Tauri capabilities grant the main window exactly the app's own commands plus three autostart calls; a test fails if
+- Tauri capabilities grant only the two local windows the app's own commands and individual required plugin calls; a test fails if
   the capability file and the registered commands drift apart, or if file-system, shell, HTTP or opener access appears.
 - File access is confined to the chosen workspace (no `..`, UNC paths, alternate data streams, reserved device names or
   link escapes), re-checked at execution time, and writes are atomic.
@@ -129,6 +139,9 @@ fresh hosted billing/spending failures remain public-release blockers.
 More detail, including the reasoning behind each decision: [docs/architecture.md](docs/architecture.md).
 
 ## What is and isn't verified
+
+Current two-window source, native E2E evidence and remaining hardware/live-provider limits are recorded in
+[desktop workspace verification](docs/verification-2026-11-02.md). Earlier baseline results below remain historical.
 
 The list below records the original development baseline, not production acceptance for the
 current release branch. Current release gates, fresh hosted billing failure and outstanding signed

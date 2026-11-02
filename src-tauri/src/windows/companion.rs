@@ -248,8 +248,8 @@ pub fn show_for(app: &AppHandle, label: &str) {
     if !w.is_focused().unwrap_or(false) {
         *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
     }
-    place_on_screen(app, &w, label == COMPANION && !ctl.is_visible());
     let _ = w.unminimize();
+    place_on_screen(app, &w, label == COMPANION && !ctl.is_visible());
     let shown = w.show().is_ok();
     focus(app, &w);
     set_visible(app, label, shown && w.is_visible().unwrap_or(false), true);
@@ -427,6 +427,11 @@ fn work_areas(w: &WebviewWindow) -> Vec<Rect> {
 /// Keep the window on a visible monitor. When it is being revealed, follow the cursor to the
 /// monitor the user is working on; otherwise only clamp it inside its current monitor's work area.
 fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
+    // Windows parks minimized windows at (-32000, -32000). Repositioning that icon triggers
+    // more move events instead of correcting the restored window, starving the event loop.
+    if w.is_minimized().unwrap_or(true) {
+        return;
+    }
     let maximized = w.is_maximized().unwrap_or(false);
     let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
         return;
