@@ -39,14 +39,11 @@ async fn pick(
 async fn confirm(app: &AppHandle, window: &Arc<WindowState>, caller: &WebviewWindow, message: &str) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let _dialog_guard = window.native_dialog();
-    app.dialog()
-        .message(message)
-        .parent(caller)
-        .title("AI Companion data")
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |v| {
+    app.dialog().message(message).parent(caller).title("Helios AI data").buttons(MessageDialogButtons::OkCancel).show(
+        move |v| {
             let _ = tx.send(v);
-        });
+        },
+    );
     rx.await.unwrap_or(false)
 }
 

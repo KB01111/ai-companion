@@ -104,7 +104,7 @@ export function Titlebar({
             className="pointer-events-none size-7 rounded-lg"
           />
           <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
-            AI Companion
+            Helios AI
           </span>
           <TooltipIconButton
             tooltip="Conversations"

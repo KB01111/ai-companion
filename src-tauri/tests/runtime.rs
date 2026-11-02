@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ai_companion_lib::{
+use helios_ai_lib::{
     agent::{
         events::{AgentEvent, AgentEventPayload, ToolFailureKind, VecSink},
         permissions::Decision,
@@ -395,7 +395,7 @@ async fn harness_with(db: Db, cfg: RuntimeConfig) -> Harness {
 async fn harness_with_tools(db: Db, cfg: RuntimeConfig, tools: ToolRegistry) -> Harness {
     let server = MockServer::start().await;
     let workspace = tempfile::tempdir().unwrap();
-    let ws_path = ai_companion_lib::security::paths::Workspace::open(workspace.path())
+    let ws_path = helios_ai_lib::security::paths::Workspace::open(workspace.path())
         .unwrap()
         .root()
         .to_string_lossy()
@@ -548,7 +548,7 @@ async fn context_budget_uses_cached_capacity_then_explicit_override() {
             "conv1",
             "openai",
             "test-model",
-            &ai_companion_lib::storage::models::ModelSettings {
+            &helios_ai_lib::storage::models::ModelSettings {
                 context_window: Some(8192),
                 max_output_tokens: Some(256),
                 ..Default::default()
@@ -940,7 +940,7 @@ async fn approved_writes_execute_exactly_once_and_report_back_to_the_model() {
     // Audit trail and execution metadata exist, without file contents.
     let (audited, state): (Vec<String>, String) =
         h.db.with(|c| {
-            let rows = ai_companion_lib::storage::audit::audit_for_run(c, "run1")?;
+            let rows = helios_ai_lib::storage::audit::audit_for_run(c, "run1")?;
             let st: String = c.query_row("SELECT state FROM approvals LIMIT 1", [], |r| r.get(0))?;
             Ok((rows.iter().map(|r| format!("{} {}", r.kind, r.detail)).collect(), st))
         })
@@ -952,7 +952,7 @@ async fn approved_writes_execute_exactly_once_and_report_back_to_the_model() {
 }
 
 fn sandbox_registry(enabled: bool, scratch_root: std::path::PathBuf) -> ToolRegistry {
-    use ai_companion_lib::{
+    use helios_ai_lib::{
         agent::tools::sandbox::{default_backend, SandboxPrefs, SandboxTool},
         settings::SandboxBackendChoice,
     };
@@ -970,10 +970,10 @@ fn tool_names(request: &Value) -> Vec<String> {
 #[cfg(windows)]
 #[tokio::test]
 async fn sandboxed_commands_need_approval_run_in_the_container_and_report_back_to_the_model() {
-    use ai_companion_lib::{agent::tools::sandbox::default_backend, settings::SandboxBackendChoice};
+    use helios_ai_lib::{agent::tools::sandbox::default_backend, settings::SandboxBackendChoice};
     if !default_backend().available(SandboxBackendChoice::ProcessContainer) {
         assert!(
-            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            helios_ai_lib::environment::read("REQUIRE_SANDBOX").unwrap().is_none(),
             "RELEASE GATE: process containers unavailable"
         );
         eprintln!("SKIPPED: process containers are not available on this machine");
@@ -1027,7 +1027,7 @@ async fn sandboxed_commands_need_approval_run_in_the_container_and_report_back_t
     // The audit trail names the command but never holds what it printed.
     let audited: Vec<String> =
         h.db.with(|c| {
-            let rows = ai_companion_lib::storage::audit::audit_for_run(c, "run1")?;
+            let rows = helios_ai_lib::storage::audit::audit_for_run(c, "run1")?;
             Ok(rows.iter().map(|r| format!("{} {}", r.kind, r.detail)).collect())
         })
         .unwrap();

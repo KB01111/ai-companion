@@ -1,6 +1,6 @@
 [package]
-name = "ai-companion"
-version = "0.1.0"
+name = "helios-ai"
+version = "0.2.0"
 description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.88"
@@ -8,7 +8,7 @@ publish = false
 license = "MIT"
 
 [lib]
-name = "ai_companion_lib"
+name = "helios_ai_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]

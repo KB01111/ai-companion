@@ -1,5 +1,5 @@
 //! Explicit opt-in, billable real-provider qualification. No OS credential writes.
-use ai_companion_lib::{
+use helios_ai_lib::{
     agent::{
         events::{AgentEventPayload, VecSink},
         runtime::{AgentRuntime, RuntimeConfig, StartRunRequest, UserMessageInput},
@@ -16,7 +16,11 @@ use std::{
 #[tokio::test]
 #[ignore = "requires explicit live-provider credentials/models and may incur provider charges"]
 async fn real_provider_matrix() {
-    assert_eq!(std::env::var("AI_COMPANION_LIVE_PROVIDERS").as_deref(), Ok("1"), "explicit opt-in required");
+    assert_eq!(
+        helios_ai_lib::environment::read_string("LIVE_PROVIDERS").unwrap().as_deref(),
+        Some("1"),
+        "explicit opt-in required"
+    );
     for (label, provider) in
         [("OPENAI", "openai"), ("ANTHROPIC", "anthropic"), ("OPENROUTER", "openrouter"), ("LOCAL", "openai")]
     {

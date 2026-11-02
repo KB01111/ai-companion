@@ -1,5 +1,5 @@
 //! Test launcher cleanup only. Never accepts a default credential service.
-use ai_companion_lib::security::secrets::{delete_provider_credentials, KeyringStore};
+use helios_ai_lib::security::secrets::{delete_provider_credentials, KeyringStore};
 fn main() {
     let namespace = std::env::args().nth(1).expect("isolated namespace required");
     assert!(namespace.starts_with("e2e-"), "only E2E-owned services may be cleaned");

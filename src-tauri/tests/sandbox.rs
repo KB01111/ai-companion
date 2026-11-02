@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ai_companion_lib::{
+use helios_ai_lib::{
     agent::tools::{
         sandbox::{default_backend, SandboxJob, SandboxPrefs, SandboxTool},
         Gate, Tool, ToolContext, ToolError,
@@ -32,7 +32,7 @@ fn env(choice: SandboxBackendChoice) -> Option<Env> {
     let backend = default_backend();
     if !backend.available(choice) {
         assert!(
-            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            helios_ai_lib::environment::read("REQUIRE_SANDBOX").unwrap().is_none(),
             "RELEASE GATE: {choice:?} unavailable on this machine"
         );
         eprintln!("SKIPPED: {choice:?} is not available on this machine");

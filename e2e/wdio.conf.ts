@@ -3,8 +3,8 @@
  *
  * The `external` provider drives the app with `tauri-driver` and Microsoft Edge WebDriver, so the
  * app needs no test hooks and the release build can be tested as shipped. Each run uses its own
- * data folder (AI_COMPANION_DATA_DIR), so tests never touch the real user's conversations or
- * settings. Close any running AI Companion first: the app allows a single instance.
+ * data folder (HELIOS_AI_DATA_DIR), so tests never touch the real user's conversations or
+ * settings. Close any running Helios AI first: the app allows a single instance.
  *
  *   pnpm tauri build --no-bundle   (or a full `pnpm tauri build`)
  *   pnpm e2e
@@ -13,18 +13,18 @@ import { isAbsolute, join, resolve } from "node:path";
 
 const binary = resolve(
   process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
-  "release/ai-companion.exe",
+  "release/helios-ai.exe",
 );
 
 // This file is evaluated by the launcher and again by every worker. The launcher creates the
 // folder and passes it on through the environment, so there is exactly one, and only the process
 // that created it removes it (and only if it is really one of ours).
 if (
-  !process.env.AI_COMPANION_E2E_DIR ||
-  !isAbsolute(process.env.AI_COMPANION_E2E_DIR) ||
-  process.env.AI_COMPANION_DATA_DIR !== process.env.AI_COMPANION_E2E_DIR ||
-  (process.env.AI_COMPANION_CREDENTIAL_NAMESPACE?.length ?? 0) > 80 ||
-  !/^e2e-[a-zA-Z0-9-]+$/.test(process.env.AI_COMPANION_CREDENTIAL_NAMESPACE ?? "")
+  !process.env.HELIOS_AI_E2E_DIR ||
+  !isAbsolute(process.env.HELIOS_AI_E2E_DIR) ||
+  process.env.HELIOS_AI_DATA_DIR !== process.env.HELIOS_AI_E2E_DIR ||
+  (process.env.HELIOS_AI_CREDENTIAL_NAMESPACE?.length ?? 0) > 80 ||
+  !/^e2e-[a-zA-Z0-9-]+$/.test(process.env.HELIOS_AI_CREDENTIAL_NAMESPACE ?? "")
 ) {
   throw new Error("Use pnpm e2e: the owned launcher must isolate data and credentials");
 }
@@ -58,7 +58,7 @@ export const config = {
   reporters: ["spec"],
   mochaOpts: {
     ui: "bdd",
-    timeout: process.env.AI_COMPANION_NATIVE_ACCEPTANCE === "1" ? 1_200_000 : 90_000,
+    timeout: process.env.HELIOS_AI_NATIVE_ACCEPTANCE === "1" ? 1_200_000 : 90_000,
     bail: true,
   },
 };

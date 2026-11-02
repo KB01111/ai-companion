@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use ai_companion_lib::storage::Db;
+use helios_ai_lib::storage::Db;
 use regex::Regex;
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

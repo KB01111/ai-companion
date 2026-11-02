@@ -5,9 +5,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compatibleEnvironment } from "../scripts/environment.mjs";
 import { descendants, desktopBusy } from "../scripts/owned-processes.mjs";
 
 if (process.platform !== "win32") throw new Error("Release desktop E2E requires Windows");
+const environment = compatibleEnvironment(process.env);
 const nativeOnly = process.argv.includes("--native");
 if (process.argv.slice(2).some((arg) => arg !== "--native"))
   throw new Error("Unknown E2E launcher argument");
@@ -26,7 +28,7 @@ function inventory() {
 }
 if (desktopBusy(inventory())) {
   throw new Error(
-    "Close AI Companion and desktop test drivers before E2E; single-instance redirection is unsafe",
+    "Close Helios AI and desktop test drivers before E2E; single-instance redirection is unsafe",
   );
 }
 // Build helpers before starting the desktop session; live Cargo compilation can outlast a
@@ -46,16 +48,16 @@ execFileSync(
 );
 if (desktopBusy(inventory()))
   throw new Error(
-    "AI Companion or a desktop driver started while preparing E2E; refusing shared-instance activation",
+    "Helios AI or a desktop driver started while preparing E2E; refusing shared-instance activation",
   );
 const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
-const profile = mkdtempSync(join(tmpdir(), "ai-companion-e2e-"));
+const profile = mkdtempSync(join(tmpdir(), "helios-ai-e2e-"));
 const namespace = `e2e-${randomUUID()}`;
 process.stdout.write(`Isolated E2E profile: ${profile}; credential namespace: ${namespace}\n`);
 const tracked = new Map();
 const child = spawn(
   nativeOnly
-    ? resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/ai-companion.exe")
+    ? resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe")
     : process.execPath,
   nativeOnly
     ? []
@@ -68,10 +70,15 @@ const child = spawn(
     stdio: "inherit",
     windowsHide: true,
     env: {
-      ...process.env,
-      AI_COMPANION_E2E_DIR: profile,
-      AI_COMPANION_DATA_DIR: profile,
-      AI_COMPANION_CREDENTIAL_NAMESPACE: namespace,
+      ...compatibleEnvironment({
+        ...environment,
+        HELIOS_AI_E2E_DIR: profile,
+        AI_COMPANION_E2E_DIR: profile,
+        HELIOS_AI_DATA_DIR: profile,
+        AI_COMPANION_DATA_DIR: profile,
+        HELIOS_AI_CREDENTIAL_NAMESPACE: namespace,
+        AI_COMPANION_CREDENTIAL_NAMESPACE: namespace,
+      }),
     },
   },
 );
@@ -105,7 +112,7 @@ function cleanup() {
   clearInterval(timer);
   // Stop only our native root/descendants, with creation time rechecked in PowerShell.
   for (const p of descendants(inventory(), undefined, tracked).reverse()) {
-    if (!/^(ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name)) continue;
+    if (!/^(helios-ai|ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name)) continue;
     execFileSync(
       "pwsh.exe",
       [
@@ -117,7 +124,7 @@ function cleanup() {
     );
   }
   const remaining = descendants(inventory(), undefined, tracked).filter((p) =>
-    /^(ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name),
+    /^(helios-ai|ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name),
   );
   if (remaining.length || desktopBusy(inventory()))
     throw new Error(

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ai_companion_lib::{
+use helios_ai_lib::{
     agent::{
         events::{AgentEventPayload, VecSink},
         providers::{ProviderErrorKind, ProviderHandle, ProviderId},
@@ -144,7 +144,7 @@ async fn anthropic_errors_surface_with_the_right_class() {
         AgentEventPayload::RunFailed { code, .. } => Some(code),
         _ => None,
     });
-    assert_eq!(failed, Some(ai_companion_lib::error::ErrorCode::Auth));
+    assert_eq!(failed, Some(helios_ai_lib::error::ErrorCode::Auth));
 }
 
 // --------------------------------------------------------------------------------------------

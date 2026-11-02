@@ -138,7 +138,7 @@ const defaultComponents = memoizeMarkdownComponents({
   a: ({ className, ...props }) => (
     <ExternalLink
       className={cn(
-        "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
+        "aui-md-a text-link hover:text-link/80 underline underline-offset-2",
         className,
       )}
       {...props}

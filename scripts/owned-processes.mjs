@@ -1,5 +1,7 @@
 export function desktopBusy(rows) {
-  return rows.some((p) => /^(ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name));
+  return rows.some((p) =>
+    /^(helios-ai|ai-companion|tauri-driver|msedgedriver)\.exe$/i.test(p.name),
+  );
 }
 
 export function descendants(rows, root, owned = new Map()) {

@@ -1,6 +1,6 @@
 //! Explicitly opt-in Windows Credential Manager qualification. Never the default service.
 #![cfg(windows)]
-use ai_companion_lib::security::secrets::{provider_account, KeyringStore, NamespacedKeyringStore, SecretStore};
+use helios_ai_lib::security::secrets::{provider_account, KeyringStore, NamespacedKeyringStore, SecretStore};
 struct Cleanup(NamespacedKeyringStore, String);
 impl Drop for Cleanup {
     fn drop(&mut self) {
@@ -12,7 +12,7 @@ impl Drop for Cleanup {
 #[test]
 #[ignore = "explicit isolated OS credential-store mutation"]
 fn isolated_windows_vault_roundtrip() {
-    assert_eq!(std::env::var("AI_COMPANION_TEST_ISOLATED_VAULT").as_deref(), Ok("1"));
+    assert_eq!(helios_ai_lib::environment::read_string("TEST_ISOLATED_VAULT").unwrap().as_deref(), Some("1"));
     let namespace = format!("e2e-{}", uuid::Uuid::new_v4());
     let store = Cleanup(KeyringStore::from_namespace(Some(&namespace)).unwrap(), provider_account("openai"));
     eprintln!("isolated vault namespace: {namespace}");

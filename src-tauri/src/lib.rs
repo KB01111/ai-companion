@@ -1,4 +1,4 @@
-//! AI Companion: a Windows 11 floating AI assistant.
+//! Helios AI: a Windows 11 floating AI assistant.
 //!
 //! * `agent`: provider layer (Rig), tool registry, approvals and the run loop. UI-independent.
 //! * `storage`: SQLite persistence owned by Rust; the frontend only calls typed commands.
@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod commands;
+pub mod environment;
 pub mod error;
 pub mod platform;
 pub mod security;
@@ -129,7 +130,7 @@ fn typescript_exporter() -> specta_typescript::Typescript {
 
 fn init_tracing() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,ai_companion_lib=info"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,helios_ai_lib=info"));
     let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).try_init();
 }
 
@@ -178,14 +179,14 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
         if in_front || platform::windows::user_is_busy() {
             return;
         }
-        let _ = app.notification().builder().title(title).body(body).show();
+        let _ = app.notification().builder().title(format!("Helios AI — {title}")).body(body).show();
     })
 }
 
 /// Environment variable that moves everything the app stores (database, sandbox scratch space)
 /// to another folder: a portable install, or an isolated profile for automated tests. Credentials
 /// stay in Windows Credential Manager either way.
-pub const DATA_DIR_ENV: &str = "AI_COMPANION_DATA_DIR";
+pub const DATA_DIR_ENV: &str = "HELIOS_AI_DATA_DIR";
 struct LaunchActivation(AtomicBool);
 
 impl LaunchActivation {
@@ -230,7 +231,7 @@ fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Opt
 
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    let data_dir = resolve_data_dir(app.path().app_data_dir()?, std::env::var_os(DATA_DIR_ENV))?;
+    let data_dir = resolve_data_dir(app.path().app_data_dir()?, environment::read("DATA_DIR")?)?;
     std::fs::create_dir_all(&data_dir)?;
     let open = (|| {
         storage::recovery::apply_staged_reset(&data_dir)?;
@@ -256,12 +257,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     settings.on_commit(Arc::new(move |revision, settings| {
         shared_state::SharedStateChanged::Settings { revision, settings }.broadcast(&settings_app);
     }));
-    let credential_namespace = std::env::var_os("AI_COMPANION_CREDENTIAL_NAMESPACE")
-        .map(|v| {
-            v.into_string()
-                .map_err(|_| error::AppError::InvalidInput("Credential namespace must be valid ASCII.".into()))
-        })
-        .transpose()?;
+    let credential_namespace = environment::read_string("CREDENTIAL_NAMESPACE")?;
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::from_namespace(credential_namespace.as_deref())?);
 
     // Sandboxed commands: the tool reads the user's preferences on every call and is only offered
@@ -332,7 +328,7 @@ fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::A
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a valid SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
     let handle = app.clone();
-    app.dialog().message(message).title("AI Companion recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
+    app.dialog().message(message).title("Helios AI recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
         if !accepted {handle.exit(1);return;}
         let app=handle.clone();
         handle.dialog().file().set_title("Choose a SQLite backup to restore").pick_file(move |picked| {
@@ -425,7 +421,8 @@ pub fn run() {
     let autostart_launch = std::env::args().any(|a| a == "--autostart");
     let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
     if let Some(filename) =
-        window_state_filename(std::env::var_os(DATA_DIR_ENV)).expect("invalid explicit data profile")
+        window_state_filename(environment::read("DATA_DIR").expect("conflicting data profile aliases"))
+            .expect("invalid explicit data profile")
     {
         window_state = window_state.with_filename(filename);
     }
@@ -457,10 +454,8 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart"]),
-        ))
+        // Preserve the existing Run/StartupApproved entry, including Task Manager's disabled state.
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("AI Companion").arg("--autostart").build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
 
@@ -503,11 +498,11 @@ mod tests {
     #[test]
     fn secondary_autostart_stays_quiet_without_losing_an_ordinary_reopen() {
         let activation = LaunchActivation(AtomicBool::new(false));
-        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
         assert!(!activation.0.load(Ordering::SeqCst));
-        assert!(activation.request(&["ai-companion.exe".into()]));
+        assert!(activation.request(&["helios-ai.exe".into()]));
         assert!(activation.0.load(Ordering::SeqCst), "ordinary reopen is retained during setup");
-        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
         assert!(activation.0.load(Ordering::SeqCst), "background startup cannot erase a pending reopen");
     }
 

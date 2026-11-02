@@ -95,7 +95,7 @@ pub fn to_messages(branch: &[StoredMessage]) -> Vec<Message> {
 
 pub fn system_prompt(custom: Option<&str>, workspace_display: Option<&str>, tools_enabled: bool) -> String {
     let mut s = String::from(
-        "You are AI Companion, a concise and helpful assistant that lives in a floating window on the user's Windows desktop. \
+        "You are Helios AI, a concise and helpful assistant that lives in a floating window on the user's Windows desktop. \
          Answer directly, use Markdown for structure and fenced code blocks for code, and say so when you are unsure.",
     );
     if tools_enabled {

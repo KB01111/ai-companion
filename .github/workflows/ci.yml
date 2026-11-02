@@ -121,7 +121,7 @@ jobs:
       - name: The release build contains no development tooling
         shell: pwsh
         run: |
-          $exe = Resolve-Path 'src-tauri/target/release/ai-companion.exe'
+          $exe = Resolve-Path 'src-tauri/target/release/helios-ai.exe'
           $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
           # A plugin that is compiled in leaves its crate path in the binary. The control proves the
           # search can find such a string at all, so this check cannot pass by looking at nothing.

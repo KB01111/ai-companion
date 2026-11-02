@@ -1,4 +1,4 @@
-# AI Companion
+# Helios AI
 
 A desktop AI workspace with a separate floating companion for Windows 11. Press **Alt+Space** from any app, ask something, press **Esc**. It talks to
 OpenAI, Anthropic or OpenRouter with **your own API key**, can read and (with your approval) edit files in a folder you
@@ -26,7 +26,7 @@ choose, and can run a command in a Windows sandbox (again, only with your approv
 4. Optional: choose a **workspace folder** (the folder button under the composer). The assistant may then list and read
    files inside it. Writing a file always shows you a diff and waits for **Approve**.
 
-Closing either window hides just that window; **Quit AI Companion** in the tray exits the app. Tray left-click and
+Closing either window hides just that window; **Quit Helios AI** in the tray exits the app. Tray left-click and
 ordinary reopen show the workspace. The tray's **Open companion window** action and the shortcut show the companion.
 Escape and optional hide-on-blur apply to the companion; pinning affects only the companion. Windows autostart stays
 quiet in the tray, including a second `--autostart` launch while the app is already running.
@@ -87,10 +87,10 @@ release build, and CI checks the release binary for their markers.
 
 ### Portable / isolated data
 
-Set `AI_COMPANION_DATA_DIR` to an **absolute** folder to keep the database and sandbox scratch space there instead of
+Set `HELIOS_AI_DATA_DIR` to an **absolute** folder to keep the database and sandbox scratch space there instead of
 `%APPDATA%\dev.aicompanion.app`. A relative path is refused. The E2E tests use this so they never touch your real data.
 Credentials stay in Credential Manager either way. Tests that save or delete keys must also set
-`AI_COMPANION_CREDENTIAL_NAMESPACE` to a unique ASCII letter/digit/hyphen/underscore value (1–80 characters).
+`HELIOS_AI_CREDENTIAL_NAMESPACE` to a unique ASCII letter/digit/hyphen/underscore value (1–80 characters).
 It isolates the credential service without falling back to the default user's keys.
 See [local data and recovery](docs/data-recovery.md) for backup, restore, reset, diagnostics, and isolated cleanup.
 
@@ -205,3 +205,5 @@ The Rust inventory conservatively includes build, development and optional featu
 See [dependency security](docs/dependency-security.md) for the audit policy and any dated exceptions.
 Public distribution additionally requires `pnpm notices:release`; two upstream notice-provenance
 gates currently require resolution, as documented in the [notice-source cache](scripts/notice-sources/README.md).
+
+The Helios rename retains the legacy application ID, database and vault service for upgrades. `HELIOS_AI_*` environment variables are preferred; legacy `AI_COMPANION_*` names remain aliases. Conflicting aliases are refused. See [upgrade compatibility](docs/upgrade-compatibility.md) for the frozen installer identities and remaining installed qualification.

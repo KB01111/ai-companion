@@ -37,8 +37,7 @@ impl KeyringStore {
             }
             _ => {
                 return Err(AppError::InvalidInput(
-                    "AI_COMPANION_CREDENTIAL_NAMESPACE must contain 1-80 letters, digits, hyphens or underscores."
-                        .into(),
+                    "HELIOS_AI_CREDENTIAL_NAMESPACE must contain 1-80 letters, digits, hyphens or underscores.".into(),
                 ))
             }
         };
