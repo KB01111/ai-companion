@@ -3,6 +3,7 @@ import { Channel } from "@tauri-apps/api/core";
 import type { AgentEvent, StartRunRequest } from "@/bindings";
 import { api } from "@/lib/tauri";
 import { contextNotices } from "./context-notices";
+import { localRunIds } from "./conversation-run";
 
 export function isTerminal(event: AgentEvent): boolean {
   const type = event.payload.type;
@@ -41,6 +42,7 @@ export async function* streamRun(
   let failure: unknown;
 
   const channel = new Channel<AgentEvent>();
+  localRunIds.update((ids) => new Set([...ids, request.runId]));
   channel.onmessage = (event) => {
     if (closed) return;
     if (event.payload.type === "context.updated") {
@@ -95,5 +97,10 @@ export async function* streamRun(
     // Already requested if the signal fired; asking twice would only be noise.
     if (!sawTerminal && !signal?.aborted) cancel();
     await started;
+    localRunIds.update((ids) => {
+      const next = new Set(ids);
+      next.delete(request.runId);
+      return next;
+    });
   }
 }

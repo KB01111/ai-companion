@@ -43,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "clear_workspace",
     "list_tools",
     "start_run",
+    "active_run_snapshot",
     "list_unsaved_runs",
     "retry_run_save",
     "discard_run_result",

@@ -56,6 +56,7 @@ pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<Conver
 #[tauri::command]
 #[specta::specta]
 pub async fn create_conversation(
+    app: AppHandle,
     caller: WebviewWindow,
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
@@ -67,6 +68,7 @@ pub async fn create_conversation(
     let model = model.or(current.default_model.clone());
     let id = uuid::Uuid::new_v4().to_string();
     let conv = db.call(move |c| conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &conv.id, false);
     let id = conv.id.clone();
     let main = caller.label() == crate::windows::companion::MAIN;
     settings
@@ -84,20 +86,25 @@ pub async fn create_conversation(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn rename_conversation(db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
+pub async fn rename_conversation(app: AppHandle, db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
     check_id(&id)?;
-    Ok(db.call(move |c| conversations::rename(c, &id, &title)).await?)
+    let changed = id.clone();
+    db.call(move |c| conversations::rename(c, &id, &title)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &changed, false);
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversation(
+    app: AppHandle,
     runtime: State<'_, AgentRuntime>,
     settings: State<'_, Arc<SettingsStore>>,
     id: String,
 ) -> CmdResult<()> {
     check_id(&id)?;
     runtime.delete_conversation(&id).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, true);
     settings
         .update(|s| {
             if s.last_main_conversation_id.as_deref() == Some(id.as_str()) {
@@ -145,6 +152,7 @@ pub async fn load_thread(db: State<'_, Db>, runtime: State<'_, AgentRuntime>, id
 #[tauri::command]
 #[specta::specta]
 pub async fn set_conversation_model(
+    app: AppHandle,
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
     id: String,
@@ -164,6 +172,7 @@ pub async fn set_conversation_model(
             conversations::get(c, &conv_id)
         })
         .await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
     // New conversations start with whatever was chosen last.
     settings
         .update(move |s| {
@@ -202,14 +211,22 @@ pub async fn pick_workspace(
     };
     let workspace = Workspace::open(&path)?;
     let stored = workspace.root().to_string_lossy().into_owned();
-    Ok(Some(runtime.set_workspace(&id, Some(stored)).await?))
+    let changed = runtime.set_workspace(&id, Some(stored)).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
+    Ok(Some(changed))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_workspace(runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ConversationSummary> {
+pub async fn clear_workspace(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    id: String,
+) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
-    Ok(runtime.set_workspace(&id, None).await?)
+    let changed = runtime.set_workspace(&id, None).await?;
+    crate::shared_state::SharedStateChanged::history(&app, &id, false);
+    Ok(changed)
 }
 
 #[tauri::command]

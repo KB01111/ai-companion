@@ -1,4 +1,4 @@
-import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
+import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
 import { ShimmerLabel } from "@/components/assistant-ui/elements/surfaces";
 import {
   AlertTriangle,
@@ -47,13 +47,15 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   result,
   isError,
 }) => {
-  const live = useToolLive(toolCallId);
+  const messageId = useAuiState((s) => s.message.id);
+  const live = useToolLive(toolCallId, messageId);
   const [open, setOpen] = useState(false);
 
   if (live?.phase === "awaiting-approval") {
     return (
       <ApprovalCard
         toolCallId={toolCallId}
+        messageId={messageId}
         approval={live.approval}
         deciding={live.deciding}
         error={live.error}

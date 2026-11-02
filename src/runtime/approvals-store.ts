@@ -32,32 +32,43 @@ function patch(toolCallId: string, next: ToolLive | undefined): void {
   });
 }
 
-export function awaitApproval(approval: ApprovalRequiredValue): void {
-  patch(approval.toolCallId, { phase: "awaiting-approval", approval, deciding: false });
+const toolKey = (id: string, messageId?: string) => (messageId ? `${messageId}:${id}` : id);
+
+export function awaitApproval(approval: ApprovalRequiredValue, messageId?: string): void {
+  const key = toolKey(approval.toolCallId, messageId);
+  const current = toolLiveStore.get()[key];
+  if (current?.phase === "awaiting-approval" && current.approval.approvalId === approval.approvalId)
+    return;
+  patch(key, { phase: "awaiting-approval", approval, deciding: false });
 }
 
-export function markRunning(toolCallId: string): void {
-  patch(toolCallId, { phase: "running" });
+export function markRunning(toolCallId: string, messageId?: string): void {
+  patch(toolKey(toolCallId, messageId), { phase: "running" });
 }
 
-export function markFailed(failure: ToolFailedValue): void {
-  patch(failure.toolCallId, { phase: "failed", failure });
+export function markFailed(failure: ToolFailedValue, messageId?: string): void {
+  patch(toolKey(failure.toolCallId, messageId), { phase: "failed", failure });
 }
 
-export function forgetTools(toolCallIds: readonly string[]): void {
+export function forgetTools(toolCallIds: readonly string[], messageId?: string): void {
   if (toolCallIds.length === 0) return;
   toolLiveStore.update((all) => {
     const next = { ...all };
-    for (const id of toolCallIds) delete next[id];
+    for (const id of toolCallIds) delete next[toolKey(id, messageId)];
     return next;
   });
 }
 
 /** Relay the user's decision. The backend validates it against what was displayed. */
-export async function decide(toolCallId: string, decision: Decision): Promise<void> {
-  const live = toolLiveStore.get()[toolCallId];
+export async function decide(
+  toolCallId: string,
+  decision: Decision,
+  messageId?: string,
+): Promise<void> {
+  const key = toolKey(toolCallId, messageId);
+  const live = toolLiveStore.get()[key];
   if (live?.phase !== "awaiting-approval" || live.deciding) return;
-  patch(toolCallId, { ...live, deciding: true, error: undefined });
+  patch(key, { ...live, deciding: true, error: undefined });
   try {
     await api.resolveApproval(
       live.approval.approvalId,
@@ -67,7 +78,12 @@ export async function decide(toolCallId: string, decision: Decision): Promise<vo
     );
     // The backend now continues the run; the next event (started/failed) moves the phase on.
   } catch (error) {
-    patch(toolCallId, { ...live, deciding: false, error: errorMessage(error) });
+    const current = toolLiveStore.get()[key];
+    if (
+      current?.phase === "awaiting-approval" &&
+      current.approval.approvalId === live.approval.approvalId
+    )
+      patch(key, { ...live, deciding: false, error: errorMessage(error) });
   }
 }
 
@@ -78,6 +94,6 @@ export function useApprovalPending(): boolean {
   );
 }
 
-export function useToolLive(toolCallId: string): ToolLive | undefined {
-  return useStoreSelector(toolLiveStore, (all) => all[toolCallId]);
+export function useToolLive(toolCallId: string, messageId?: string): ToolLive | undefined {
+  return useStoreSelector(toolLiveStore, (all) => all[toolKey(toolCallId, messageId)]);
 }

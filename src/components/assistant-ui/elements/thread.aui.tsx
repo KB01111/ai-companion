@@ -1,6 +1,8 @@
 "use client";
 
 import { ContextNotice } from "@/runtime/ContextNotice";
+import { ConversationRunProvider, PassiveMessages } from "@/runtime/PassiveMessages";
+import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 
 import { UserMessageAttachments } from "@/components/assistant-ui/elements/attachment.aui";
@@ -211,7 +213,7 @@ export const Thread: FC<ThreadProps> = ({
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} />
+      <ConversationRunProvider><ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} /></ConversationRunProvider>
     </ThreadComponentsContext.Provider>
   );
 };
@@ -263,9 +265,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
             data-slot="aui_message-group"
             className="mb-14 flex flex-col gap-y-6 empty:hidden"
           >
-            <ThreadPrimitive.Messages>
+            <PassiveMessages><ThreadPrimitive.Messages>
               {() => <ThreadMessage />}
-            </ThreadPrimitive.Messages>
+            </ThreadPrimitive.Messages></PassiveMessages>
           </div>
 
           <ThreadPrimitive.ViewportFooter
@@ -531,8 +533,10 @@ const ThreadSuggestionItem: FC = () => {
 };
 
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
+  const run = useDisplayedConversationRun();
+  const blocked = run?.isBusy && run.isRemoteOwner;
   return (
-    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+    <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col" onSubmitCapture={(e) => { if (blocked) { e.preventDefault(); e.stopPropagation(); } }} onKeyDownCapture={(e) => { if (blocked && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); } }}>
         <div
           data-slot="aui_composer-shell"
           className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
@@ -552,6 +556,8 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
 };
 
 const ComposerAction: FC = () => {
+  const run = useDisplayedConversationRun();
+  const blocked = !!run?.isBusy && run.isRemoteOwner;
   const { ComposerExtra } = useContext(ThreadComponentsContext);
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
@@ -617,11 +623,13 @@ const ComposerAction: FC = () => {
               size="icon"
               className="aui-composer-send size-7 rounded-full"
               aria-label="Send message"
+              disabled={blocked}
             >
               <ArrowUpIcon className="aui-composer-send-icon size-4" />
             </TooltipIconButton>
           </ComposerPrimitive.Send>
         </AuiIf>
+        {blocked && <Button type="button" size="icon" aria-label="Stop responding" onClick={() => void run.stop()}><SquareIcon className="size-4" /></Button>}
         <AuiIf condition={shouldShowComposerResume}>
           <ComposerPrimitive.Resume asChild>
             <TooltipIconButton

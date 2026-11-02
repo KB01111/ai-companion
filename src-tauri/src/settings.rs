@@ -1,6 +1,9 @@
 //! Application preferences, persisted in SQLite and cached in memory.
 
-use std::sync::RwLock;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, RwLock,
+};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -210,16 +213,29 @@ pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
     Ok(settings)
 }
 
+type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;
 pub struct SettingsStore {
     db: Db,
     cache: RwLock<AppSettings>,
     mutation: tokio::sync::Mutex<()>,
+    revision: AtomicU64,
+    committed: RwLock<Option<CommittedSettings>>,
 }
 
 impl SettingsStore {
     pub fn load(db: Db) -> AppResult<Self> {
         let settings = db.with(|c| load(c))?;
-        Ok(Self { db, cache: RwLock::new(settings), mutation: tokio::sync::Mutex::new(()) })
+        Ok(Self {
+            db,
+            cache: RwLock::new(settings),
+            mutation: tokio::sync::Mutex::new(()),
+            revision: AtomicU64::new(0),
+            committed: RwLock::new(None),
+        })
+    }
+
+    pub fn on_commit(&self, observer: CommittedSettings) {
+        *self.committed.write().unwrap() = Some(observer);
     }
 
     pub fn get(&self) -> AppSettings {
@@ -233,6 +249,10 @@ impl SettingsStore {
         let to_store = next.clone();
         self.db.call(move |c| kv::set(c, KEY, &to_store)).await?;
         *self.cache.write().unwrap() = next.clone();
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(observer) = self.committed.read().unwrap().as_ref() {
+            observer(revision, next.clone());
+        }
         Ok(next)
     }
 
@@ -244,6 +264,35 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn observers_only_receive_committed_settings_in_revision_order() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let disk = db.clone();
+        store.on_commit(Arc::new(move |revision, settings| {
+            assert_eq!(settings, disk.with(|c| load(c)).unwrap());
+            record.lock().unwrap().push(revision);
+        }));
+        let (first, second) = tokio::join!(
+            store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }),
+            store.patch(SettingsPatch { hide_on_blur: Some(true), ..Default::default() }),
+        );
+        first.unwrap();
+        second.unwrap();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(store.patch(SettingsPatch { theme: Some(Theme::Dark), ..Default::default() }).await.is_err());
+        assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+        assert_eq!(store.get().theme, Theme::Light);
+    }
 
     #[test]
     fn legacy_selection_seeds_main_only_and_cleared_main_stays_cleared() {

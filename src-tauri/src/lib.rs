@@ -12,6 +12,7 @@ pub mod error;
 pub mod platform;
 pub mod security;
 pub mod settings;
+pub mod shared_state;
 pub mod state;
 pub mod storage;
 pub mod windows;
@@ -94,6 +95,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             clear_workspace,
             list_tools,
             start_run,
+            active_run_snapshot,
             list_unsaved_runs,
             retry_run_save,
             discard_run_result,
@@ -101,7 +103,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             resolve_approval,
             submit_frontend_tool_result,
         ])
-        .events(tauri_specta::collect_events![VisibilityChanged, PresentationChanged, Navigate, ShortcutStatusChanged])
+        .events(tauri_specta::collect_events![
+            VisibilityChanged,
+            PresentationChanged,
+            Navigate,
+            ShortcutStatusChanged,
+            shared_state::AgentObservation,
+            shared_state::SharedStateChanged
+        ])
         // Timestamps are milliseconds since the epoch, far below 2^53.
         .dangerously_cast_bigints_to_number()
         // One TypeScript type per Rust type; the serialize/deserialize shapes here are identical.
@@ -143,6 +152,12 @@ pub fn quit(app: &AppHandle) {
 /// response, a request waiting for approval, a failure. Suppressed in fullscreen apps and games.
 fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
     Arc::new(move |event: &AgentEvent| {
+        if event.payload.is_terminal() || matches!(event.payload, AgentEventPayload::RunStarted { .. }) {
+            shared_state::SharedStateChanged::history(&app, &event.conversation_id, false);
+        }
+        if matches!(event.payload, AgentEventPayload::RunUnsaved { .. }) {
+            shared_state::SharedStateChanged::Unsaved.broadcast(&app);
+        }
         let (title, body) = match &event.payload {
             AgentEventPayload::RunCompleted { .. } => {
                 ("Response ready".to_string(), "Your assistant has finished responding.".to_string())
@@ -227,6 +242,10 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
+    let settings_app = handle.clone();
+    settings.on_commit(Arc::new(move |revision, settings| {
+        shared_state::SharedStateChanged::Settings { revision, settings }.broadcast(&settings_app);
+    }));
     let credential_namespace = std::env::var_os("AI_COMPANION_CREDENTIAL_NAMESPACE")
         .map(|v| {
             v.into_string()

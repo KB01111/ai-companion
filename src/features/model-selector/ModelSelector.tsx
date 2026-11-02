@@ -21,6 +21,7 @@ import { openSettings } from "@/features/window-controls/window-state";
 import { loadSettings, updateSettings, useSettings } from "@/features/settings/settings-store";
 import {
   PROVIDER_ORDER,
+  providerMetadataRevision,
   providerLabel,
   refreshProviders,
   useProviders,
@@ -42,6 +43,7 @@ interface LoadedModels {
  * than stored, so no state is set while the effect starts. Nothing is requested without a key.
  */
 function useModels(provider: ProviderId, enabled: boolean) {
+  const revision = useStore(providerMetadataRevision);
   const [loaded, setLoaded] = useState<LoadedModels | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -59,7 +61,7 @@ function useModels(provider: ProviderId, enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [provider, enabled]);
+  }, [provider, enabled, revision]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);

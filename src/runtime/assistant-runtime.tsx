@@ -23,6 +23,7 @@ import {
   toRepository,
 } from "./thread-adapters";
 import { UnsavedAnswers } from "./UnsavedAnswers";
+import { SharedRuntimeSync } from "./SharedRuntimeSync";
 
 /** Per-thread adapters. The thread id is resolved lazily so it follows thread switches. */
 function useThreadAdapters() {
@@ -65,6 +66,7 @@ export function AssistantRuntime({ children, threadId, onThreadIdChange }: Assis
   });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
+      <SharedRuntimeSync runtime={runtime} />
       {children}
       <UnsavedAnswers
         onResolved={async (answer) => {

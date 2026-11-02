@@ -33,6 +33,43 @@ beforeEach(() => {
 });
 
 describe("approvals store", () => {
+  it("keeps identical provider tool IDs isolated by assistant message", async () => {
+    awaitApproval(approval, "message-a");
+    awaitApproval({ ...approval, approvalId: "ap_other", paramsHash: "other" }, "message-b");
+    await decide("call_1", "approve", "message-a");
+    expect(resolveApproval).toHaveBeenCalledWith("ap_1", "call_1", "hash_1", "approve");
+    forgetTools(["call_1"], "message-a");
+    await decide("call_1", "reject", "message-b");
+    expect(resolveApproval).toHaveBeenLastCalledWith("ap_other", "call_1", "other", "reject");
+  });
+  it("does not resurrect an approval resolved by another window while this click was pending", async () => {
+    awaitApproval(approval);
+    let reject!: (error: Error) => void;
+    resolveApproval.mockReturnValue(
+      new Promise((_resolve, no) => {
+        reject = no;
+      }),
+    );
+    const deciding = decide("call_1", "approve");
+    markRunning("call_1");
+    reject(new Error("Already consumed"));
+    await deciding;
+    expect(toolLiveStore.get()["call_1"]).toEqual({ phase: "running" });
+  });
+  it("does not clear an in-flight decision when the snapshot repeats the same approval", async () => {
+    awaitApproval(approval);
+    let resolve!: () => void;
+    resolveApproval.mockReturnValue(
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    const deciding = decide("call_1", "approve");
+    awaitApproval(approval);
+    expect(toolLiveStore.get()["call_1"]).toMatchObject({ deciding: true });
+    resolve();
+    await deciding;
+  });
   it("relays the decision bound to the exact approval id and parameter hash that were shown", async () => {
     awaitApproval(approval);
     await decide("call_1", "approve");

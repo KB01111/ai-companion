@@ -4,9 +4,12 @@ import type { ConversationPage } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { putConversations } from "./conversation-store";
+import { useStore } from "@/lib/store";
+import { historyRevision } from "@/runtime/shared-state";
 
 /** Search has its own cursor: results can open an ID that the history list has never loaded. */
 export function ConversationSearch({ query }: { query: string }) {
+  const revision = useStore(historyRevision);
   const aui = useAui();
   const generation = useRef(0);
   const [state, setState] = useState<
@@ -38,7 +41,7 @@ export function ConversationSearch({ query }: { query: string }) {
       generation.current = token + 1;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, revision]);
   async function more() {
     const token = generation.current;
     setState((s) => ({ ...s, loading: true, error: "" }));

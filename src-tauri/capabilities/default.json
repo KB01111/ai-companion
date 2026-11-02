@@ -53,6 +53,7 @@
     "allow-clear-workspace",
     "allow-list-tools",
     "allow-start-run",
+    "allow-active-run-snapshot",
     "allow-cancel-run",
     "allow-resolve-approval",
     "allow-submit-frontend-tool-result",

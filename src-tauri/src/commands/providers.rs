@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use specta::Type;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{
     agent::providers::{endpoint_overrides, ModelInfo, ProviderError, ProviderHandle, ProviderId, ENDPOINTS_KEY},
@@ -71,6 +71,7 @@ pub async fn list_providers(db: State<'_, Db>, secrets: State<'_, Secrets>) -> C
 #[tauri::command]
 #[specta::specta]
 pub async fn save_api_key(
+    app: AppHandle,
     db: State<'_, Db>,
     secrets: State<'_, Secrets>,
     provider: ProviderId,
@@ -78,15 +79,24 @@ pub async fn save_api_key(
 ) -> CmdResult<()> {
     let key = validate_key(&key)?;
     secrets.0.set(&provider_account(provider.as_str()), key)?;
-    db.call(move |c| kv::clear_models(c, provider.as_str())).await?;
+    let cleared = db.call(move |c| kv::clear_models(c, provider.as_str())).await;
+    crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
+    cleared?;
     Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn remove_api_key(db: State<'_, Db>, secrets: State<'_, Secrets>, provider: ProviderId) -> CmdResult<()> {
+pub async fn remove_api_key(
+    app: AppHandle,
+    db: State<'_, Db>,
+    secrets: State<'_, Secrets>,
+    provider: ProviderId,
+) -> CmdResult<()> {
     secrets.0.delete(&provider_account(provider.as_str()))?;
-    db.call(move |c| kv::clear_models(c, provider.as_str())).await?;
+    let cleared = db.call(move |c| kv::clear_models(c, provider.as_str())).await;
+    crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
+    cleared?;
     Ok(())
 }
 
@@ -155,21 +165,30 @@ pub async fn list_models(
 /// `None` restores the default.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_provider_endpoint(db: State<'_, Db>, provider: ProviderId, endpoint: Option<String>) -> CmdResult<()> {
+pub async fn set_provider_endpoint(
+    app: AppHandle,
+    db: State<'_, Db>,
+    provider: ProviderId,
+    endpoint: Option<String>,
+) -> CmdResult<()> {
     let cleaned = endpoint.as_deref().map(str::trim).filter(|e| !e.is_empty()).map(str::to_string);
     if let Some(e) = &cleaned {
         validate_endpoint(e)?;
     }
     db.call(move |c| {
-        let mut map = kv::get::<HashMap<String, String>>(c, ENDPOINTS_KEY)?.unwrap_or_default();
+        let tx = c.transaction()?;
+        let mut map = kv::get::<HashMap<String, String>>(&tx, ENDPOINTS_KEY)?.unwrap_or_default();
         match cleaned {
             Some(e) => map.insert(provider.as_str().to_string(), e),
             None => map.remove(provider.as_str()),
         };
-        kv::set(c, ENDPOINTS_KEY, &map)?;
-        kv::clear_models(c, provider.as_str())
+        kv::set(&tx, ENDPOINTS_KEY, &map)?;
+        kv::clear_models(&tx, provider.as_str())?;
+        tx.commit()?;
+        Ok(())
     })
     .await?;
+    crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
     Ok(())
 }
 
