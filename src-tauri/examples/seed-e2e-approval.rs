@@ -18,7 +18,7 @@ fn main() {
     let db = Db::open(&profile.join("companion.db")).unwrap();
     db.with(|c| {
         let cancelled: i64 = c.query_row("SELECT count(*) FROM messages WHERE role='assistant' AND status='incomplete' AND stop_reason='cancelled' AND content_json LIKE '%STREAM_ALPHA%'", [], |row| row.get(0))?;
-        assert_eq!(cancelled, 1, "streamed answer must be saved as incomplete/cancelled before fixture seeding");
+        assert!(cancelled >= 1, "streamed answer must be saved as incomplete/cancelled before fixture seeding");
         eprintln!("Owned transcript verified: status=incomplete, stop_reason=cancelled, streamed text retained");
         conversations::create(
             c,

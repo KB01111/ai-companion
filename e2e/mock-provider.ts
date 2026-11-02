@@ -11,6 +11,7 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
   let requests = 0;
   let leaked = false;
   let denied = false;
+  const streams: { chunks: number; cancelled: boolean }[] = [];
   const server = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${PUBLIC_FIXTURE_KEY}`) {
       response.writeHead(401).end();
@@ -76,11 +77,20 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
         response.end("data: [DONE]\n\n");
         return;
       }
-      response.write(chunk({ role: "assistant", content: "STREAM_ALPHA " }));
+      const stream = { chunks: 0, cancelled: false };
+      streams.push(stream);
+      response.write(
+        chunk({
+          role: "assistant",
+          content:
+            "STREAM_ALPHA\n\nA local streamed response keeps both windows in sync.\n\n```ts\nconst message = 'Shared history, independent drafts';\n```\n\n",
+        }),
+      );
       const timer = setInterval(() => {
         chunks += 1;
-        response.write(chunk({ content: `tick-${chunks} ` }));
-        if (chunks >= 180) {
+        stream.chunks += 1;
+        response.write(chunk({ content: `tick-${stream.chunks} ` }));
+        if (stream.chunks >= 600) {
           clearInterval(timer);
           response.write(chunk({}, "stop"));
           response.end("data: [DONE]\n\n");
@@ -89,6 +99,7 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
       response.on("close", () => {
         clearInterval(timer);
         cancelled = !response.writableEnded;
+        stream.cancelled = cancelled;
       });
     });
   });
@@ -96,7 +107,7 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
   const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
   return {
     endpoint,
-    state: () => ({ chunks, cancelled, authenticated, requests, leaked, denied }),
+    state: () => ({ chunks, cancelled, authenticated, requests, leaked, denied, streams }),
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>

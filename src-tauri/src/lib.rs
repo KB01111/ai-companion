@@ -188,6 +188,16 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
 pub const DATA_DIR_ENV: &str = "AI_COMPANION_DATA_DIR";
 struct LaunchActivation(AtomicBool);
 
+impl LaunchActivation {
+    fn request(&self, args: &[String]) -> bool {
+        if args.iter().any(|arg| arg == "--autostart") {
+            return false;
+        }
+        self.0.store(true, Ordering::SeqCst);
+        true
+    }
+}
+
 /// The folder for the app's own data: the per-user default, unless `override_dir` is set. An
 /// override must be an absolute path, because a relative one would depend on how the app was
 /// started, and a mistake here must not silently put data somewhere unexpected.
@@ -423,9 +433,11 @@ pub fn run() {
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
         .manage(LaunchActivation(AtomicBool::new(false)))
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Record intent before checking setup: either setup or this callback will queue it.
-            app.state::<LaunchActivation>().0.store(true, Ordering::SeqCst);
+            if !app.state::<LaunchActivation>().request(&args) {
+                return;
+            }
             if app.try_state::<Arc<WindowController>>().is_some() {
                 companion::show_main(app, None);
             }
@@ -487,6 +499,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secondary_autostart_stays_quiet_without_losing_an_ordinary_reopen() {
+        let activation = LaunchActivation(AtomicBool::new(false));
+        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(!activation.0.load(Ordering::SeqCst));
+        assert!(activation.request(&["ai-companion.exe".into()]));
+        assert!(activation.0.load(Ordering::SeqCst), "ordinary reopen is retained during setup");
+        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(activation.0.load(Ordering::SeqCst), "background startup cannot erase a pending reopen");
+    }
 
     #[test]
     fn close_before_controller_initialization_exits_recovery_instead_of_swallowing_close() {

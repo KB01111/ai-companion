@@ -46,7 +46,9 @@ export const config = {
       },
     ],
   ],
-  capabilities: [{ browserName: "tauri", "tauri:options": { application: binary } }],
+  capabilities: [
+    { browserName: "tauri", "tauri:options": { application: binary, args: ["--autostart"] } },
+  ],
   logLevel: "warn",
   outputDir: resolve(import.meta.dirname, "logs"),
   waitforTimeout: 15_000,
@@ -54,5 +56,9 @@ export const config = {
   connectionRetryCount: 1,
   framework: "mocha",
   reporters: ["spec"],
-  mochaOpts: { ui: "bdd", timeout: 90_000 },
+  mochaOpts: {
+    ui: "bdd",
+    timeout: process.env.AI_COMPANION_NATIVE_ACCEPTANCE === "1" ? 1_200_000 : 90_000,
+    bail: true,
+  },
 };
