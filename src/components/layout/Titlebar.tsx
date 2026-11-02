@@ -32,7 +32,7 @@ interface TitlebarProps {
   onToggleHistory: () => void;
   onNewConversation: () => void;
 }
-const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-foreground";
+const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-accent-foreground";
 const safe = (action: Promise<unknown>) =>
   void action.catch((e: unknown) => notify("error", errorMessage(e)));
 
@@ -139,7 +139,7 @@ export function Titlebar({
             </TooltipIconButton>
             <TooltipIconButton
               tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
-              className={cn(iconButton, alwaysOnTop && "bg-accent text-foreground")}
+              className={cn(iconButton, alwaysOnTop && "bg-accent text-accent-foreground")}
               aria-pressed={alwaysOnTop}
               onClick={() => safe(toggleAlwaysOnTop())}
             >

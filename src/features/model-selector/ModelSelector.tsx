@@ -103,13 +103,13 @@ export function ModelSelector() {
       type="button"
       variant="ghost"
       size="sm"
-      className="no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+      className="group/model-trigger no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-accent-foreground"
       aria-label={`Model: ${label}. Change model`}
     >
       <Cpu className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
       {provider && (
-        <span className="hidden text-muted-foreground/70 sm:inline">
+        <span className="hidden text-muted-foreground/70 group-hover/model-trigger:text-accent-foreground sm:inline">
           · {providerLabel(provider)}
         </span>
       )}
@@ -253,7 +253,7 @@ function PickerBody({
                 <CommandItem key={m.id} value={m.id} onSelect={() => void choose(browsing, m.id)}>
                   <span className="truncate">{m.name ?? m.id}</span>
                   {m.name && (
-                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
                       {m.id}
                     </span>
                   )}
