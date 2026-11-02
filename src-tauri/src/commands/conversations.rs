@@ -38,6 +38,23 @@ pub async fn list_conversations(db: State<'_, Db>, query: Option<String>) -> Cmd
 
 #[tauri::command]
 #[specta::specta]
+pub async fn conversation_page(
+    db: State<'_, Db>,
+    query: Option<String>,
+    after: Option<String>,
+) -> CmdResult<crate::storage::models::ConversationPage> {
+    Ok(db.call(move |c| conversations::page(c, query.as_deref(), after.as_deref())).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
+    check_id(&id)?;
+    Ok(db.call(move |c| conversations::get(c, &id)).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn create_conversation(
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
@@ -69,15 +86,12 @@ pub async fn rename_conversation(db: State<'_, Db>, id: String, title: String) -
 #[tauri::command]
 #[specta::specta]
 pub async fn delete_conversation(
-    db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     settings: State<'_, Arc<SettingsStore>>,
     id: String,
 ) -> CmdResult<()> {
     check_id(&id)?;
-    runtime.cancel_conversation(&id);
-    let deleted = id.clone();
-    db.call(move |c| conversations::delete(c, &deleted)).await?;
+    runtime.delete_conversation(&id).await?;
     if settings.get().last_conversation_id.as_deref() == Some(id.as_str()) {
         settings
             .update(|s| {
@@ -91,16 +105,29 @@ pub async fn delete_conversation(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn load_thread(db: State<'_, Db>, id: String) -> CmdResult<ThreadSnapshot> {
+pub async fn load_thread(db: State<'_, Db>, runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ThreadSnapshot> {
     check_id(&id)?;
-    Ok(db
+    let pending = runtime.unsaved_runs();
+    let mut snapshot = db
         .call(move |c| {
             let conversation = conversations::get(c, &id)?;
             let messages = messages::list_for_conversation(c, &id)?;
             let head_id = conversations::head(c, &id)?;
             Ok(ThreadSnapshot { conversation, messages, head_id })
         })
-        .await?)
+        .await?;
+    for retained in pending {
+        if retained.message.conversation_id == snapshot.conversation.id {
+            let mut msg = retained.message;
+            msg.status = crate::storage::models::MessageStatus::Error;
+            msg.error = Some("Answer not saved. Retry save or discard the retained answer.".into());
+            if let Some(existing) = snapshot.messages.iter_mut().find(|m| m.id == msg.id) {
+                msg.created_at = existing.created_at;
+                *existing = msg;
+            }
+        }
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -142,7 +169,7 @@ pub async fn set_conversation_model(
 #[specta::specta]
 pub async fn pick_workspace(
     app: AppHandle,
-    db: State<'_, Db>,
+    runtime: State<'_, AgentRuntime>,
     window: State<'_, Arc<WindowController>>,
     id: String,
 ) -> CmdResult<Option<ConversationSummary>> {
@@ -160,25 +187,14 @@ pub async fn pick_workspace(
     };
     let workspace = Workspace::open(&path)?;
     let stored = workspace.root().to_string_lossy().into_owned();
-    Ok(Some(
-        db.call(move |c| {
-            conversations::set_workspace(c, &id, Some(&stored))?;
-            conversations::get(c, &id)
-        })
-        .await?,
-    ))
+    Ok(Some(runtime.set_workspace(&id, Some(stored)).await?))
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_workspace(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
+pub async fn clear_workspace(runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
-    Ok(db
-        .call(move |c| {
-            conversations::set_workspace(c, &id, None)?;
-            conversations::get(c, &id)
-        })
-        .await?)
+    Ok(runtime.set_workspace(&id, None).await?)
 }
 
 #[tauri::command]

@@ -114,7 +114,9 @@ fn every_sql_statement_compiles_against_the_migrated_schema() {
     // A scanner that quietly finds nothing would make this test meaningless.
     assert!(all.len() >= 30, "expected to find the app's SQL, found only {} statements", all.len());
     let files: std::collections::BTreeSet<_> = all.iter().map(|f| f.file.as_str()).collect();
-    for expected in ["storage/conversations.rs", "storage/messages.rs", "storage/kv.rs", "storage/audit.rs"] {
+    for expected in
+        ["storage/conversations.rs", "storage/messages.rs", "storage/kv.rs", "storage/audit.rs", "storage/recovery.rs"]
+    {
         assert!(files.contains(expected), "no statements found in {expected}; found in {files:?}");
     }
 

@@ -38,7 +38,7 @@ export function conversation(overrides: Partial<ConversationSummary> = {}): Conv
     title: "New chat",
     provider: "openai",
     model: "gpt-test",
-    modelSettings: { temperature: null, maxOutputTokens: null },
+    modelSettings: { temperature: null, maxOutputTokens: null, contextWindow: null },
     workspacePath: null,
     archived: false,
     createdAt: 1_700_000_000_000,

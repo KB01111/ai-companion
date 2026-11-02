@@ -6,7 +6,17 @@
     "main"
   ],
   "permissions": [
+    "allow-open-external",
+    "allow-conversation-page",
+    "allow-get-conversation",
+    "allow-export-conversation",
+    "allow-backup-data",
+    "allow-restore-data",
+    "allow-reset-data",
+    "allow-export-diagnostics",
     "core:event:allow-listen",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
     "core:event:allow-unlisten",
     "autostart:allow-enable",
     "autostart:allow-disable",
@@ -40,6 +50,9 @@
     "allow-start-run",
     "allow-cancel-run",
     "allow-resolve-approval",
-    "allow-submit-frontend-tool-result"
+    "allow-submit-frontend-tool-result",
+    "allow-list-unsaved-runs",
+    "allow-retry-run-save",
+    "allow-discard-run-result"
   ]
 }

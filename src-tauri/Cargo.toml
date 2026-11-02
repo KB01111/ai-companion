@@ -5,6 +5,7 @@ description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.88"
 publish = false
+license = "MIT"
 
 [lib]
 name = "ai_companion_lib"
@@ -48,7 +49,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 tokio-util = "0.7"
 futures-util = "0.3"
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 keyring = "4.2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
@@ -63,7 +64,7 @@ dunce = "1"
 
 [target.'cfg(windows)'.dependencies]
 # Already part of Tauri's dependency tree; used for one narrow query (is a fullscreen app active?).
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_Globalization"] }
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_Storage_FileSystem"] }
 # Microsoft Execution Containers: in-process sandboxes for running commands the assistant proposes.
 mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
 
@@ -79,6 +80,9 @@ devtools = ["dep:tauri-plugin-devtools"]
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
 
 [dev-dependencies]
+base64 = "0.22"
+minisign-verify = "0.3"
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 wiremock = "0.6"
 

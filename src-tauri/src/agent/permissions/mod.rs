@@ -129,23 +129,37 @@ impl ApprovalManager {
         params_hash: &str,
         decision: Decision,
     ) -> Result<ApprovalState, ApprovalError> {
+        self.resolve_after(approval_id, tool_call_id, params_hash, decision, |_| Ok(()))
+    }
+
+    /// Commit the decision while its binding is locked, before waking the waiting action.
+    pub fn resolve_after<E: From<ApprovalError>>(
+        &self,
+        approval_id: &str,
+        tool_call_id: &str,
+        params_hash: &str,
+        decision: Decision,
+        persist: impl FnOnce(ApprovalState) -> Result<(), E>,
+    ) -> Result<ApprovalState, E> {
         let mut map = self.entries.lock().unwrap();
         let entry = map.get_mut(approval_id).ok_or(ApprovalError::NotFound)?;
         if entry.state != ApprovalState::Pending {
-            return Err(ApprovalError::NotPending(entry.state.as_str()));
+            return Err(ApprovalError::NotPending(entry.state.as_str()).into());
         }
         if now_ms() > entry.expires_at_ms {
             entry.state = ApprovalState::Expired;
             entry.tx = None;
-            return Err(ApprovalError::Expired);
+            return Err(ApprovalError::Expired.into());
         }
         if entry.tool_call_id != tool_call_id || entry.params_hash != params_hash {
-            return Err(ApprovalError::BindingMismatch);
+            return Err(ApprovalError::BindingMismatch.into());
         }
-        entry.state = match decision {
+        let state = match decision {
             Decision::Approve => ApprovalState::Approved,
             Decision::Reject => ApprovalState::Rejected,
         };
+        persist(state)?;
+        entry.state = state;
         if let Some(tx) = entry.tx.take() {
             // The run may have been cancelled meanwhile; a closed receiver is not an error.
             let _ = tx.send(decision);

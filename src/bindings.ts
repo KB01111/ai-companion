@@ -10,7 +10,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
-	appReady: () => __TAURI_INVOKE<void>("app_ready"),
+	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
@@ -20,6 +20,8 @@ export const commands = {
 	setPresentation: (mode: Presentation) => typedError<null, CommandError>(__TAURI_INVOKE("set_presentation", { mode })),
 	showCompanion: () => __TAURI_INVOKE<void>("show_companion"),
 	hideCompanion: () => __TAURI_INVOKE<void>("hide_companion"),
+	/**  Called by a trusted link activation, never by a model tool or navigation callback. */
+	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
 	checkForUpdates: (install: boolean) => typedError<UpdateStatus, CommandError>(__TAURI_INVOKE("check_for_updates", { install })),
 	listProviders: () => typedError<ProviderStatus[], CommandError>(__TAURI_INVOKE("list_providers")),
@@ -34,6 +36,13 @@ export const commands = {
 	 */
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
+	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
+	getConversation: (id: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("get_conversation", { id })),
+	exportConversation: (id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_conversation", { id })),
+	backupData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("backup_data")),
+	restoreData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("restore_data")),
+	resetData: (deleteCredentials: boolean) => typedError<boolean, CommandError>(__TAURI_INVOKE("reset_data", { deleteCredentials })),
+	exportDiagnostics: () => typedError<boolean, CommandError>(__TAURI_INVOKE("export_diagnostics")),
 	createConversation: (provider: ProviderId | null, model: string | null) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_conversation", { provider, model })),
 	renameConversation: (id: string, title: string) => typedError<null, CommandError>(__TAURI_INVOKE("rename_conversation", { id, title })),
 	deleteConversation: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_conversation", { id })),
@@ -52,6 +61,9 @@ export const commands = {
 	 *  even before this call has returned.
 	 */
 	startRun: (request: StartRunRequest, onEvent: Channel<AgentEvent>) => typedError<null, CommandError>(__TAURI_INVOKE("start_run", { request, onEvent })),
+	listUnsavedRuns: () => __TAURI_INVOKE<UnsavedRun[]>("list_unsaved_runs"),
+	retryRunSave: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("retry_run_save", { runId })),
+	discardRunResult: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("discard_run_result", { runId })),
 	cancelRun: (runId: string) => typedError<null, CommandError>(__TAURI_INVOKE("cancel_run", { runId })),
 	/**
 	 *  Answer an approval request. The id, tool call id and parameter hash must be exactly those
@@ -82,7 +94,7 @@ export type AgentEvent = {
 	payload: AgentEventPayload,
 };
 
-export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | 
+export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | { type: "context.updated"; contextWindow: number; fallback: boolean; omittedMessages: number } | 
 /**  An incremental text chunk. Chunks are deltas; the UI accumulates them. */
 { type: "message.delta"; text: string } | 
 /**  One model response (a "step") finished; the run may continue with tool results. */
@@ -90,7 +102,7 @@ export type AgentEventPayload = { type: "run.started"; assistantMessageId: strin
 /**  Echoed back with the decision so approval is bound to exactly what was displayed. */
 paramsHash: string; preview: ApprovalPreview; expiresAt: number } | 
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
-{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] };
+{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
 
 export type AppInfo = {
 	name: string,
@@ -112,11 +124,6 @@ export type AppSettings = {
 	shortcut?: string,
 	notifications?: boolean,
 	customInstructions?: string,
-	/**
-	 *  A CopilotKit license key (public, not a secret). CopilotKit asks for one when agents run
-	 *  in the app instead of behind its runtime server.
-	 */
-	copilotkitLicenseKey?: string,
 	/**  Whether the assistant may propose sandboxed commands (each one still needs approval). */
 	sandboxEnabled?: boolean,
 	sandboxBackend?: SandboxBackendChoice,
@@ -150,6 +157,11 @@ export type CommandError = {
 export type ContextItem = {
 	description: string,
 	value: string,
+};
+
+export type ConversationPage = {
+	conversations: ConversationSummary[],
+	nextCursor: string | null,
 };
 
 export type ConversationSummary = {
@@ -209,12 +221,13 @@ export type ModelInfo = {
 };
 
 /**
- *  Per-conversation model parameters. Every field is optional: unset means "provider default",
- *  which matters because reasoning models reject parameters like `temperature`.
+ *  Per-conversation model parameters. Unset temperature uses the provider default;
+ *  output reserves 1024 tokens and context uses cached metadata or the visible 4096 fallback.
  */
 export type ModelSettings = {
 	temperature: number | null,
 	maxOutputTokens: number | null,
+	contextWindow: number | null,
 };
 
 export type Navigate = {
@@ -229,7 +242,7 @@ export type PermissionLevel =
 /**  Changes state; always requires explicit approval. */
 "write";
 
-export type Presentation = "compact" | "expanded";
+export type Presentation = "panel" | "compact" | "expanded";
 
 export type PresentationChanged = {
 	mode: Presentation,
@@ -283,7 +296,6 @@ export type SettingsPatch = {
 	hideOnBlur?: boolean | null,
 	notifications?: boolean | null,
 	customInstructions?: string | null,
-	copilotkitLicenseKey?: string | null,
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	lastConversationId?: string | null,
@@ -350,6 +362,12 @@ export type ToolInfo = {
 	permission: PermissionLevel,
 };
 
+export type UnsavedRun = {
+	runId: string,
+	message: StoredMessage,
+	error: string,
+};
+
 export type UpdateStatus = {
 	configured: boolean,
 	available: boolean,
@@ -372,6 +390,7 @@ export type Value = null | boolean | number | string | Value[] | { [key in strin
 
 export type VisibilityChanged = {
 	visible: boolean,
+	focus_composer: boolean,
 };
 
 /* Tauri Specta runtime */

@@ -1,12 +1,12 @@
 /**
  * Translation of the Rust agent runtime's event protocol into AG-UI, the open agent-to-UI
- * protocol CopilotKit speaks.
+ * wire protocol.
  *
  * Standard events carry the conversation (run lifecycle, text messages, tool calls and results).
  * Facts AG-UI has no standard event for, such as approvals and token usage, travel as `CUSTOM`
  * events named `companion.*`, so any AG-UI consumer can ignore them safely.
  */
-import { EventType, type BaseEvent } from "@ag-ui/client";
+import type { BaseEvent } from "./protocol";
 
 import type { AgentEvent, ApprovalPreview, MessagePart, ToolFailureKind, Usage } from "@/bindings";
 
@@ -49,7 +49,7 @@ export type CustomPayloads = {
 };
 
 function custom<N extends keyof CustomPayloads>(name: N, value: CustomPayloads[N]): BaseEvent {
-  return { type: EventType.CUSTOM, name, value };
+  return { type: "CUSTOM", name, value };
 }
 
 /** Stateful because AG-UI text messages are explicitly opened and closed. */
@@ -66,19 +66,19 @@ export class AgUiTranslator {
     const p = event.payload;
     switch (p.type) {
       case "run.started":
-        return [{ type: EventType.RUN_STARTED, threadId: this.threadId, runId: this.runId }];
+        return [{ type: "RUN_STARTED", threadId: this.threadId, runId: this.runId }];
 
       case "message.delta": {
         const out: BaseEvent[] = [];
         if (this.openText === null) {
           this.openText = `${this.runId}:text:${this.textCount++}`;
           out.push({
-            type: EventType.TEXT_MESSAGE_START,
+            type: "TEXT_MESSAGE_START",
             messageId: this.openText,
             role: "assistant",
           });
         }
-        out.push({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: this.openText, delta: p.text });
+        out.push({ type: "TEXT_MESSAGE_CONTENT", messageId: this.openText, delta: p.text });
         return out;
       }
 
@@ -89,12 +89,12 @@ export class AgUiTranslator {
         return [
           ...this.closeText(),
           {
-            type: EventType.TOOL_CALL_START,
+            type: "TOOL_CALL_START",
             toolCallId: p.toolCallId,
             toolCallName: p.toolName,
           },
-          { type: EventType.TOOL_CALL_ARGS, toolCallId: p.toolCallId, delta: p.argsText },
-          { type: EventType.TOOL_CALL_END, toolCallId: p.toolCallId },
+          { type: "TOOL_CALL_ARGS", toolCallId: p.toolCallId, delta: p.argsText },
+          { type: "TOOL_CALL_END", toolCallId: p.toolCallId },
         ];
 
       case "tool.approval_required":
@@ -127,6 +127,20 @@ export class AgUiTranslator {
       case "usage.updated":
         return [custom(CUSTOM.usage, p.usage)];
 
+      case "context.updated":
+        return [];
+
+      case "run.unsaved":
+        return [
+          ...this.closeText(),
+          custom(CUSTOM.final, {
+            outcome: "failed",
+            parts: p.parts,
+            error: { code: "database", message: p.message, retryable: false },
+          }),
+          { type: "RUN_ERROR", code: "database", message: p.message },
+        ];
+
       case "run.completed":
         return [
           ...this.closeText(),
@@ -136,14 +150,14 @@ export class AgUiTranslator {
             title: p.title,
             finishReason: p.finishReason,
           }),
-          { type: EventType.RUN_FINISHED, threadId: this.threadId, runId: this.runId },
+          { type: "RUN_FINISHED", threadId: this.threadId, runId: this.runId },
         ];
 
       case "run.cancelled":
         return [
           ...this.closeText(),
           custom(CUSTOM.final, { outcome: "cancelled", parts: p.parts }),
-          { type: EventType.RUN_FINISHED, threadId: this.threadId, runId: this.runId },
+          { type: "RUN_FINISHED", threadId: this.threadId, runId: this.runId },
         ];
 
       case "run.failed":
@@ -154,7 +168,7 @@ export class AgUiTranslator {
             parts: p.parts,
             error: { code: p.code, message: p.message, retryable: p.retryable },
           }),
-          { type: EventType.RUN_ERROR, message: p.message, code: p.code },
+          { type: "RUN_ERROR", message: p.message, code: p.code },
         ];
     }
   }
@@ -163,12 +177,12 @@ export class AgUiTranslator {
     if (this.openText === null) return [];
     const messageId = this.openText;
     this.openText = null;
-    return [{ type: EventType.TEXT_MESSAGE_END, messageId }];
+    return [{ type: "TEXT_MESSAGE_END", messageId }];
   }
 
   private toolResult(toolCallId: string, result: unknown): BaseEvent {
     return {
-      type: EventType.TOOL_CALL_RESULT,
+      type: "TOOL_CALL_RESULT",
       messageId: `${this.runId}:result:${toolCallId}`,
       toolCallId,
       content: JSON.stringify(result ?? null),

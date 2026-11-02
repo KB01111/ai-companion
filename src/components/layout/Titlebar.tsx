@@ -36,33 +36,32 @@ export function Titlebar({
 
   return (
     <header
+      data-tauri-drag-region
       className={cn("drag-region flex h-9 shrink-0 items-center gap-1 px-2 select-none", className)}
-      onDoubleClick={() => void togglePresentation()}
     >
       <div className="no-drag flex items-center gap-0.5">
-        {expanded && (
-          <>
-            <TooltipIconButton
-              tooltip="Conversations"
-              side="bottom"
-              className={iconButton}
-              onClick={onToggleHistory}
-            >
-              <History />
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip="New conversation"
-              side="bottom"
-              className={iconButton}
-              onClick={onNewConversation}
-            >
-              <SquarePen />
-            </TooltipIconButton>
-          </>
-        )}
+        <TooltipIconButton
+          tooltip="Conversations"
+          side="bottom"
+          className={iconButton}
+          onClick={onToggleHistory}
+        >
+          <History />
+        </TooltipIconButton>
+        <TooltipIconButton
+          tooltip="New conversation"
+          side="bottom"
+          className={iconButton}
+          onClick={onNewConversation}
+        >
+          <SquarePen />
+        </TooltipIconButton>
       </div>
 
-      <div className="min-w-0 flex-1 truncate text-center text-xs font-medium text-muted-foreground">
+      <div
+        data-tauri-drag-region
+        className="min-w-0 flex-1 truncate text-center text-xs font-medium text-muted-foreground"
+      >
         {title}
       </div>
 
@@ -85,7 +84,7 @@ export function Titlebar({
           <Settings />
         </TooltipIconButton>
         <TooltipIconButton
-          tooltip={expanded ? "Compact view" : "Expand"}
+          tooltip={expanded ? "Chat panel" : "Larger view"}
           side="bottom"
           className={iconButton}
           onClick={() => void togglePresentation()}

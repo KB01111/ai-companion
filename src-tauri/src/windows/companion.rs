@@ -1,4 +1,4 @@
-//! The floating companion window: visibility, compact/expanded presentation and placement.
+//! The floating companion window: visibility, panel/expanded presentation and placement.
 //!
 //! There is a single, long-lived webview. "Hiding" only hides the native window, so React state,
 //! drafts and in-flight runs are untouched and re-showing is instant.
@@ -17,8 +17,9 @@ use tauri_specta::Event;
 use crate::settings::{Presentation, SettingsStore};
 
 pub const MAIN: &str = "main";
-pub const COMPACT_SIZE: (f64, f64) = (560.0, 120.0);
-pub const EXPANDED_MIN: (f64, f64) = (480.0, 400.0);
+pub const PANEL_SIZE: (f64, f64) = (420.0, 600.0);
+pub const PANEL_MIN: (f64, f64) = (320.0, 360.0);
+pub const EXPANDED_MIN: (f64, f64) = (480.0, 360.0);
 
 /// Only the window position is persisted by the window-state plugin; sizes are owned by the
 /// presentation modes below.
@@ -27,6 +28,7 @@ pub const STATE_FLAGS: StateFlags = StateFlags::POSITION;
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct VisibilityChanged {
     pub visible: bool,
+    pub focus_composer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
@@ -53,6 +55,9 @@ pub struct WindowController {
     dialog_open: AtomicBool,
     resize_generation: AtomicU64,
     presentation: Mutex<Presentation>,
+    previous_focus: Mutex<Option<isize>>,
+    bounds: Mutex<Option<(Rect, u64, Presentation)>>,
+    constrained_size: Mutex<Option<(u32, u32)>>,
 }
 
 impl WindowController {
@@ -64,6 +69,9 @@ impl WindowController {
             dialog_open: AtomicBool::new(false),
             resize_generation: AtomicU64::new(0),
             presentation: Mutex::new(presentation),
+            previous_focus: Mutex::new(None),
+            bounds: Mutex::new(None),
+            constrained_size: Mutex::new(None),
         }
     }
 
@@ -92,29 +100,44 @@ impl WindowController {
     pub fn mark_ready(&self) -> bool {
         !self.ready.swap(true, Ordering::SeqCst)
     }
+
+    fn begin_resize(&self, eligible: bool) -> Option<u64> {
+        let generation = self.resize_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        eligible.then_some(generation)
+    }
+
+    async fn resize_settled(&self, generation: u64) -> bool {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        self.resize_generation.load(Ordering::SeqCst) == generation && self.presentation() == Presentation::Expanded
+    }
 }
 
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(MAIN)
 }
 
-fn controller(app: &AppHandle) -> tauri::State<'_, Arc<WindowController>> {
-    app.state::<Arc<WindowController>>()
+fn controller(app: &AppHandle) -> Option<tauri::State<'_, Arc<WindowController>>> {
+    app.try_state::<Arc<WindowController>>()
 }
 
-fn set_visible(app: &AppHandle, visible: bool) {
-    controller(app).visible.store(visible, Ordering::SeqCst);
-    let _ = VisibilityChanged { visible }.emit(app);
+fn set_visible(app: &AppHandle, visible: bool, focus_composer: bool) {
+    let Some(ctl) = controller(app) else { return };
+    ctl.visible.store(visible, Ordering::SeqCst);
+    let _ = VisibilityChanged { visible, focus_composer }.emit(app);
 }
 
 /// Reveal the window, bring it to the foreground and focus it.
 pub fn show(app: &AppHandle) {
+    let Some(ctl) = controller(app) else { return };
     let Some(w) = window(app) else { return };
-    place_on_screen(app, &w, !controller(app).is_visible());
+    if !w.is_focused().unwrap_or(false) {
+        *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
+    }
+    place_on_screen(app, &w, !ctl.is_visible());
     let _ = w.unminimize();
-    let _ = w.show();
+    let shown = w.show().is_ok();
     focus(app, &w);
-    set_visible(app, true);
+    set_visible(app, shown && w.is_visible().unwrap_or(false), true);
 }
 
 fn focus(app: &AppHandle, w: &WebviewWindow) {
@@ -130,15 +153,26 @@ fn focus(app: &AppHandle, w: &WebviewWindow) {
 }
 
 pub fn hide(app: &AppHandle) {
+    let Some(ctl) = controller(app) else { return };
     let Some(w) = window(app) else { return };
-    let _ = w.hide();
-    set_visible(app, false);
+    let restore = w.is_focused().unwrap_or(false);
+    if w.hide().is_ok() {
+        set_visible(app, false, false);
+        if restore {
+            if let Some(previous) = ctl.previous_focus.lock().unwrap().take() {
+                crate::platform::windows::restore_foreground(previous);
+            }
+        }
+    }
     let _ = app.save_window_state(STATE_FLAGS);
 }
 
-/// Global shortcut / tray behaviour: hidden → reveal; visible and focused → hide; visible but
-/// behind other windows → raise it instead of hiding it.
+/// Global shortcut / tray behaviour: hidden Ã¢â€ â€™ reveal; visible and focused Ã¢â€ â€™ hide; visible but
+/// behind other windows Ã¢â€ â€™ raise it instead of hiding it.
 pub fn toggle(app: &AppHandle) {
+    if controller(app).is_none() {
+        return;
+    }
     let Some(w) = window(app) else { return };
     let showing = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
     if !showing {
@@ -146,8 +180,11 @@ pub fn toggle(app: &AppHandle) {
     } else if w.is_focused().unwrap_or(false) {
         hide(app);
     } else {
+        if let Some(ctl) = controller(app) {
+            *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
+        }
         focus(app, &w);
-        set_visible(app, true);
+        set_visible(app, true, true);
     }
 }
 
@@ -162,16 +199,19 @@ fn to_logical(w: &WebviewWindow) -> Option<(f64, f64)> {
     Some((size.width, size.height))
 }
 
-/// Switch between the compact launcher and the full conversation window.
+/// Switch between the chat panel and the larger conversation window.
 pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64)) {
     let Some(w) = window(app) else { return };
-    let ctl = controller(app);
+    let Some(ctl) = controller(app) else { return };
     *ctl.presentation.lock().unwrap() = mode;
+    *ctl.bounds.lock().unwrap() = None;
+    let _ = w.set_max_size(None::<LogicalSize<f64>>);
+    let _ = w.unmaximize();
     match mode {
-        Presentation::Compact => {
-            let _ = w.set_resizable(false);
-            let _ = w.set_min_size(Some(LogicalSize::new(COMPACT_SIZE.0, COMPACT_SIZE.1)));
-            let _ = w.set_size(LogicalSize::new(COMPACT_SIZE.0, COMPACT_SIZE.1));
+        Presentation::Panel => {
+            let _ = w.set_resizable(true);
+            let _ = w.set_min_size(Some(LogicalSize::new(PANEL_MIN.0, PANEL_MIN.1)));
+            let _ = w.set_size(LogicalSize::new(PANEL_SIZE.0, PANEL_SIZE.1));
         }
         Presentation::Expanded => {
             let _ = w.set_min_size(Some(LogicalSize::new(EXPANDED_MIN.0, EXPANDED_MIN.1)));
@@ -185,21 +225,44 @@ pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64
 
 /// Called on window resize events; remembers the expanded size once the user stops dragging.
 pub fn remember_expanded_size(app: &AppHandle) {
-    let ctl = controller(app);
-    if ctl.presentation() != Presentation::Expanded {
-        return;
-    }
-    let generation = ctl.resize_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let Some(ctl) = controller(app) else { return };
+    let eligible = window(app).is_some_and(|w| {
+        if ctl.presentation() != Presentation::Expanded
+            || w.is_maximized().unwrap_or(true)
+            || w.is_minimized().unwrap_or(true)
+        {
+            return false;
+        }
+        if let Ok(size) = w.inner_size() {
+            let mut constrained = ctl.constrained_size.lock().unwrap();
+            if *constrained == Some((size.width, size.height)) {
+                return false;
+            }
+            *constrained = None;
+            true
+        } else {
+            false
+        }
+    });
+    let Some(generation) = ctl.begin_resize(eligible) else { return };
+    let Some((width, height)) = window(app).and_then(|w| to_logical(&w)) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         let ctl = app.state::<Arc<WindowController>>();
-        if ctl.resize_generation.load(Ordering::SeqCst) != generation || ctl.presentation() != Presentation::Expanded {
+        if !ctl.resize_settled(generation).await {
             return;
         }
-        let Some((width, height)) = window(&app).and_then(|w| to_logical(&w)) else {
+        let Some(w) = window(&app) else { return };
+        if w.is_maximized().unwrap_or(true) || w.is_minimized().unwrap_or(true) {
             return;
-        };
+        }
+        if let Ok(size) = w.inner_size() {
+            if *ctl.constrained_size.lock().unwrap() == Some((size.width, size.height)) {
+                return;
+            }
+        } else {
+            return;
+        }
         let store = app.state::<Arc<SettingsStore>>();
         let _ = store
             .update(|s| {
@@ -238,7 +301,8 @@ fn work_areas(w: &WebviewWindow) -> Vec<Rect> {
 
 /// Keep the window on a visible monitor. When it is being revealed, follow the cursor to the
 /// monitor the user is working on; otherwise only clamp it inside its current monitor's work area.
-fn place_on_screen(_app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
+fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
+    let maximized = w.is_maximized().unwrap_or(false);
     let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
         return;
     };
@@ -258,17 +322,69 @@ fn place_on_screen(_app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
         _ => None,
     };
 
+    let area = target.or(current).unwrap_or(areas[0]);
+    let (win_w, win_h) = fit_size(area, win_w, win_h);
+    // Physical work-area bounds handle small/high-DPI monitors even below the nominal logical minimum.
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let minimum = if controller(app).is_some_and(|ctl| ctl.presentation() == Presentation::Expanded) {
+        EXPANDED_MIN
+    } else {
+        PANEL_MIN
+    };
+    if let Some(ctl) = controller(app) {
+        let next = (area, scale.to_bits(), ctl.presentation());
+        let changed = {
+            let mut bounds = ctl.bounds.lock().unwrap();
+            let changed = bounds.as_ref() != Some(&next);
+            *bounds = Some(next);
+            changed
+        };
+        if changed {
+            let _ = w.set_min_size(Some(tauri::PhysicalSize::new(
+                (minimum.0 * scale).min(area.w as f64) as u32,
+                (minimum.1 * scale).min(area.h as f64) as u32,
+            )));
+            let _ = w.set_max_size(Some(tauri::PhysicalSize::new(area.w as u32, area.h as u32)));
+        }
+    }
+    if !maximized && (win_w, win_h) != (size.width as i32, size.height as i32) {
+        if let Some(ctl) = controller(app) {
+            *ctl.constrained_size.lock().unwrap() = Some((win_w as u32, win_h as u32));
+            ctl.resize_generation.fetch_add(1, Ordering::SeqCst);
+        }
+        let _ = w.set_size(tauri::PhysicalSize::new(win_w as u32, win_h as u32));
+    }
+
     let new_pos = if let Some(area) = target {
         // Landed on a different (or no) monitor: centre horizontally, upper fifth vertically.
-        Some((area.x + (area.w - win_w) / 2, area.y + area.h / 5))
+        Some(clamp_into(area, area.x + (area.w - win_w) / 2, area.y + area.h / 5, win_w, win_h))
     } else {
         current.map(|area| clamp_into(area, pos.x, pos.y, win_w, win_h))
     };
     if let Some((x, y)) = new_pos {
-        if (x, y) != (pos.x, pos.y) {
+        if !maximized && (x, y) != (pos.x, pos.y) {
             let _ = w.set_position(PhysicalPosition::new(x, y));
         }
     }
+}
+
+pub fn reconcile_geometry(app: &AppHandle) {
+    if controller(app).is_none() {
+        return;
+    }
+    if let Some(w) = window(app) {
+        place_on_screen(app, &w, false);
+    }
+}
+
+pub fn sync_visibility(app: &AppHandle) {
+    if let Some(w) = window(app) {
+        set_visible(app, w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false), false);
+    }
+}
+
+fn fit_size(area: Rect, width: i32, height: i32) -> (i32, i32) {
+    (width.clamp(1, area.w.max(1)), height.clamp(1, area.h.max(1)))
 }
 
 /// Move a window rectangle so it lies inside `area` (or pinned to its top-left if it is larger).
@@ -279,6 +395,36 @@ fn clamp_into(area: Rect, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn resize_then_maximize_before_debounce_does_not_save_the_pending_dimensions() {
+        let ctl = Arc::new(WindowController::new(false, Presentation::Expanded));
+        let pending = ctl.begin_resize(true).unwrap();
+        let waiting = ctl.clone();
+        let save = tokio::spawn(async move { waiting.resize_settled(pending).await });
+        tokio::task::yield_now().await;
+        tokio::time::advance(std::time::Duration::from_millis(200)).await;
+        // The maximize/minimize resize event invalidates pending work before its early return.
+        assert_eq!(ctl.begin_resize(false), None);
+        tokio::time::advance(std::time::Duration::from_millis(200)).await;
+        assert!(!save.await.unwrap());
+        let valid = ctl.begin_resize(true).unwrap();
+        assert!(ctl.resize_settled(valid).await, "ordinary expanded resizing still saves");
+    }
+
+    #[test]
+    fn direct_panel_is_420_by_600_logical_pixels() {
+        assert_eq!(PANEL_SIZE, (420.0, 600.0));
+    }
+
+    #[test]
+    fn small_high_dpi_work_area_limits_size_and_negative_monitor_position() {
+        let area = Rect { x: -800, y: -600, w: 800, h: 560 };
+        // 420x600 at 200% cannot fit; physical bounds remain authoritative.
+        assert_eq!(fit_size(area, 840, 1200), (800, 560));
+        assert_eq!(clamp_into(area, 0, 0, 800, 560), (-800, -600));
+        assert_eq!(fit_size(area, 620, 500), (620, 500));
+    }
 
     #[test]
     fn rect_contains_is_half_open() {
@@ -306,13 +452,13 @@ mod tests {
 
     #[test]
     fn controller_tracks_state() {
-        let c = WindowController::new(true, Presentation::Compact);
+        let c = WindowController::new(true, Presentation::Panel);
         assert!(!c.is_visible());
         assert!(c.start_hidden());
         assert!(c.mark_ready());
         assert!(!c.mark_ready(), "ready is reported once");
         c.set_dialog_open(true);
         assert!(c.dialog_open());
-        assert_eq!(c.presentation(), Presentation::Compact);
+        assert_eq!(c.presentation(), Presentation::Panel);
     }
 }

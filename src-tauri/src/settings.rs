@@ -35,7 +35,8 @@ pub enum GraphicsProfile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Presentation {
-    Compact,
+    #[serde(alias = "compact")]
+    Panel,
     Expanded,
 }
 
@@ -64,9 +65,6 @@ pub struct AppSettings {
     pub shortcut: String,
     pub notifications: bool,
     pub custom_instructions: String,
-    /// A CopilotKit license key (public, not a secret). CopilotKit asks for one when agents run
-    /// in the app instead of behind its runtime server.
-    pub copilotkit_license_key: String,
     /// Whether the assistant may propose sandboxed commands (each one still needs approval).
     pub sandbox_enabled: bool,
     pub sandbox_backend: SandboxBackendChoice,
@@ -90,13 +88,12 @@ impl Default for AppSettings {
             shortcut: DEFAULT_SHORTCUT.into(),
             notifications: true,
             custom_instructions: String::new(),
-            copilotkit_license_key: String::new(),
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             last_conversation_id: None,
             default_provider: None,
             default_model: None,
-            presentation: Presentation::Compact,
+            presentation: Presentation::Panel,
             expanded_width: 620.0,
             expanded_height: 720.0,
         }
@@ -115,7 +112,6 @@ pub struct SettingsPatch {
     pub hide_on_blur: Option<bool>,
     pub notifications: Option<bool>,
     pub custom_instructions: Option<String>,
-    pub copilotkit_license_key: Option<String>,
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub last_conversation_id: Option<String>,
@@ -157,13 +153,6 @@ impl AppSettings {
             }
             self.custom_instructions = v;
         }
-        if let Some(v) = patch.copilotkit_license_key {
-            let v = v.trim();
-            if v.chars().count() > 4000 || v.chars().any(|c| c.is_whitespace() || c.is_control()) {
-                return Err(AppError::InvalidInput("the CopilotKit license key looks invalid".into()));
-            }
-            self.copilotkit_license_key = v.to_string();
-        }
         if let Some(v) = patch.sandbox_enabled {
             self.sandbox_enabled = v;
         }
@@ -204,12 +193,13 @@ pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
 pub struct SettingsStore {
     db: Db,
     cache: RwLock<AppSettings>,
+    mutation: tokio::sync::Mutex<()>,
 }
 
 impl SettingsStore {
     pub fn load(db: Db) -> AppResult<Self> {
         let settings = db.with(|c| load(c))?;
-        Ok(Self { db, cache: RwLock::new(settings) })
+        Ok(Self { db, cache: RwLock::new(settings), mutation: tokio::sync::Mutex::new(()) })
     }
 
     pub fn get(&self) -> AppSettings {
@@ -217,6 +207,7 @@ impl SettingsStore {
     }
 
     pub async fn update(&self, f: impl FnOnce(&mut AppSettings) -> AppResult<()>) -> AppResult<AppSettings> {
+        let _guard = self.mutation.lock().await;
         let mut next = self.get();
         f(&mut next)?;
         let to_store = next.clone();
@@ -235,12 +226,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_launcher_migrates_to_panel_and_preserves_expanded_size() {
+        let s: AppSettings =
+            serde_json::from_str(r#"{"presentation":"compact","expandedWidth":900,"expandedHeight":800}"#).unwrap();
+        assert_eq!(serde_json::to_value(s.presentation).unwrap(), "panel");
+        assert_eq!((s.expanded_width, s.expanded_height), (900.0, 800.0));
+        assert_eq!(serde_json::to_value(AppSettings::default().presentation).unwrap(), "panel");
+    }
+
+    #[test]
     fn defaults_are_sensible() {
         let s = AppSettings::default();
         assert_eq!(s.shortcut, "Alt+Space");
         assert!(!s.always_on_top);
         assert!(s.notifications);
-        assert_eq!(s.presentation, Presentation::Compact);
+        assert_eq!(s.presentation, Presentation::Panel);
     }
 
     #[test]
@@ -265,6 +265,15 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_license_fields_are_ignored_and_not_persisted() {
+        let settings: AppSettings = serde_json::from_str(r#"{"theme":"light","copilotkitLicenseKey":"old"}"#).unwrap();
+        assert_eq!(settings.theme, Theme::Light);
+        assert!(serde_json::to_value(settings).unwrap().get("copilotkitLicenseKey").is_none());
+        let patch: SettingsPatch = serde_json::from_str(r#"{"copilotkitLicenseKey":"has spaces"}"#).unwrap();
+        assert!(AppSettings::default().apply(patch).is_ok());
+    }
+
+    #[test]
     fn patch_validates_and_clamps() {
         let mut s = AppSettings::default();
         s.apply(SettingsPatch { aurora_intensity: Some(7.0), expanded_width: Some(10.0), ..Default::default() })
@@ -273,11 +282,6 @@ mod tests {
         assert_eq!(s.expanded_width, 480.0);
         assert!(s.apply(SettingsPatch { aurora_intensity: Some(f32::NAN), ..Default::default() }).is_err());
         assert!(s.apply(SettingsPatch { custom_instructions: Some("x".repeat(4001)), ..Default::default() }).is_err());
-        assert!(s
-            .apply(SettingsPatch { copilotkit_license_key: Some("has space".into()), ..Default::default() })
-            .is_err());
-        s.apply(SettingsPatch { copilotkit_license_key: Some("  ck_pub_123  ".into()), ..Default::default() }).unwrap();
-        assert_eq!(s.copilotkit_license_key, "ck_pub_123");
         s.apply(SettingsPatch { last_conversation_id: Some("abc".into()), ..Default::default() }).unwrap();
         assert_eq!(s.last_conversation_id.as_deref(), Some("abc"));
         s.apply(SettingsPatch { last_conversation_id: Some(String::new()), ..Default::default() }).unwrap();
@@ -299,5 +303,37 @@ mod tests {
         let s = store.get();
         assert_eq!(s.theme, Theme::Light);
         assert!(s.hide_on_blur);
+    }
+
+    #[tokio::test]
+    async fn concurrent_patches_preserve_both_fields_and_cache_matches_disk() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let (a, b) = tokio::join!(
+            store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }),
+            store.patch(SettingsPatch { hide_on_blur: Some(true), ..Default::default() })
+        );
+        a.unwrap();
+        b.unwrap();
+        assert_eq!(store.get().theme, Theme::Light);
+        assert!(store.get().hide_on_blur);
+        assert_eq!(store.get(), db.with(|c| load(c)).unwrap());
+    }
+
+    #[tokio::test]
+    async fn failed_save_keeps_cache_and_disk_at_the_previous_settings() {
+        let db = Db::open_in_memory().unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        let before = store.get();
+        db.with(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER fail_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(store.patch(SettingsPatch { theme: Some(Theme::Light), ..Default::default() }).await.is_err());
+        assert_eq!(store.get(), before);
+        assert_eq!(store.get(), db.with(|c| load(c)).unwrap());
     }
 }

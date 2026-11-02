@@ -1,9 +1,7 @@
-import { X } from "lucide-react";
 import type { MouseEvent } from "react";
 
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 
 interface ConversationDrawerProps {
   open: boolean;
@@ -24,40 +22,27 @@ export function ConversationDrawer({ open, onClose }: ConversationDrawerProps) {
   };
 
   return (
-    <>
-      {open && (
-        <div
-          className="animate-fade absolute inset-0 z-10 bg-black/30"
-          onClick={onClose}
-          aria-hidden
-        />
-      )}
-      <aside
-        aria-label="Conversations"
-        aria-hidden={!open}
-        inert={!open}
-        className={cn(
-          "absolute inset-y-0 left-0 z-20 flex w-72 max-w-[85%] flex-col border-r bg-popover/95 shadow-pop backdrop-blur-xl",
-          "transition-transform duration-(--duration-base) ease-(--ease-out)",
-          open ? "translate-x-0" : "-translate-x-full",
-        )}
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 sm:max-w-[85%]"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          document.querySelector<HTMLButtonElement>('button[aria-label="Conversations"]')?.focus();
+        }}
       >
-        <div className="flex h-9 shrink-0 items-center justify-between pr-1.5 pl-3 text-xs font-medium text-muted-foreground">
+        <DialogTitle className="flex h-12 shrink-0 items-center pl-3 text-xs font-medium text-muted-foreground">
           Conversations
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            aria-label="Close conversations"
-            onClick={onClose}
-          >
-            <X />
-          </Button>
-        </div>
+        </DialogTitle>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" onClick={closeOnPick}>
           <ThreadList />
         </div>
-      </aside>
-    </>
+      </DialogContent>
+    </Dialog>
   );
 }

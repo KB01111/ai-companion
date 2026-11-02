@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 
 import { AssistantRuntime } from "@/runtime/assistant-runtime";
 import { Button } from "@/components/ui/button";
-import { putConversations } from "@/features/conversations/conversation-store";
+import { putConversation } from "@/features/conversations/conversation-store";
 import { refreshProviders } from "@/features/settings/providers-store";
 import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
+import { visibilityStore } from "@/features/window-controls/window-state";
 
 import { Companion } from "./Companion";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -30,11 +31,15 @@ async function bootstrap(): Promise<string | undefined> {
   // Not needed to paint; the model picker shows its empty state until this lands.
   void refreshProviders().catch(() => undefined);
   if (!settings.lastConversationId) return undefined;
-  const conversations = await api.listConversations(null);
-  putConversations(conversations);
-  return conversations.some((c) => c.id === settings.lastConversationId)
-    ? settings.lastConversationId
-    : undefined;
+  try {
+    const conversation = await api.getConversation(settings.lastConversationId);
+    putConversation(conversation);
+    return conversation.id;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "not_found")
+      return undefined;
+    throw error;
+  }
 }
 
 /** Tell the backend the first frame is on screen so it can reveal the window (no blank flash). */
@@ -44,7 +49,14 @@ function useRevealWindow(show: boolean): void {
     let second = 0;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
-        void Promise.resolve(api.appReady()).catch(() => undefined);
+        void Promise.resolve(api.appReady())
+          .then((visible) => {
+            if (typeof visible === "boolean") {
+              visibilityStore.set(visible);
+              document.documentElement.dataset.windowVisible = String(visible);
+            }
+          })
+          .catch(() => undefined);
       });
     });
     return () => {

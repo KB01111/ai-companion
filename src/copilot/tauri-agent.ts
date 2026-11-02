@@ -1,13 +1,5 @@
-/**
- * The Rust agent runtime, exposed as an AG-UI agent.
- *
- * CopilotKit (and anything else that speaks AG-UI) addresses agents through `AbstractAgent`. This
- * subclass is the whole transport: a run turns an AG-UI `RunAgentInput` into a Tauri `start_run`,
- * translates the Rust event stream back into AG-UI events, and, when the model calls an
- * interface tool, executes it through CopilotKit and reports the result to the backend.
- */
-import { AbstractAgent, type BaseEvent, type RunAgentInput } from "@ag-ui/client";
-import { Observable } from "rxjs";
+/** Native Rust transport emitting the AG-UI wire protocol as an async stream. */
+import type { BaseEvent, RunAgentInput } from "./protocol";
 import { z } from "zod";
 
 import type { StartRunRequest } from "@/bindings";
@@ -15,7 +7,7 @@ import { api } from "@/lib/tauri";
 import { streamRun } from "@/runtime/rust-run";
 
 import { AgUiTranslator } from "./ag-ui";
-import { AGENT_ID, copilotBridge } from "./bridge";
+import { copilotBridge } from "./bridge";
 
 /** What the chat runtime must tell the agent about the turn; carried in `forwardedProps`. */
 const turnSchema = z.object({
@@ -58,14 +50,7 @@ export function buildStartRunRequest(input: RunAgentInput): StartRunRequest {
   };
 }
 
-export class TauriAgent extends AbstractAgent {
-  constructor() {
-    super({
-      agentId: AGENT_ID,
-      description: "AI Companion's native agent runtime (Rust, powered by Rig).",
-    });
-  }
-
+export class TauriAgent {
   /**
    * Run as an async stream of AG-UI events. Aborting `signal`, or abandoning the iteration,
    * cancels the backend run.
@@ -74,7 +59,9 @@ export class TauriAgent extends AbstractAgent {
     const translator = new AgUiTranslator(input.threadId, input.runId);
     const request = buildStartRunRequest(input);
     const interfaceTools = new AbortController();
-    signal?.addEventListener("abort", () => interfaceTools.abort(), { once: true });
+    const cancelInterfaceTools = () => interfaceTools.abort();
+    if (signal?.aborted) cancelInterfaceTools();
+    signal?.addEventListener("abort", cancelInterfaceTools, { once: true });
     try {
       for await (const event of streamRun(request, signal)) {
         if (event.payload.type === "tool.frontend_call") {
@@ -86,29 +73,15 @@ export class TauriAgent extends AbstractAgent {
             toolName,
             args,
             interfaceTools.signal,
+            request.conversationId,
           );
         }
         for (const out of translator.translate(event)) yield out;
       }
     } finally {
+      signal?.removeEventListener("abort", cancelInterfaceTools);
       interfaceTools.abort();
     }
-  }
-
-  /** The AG-UI contract: an Observable of events. Unsubscribing cancels the run. */
-  run(input: RunAgentInput): Observable<BaseEvent> {
-    return new Observable<BaseEvent>((subscriber) => {
-      const abort = new AbortController();
-      void (async () => {
-        try {
-          for await (const event of this.stream(input, abort.signal)) subscriber.next(event);
-          subscriber.complete();
-        } catch (error) {
-          subscriber.error(error);
-        }
-      })();
-      return () => abort.abort();
-    });
   }
 
   private async runInterfaceTool(
@@ -117,10 +90,15 @@ export class TauriAgent extends AbstractAgent {
     name: string,
     args: unknown,
     signal: AbortSignal,
+    conversationId: string,
   ): Promise<void> {
-    const parsed =
-      typeof args === "object" && args !== null ? (args as Record<string, unknown>) : {};
-    const outcome = await copilotBridge.runFrontendTool(toolCallId, name, parsed, signal);
+    const outcome = await copilotBridge.runFrontendTool(
+      toolCallId,
+      name,
+      args,
+      signal,
+      conversationId,
+    );
     try {
       await api.submitFrontendToolResult(runId, toolCallId, outcome);
     } catch (error) {
@@ -132,7 +110,7 @@ export class TauriAgent extends AbstractAgent {
 
 let instance: TauriAgent | null = null;
 
-/** The single agent instance, shared by the chat runtime and the CopilotKit provider. */
+/** The single native transport instance used by the chat runtime. */
 export function getAgent(): TauriAgent {
   instance ??= new TauriAgent();
   return instance;

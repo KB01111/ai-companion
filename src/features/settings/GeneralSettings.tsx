@@ -11,7 +11,13 @@ import { api, errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 import { Field } from "./Field";
-import { updateSettings, useSettings } from "./settings-store";
+import {
+  serializeSettingsMutation,
+  settingsStore,
+  normalizeSettings,
+  updateSettings,
+  useSettings,
+} from "./settings-store";
 
 const THEMES: readonly { value: Theme; label: string }[] = [
   { value: "dark", label: "Dark" },
@@ -46,9 +52,12 @@ function ShortcutField() {
   async function apply() {
     setError(undefined);
     try {
-      const next = await api.setShortcut(value.trim());
+      const next = await serializeSettingsMutation(async () => {
+        const status = await api.setShortcut(value.trim());
+        settingsStore.set(normalizeSettings(await api.getSettings()));
+        return status;
+      });
       setStatus(next);
-      await updateSettings({});
     } catch (e) {
       setError(errorMessage(e));
     }

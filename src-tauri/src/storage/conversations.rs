@@ -50,6 +50,33 @@ pub fn exists(conn: &Connection, id: &str) -> AppResult<bool> {
     Ok(conn.query_row("SELECT 1 FROM conversations WHERE id = ?1", [id], |_| Ok(())).optional()?.is_some())
 }
 
+/// Keyset pagination remains stable when another conversation moves to the top.
+pub fn page(conn: &Connection, query: Option<&str>, after: Option<&str>) -> AppResult<super::models::ConversationPage> {
+    let cursor: Option<(i64, String)> = after
+        .map(|v| serde_json::from_str(v).map_err(|_| AppError::InvalidInput("invalid conversation cursor".into())))
+        .transpose()?;
+    let (at, id) = cursor.unwrap_or((i64::MAX, String::new()));
+    let pattern = query.map(str::trim).filter(|v| !v.is_empty()).map(|v| format!("%{}%", escape_like(v)));
+    let sql = format!(
+        "SELECT {cols} FROM conversations c WHERE c.archived=0
+        AND (c.updated_at < ?1 OR (c.updated_at = ?1 AND c.id > ?2))
+        AND (?3 IS NULL OR c.title LIKE ?3 ESCAPE '\\' OR EXISTS
+            (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.search_text LIKE ?3 ESCAPE '\\'))
+        ORDER BY c.updated_at DESC, c.id ASC LIMIT 51",
+        cols = prefixed_columns()
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut conversations = stmt.query_map(params![at, id, pattern], from_row)?.collect::<Result<Vec<_>, _>>()?;
+    let more = conversations.len() > 50;
+    conversations.truncate(50);
+    let next_cursor = if more {
+        conversations.last().map(|c| serde_json::to_string(&(c.updated_at, &c.id))).transpose()?
+    } else {
+        None
+    };
+    Ok(super::models::ConversationPage { conversations, next_cursor })
+}
+
 /// List conversations, newest activity first. A query matches titles and message text.
 pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> AppResult<Vec<ConversationSummary>> {
     let archived_filter = if include_archived { "" } else { "AND c.archived = 0" };
@@ -121,7 +148,21 @@ pub fn set_archived(conn: &Connection, id: &str, archived: bool) -> AppResult<()
 }
 
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM conversations WHERE id = ?1", [id])?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM audit_log WHERE run_id IN (SELECT id FROM runs WHERE conversation_id=?1) OR subject=?1",
+        [id],
+    )?;
+    for statement in [
+        "DELETE FROM approvals WHERE conversation_id=?1",
+        "DELETE FROM tool_executions WHERE conversation_id=?1",
+        "DELETE FROM runs WHERE conversation_id=?1",
+        "DELETE FROM messages WHERE conversation_id=?1",
+        "DELETE FROM conversations WHERE id=?1",
+    ] {
+        tx.execute(statement, [id])?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -167,6 +208,58 @@ pub fn set_head(conn: &Connection, id: &str, message_id: &str) -> AppResult<()> 
 mod tests {
     use super::*;
     use crate::storage::Db;
+
+    #[test]
+    fn pages_cover_537_tied_chats_and_search_older_messages() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            for n in 0..537 {
+                let id = format!("chat-{n:04}");
+                create(c, &id, None, None, None)?;
+            }
+            c.execute("UPDATE conversations SET updated_at = 1", [])?;
+            c.execute("INSERT INTO messages(id,conversation_id,role,search_text,created_at) VALUES('m','chat-0000','user','hidden needle',1)", [])?;
+            let mut after = None;
+            let mut ids = Vec::new();
+            loop {
+                let page = page(c, None, after.as_deref())?;
+                assert!(page.conversations.len() <= 50);
+                ids.extend(page.conversations.iter().map(|v| v.id.clone()));
+                after = page.next_cursor;
+                if after.is_none() { break; }
+            }
+            assert_eq!(ids.len(), 537);
+            ids.sort(); ids.dedup();
+            assert_eq!(ids.len(), 537);
+            assert_eq!(page(c, Some("hidden needle"), None)?.conversations[0].id, "chat-0000");
+            assert!(page(c, None, Some("invalid")).is_err());
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn deletion_removes_owned_operational_rows_and_is_transactional() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            create(c,"a",None,None,None)?;
+            create(c,"b",None,None,None)?;
+            for id in ["a","b"] {
+                crate::storage::audit::run_started(c,id,id,"m","openai","model")?;
+                crate::storage::audit::tool_started(c,id,id,id,"call","read","path")?;
+                crate::storage::audit::log(c,"tool",Some(id),None,serde_json::json!({}))?;
+            }
+            c.execute_batch("CREATE TRIGGER reject_delete BEFORE DELETE ON conversations WHEN OLD.id = 'a' BEGIN SELECT RAISE(ABORT, 'no'); END;")?;
+            assert!(delete(c,"a").is_err());
+            assert_eq!(crate::storage::audit::audit_for_run(c,"a")?.len(),1);
+            c.execute_batch("DROP TRIGGER reject_delete;")?;
+            delete(c,"a")?;
+            assert!(crate::storage::audit::audit_for_run(c,"a")?.is_empty());
+            assert_eq!(crate::storage::audit::audit_for_run(c,"b")?.len(),1);
+            let count: i64 = c.query_row("SELECT count(*) FROM tool_executions WHERE conversation_id='a'",[],|r|r.get(0))?;
+            assert_eq!(count,0);
+            Ok(())
+        }).unwrap();
+    }
 
     #[test]
     fn create_rename_delete() {
@@ -225,12 +318,13 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {
             create(c, "c1", None, None, None)?;
-            let ok = ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000) };
+            let ok =
+                ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000), context_window: Some(8192) };
             set_model(c, "c1", "anthropic", "m", &ok)?;
             let conv = get(c, "c1")?;
             assert_eq!(conv.provider.as_deref(), Some("anthropic"));
             assert_eq!(conv.model_settings, ok);
-            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None };
+            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None, context_window: None };
             assert!(set_model(c, "c1", "anthropic", "m", &bad).is_err());
             Ok(())
         })

@@ -1,7 +1,7 @@
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
-import type { AppControls, ContextFact } from "@/copilot/CopilotLayer";
+import InterfaceActions, { type AppControls, type ContextFact } from "@/copilot/InterfaceActions";
 import { useConversation } from "@/features/conversations/conversation-store";
 import { notify } from "@/features/notices/notice-store";
 import { settingsStore, updateSettings, useSettings } from "@/features/settings/settings-store";
@@ -18,10 +18,6 @@ import { Shell } from "@/components/layout/Shell";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
-// CopilotKit is large and not needed to paint the composer: it loads after first paint.
-const CopilotLayer = lazy(() => import("@/copilot/CopilotLayer"));
-const COPILOT_DELAY_MS = 400;
-
 /** Overlays that handle Escape themselves; the window must not hide underneath them. */
 const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [role="alertdialog"]';
 
@@ -36,7 +32,6 @@ export function Companion() {
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const title = useAuiState((s) => s.threadListItem.title);
   const conversation = useConversation(remoteId);
-  const [copilotMounted, setCopilotMounted] = useState(false);
 
   const newConversation = useCallback(() => {
     void aui.threads().switchToNewThread();
@@ -78,11 +73,6 @@ export function Companion() {
     return () => cancelAnimationFrame(frame);
   }, [visible, settings.presentation, remoteId]);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setCopilotMounted(true), COPILOT_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   const controls = useMemo<AppControls>(
     () => ({
       setTheme: async (theme) => {
@@ -105,7 +95,7 @@ export function Companion() {
       { description: "The app's colour theme setting", value: settings.theme },
       {
         description:
-          "Whether the window is the small launcher (compact) or the full conversation view (expanded)",
+          "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
         value: settings.presentation,
       },
       { description: "Title of the current conversation", value: title || "New conversation" },
@@ -120,23 +110,15 @@ export function Companion() {
   return (
     <>
       <Shell />
-      {copilotMounted && (
-        // An optional layer: if it fails to load or render, chat keeps working without interface tools.
-        <ErrorBoundary
-          fallback={null}
-          onError={(error) =>
-            notify("info", `Interface actions are unavailable: ${errorMessage(error)}`)
-          }
-        >
-          <Suspense fallback={null}>
-            <CopilotLayer
-              controls={controls}
-              facts={facts}
-              licenseKey={settings.copilotkitLicenseKey}
-            />
-          </Suspense>
-        </ErrorBoundary>
-      )}
+      {/* If action registration fails, chat remains available. */}
+      <ErrorBoundary
+        fallback={null}
+        onError={(error) =>
+          notify("info", `Interface actions are unavailable: ${errorMessage(error)}`)
+        }
+      >
+        <InterfaceActions controls={controls} facts={facts} conversationId={remoteId} />
+      </ErrorBoundary>
     </>
   );
 }

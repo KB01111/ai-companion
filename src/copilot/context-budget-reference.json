@@ -1,0 +1,91 @@
+{
+  "tools": [
+    {
+      "name": "app_set_theme",
+      "description": "Set the app theme: light, dark or system.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": ["light", "dark", "system"]
+          }
+        },
+        "required": ["theme"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_set_window_mode",
+      "description": "Set the window mode: chat panel or expanded conversation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["panel", "expanded"]
+          }
+        },
+        "required": ["mode"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_open_settings",
+      "description": "Open Settings, optionally at a section.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": ["general", "providers", "commands", "graphics", "about"]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_new_conversation",
+      "description": "Start an empty conversation only when requested.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "app_rename_conversation",
+      "description": "Rename the current conversation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": ["title"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "context": [
+    {
+      "description": "The app's colour theme setting",
+      "value": "system"
+    },
+    {
+      "description": "Whether the window is the chat panel (panel) or the larger conversation view (expanded)",
+      "value": "expanded"
+    },
+    {
+      "description": "Title of the current conversation",
+      "value": "New conversation"
+    },
+    {
+      "description": "Whether a workspace folder is selected for the current conversation",
+      "value": "yes"
+    }
+  ]
+}

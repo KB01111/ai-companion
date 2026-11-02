@@ -30,12 +30,12 @@ beforeEach(() => {
 });
 
 describe("openSettings", () => {
-  it("grows the compact window first: a dialog does not fit in the 120 px launcher", () => {
-    settingsStore.set({ ...DEFAULT_SETTINGS, presentation: "compact" });
+  it("opens settings directly in the chat panel without changing its size", () => {
+    settingsStore.set({ ...DEFAULT_SETTINGS, presentation: "panel" });
     openSettings("commands");
     expect(settingsDialogStore.get()).toEqual({ open: true, section: "commands" });
-    expect(setPresentationCommand).toHaveBeenCalledWith("expanded");
-    expect(settingsStore.get().presentation).toBe("expanded");
+    expect(setPresentationCommand).not.toHaveBeenCalled();
+    expect(settingsStore.get().presentation).toBe("panel");
   });
 
   it("does not resize a window that is already expanded", () => {
@@ -43,15 +43,6 @@ describe("openSettings", () => {
     openSettings();
     expect(setPresentationCommand).not.toHaveBeenCalled();
     expect(settingsDialogStore.get().open).toBe(true);
-  });
-
-  it("still opens the dialog, and says why, when the window could not be resized", async () => {
-    setPresentationCommand.mockRejectedValue(new Error("window is gone"));
-    openSettings();
-    expect(settingsDialogStore.get().open).toBe(true);
-    await vi.waitFor(() =>
-      expect(noticeStore.get().map((n) => n.text)).toContain("window is gone"),
-    );
   });
 
   it("closes without touching the window", () => {
@@ -67,14 +58,14 @@ describe("presentation", () => {
   it("applies a change at once and rolls back when the backend refuses it", async () => {
     setPresentationCommand.mockRejectedValue(new Error("nope"));
     await expect(setPresentation("expanded")).rejects.toThrow("nope");
-    expect(settingsStore.get().presentation).toBe("compact");
+    expect(settingsStore.get().presentation).toBe("panel");
   });
 
   it("toggles between the two", async () => {
     await togglePresentation();
     expect(settingsStore.get().presentation).toBe("expanded");
     await togglePresentation();
-    expect(settingsStore.get().presentation).toBe("compact");
+    expect(settingsStore.get().presentation).toBe("panel");
   });
 });
 

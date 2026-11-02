@@ -88,6 +88,20 @@ async function openPicker() {
 }
 
 describe("ModelSelector", () => {
+  it("saves the conversation context window override", async () => {
+    render(<ModelSelector />);
+    await openPicker();
+    await userEvent.click(screen.getByRole("button", { name: /Parameters/ }));
+    const input = screen.getByLabelText("Context window tokens");
+    await userEvent.type(input, "8192");
+    await userEvent.tab();
+    expect(h.api.setConversationModel).toHaveBeenCalledWith(
+      "conv1",
+      "openai",
+      "gpt-test",
+      expect.objectContaining({ contextWindow: 8192 }),
+    );
+  });
   it("shows the model the conversation uses and which provider it is from", () => {
     render(<ModelSelector />);
     const trigger = screen.getByRole("button", { name: "Model: gpt-test. Change model" });
@@ -132,11 +146,43 @@ describe("ModelSelector", () => {
       expect(h.api.setConversationModel).toHaveBeenCalledWith("conv1", "openai", "gpt-other", {
         temperature: null,
         maxOutputTokens: null,
+        contextWindow: null,
       }),
     );
     await waitFor(() => expect(conversationStore.get()["conv1"]?.model).toBe("gpt-other"));
     expect(h.api.getSettings).toHaveBeenCalled();
   });
+
+  it.each([
+    ["openai", "gpt-other", /Other GPT/, null],
+    ["anthropic", "gpt-test", /^gpt-test$/, null],
+    ["openai", "gpt-test", /^gpt-test$/, 128000],
+  ] as const)(
+    "scopes the context override to model identity: %s %s",
+    async (nextProvider, nextModel, option, expected) => {
+      putConversation(
+        conversation({
+          id: "conv1",
+          provider: "openai",
+          model: "gpt-test",
+          modelSettings: { temperature: 0.5, maxOutputTokens: 512, contextWindow: 128000 },
+        }),
+      );
+      providersStore.set([provider("openai", true), provider("anthropic", true)]);
+      render(<ModelSelector />);
+      await openPicker();
+      if (nextProvider === "anthropic")
+        await userEvent.click(screen.getByRole("tab", { name: /Anthropic/ }));
+      await userEvent.click(await screen.findByRole("option", { name: option }));
+      await waitFor(() =>
+        expect(h.api.setConversationModel).toHaveBeenCalledWith("conv1", nextProvider, nextModel, {
+          temperature: 0.5,
+          maxOutputTokens: 512,
+          contextWindow: expected,
+        }),
+      );
+    },
+  );
 
   it("lets the user type a model id the provider did not list", async () => {
     render(<ModelSelector />);
@@ -208,11 +254,5 @@ describe("ModelSelector", () => {
     await openPicker();
     await userEvent.click(screen.getByRole("tab", { name: /Anthropic/ }));
     expect(await screen.findByText(/already has messages/)).toHaveTextContent(/next/i);
-  });
-
-  it("in the compact launcher only shows the current model: the picker lives in the expanded view", () => {
-    render(<ModelSelector compact />);
-    expect(screen.getByRole("button", { name: /Model: gpt-test/ })).toBeInTheDocument();
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 });

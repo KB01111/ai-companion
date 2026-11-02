@@ -1,0 +1,101 @@
+name: Prepare signed release (never publishes)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: signed-release-preparation
+  cancel-in-progress: false
+jobs:
+  prepare:
+    # Owner provisions this Windows 11 machine with working execution containers,
+    # local model, timestamped Authenticode identity and the protected environment.
+    runs-on: [self-hosted, Windows, X64, ai-companion-release]
+    environment: release-preparation
+    timeout-minutes: 120
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+      AI_COMPANION_REQUIRE_SANDBOX: "1"
+      AI_COMPANION_LIVE_PROVIDERS: "1"
+      AI_COMPANION_TEST_ISOLATED_VAULT: "1"
+      WINDOWS_CERTIFICATE_THUMBPRINT: ${{ vars.WINDOWS_CERTIFICATE_THUMBPRINT }}
+      WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+      UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      LOCAL_API_KEY: ${{ secrets.LOCAL_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+      ANTHROPIC_MODEL: ${{ vars.ANTHROPIC_MODEL }}
+      OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+      LOCAL_MODEL: ${{ vars.LOCAL_MODEL }}
+      LOCAL_ENDPOINT: ${{ vars.LOCAL_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Fail closed on missing signing configuration
+        shell: pwsh
+        run: |
+          node scripts/release-config.mjs "$env:RUNNER_TEMP/ai-companion-release.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Signing configuration missing or invalid' }
+          $cert = Get-Item -LiteralPath "Cert:/CurrentUser/My/$env:WINDOWS_CERTIFICATE_THUMBPRINT"
+          if (-not $cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date) -or '1.3.6.1.5.5.7.3.3' -notin $cert.EnhancedKeyUsageList.ObjectId.Value) { throw 'Valid code-signing identity with private key required' }
+          Set-Content -LiteralPath "$env:RUNNER_TEMP/updater-public-key.txt" -Value $env:UPDATER_PUBLIC_KEY -Encoding utf8NoBOM
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm knip
+      - run: pnpm test
+      - run: pnpm test:release
+      - run: pnpm audit --prod
+      - run: pnpm notices:release
+      - run: pnpm build
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68
+        with:
+          tool: cargo-nextest,cargo-deny
+      - name: Required native, sandbox, live provider and contract gates
+        shell: pwsh
+        working-directory: src-tauri
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw 'Rust format failed' }
+          cargo clippy --all-targets --all-features -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Clippy failed' }
+          cargo nextest run --profile ci --features updater
+          if ($LASTEXITCODE -ne 0) { throw 'Native/sandbox qualification failed' }
+          cargo test --test live_providers -- --ignored
+          if ($LASTEXITCODE -ne 0) { throw 'Live provider matrix failed' }
+          cargo test --test isolated_credentials -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated credential-store qualification failed' }
+          cargo test --doc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust docs failed' }
+          cargo test --example verify-update
+          if ($LASTEXITCODE -ne 0) { throw 'Updater artifact verifier failed' }
+          cargo deny check
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency gate failed' }
+          cargo test --lib export_bindings
+          if ($LASTEXITCODE -ne 0) { throw 'Bindings export failed' }
+          git diff --exit-code -- ../src/bindings.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Bindings changed' }
+      - name: Signed updater build
+        shell: pwsh
+        run: pnpm tauri build --features updater --config "$env:RUNNER_TEMP/ai-companion-release.json"
+      - run: cargo install tauri-driver --locked
+      - run: pnpm e2e
+      - name: Verify Authenticode and updater signatures, prepare checksums and latest.json
+        shell: pwsh
+        run: ./scripts/verify-release.ps1 -TargetDir src-tauri/target -PublicKeyFile "$env:RUNNER_TEMP/updater-public-key.txt" -OutputDir prepared-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: prepared-signed-release-${{ github.sha }}
+          path: prepared-release/*
+          if-no-files-found: error

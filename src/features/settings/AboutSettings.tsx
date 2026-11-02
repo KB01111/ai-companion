@@ -3,19 +3,17 @@ import { useEffect, useState } from "react";
 
 import type { AppInfo, UpdateStatus } from "@/bindings";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { Field } from "./Field";
-import { updateSettings, useSettings } from "./settings-store";
+import { DataSettings } from "./DataSettings";
 
 export function AboutSettings() {
-  const { copilotkitLicenseKey } = useSettings();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [checking, setChecking] = useState(false);
-  const [license, setLicense] = useState(copilotkitLicenseKey);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     void api
@@ -24,10 +22,11 @@ export function AboutSettings() {
       .catch((e: unknown) => notify("error", errorMessage(e)));
   }, []);
 
-  async function check() {
+  async function check(install = false) {
+    setConfirming(false);
     setChecking(true);
     try {
-      setUpdate(await api.checkForUpdates(false));
+      setUpdate(await api.checkForUpdates(install));
     } catch (error) {
       notify("error", errorMessage(error));
     } finally {
@@ -48,8 +47,9 @@ export function AboutSettings() {
           </dd>
         </dl>
         <p className="pt-2 text-xs text-muted-foreground">
-          No telemetry or analytics. The only network traffic is to the AI provider you choose, from
-          the native backend, with your own key.
+          No telemetry or analytics. Provider requests use the native backend and your own key.
+          Configured builds also contact GitHub when you check for updates and download an
+          installer.
         </p>
       </div>
 
@@ -58,46 +58,30 @@ export function AboutSettings() {
         label="Updates"
         hint={update?.message ?? "Updates are signature-verified before they are installed."}
       >
-        <Button size="sm" variant="outline" disabled={checking} onClick={() => void check()}>
+        <Button size="sm" variant="outline" disabled={checking} onClick={() => void check(false)}>
           {checking && <Loader2 className="animate-spin" />} Check for updates
         </Button>
-      </Field>
-
-      <Field
-        id="copilotkit-license"
-        label="CopilotKit license key"
-        hint={
-          <>
-            Interface actions and app context are provided by CopilotKit. It runs the assistant
-            inside the app instead of behind its own server, which CopilotKit lists as a licensed
-            feature for production use. Leave empty for personal evaluation; a key can be entered
-            here if you have one.
-          </>
-        }
-      >
-        <div className="flex gap-2">
-          <Input
-            id="copilotkit-license"
-            value={license}
-            onChange={(e) => setLicense(e.target.value)}
-            placeholder="Optional"
-            spellCheck={false}
-            className="h-8 font-mono text-xs"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={license.trim() === copilotkitLicenseKey}
-            onClick={() =>
-              void updateSettings({ copilotkitLicenseKey: license.trim() })
-                .then(() => notify("info", "Saved. It applies the next time the app starts."))
-                .catch((e: unknown) => notify("error", errorMessage(e)))
-            }
-          >
-            Save
+        {update?.available && !confirming && (
+          <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>
+            Install update…
           </Button>
-        </div>
+        )}
+        {confirming && (
+          <div role="alertdialog" aria-label="Install update" className="space-y-2">
+            <p className="text-sm">
+              Stop or finish active work and save or discard unsaved answers first. Installation
+              stops remaining work and restarts the app. A failed download can be retried.
+            </p>
+            <Button size="sm" disabled={checking} onClick={() => void check(true)}>
+              Confirm installation and restart
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        )}
       </Field>
+      <DataSettings />
     </div>
   );
 }

@@ -4,15 +4,18 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { ApprovalRequiredValue } from "@/copilot/ag-ui";
 import { decide } from "@/runtime/approvals-store";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 
 import { DiffView } from "./DiffView";
 
 function useRemaining(expiresAt: number): number {
   const [now, setNow] = useState(() => Date.now());
+  const visible = useWindowVisible();
   useEffect(() => {
+    if (!visible) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [visible]);
   return Math.max(0, expiresAt - now);
 }
 
@@ -46,7 +49,7 @@ export function ApprovalCard({ toolCallId, approval, deciding, error }: Approval
       <div className="flex items-start gap-2">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
         <div className="min-w-0 flex-1">
-          <div className="font-medium">
+          <div className="font-medium [overflow-wrap:anywhere]">
             {preview.action}: <span className="font-mono text-[13px]">{preview.target}</span>
           </div>
           <p className="mt-0.5 text-muted-foreground">{preview.effect}</p>
@@ -54,11 +57,15 @@ export function ApprovalCard({ toolCallId, approval, deciding, error }: Approval
       </div>
 
       {preview.params.length > 0 && (
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
           {preview.params.map((field) => (
             <div key={field.label} className="contents">
               <dt className="text-muted-foreground">{field.label}</dt>
-              <dd data-selectable className="truncate font-mono">
+              <dd
+                data-selectable
+                tabIndex={0}
+                className="max-h-40 overflow-auto whitespace-pre-wrap font-mono [overflow-wrap:anywhere]"
+              >
                 {field.value}
               </dd>
             </div>

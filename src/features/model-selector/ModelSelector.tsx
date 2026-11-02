@@ -2,7 +2,7 @@
 import { ChevronDown, Cpu, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { ModelInfo, ProviderId } from "@/bindings";
+import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -17,7 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
-import { openSettings, setPresentation } from "@/features/window-controls/window-state";
+import { openSettings } from "@/features/window-controls/window-state";
 import { loadSettings, updateSettings, useSettings } from "@/features/settings/settings-store";
 import {
   PROVIDER_ORDER,
@@ -81,7 +81,7 @@ function useModels(provider: ProviderId, enabled: boolean) {
   };
 }
 
-export function ModelSelector({ compact = false }: { compact?: boolean }) {
+export function ModelSelector() {
   const conversationId = useAuiState((s) => s.threadListItem.remoteId);
   const conversation = useConversation(conversationId);
   const settings = useSettings();
@@ -98,7 +98,6 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
       size="sm"
       className="no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
       aria-label={`Model: ${label}. Change model`}
-      onClick={compact ? () => void expandAndOpen() : undefined}
     >
       <Cpu className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
@@ -111,16 +110,13 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
     </Button>
   );
 
-  // The compact launcher is only 120px tall, so the picker lives in the expanded view.
-  if (compact) return trigger;
-
   return (
     <Popover open={open} onOpenChange={(v) => openStore.set(v)}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="start"
         side="top"
-        className="w-[21rem] p-0"
+        className="max-h-[calc(100vh-2rem)] w-[21rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {/* Mounted only while open, so its search text, tab and error start fresh every time. */}
@@ -128,12 +124,6 @@ export function ModelSelector({ compact = false }: { compact?: boolean }) {
       </PopoverContent>
     </Popover>
   );
-
-  async function expandAndOpen() {
-    await setPresentation("expanded");
-    // Wait for the window to grow before the popover measures its space.
-    window.setTimeout(() => openStore.set(true), 120);
-  }
 }
 
 function PickerBody({
@@ -169,12 +159,14 @@ function PickerBody({
       setError(undefined);
       try {
         if (conversationId) {
-          const updated = await api.setConversationModel(
-            conversationId,
-            nextProvider,
-            nextModel,
-            modelSettings ?? { temperature: null, maxOutputTokens: null },
-          );
+          const updated = await api.setConversationModel(conversationId, nextProvider, nextModel, {
+            temperature: modelSettings?.temperature ?? null,
+            maxOutputTokens: modelSettings?.maxOutputTokens ?? null,
+            contextWindow:
+              conversation?.provider === nextProvider && conversation?.model === nextModel
+                ? (modelSettings?.contextWindow ?? null)
+                : null,
+          });
           putConversation(updated);
           await loadSettings(); // the backend remembers the choice for new conversations
         } else {
@@ -185,7 +177,7 @@ function PickerBody({
         setError(errorMessage(e));
       }
     },
-    [conversationId, modelSettings],
+    [conversationId, conversation, modelSettings],
   );
 
   const trimmed = typed.trim();
@@ -315,13 +307,27 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
   const model = conversation?.model;
   const temperature = conversation?.modelSettings.temperature ?? null;
   const maxTokens = conversation?.modelSettings.maxOutputTokens ?? null;
+  const contextWindow = conversation?.modelSettings.contextWindow ?? null;
+  const [error, setError] = useState<string>();
 
   const save = useCallback(
-    async (next: { temperature: number | null; maxOutputTokens: number | null }) => {
+    async (next: Partial<ModelSettings>) => {
       if (!provider || !model) return;
-      putConversation(await api.setConversationModel(conversationId, provider, model, next));
+      try {
+        putConversation(
+          await api.setConversationModel(conversationId, provider, model, {
+            temperature,
+            maxOutputTokens: maxTokens,
+            contextWindow,
+            ...next,
+          }),
+        );
+        setError(undefined);
+      } catch (e) {
+        setError(errorMessage(e));
+      }
     },
-    [conversationId, provider, model],
+    [conversationId, provider, model, temperature, maxTokens, contextWindow],
   );
 
   if (!provider || !model) return null;
@@ -377,7 +383,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               type="number"
               min={1}
               max={200000}
-              placeholder="provider default"
+              placeholder="1024"
               className="h-8 text-xs"
               defaultValue={maxTokens ?? ""}
               onBlur={(e) => {
@@ -389,6 +395,31 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               }}
             />
           </div>
+          <div className="space-y-1.5">
+            <label htmlFor="context-window">Context window tokens</label>
+            <Input
+              id="context-window"
+              type="number"
+              min={256}
+              max={10000000}
+              placeholder="Provider metadata or 4096 fallback"
+              className="h-8 text-xs"
+              defaultValue={contextWindow ?? ""}
+              onBlur={(e) => {
+                const value = e.target.value.trim();
+                void save({ contextWindow: value ? Number(value) : null });
+              }}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Use the model's supported limit. Older complete turns may be omitted; saved history
+              stays intact.
+            </p>
+          </div>
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
         </div>
       )}
     </div>

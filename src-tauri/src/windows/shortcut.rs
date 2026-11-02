@@ -35,11 +35,15 @@ pub struct ShortcutStatusChanged {
 
 pub struct ShortcutManager {
     status: Mutex<ShortcutStatus>,
+    pub mutation: tokio::sync::Mutex<()>,
 }
 
 impl ShortcutManager {
     pub fn new(requested: &str) -> Self {
-        Self { status: Mutex::new(ShortcutStatus { requested: requested.into(), active: None, conflict: None }) }
+        Self {
+            status: Mutex::new(ShortcutStatus { requested: requested.into(), active: None, conflict: None }),
+            mutation: tokio::sync::Mutex::new(()),
+        }
     }
 
     pub fn status(&self) -> ShortcutStatus {
@@ -73,6 +77,14 @@ fn try_register(app: &AppHandle, accelerator: &str) -> AppResult<()> {
 
 fn publish(app: &AppHandle, manager: &ShortcutManager, status: ShortcutStatus) -> ShortcutStatus {
     *manager.status.lock().unwrap() = status.clone();
+    if let Some(tray) = app.tray_by_id("main") {
+        let label = status
+            .active
+            .as_ref()
+            .map(|key| format!("AI Companion — {key}"))
+            .unwrap_or_else(|| "AI Companion — no shortcut active; click to open".into());
+        let _ = tray.set_tooltip(Some(label));
+    }
     let _ = ShortcutStatusChanged { status: status.clone() }.emit(app);
     status
 }
@@ -92,11 +104,11 @@ pub fn register_with_fallback(app: &AppHandle, manager: &ShortcutManager, reques
     publish(app, manager, status)
 }
 
-/// Change the shortcut. The previous one stays registered unless the new one registers.
+/// Stage a shortcut change. Keep the previous registration until settings commit.
 pub fn change(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> AppResult<ShortcutStatus> {
     parse(requested)?;
     let previous = manager.status();
-    if previous.active.as_deref() == Some(requested) {
+    if same_shortcut(previous.active.as_deref(), Some(requested)) {
         return Ok(publish(
             app,
             manager,
@@ -104,15 +116,36 @@ pub fn change(app: &AppHandle, manager: &ShortcutManager, requested: &str) -> Ap
         ));
     }
     match try_register(app, requested) {
-        Ok(()) => {
-            release_active(app, manager);
-            Ok(publish(
-                app,
-                manager,
-                ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
-            ))
-        }
+        Ok(()) => Ok(publish(
+            app,
+            manager,
+            ShortcutStatus { requested: requested.into(), active: Some(requested.into()), conflict: None },
+        )),
         Err(e) => Err(e),
+    }
+}
+
+pub fn commit_change(app: &AppHandle, previous: &ShortcutStatus, current: &ShortcutStatus) {
+    release_changed(previous.active.as_deref(), current.active.as_deref(), |sc| {
+        let _ = app.global_shortcut().unregister(sc);
+    });
+}
+
+fn release_changed(previous: Option<&str>, current: Option<&str>, unregister: impl FnOnce(Shortcut)) {
+    if !same_shortcut(previous, current) {
+        if let Some(active) = previous {
+            if let Ok(sc) = parse(active) {
+                unregister(sc);
+            }
+        }
+    }
+}
+
+fn same_shortcut(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => matches!((parse(a), parse(b)), (Ok(a), Ok(b)) if a == b),
+        _ => false,
     }
 }
 
@@ -124,9 +157,36 @@ fn release_active(app: &AppHandle, manager: &ShortcutManager) {
     }
 }
 
+pub fn restore(app: &AppHandle, manager: &ShortcutManager, mut previous: ShortcutStatus) {
+    if same_shortcut(manager.status().active.as_deref(), previous.active.as_deref()) {
+        publish(app, manager, previous);
+        return;
+    }
+    release_active(app, manager);
+    if let Some(active) = &previous.active {
+        if let Err(e) = try_register(app, active) {
+            previous.active = None;
+            previous.conflict = Some(format!("Could not restore the previous shortcut: {e}"));
+        }
+    }
+    publish(app, manager, previous);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equivalent_shortcut_spellings_never_unregister_the_active_registration() {
+        for (old, new) in [("Alt+Space", "alt+space"), ("Ctrl+Shift+Space", "Shift+Control+Space")] {
+            let mut registered = vec![parse(old).unwrap()];
+            release_changed(Some(old), Some(new), |sc| registered.retain(|registered| *registered != sc));
+            assert_eq!(registered, vec![parse(new).unwrap()], "{old} -> {new} must stay registered");
+        }
+        let mut released = Vec::new();
+        release_changed(Some("Alt+Space"), Some("Ctrl+Space"), |sc| released.push(sc));
+        assert_eq!(released, vec![parse("Alt+Space").unwrap()]);
+    }
 
     #[test]
     fn accepts_modified_shortcuts() {

@@ -52,6 +52,7 @@ export const api = {
     unwrap(commands.setPresentation(mode)),
   showCompanion: () => commands.showCompanion(),
   hideCompanion: () => commands.hideCompanion(),
+  openExternal: (url: string) => unwrap(commands.openExternal(url)),
   quitApp: () => commands.quitApp(),
   checkForUpdates: (install = false) => unwrap(commands.checkForUpdates(install)),
 
@@ -70,6 +71,14 @@ export const api = {
   ) => unwrap(commands.setProviderEndpoint(provider, endpoint)),
 
   listConversations: (query: string | null = null) => unwrap(commands.listConversations(query)),
+  conversationPage: (query: string | null = null, after: string | null = null) =>
+    unwrap(commands.conversationPage(query, after)),
+  getConversation: (id: string) => unwrap(commands.getConversation(id)),
+  exportConversation: (id: string) => unwrap(commands.exportConversation(id)),
+  backupData: () => unwrap(commands.backupData()),
+  restoreData: () => unwrap(commands.restoreData()),
+  resetData: (deleteCredentials: boolean) => unwrap(commands.resetData(deleteCredentials)),
+  exportDiagnostics: () => unwrap(commands.exportDiagnostics()),
   createConversation: (
     provider: Parameters<typeof commands.createConversation>[0] = null,
     model: string | null = null,
@@ -92,6 +101,9 @@ export const api = {
     onEvent: Parameters<typeof commands.startRun>[1],
   ) => unwrap(commands.startRun(request, onEvent)),
   cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
+  listUnsavedRuns: () => commands.listUnsavedRuns(),
+  retryRunSave: (runId: string) => unwrap(commands.retryRunSave(runId)),
+  discardRunResult: (runId: string) => unwrap(commands.discardRunResult(runId)),
   resolveApproval: (
     approvalId: string,
     toolCallId: string,

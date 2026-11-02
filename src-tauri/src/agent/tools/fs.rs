@@ -202,13 +202,11 @@ impl Tool for ReadTextFile {
     async fn prepare(&self, args: &Value, ctx: &ToolContext) -> Result<Prepared, ToolError> {
         let a: ReadArgs = parse_args(args)?;
         let ws = ctx.workspace()?;
-        let abs = ws.resolve_existing(&a.path)?;
-        if !abs.is_file() {
-            return Err(ToolError::InvalidArgs("path is not a file".into()));
-        }
+        let (_file, abs, identity) = ws.open_read(&a.path)?;
         let limit = a.max_bytes.unwrap_or(MAX_READ_BYTES).clamp(1, MAX_READ_BYTES);
         let rel = ws.display(&abs);
-        let params = json!({ "path": abs.to_string_lossy(), "relativePath": rel, "maxBytes": limit });
+        let params = json!({ "path": abs.to_string_lossy(), "relativePath": rel, "maxBytes": limit,
+            "identity": identity, "sensitive": paths::is_sensitive(&abs) });
         let gate = if paths::is_sensitive(&abs) {
             Gate::RequireApproval(ApprovalPreview {
                 action: "Read sensitive file".into(),
@@ -230,9 +228,18 @@ impl Tool for ReadTextFile {
         let ws = ctx.workspace()?.clone();
         let rel = params["relativePath"].as_str().unwrap_or_default().to_string();
         let limit = params["maxBytes"].as_u64().unwrap_or(MAX_READ_BYTES);
+        let expected_identity = params["identity"].as_str().unwrap_or_default().to_owned();
+        let approved_sensitive = params["sensitive"].as_bool().unwrap_or(false);
         blocking(move || {
-            let abs = ws.resolve_existing(&rel)?;
-            let file = fs::File::open(&abs).map_err(|e| ToolError::Failed(format!("cannot open file: {e}")))?;
+            let (file, abs, identity) = ws.open_read(&rel)?;
+            if identity != expected_identity
+                || ws.display(&abs) != rel
+                || (paths::is_sensitive(&abs) && !approved_sensitive)
+            {
+                return Err(ToolError::Denied(
+                    "The read target changed. Request fresh approval before reading it.".into(),
+                ));
+            }
             let total = file.metadata().map(|m| m.len()).unwrap_or(0);
             let mut buf = Vec::new();
             file.take(limit).read_to_end(&mut buf).map_err(|e| ToolError::Failed(format!("cannot read file: {e}")))?;
@@ -313,15 +320,25 @@ pub fn make_diff(old: &str, new: &str, is_new_file: bool) -> DiffPreview {
 }
 
 /// Existing file content for diffing; refuses to overwrite things that are not plain UTF-8 text.
-fn read_existing(abs: &Path) -> Result<Option<Vec<u8>>, ToolError> {
+fn read_existing(ws: &paths::Workspace, abs: &Path) -> Result<Option<Vec<u8>>, ToolError> {
     if !abs.exists() {
         return Ok(None);
     }
-    let meta = fs::metadata(abs).map_err(|e| ToolError::Failed(format!("cannot inspect file: {e}")))?;
+    let (file, final_path, _) = ws.open_read(&abs.to_string_lossy())?;
+    if final_path != abs || paths::is_sensitive(&final_path) {
+        return Err(ToolError::Denied("the existing write target changed; request a fresh diff".into()));
+    }
+    let meta = file.metadata().map_err(|e| ToolError::Failed(format!("cannot inspect file: {e}")))?;
     if meta.len() > MAX_WRITE_BYTES as u64 * 4 {
         return Err(ToolError::Denied("refusing to overwrite a very large file".into()));
     }
-    let bytes = fs::read(abs).map_err(|e| ToolError::Failed(format!("cannot read existing file: {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_WRITE_BYTES as u64 * 4 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| ToolError::Failed(format!("cannot read existing file: {e}")))?;
+    if bytes.len() > MAX_WRITE_BYTES * 4 {
+        return Err(ToolError::Denied("refusing to overwrite a very large file".into()));
+    }
     if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
         return Err(ToolError::Denied("refusing to overwrite a file that is not UTF-8 text".into()));
     }
@@ -351,7 +368,7 @@ impl Tool for WriteTextFile {
                 return Err(ToolError::Denied("writing to credential or version-control files is not allowed".into()));
             }
             let rel = ws.display(&abs);
-            let existing = read_existing(&abs)?;
+            let existing = read_existing(&ws, &abs)?;
             let (base_hash, old_text) = match &existing {
                 Some(bytes) => (Some(sha256_hex(bytes)), String::from_utf8_lossy(bytes).into_owned()),
                 None => (None, String::new()),
@@ -403,10 +420,13 @@ impl Tool for WriteTextFile {
             // Everything is re-validated: approval authorises exactly this write to exactly this
             // file as it looked when the diff was shown.
             let abs = ws.resolve_for_write(&rel)?;
+            if ws.display(&abs) != rel {
+                return Err(ToolError::Denied("the write target changed; request a fresh diff".into()));
+            }
             if paths::is_sensitive(&abs) {
                 return Err(ToolError::Denied("writing to credential or version-control files is not allowed".into()));
             }
-            let current = read_existing(&abs)?;
+            let current = read_existing(&ws, &abs)?;
             match (&current, &base_hash) {
                 (None, None) => {}
                 (Some(bytes), Some(expected)) if &sha256_hex(bytes) == expected => {}
@@ -525,6 +545,69 @@ mod tests {
             Gate::RequireApproval(preview) => assert_eq!(preview.action, "Read sensitive file"),
             Gate::Allow => panic!(".env must require approval"),
         }
+    }
+
+    #[tokio::test]
+    async fn replaced_read_target_requires_fresh_approval() {
+        let (d, ctx) = ctx();
+        let p = ReadTextFile.prepare(&json!({"path": "b.txt"}), &ctx).await.unwrap();
+        fs::remove_file(d.path().join("b.txt")).unwrap();
+        fs::hard_link(d.path().join(".env"), d.path().join("b.txt")).unwrap();
+        assert!(
+            matches!(ReadTextFile.execute(&p.params, &ctx, &CancellationToken::new()).await, Err(ToolError::Denied(_))),
+            "an opened replacement must not inherit authorization"
+        );
+    }
+
+    #[cfg(windows)]
+    fn directory_link(link: &Path, target: &Path) {
+        if std::os::windows::fs::symlink_dir(target, link).is_ok() {
+            return;
+        }
+        let output =
+            std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(target).output().unwrap();
+        assert!(output.status.success(), "junction creation failed: {output:?}");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn directory_link_swaps_cannot_read_sensitive_or_outside_targets() {
+        for outside in [false, true] {
+            let (d, ctx) = ctx();
+            let external = tempfile::tempdir().unwrap();
+            let target = if outside { external.path().to_path_buf() } else { d.path().join(".ssh") };
+            fs::create_dir_all(&target).unwrap();
+            fs::write(target.join("a.md"), "credentials must stay private").unwrap();
+            let p = ReadTextFile.prepare(&json!({"path":"docs/a.md"}), &ctx).await.unwrap();
+            fs::rename(d.path().join("docs"), d.path().join("old-docs")).unwrap();
+            directory_link(&d.path().join("docs"), &target);
+            assert!(
+                matches!(
+                    ReadTextFile.execute(&p.params, &ctx, &CancellationToken::new()).await,
+                    Err(ToolError::Denied(_))
+                ),
+                "swapped directory must fail closed, outside={outside}"
+            );
+            fs::remove_dir(d.path().join("docs")).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_changed_write_destination_cannot_inherit_an_identical_content_approval() {
+        let (d, ctx) = ctx();
+        fs::create_dir(d.path().join("other")).unwrap();
+        let original = fs::read(d.path().join("docs/a.md")).unwrap();
+        fs::write(d.path().join("other/a.md"), &original).unwrap();
+        let p = WriteTextFile.prepare(&json!({"path":"docs/a.md", "content":"replacement"}), &ctx).await.unwrap();
+        fs::rename(d.path().join("docs"), d.path().join("old-docs")).unwrap();
+        directory_link(&d.path().join("docs"), &d.path().join("other"));
+        assert!(matches!(
+            WriteTextFile.execute(&p.params, &ctx, &CancellationToken::new()).await,
+            Err(ToolError::Denied(_))
+        ));
+        assert_eq!(fs::read(d.path().join("other/a.md")).unwrap(), original);
+        fs::remove_dir(d.path().join("docs")).unwrap();
     }
 
     #[tokio::test]

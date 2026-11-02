@@ -113,13 +113,14 @@ pub struct StoredMessage {
     pub created_at: i64,
 }
 
-/// Per-conversation model parameters. Every field is optional: unset means "provider default",
-/// which matters because reasoning models reject parameters like `temperature`.
+/// Per-conversation model parameters. Unset temperature uses the provider default;
+/// output reserves 1024 tokens and context uses cached metadata or the visible 4096 fallback.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSettings {
     pub temperature: Option<f32>,
     pub max_output_tokens: Option<u32>,
+    pub context_window: Option<u32>,
 }
 
 impl ModelSettings {
@@ -133,6 +134,9 @@ impl ModelSettings {
             if !(1..=200_000).contains(&m) {
                 return Err("max output tokens must be between 1 and 200000".into());
             }
+        }
+        if self.context_window.is_some_and(|v| !(256..=10_000_000).contains(&v)) {
+            return Err("context window must be between 256 and 10000000".into());
         }
         Ok(())
     }
@@ -159,6 +163,13 @@ pub struct ThreadSnapshot {
     pub conversation: ConversationSummary,
     pub messages: Vec<StoredMessage>,
     pub head_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationPage {
+    pub conversations: Vec<ConversationSummary>,
+    pub next_cursor: Option<String>,
 }
 
 /// Plain-text projection of message parts used for search.

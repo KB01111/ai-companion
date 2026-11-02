@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+# Preserve source attribution bytes exactly for the pinned notice cache.
+.husky/* text eol=lf
+scripts/notice-sources/*.txt -text -whitespace
+THIRD-PARTY-NOTICES.txt text eol=lf

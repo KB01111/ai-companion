@@ -9,7 +9,7 @@ use tauri_plugin_window_state::AppHandleExt;
 
 use crate::{
     agent::tools::sandbox::{SandboxHandle, SandboxPrefs, SandboxStatus},
-    error::{AppError, CmdResult},
+    error::CmdResult,
     settings::{AppSettings, Presentation, SettingsPatch, SettingsStore},
     windows::{
         companion::{self, WindowController, STATE_FLAGS},
@@ -40,16 +40,21 @@ pub struct UpdateStatus {
 /// The frontend has mounted: reveal the window (unless this is a background autostart).
 #[tauri::command]
 #[specta::specta]
-pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) {
+pub fn app_ready(app: AppHandle, controller: State<'_, Arc<WindowController>>) -> bool {
     if controller.mark_ready() && !controller.start_hidden() {
         companion::show(&app);
     }
+    controller.is_visible()
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_app_info(app: AppHandle, shortcuts: State<'_, Arc<ShortcutManager>>) -> CmdResult<AppInfo> {
-    let dir = app.path().app_data_dir().map_err(|e| AppError::Internal(e.to_string()))?;
+pub fn get_app_info(
+    app: AppHandle,
+    shortcuts: State<'_, Arc<ShortcutManager>>,
+    profile: State<'_, crate::storage::recovery::DataProfile>,
+) -> CmdResult<AppInfo> {
+    let dir = &profile.0;
     Ok(AppInfo {
         name: app.package_info().name.clone(),
         version: app.package_info().version.to_string(),
@@ -97,14 +102,21 @@ pub async fn set_shortcut(
     shortcuts: State<'_, Arc<ShortcutManager>>,
     accelerator: String,
 ) -> CmdResult<ShortcutStatus> {
+    let _guard = shortcuts.mutation.lock().await;
+    let previous = shortcuts.status();
     let status = shortcut::change(&app, &shortcuts, accelerator.trim())?;
     let accel = accelerator.trim().to_string();
-    settings
+    let saved = settings
         .update(|s| {
             s.shortcut = accel;
             Ok(())
         })
-        .await?;
+        .await;
+    if let Err(e) = saved {
+        shortcut::restore(&app, &shortcuts, previous);
+        return Err(e.into());
+    }
+    shortcut::commit_change(&app, &previous, &status);
     Ok(status)
 }
 
@@ -137,6 +149,15 @@ pub fn hide_companion(app: AppHandle) {
     companion::hide(&app);
 }
 
+/// Called by a trusted link activation, never by a model tool or navigation callback.
+#[tauri::command]
+#[specta::specta]
+pub fn open_external(url: String) -> CmdResult<()> {
+    let url = crate::security::navigation::external_url(&url)?;
+    crate::platform::windows::open_browser(url.as_str())?;
+    Ok(())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn quit_app(app: AppHandle) {
@@ -147,6 +168,9 @@ pub fn quit_app(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub async fn check_for_updates(app: AppHandle, install: bool) -> CmdResult<UpdateStatus> {
+    if install {
+        app.state::<crate::agent::runtime::AgentRuntime>().ensure_saved()?;
+    }
     Ok(updates::check(&app, install).await?)
 }
 
@@ -176,11 +200,18 @@ mod updates {
             Ok(Some(update)) => {
                 let version = update.version.clone();
                 if install {
+                    use tauri::Manager;
+                    let runtime = app.state::<crate::agent::runtime::AgentRuntime>();
+                    runtime.prepare_exit().await?;
                     // Signature verification against the configured public key is always on.
-                    update
+                    let installed = update
                         .download_and_install(|_, _| {}, || {})
                         .await
-                        .map_err(|e| AppError::Internal(format!("update failed: {e}")))?;
+                        .map_err(|e| AppError::Internal(format!("update failed: {e}")));
+                    if let Err(e) = installed {
+                        runtime.resume_after_failed_exit();
+                        return Err(e);
+                    }
                     app.restart();
                 }
                 Ok(UpdateStatus {

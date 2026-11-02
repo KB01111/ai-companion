@@ -1,4 +1,4 @@
-import type { BaseEvent } from "@ag-ui/client";
+import type { BaseEvent } from "@/copilot/protocol";
 
 import type { MessagePart, Usage } from "@/bindings";
 import {

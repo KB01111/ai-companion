@@ -7,6 +7,8 @@ import { conversation } from "../../tests/fixtures";
 const { api } = vi.hoisted(() => ({
   api: {
     listConversations: vi.fn(),
+    conversationPage: vi.fn(),
+    getConversation: vi.fn(),
     createConversation: vi.fn(),
     renameConversation: vi.fn(),
     deleteConversation: vi.fn(),
@@ -51,8 +53,36 @@ beforeEach(() => {
   Object.values(api).forEach((f) => f.mockReset());
 });
 
+it("passes the keyset cursor and merges older pages without dropping known chats", async () => {
+  api.conversationPage
+    .mockResolvedValueOnce({ conversations: [conversation({ id: "new" })], nextCursor: "cursor" })
+    .mockResolvedValueOnce({ conversations: [conversation({ id: "old" })], nextCursor: null });
+  const first = await threadListAdapter.list();
+  const second = await threadListAdapter.list({ after: first.nextCursor });
+  expect(api.conversationPage).toHaveBeenLastCalledWith(null, "cursor");
+  expect(second.threads[0]?.remoteId).toBe("old");
+  expect(Object.keys(conversationStore.get()).sort()).toEqual(["new", "old"]);
+});
+
 describe("toRepository", () => {
   const items = (s: ThreadSnapshot) => toRepository(s).messages.map((m) => m.message);
+
+  it("restores all incomplete stop reasons, including older complete rows", () => {
+    for (const status of ["complete", "incomplete"] as const) {
+      for (const [stopReason, reason] of [
+        ["length", "length"],
+        ["max_steps", "other"],
+        ["content_filter", "content-filter"],
+        ["cancelled", "cancelled"],
+        ["interrupted", "other"],
+      ]) {
+        const [assistant] = items(
+          snapshot([message({ role: "assistant", status, stopReason })], "m"),
+        );
+        expect(assistant?.status).toMatchObject({ type: "incomplete", reason });
+      }
+    }
+  });
 
   it("restores a conversation with its message roles and text", () => {
     const repo = items(
@@ -227,10 +257,10 @@ describe("history adapter", () => {
 
 describe("thread list adapter", () => {
   it("lists conversations and caches their metadata", async () => {
-    api.listConversations.mockResolvedValue([
-      conversation({ id: "a", title: "A" }),
-      conversation({ id: "b", title: "B" }),
-    ]);
+    api.conversationPage.mockResolvedValue({
+      conversations: [conversation({ id: "a", title: "A" }), conversation({ id: "b", title: "B" })],
+      nextCursor: null,
+    });
     const { threads } = await threadListAdapter.list();
     expect(threads).toEqual([
       { status: "regular", remoteId: "a", title: "A" },
@@ -265,7 +295,7 @@ describe("thread list adapter", () => {
   });
 
   it("fetches a single thread's header", async () => {
-    api.loadThread.mockResolvedValue(snapshot([], null));
+    api.getConversation.mockResolvedValue(conversation());
     await expect(threadListAdapter.fetch("conv1")).resolves.toEqual({
       status: "regular",
       remoteId: "conv1",

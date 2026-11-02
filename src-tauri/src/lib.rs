@@ -49,7 +49,7 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, chat::*, conversations::*, providers::*};
+    use commands::{app::*, chat::*, conversations::*, data::*, providers::*};
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             app_ready,
@@ -61,6 +61,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_presentation,
             show_companion,
             hide_companion,
+            open_external,
             quit_app,
             check_for_updates,
             list_providers,
@@ -70,6 +71,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             list_models,
             set_provider_endpoint,
             list_conversations,
+            conversation_page,
+            get_conversation,
+            export_conversation,
+            backup_data,
+            restore_data,
+            reset_data,
+            export_diagnostics,
             create_conversation,
             rename_conversation,
             delete_conversation,
@@ -79,6 +87,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             clear_workspace,
             list_tools,
             start_run,
+            list_unsaved_runs,
+            retry_run_save,
+            discard_run_result,
             cancel_run,
             resolve_approval,
             submit_frontend_tool_result,
@@ -111,7 +122,10 @@ pub fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Some(runtime) = app.try_state::<AgentRuntime>() {
-            runtime.shutdown(Duration::from_secs(3)).await;
+            if runtime.prepare_exit().await.is_err() {
+                companion::show(&app);
+                return;
+            }
         }
         let _ = app.save_window_state(STATE_FLAGS);
         app.exit(0);
@@ -170,17 +184,47 @@ pub fn resolve_data_dir(
     }
 }
 
+fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Option<String>, String> {
+    override_dir
+        .filter(|v| !v.is_empty())
+        .map(|dir| {
+            resolve_data_dir(std::path::PathBuf::new(), Some(dir))
+                .map(|profile| profile.join("window-state.json").to_string_lossy().into_owned())
+        })
+        .transpose()
+}
+
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     let data_dir = resolve_data_dir(app.path().app_data_dir()?, std::env::var_os(DATA_DIR_ENV))?;
-    let db = Db::open(&data_dir.join("companion.db"))?;
+    std::fs::create_dir_all(&data_dir)?;
+    let open = (|| {
+        storage::recovery::apply_staged_reset(&data_dir)?;
+        storage::recovery::apply_staged_restore(&data_dir)?;
+        Db::open(&data_dir.join("companion.db"))
+    })();
+    let db = match open {
+        Ok(db) => db,
+        Err(error) => {
+            startup_recovery(handle, data_dir, error);
+            return Ok(());
+        }
+    };
     let interrupted = db.with(|c| messages::mark_interrupted(c))?;
     if interrupted > 0 {
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
     }
+    db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
+    tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
-    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore);
+    let credential_namespace = std::env::var_os("AI_COMPANION_CREDENTIAL_NAMESPACE")
+        .map(|v| {
+            v.into_string()
+                .map_err(|_| error::AppError::InvalidInput("Credential namespace must be valid ASCII.".into()))
+        })
+        .transpose()?;
+    let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::from_namespace(credential_namespace.as_deref())?);
 
     // Sandboxed commands: the tool reads the user's preferences on every call and is only offered
     // to the model while the chosen backend exists on this machine.
@@ -212,6 +256,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
     app.manage(db);
+    app.manage(storage::recovery::DataProfile(data_dir));
     app.manage(settings.clone());
     app.manage(Secrets(secrets));
     app.manage(state::Http);
@@ -219,6 +264,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(runtime);
     app.manage(controller.clone());
     app.manage(shortcuts.clone());
+    windows::system_events::install(&handle)?;
 
     tray::build(&handle)?;
     shortcut::register_with_fallback(&handle, &shortcuts, &current.shortcut);
@@ -242,6 +288,26 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     Ok(())
 }
 
+/// Setup returns to the event loop before showing recovery dialogs: no blocking on the UI thread.
+fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::AppError) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a valid SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
+    let handle = app.clone();
+    app.dialog().message(message).title("AI Companion recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
+        if !accepted {handle.exit(1);return;}
+        let app=handle.clone();
+        handle.dialog().file().set_title("Choose a SQLite backup to restore").pick_file(move |picked| {
+            let Some(path)=picked.and_then(|p|p.into_path().ok()) else {app.exit(1);return;};
+            tauri::async_runtime::spawn(async move {
+                match tokio::task::spawn_blocking(move ||storage::recovery::stage_restore(&profile,&path)).await {
+                    Ok(Ok(()))=>app.restart(),
+                    _=> {let handle=app.clone();app.dialog().message("The backup could not be validated. Your original data is unchanged. Restart to try another backup.").title("Recovery failed").show(move |_|handle.exit(1));}
+                }
+            });
+        });
+    });
+}
+
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.label() != MAIN {
         return;
@@ -250,8 +316,14 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         // Closing minimises to the tray; quitting is explicit.
         WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            companion::hide(app);
+            close_or_recover(
+                app.try_state::<Arc<WindowController>>().is_some(),
+                || {
+                    api.prevent_close();
+                    companion::hide(app);
+                },
+                || app.exit(1),
+            );
         }
         WindowEvent::Focused(false) => {
             if let (Some(settings), Some(ctl)) =
@@ -262,10 +334,25 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 }
             }
         }
+        WindowEvent::Focused(true) | WindowEvent::ScaleFactorChanged { .. } => {
+            companion::reconcile_geometry(app);
+            companion::sync_visibility(app);
+        }
         WindowEvent::Resized(_) if app.try_state::<Arc<WindowController>>().is_some() => {
+            companion::sync_visibility(app);
+            companion::reconcile_geometry(app);
             companion::remember_expanded_size(app);
         }
+        WindowEvent::Moved(_) => companion::reconcile_geometry(app),
         _ => {}
+    }
+}
+
+fn close_or_recover(initialized: bool, hide: impl FnOnce(), exit_recovery: impl FnOnce()) {
+    if initialized {
+        hide();
+    } else {
+        exit_recovery();
     }
 }
 
@@ -292,11 +379,26 @@ pub fn run() {
     }
 
     let autostart_launch = std::env::args().any(|a| a == "--autostart");
+    let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
+    if let Some(filename) =
+        window_state_filename(std::env::var_os(DATA_DIR_ENV)).expect("invalid explicit data profile")
+    {
+        window_state = window_state.with_filename(filename);
+    }
 
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| companion::show(app)))
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS).build())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if app.try_state::<Arc<WindowController>>().is_some() {
+                companion::show(app);
+            }
+        }))
+        .plugin(window_state.build())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
+                .on_navigation(|_webview, url| security::navigation::navigation_allowed(url, cfg!(debug_assertions)))
+                .build(),
+        )
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
@@ -348,6 +450,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_before_controller_initialization_exits_recovery_instead_of_swallowing_close() {
+        let exit = std::cell::Cell::new(false);
+        close_or_recover(false, || panic!("cannot hide or prevent close without a controller"), || exit.set(true));
+        assert!(exit.get());
+        let hidden = std::cell::Cell::new(false);
+        close_or_recover(true, || hidden.set(true), || panic!("initialized close must hide, not quit"));
+        assert!(hidden.get());
+    }
 
     /// Regenerates `src/bindings.ts`. CI runs this and fails if the file changes.
     #[test]
@@ -427,6 +539,18 @@ mod data_dir_tests {
     use std::{ffi::OsString, path::PathBuf};
 
     use super::*;
+
+    #[test]
+    fn window_position_override_stays_inside_the_explicit_profile_and_default_is_unchanged() {
+        assert_eq!(window_state_filename(None).unwrap(), None);
+        assert_eq!(window_state_filename(Some(OsString::new())).unwrap(), None);
+        let profile = std::env::temp_dir().join("companion-window-profile");
+        assert_eq!(
+            window_state_filename(Some(profile.clone().into_os_string())).unwrap(),
+            Some(profile.join("window-state.json").to_string_lossy().into_owned())
+        );
+        assert!(window_state_filename(Some("relative/profile".into())).is_err());
+    }
 
     #[test]
     fn the_per_user_folder_is_used_unless_overridden() {

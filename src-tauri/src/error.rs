@@ -100,6 +100,7 @@ pub struct CommandError {
 
 impl From<AppError> for CommandError {
     fn from(e: AppError) -> Self {
+        crate::storage::diagnostics::record(e.code());
         Self { code: e.code(), message: redact(&e.to_string()) }
     }
 }

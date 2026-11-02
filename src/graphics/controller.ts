@@ -63,6 +63,8 @@ export class GraphicsController {
     this.suspended = suspended;
     this.onStatus({ suspended });
     this.send({ t: suspended ? "suspend" : "resume" });
+    if (suspended) cancelAnimationFrame(this.resizeFrame);
+    else this.scheduleResize();
   }
 
   destroy(): void {
@@ -111,6 +113,7 @@ export class GraphicsController {
       };
 
       const { width, height } = this.deviceSize();
+      if (this.suspended) this.post({ t: "suspend" });
       this.post({ t: "init", canvas: offscreen, width, height, config: this.config }, [offscreen]);
     });
 
@@ -135,6 +138,7 @@ export class GraphicsController {
       failed: (message) => this.fallback(message, true),
     });
     this.engine = engine;
+    if (this.suspended) engine.suspend();
     try {
       const { adapter } = await engine.init(canvas, this.deviceSize(), this.config);
       if (this.destroyed) {
@@ -182,6 +186,7 @@ export class GraphicsController {
 
   private scheduleResize(): void {
     cancelAnimationFrame(this.resizeFrame);
+    if (this.suspended || this.destroyed) return;
     this.resizeFrame = requestAnimationFrame(() => {
       const { width, height } = this.deviceSize();
       this.send({ t: "resize", width, height });

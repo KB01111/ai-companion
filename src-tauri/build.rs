@@ -4,6 +4,7 @@
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
+    "open_external",
     "app_ready",
     "get_app_info",
     "get_settings",
@@ -22,6 +23,13 @@ const COMMANDS: &[&str] = &[
     "list_models",
     "set_provider_endpoint",
     "list_conversations",
+    "conversation_page",
+    "get_conversation",
+    "export_conversation",
+    "backup_data",
+    "restore_data",
+    "reset_data",
+    "export_diagnostics",
     "create_conversation",
     "rename_conversation",
     "delete_conversation",
@@ -31,6 +39,9 @@ const COMMANDS: &[&str] = &[
     "clear_workspace",
     "list_tools",
     "start_run",
+    "list_unsaved_runs",
+    "retry_run_save",
+    "discard_run_result",
     "cancel_run",
     "resolve_approval",
     "submit_frontend_tool_result",

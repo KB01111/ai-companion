@@ -51,6 +51,39 @@ impl Workspace {
         Ok(canonical)
     }
 
+    /// Inspect the opened object, rather than trusting a pathname checked before open.
+    #[cfg(windows)]
+    pub fn open_read(&self, requested: &str) -> AppResult<(std::fs::File, PathBuf, String)> {
+        use std::{
+            ffi::OsString,
+            os::windows::{ffi::OsStringExt, io::AsRawHandle},
+        };
+        use windows::Win32::{
+            Foundation::HANDLE,
+            Storage::FileSystem::{
+                GetFileInformationByHandle, GetFinalPathNameByHandleW, BY_HANDLE_FILE_INFORMATION, FILE_NAME_NORMALIZED,
+            },
+        };
+        let file = std::fs::File::open(self.resolve_existing(requested)?)?;
+        let handle = HANDLE(file.as_raw_handle());
+        let mut buffer = vec![0u16; 32768];
+        // The borrowed handle remains valid until the returned File is dropped.
+        let length = unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, FILE_NAME_NORMALIZED) } as usize;
+        if length == 0 || length >= buffer.len() {
+            return Err(deny("cannot verify the opened file's final path"));
+        }
+        let final_path = dunce::simplified(Path::new(&OsString::from_wide(&buffer[..length]))).to_path_buf();
+        self.ensure_inside(&final_path)?;
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(handle, &mut info) }
+            .map_err(|_| deny("cannot verify the opened file's identity"))?;
+        if !file.metadata()?.is_file() {
+            return Err(AppError::InvalidInput("path is not a file".into()));
+        }
+        let identity = format!("{}:{}:{}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow);
+        Ok((file, final_path, identity))
+    }
+
     /// Resolve a path that may not exist yet (writing). The nearest existing ancestor is
     /// canonicalised and checked, then the remaining plain components are re-attached.
     pub fn resolve_for_write(&self, requested: &str) -> AppResult<PathBuf> {

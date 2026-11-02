@@ -5,7 +5,7 @@
 //! deterministic fixtures, so no API credentials are needed.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -21,7 +21,9 @@ use ai_companion_lib::{
             frontend::{ContextItem, FrontendToolOutcome, FrontendToolSpec},
             AgentRuntime, RuntimeConfig, StartRunRequest, UserMessageInput,
         },
-        tools::ToolRegistry,
+        tools::{
+            ApprovalPreview, Gate, PermissionLevel, Prepared, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec,
+        },
     },
     error::ErrorCode,
     security::secrets::{provider_account, MemoryStore, SecretStore},
@@ -32,10 +34,288 @@ use ai_companion_lib::{
     },
 };
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 use wiremock::{
     matchers::{method, path},
     Mock, MockServer, ResponseTemplate,
 };
+
+struct PausedWrite {
+    spec: ToolSpec,
+    entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+    finished: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+struct PausedPreparation(PausedWrite);
+
+#[async_trait::async_trait]
+impl Tool for PausedPreparation {
+    fn spec(&self) -> &ToolSpec {
+        &self.0.spec
+    }
+    async fn prepare(&self, args: &Value, ctx: &ToolContext) -> Result<Prepared, ToolError> {
+        let entered = self.0.entered.lock().unwrap().take().unwrap();
+        let release = self.0.release.lock().unwrap().take().unwrap();
+        let path = ctx.workspace()?.root().join("b.txt");
+        tokio::task::spawn_blocking(move || {
+            let _ = entered.send(());
+            release.recv().unwrap();
+            std::fs::read_to_string(path).unwrap()
+        })
+        .await
+        .unwrap();
+        self.0.prepare(args, ctx).await
+    }
+    async fn execute(&self, _: &Value, _: &ToolContext, _: &CancellationToken) -> Result<Value, ToolError> {
+        panic!("stale preparation must never execute")
+    }
+}
+
+#[tokio::test]
+async fn workspace_removal_waits_for_actual_blocking_preparation_and_invalidates_its_result() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedPreparation(PausedWrite {
+        spec: ToolSpec {
+            name: "paused_prepare",
+            description: "Test preparation",
+            input_schema: json!({"type":"object"}),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    });
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    std::fs::write(h.workspace.path().join("b.txt"), "private old workspace content").unwrap();
+    let sink = tool_run(&h, json!({}), "paused_prepare").await;
+    entered_rx.await.unwrap();
+    let rt = h.rt.clone();
+    let revoke = tokio::spawn(async move { rt.set_workspace("conv1", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let returned_early = revoke.is_finished();
+    release_tx.send(()).unwrap();
+    revoke.await.unwrap().unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(!returned_early, "preparation's native worker must finish before removal succeeds");
+    assert!(matches!(end.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(!sink.events().iter().any(|e| matches!(
+        e.payload,
+        AgentEventPayload::ToolApprovalRequired { .. } | AgentEventPayload::ToolStarted { .. }
+    )));
+}
+
+#[tokio::test]
+async fn workspace_removal_waits_for_the_actual_blocking_execution() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({"type":"object"}),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    let rt = h.rt.clone();
+    let revoke = tokio::spawn(async move { rt.set_workspace("conv1", None).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let returned_early = revoke.is_finished();
+    release_tx.send(()).unwrap();
+    assert!(revoke.await.unwrap().unwrap().workspace_path.is_none());
+    let end = wait_terminal(&sink).await;
+    assert!(!returned_early, "workspace removal must wait until the real blocking worker is quiescent");
+    assert!(matches!(end.payload, AgentEventPayload::RunCancelled { .. }));
+}
+
+#[tokio::test]
+async fn workspace_replacement_cancels_pending_approval_without_waiting_for_the_user() {
+    let h = harness().await;
+    let sink = tool_run(&h, json!({"path":"new.txt", "content":"secret"}), "write_text_file").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    let replacement = tempfile::tempdir().unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        h.rt.set_workspace("conv1", Some(replacement.path().to_string_lossy().into_owned())),
+    )
+    .await
+    .expect("approval must not hold an access lease")
+    .unwrap();
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        assert!(
+            h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.is_err(),
+            "the previous workspace approval must not replay"
+        );
+    }
+    assert!(matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(!h.workspace.path().join("new.txt").exists());
+    assert!(!replacement.path().join("new.txt").exists());
+}
+
+#[async_trait::async_trait]
+impl Tool for PausedWrite {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+    async fn prepare(&self, _args: &Value, _ctx: &ToolContext) -> Result<Prepared, ToolError> {
+        Ok(Prepared {
+            params: json!({}),
+            audit_summary: "paused write".into(),
+            gate: Gate::RequireApproval(ApprovalPreview {
+                action: "Write file".into(),
+                target: "owned.txt".into(),
+                params: vec![],
+                effect: "Test write".into(),
+                diff: None,
+            }),
+        })
+    }
+    async fn execute(
+        &self,
+        _params: &Value,
+        ctx: &ToolContext,
+        _cancel: &CancellationToken,
+    ) -> Result<Value, ToolError> {
+        let entered = self.entered.lock().unwrap().take().unwrap();
+        let release = self.release.lock().unwrap().take().unwrap();
+        let path = ctx.workspace()?.root().join("owned.txt");
+        tokio::task::spawn_blocking(move || {
+            let _ = entered.send(());
+            release.recv().unwrap();
+            std::fs::write(path, "completed after cancellation").unwrap();
+        })
+        .await
+        .unwrap();
+        if let Some(finished) = self.finished.lock().unwrap().take() {
+            let _ = finished.send(());
+        }
+        Ok(json!({ "written": true }))
+    }
+}
+
+#[tokio::test]
+async fn cancellation_drains_owned_blocking_effect_and_reports_failed_result_audit() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({ "type": "object", "properties": {} }),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(None),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    h.rt.cancel_run("run1");
+    let quit_refused = h.rt.prepare_exit().await.is_err();
+    let still_running = h.rt.active_run_count() == 1;
+    let no_terminal = !sink.events().iter().any(|e| e.payload.is_terminal());
+    // Always release the real blocking worker, including on the RED path.
+    release_tx.send(()).unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(still_running, "cancel must retain ownership of the in-flight side effect");
+    assert!(quit_refused, "quit must refuse to exit while a side effect is still owned");
+    assert!(no_terminal, "no terminal result before the side effect and its audit are drained");
+    assert!(h.workspace.path().join("owned.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cancellation_during_post_action_audit_keeps_the_recording_continuation_owned() {
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+    let tool = PausedWrite {
+        spec: ToolSpec {
+            name: "paused_write",
+            description: "Test write",
+            input_schema: json!({ "type": "object", "properties": {} }),
+            output_schema: json!({}),
+            permission: PermissionLevel::Write,
+        },
+        entered: Mutex::new(Some(entered_tx)),
+        release: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(Some(finished_tx)),
+    };
+    let h = harness_with_tools(Db::open_in_memory().unwrap(), config(), ToolRegistry::new(vec![Arc::new(tool)])).await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({}), "paused_write").await;
+    let approval =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    entered_rx.await.unwrap();
+    let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
+    let (release_db_tx, release_db_rx) = std::sync::mpsc::channel();
+    let db = h.db.clone();
+    let held_db = std::thread::spawn(move || {
+        db.with(|_| {
+            let _ = locked_tx.send(());
+            release_db_rx.recv().unwrap();
+            Ok(())
+        })
+    });
+    locked_rx.await.unwrap();
+    release_tx.send(()).unwrap();
+    // execute() sends this immediately before returning to the blocked result-audit await.
+    finished_rx.await.unwrap();
+    h.rt.cancel_run("run1");
+    h.rt.shutdown(Duration::from_millis(100)).await;
+    let still_running = h.rt.active_run_count() == 1;
+    let no_terminal = !sink.events().iter().any(|e| e.payload.is_terminal());
+    release_db_tx.send(()).unwrap();
+    held_db.join().unwrap().unwrap();
+    let end = wait_terminal(&sink).await;
+    assert!(still_running && no_terminal, "cancellation must retain the pending post-action recording");
+    assert!(h.workspace.path().join("owned.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
 
 // --------------------------------------------------------------------------------------------
 // Fixtures
@@ -135,6 +415,157 @@ async fn harness_with_tools(db: Db, cfg: RuntimeConfig, tools: ToolRegistry) -> 
 
 async fn harness() -> Harness {
     harness_with(Db::open_in_memory().unwrap(), config()).await
+}
+
+#[tokio::test]
+async fn context_budget_trims_each_model_round_and_keeps_full_sqlite_history() {
+    let h = harness().await;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(move |_: &wiremock::Request| match count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+            0 => sse(text_reply(&[&"old answer ".repeat(2000)])),
+            1 => sse(tool_reply("context-call-1", "list_directory", &json!({"path": "."}))),
+            2 => sse(tool_reply("context-call-2", "list_directory", &json!({"path": "."}))),
+            _ => sse(text_reply(&["done"])),
+        })
+        .mount(&h.server)
+        .await;
+    let first = Arc::new(VecSink::default());
+    h.rt.start_run(request("old-run", "old-user", None, "old-answer", "old request"), first.clone()).await.unwrap();
+    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunCompleted { .. }));
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(
+        request("new-run", "current-user", Some("old-answer"), "current-answer", "current request"),
+        sink.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }),
+        "{:?}",
+        sink.events()
+    );
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 4);
+    for body in &sent[1..] {
+        let wire = body["messages"].to_string();
+        assert!(!wire.contains("old request") && !wire.contains("old answer"));
+        assert!(wire.contains("current request"), "every round retains the real user prompt: {body}");
+        assert_eq!(body["max_tokens"], 1024);
+    }
+    let last = sent[3]["messages"].to_string();
+    assert!(last.contains("context-call-1") && last.contains("context-call-2"));
+    assert!(sink
+        .events()
+        .iter()
+        .any(|e| matches!(e.payload, AgentEventPayload::ContextUpdated { omitted_messages: 2, fallback: true, .. })));
+    let stored = h.db.with(|c| messages::list_for_conversation(c, "conv1")).unwrap();
+    assert_eq!(stored.len(), 4);
+    assert!(stored
+        .iter()
+        .find(|m| m.id == "old-answer")
+        .unwrap()
+        .parts
+        .iter()
+        .any(|p| matches!(p, MessagePart::Text { text } if text.len() > 10000)));
+}
+
+#[tokio::test]
+async fn context_budget_normal_companion_first_turn_fits_unknown_model_fallback() {
+    let h = harness().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["Hello"])))
+        .mount(&h.server)
+        .await;
+    let extras: Value = serde_json::from_str(include_str!("../../src/copilot/context-budget-reference.json")).unwrap();
+    let mut req = request(
+        "companion-run",
+        "companion-user",
+        None,
+        "companion-answer",
+        "Please read the README and explain this project.",
+    );
+    req.frontend_tools = serde_json::from_value(extras["tools"].clone()).unwrap();
+    req.context = serde_json::from_value(extras["context"].clone()).unwrap();
+    assert_eq!(req.frontend_tools.len(), 5);
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(req, sink.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }),
+        "{:?}",
+        sink.events()
+    );
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["tools"].as_array().unwrap().len(),
+        8,
+        "all three native and five real app schemas are advertised"
+    );
+    assert!(sent[0]["messages"].to_string().contains("Application context"));
+}
+
+#[tokio::test]
+async fn context_budget_rejects_large_tool_results_as_input_without_provider_failure() {
+    let h = harness().await;
+    std::fs::write(h.workspace.path().join("large.txt"), "界".repeat(6000)).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(tool_reply("large-result", "read_text_file", &json!({"path": "large.txt"}))))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("large-run", "u-large", None, "a-large", "read large.txt"), sink.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunFailed { code: ErrorCode::InvalidInput, message, .. } if message.contains("context window"))
+    );
+    assert_eq!(bodies(&h).await.len(), 1, "oversize result never reaches the next provider round");
+    assert_eq!(h.rt.provider_health(ProviderId::OpenAi).await.circuit, CircuitState::Closed);
+}
+
+#[tokio::test]
+async fn context_budget_uses_cached_capacity_then_explicit_override() {
+    let h = harness().await;
+    h.db.with(|c| kv::store_models(c, "openai", r#"[{"id":"test-model","name":null,"contextWindow":32768}]"#)).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["done"])))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("metadata-run", "u-meta", None, "a-meta", "hello"), sink.clone()).await.unwrap();
+    wait_terminal(&sink).await;
+    assert!(sink.events().iter().any(|e| matches!(
+        e.payload,
+        AgentEventPayload::ContextUpdated { context_window: 32768, fallback: false, .. }
+    )));
+    h.db.with(|c| {
+        conversations::set_model(
+            c,
+            "conv1",
+            "openai",
+            "test-model",
+            &ai_companion_lib::storage::models::ModelSettings {
+                context_window: Some(8192),
+                max_output_tokens: Some(256),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    let next = Arc::new(VecSink::default());
+    h.rt.start_run(request("override-run", "u-explicit", Some("a-meta"), "a-explicit", "hello"), next.clone())
+        .await
+        .unwrap();
+    wait_terminal(&next).await;
+    assert!(next
+        .events()
+        .iter()
+        .any(|e| matches!(e.payload, AgentEventPayload::ContextUpdated { context_window: 8192, fallback: false, .. })));
+    assert_eq!(bodies(&h).await[1]["max_tokens"], 256);
 }
 
 fn request(run: &str, user: &str, parent: Option<&str>, assistant: &str, text: &str) -> StartRunRequest {
@@ -372,6 +803,10 @@ async fn a_cancel_that_arrives_before_the_run_starts_is_honoured() {
 #[tokio::test]
 async fn starting_a_new_run_supersedes_one_still_active_in_the_conversation() {
     let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_old_final BEFORE UPDATE ON runs WHEN OLD.id = 'run1' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    }).unwrap();
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(sse(text_reply(&["slow"])).set_delay(Duration::from_secs(20)))
@@ -388,8 +823,31 @@ async fn starting_a_new_run_supersedes_one_still_active_in_the_conversation() {
     wait_for(&first, "run.started", |e| matches!(e.payload, AgentEventPayload::RunStarted { .. })).await;
     let second = Arc::new(VecSink::default());
     h.rt.start_run(request("run2", "u2", Some("a1"), "a2", "two"), second.clone()).await.unwrap();
-    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunCancelled { .. }));
+    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunUnsaved { .. }));
     assert!(matches!(wait_terminal(&second).await.payload, AgentEventPayload::RunCompleted { .. }));
+    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
+    h.db.with(|c| {
+        c.execute_batch("DROP TRIGGER fail_old_final;")?;
+        Ok(())
+    })
+    .unwrap();
+    h.rt.retry_save("run1").await.unwrap();
+    assert_eq!(h.db.with(|c| conversations::head(c, "conv1")).unwrap().as_deref(), Some("a2"));
+}
+
+#[tokio::test]
+async fn text_checkpoints_are_throttled_instead_of_written_per_token() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TABLE checkpoint_count (n INTEGER NOT NULL); INSERT INTO checkpoint_count VALUES (0); CREATE TRIGGER count_checkpoints AFTER UPDATE ON messages WHEN NEW.role = 'assistant' BEGIN UPDATE checkpoint_count SET n = n + 1; END;")?;
+        Ok(())
+    }).unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["one", "two", "three"]))).mount(&h.server).await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("r1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    wait_terminal(&sink).await;
+    let updates: i64 = h.db.with(|c| Ok(c.query_row("SELECT n FROM checkpoint_count", [], |r| r.get(0))?)).unwrap();
+    assert_eq!(updates, 2, "one text checkpoint plus finalization");
 }
 
 // --------------------------------------------------------------------------------------------
@@ -507,6 +965,10 @@ fn tool_names(request: &Value) -> Vec<String> {
 async fn sandboxed_commands_need_approval_run_in_the_container_and_report_back_to_the_model() {
     use ai_companion_lib::{agent::tools::sandbox::default_backend, settings::SandboxBackendChoice};
     if !default_backend().available(SandboxBackendChoice::ProcessContainer) {
+        assert!(
+            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            "RELEASE GATE: process containers unavailable"
+        );
         eprintln!("SKIPPED: process containers are not available on this machine");
         return;
     }
@@ -922,6 +1384,161 @@ async fn invalid_ids_and_empty_prompts_are_rejected() {
 }
 
 #[tokio::test]
+async fn final_save_failure_is_terminal_unsaved_and_rolls_back_the_whole_finalization() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_final BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    })
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["keep this answer"])))
+        .mount(&h.server)
+        .await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("run1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    let end = wait_terminal(&sink).await;
+    assert_eq!(end.payload.type_name(), "run.unsaved");
+    let stored = h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap();
+    assert_eq!(stored.status, MessageStatus::Running, "message update must roll back when run update fails");
+    assert!(h
+        .rt
+        .start_run(request("run2", "u2", Some("a1"), "a2", "next"), Arc::new(VecSink::default()))
+        .await
+        .is_err());
+    let retained = h.rt.unsaved_runs();
+    assert_eq!(retained.len(), 1);
+    assert!(matches!(&retained[0].message.parts[0], MessagePart::Text { text } if text == "keep this answer"));
+    assert!(h.rt.prepare_exit().await.is_err());
+    assert!(h.rt.retry_save("run1").await.is_err());
+    assert_eq!(h.rt.unsaved_runs().len(), 1);
+    h.db.with(|c| {
+        c.execute_batch("DROP TRIGGER fail_final;")?;
+        Ok(())
+    })
+    .unwrap();
+    h.rt.retry_save("run1").await.unwrap();
+    assert!(h.rt.unsaved_runs().is_empty());
+    assert_eq!(h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap().status, MessageStatus::Complete);
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "save retry must not call the provider");
+    assert!(!sink.types().contains(&"run.completed"), "unsaved results must not notify success");
+}
+
+#[tokio::test]
+async fn post_action_audit_failure_is_uncertain_and_never_replayed() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_result BEFORE UPDATE ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({ "path": "once.txt", "content": "once" }), "write_text_file").await;
+    let ev = wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = ev.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    let end = wait_terminal(&sink).await;
+    assert!(h.workspace.path().join("once.txt").exists());
+    assert!(
+        matches!(end.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("may have completed"))
+    );
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn text_checkpoint_failure_stops_tools_and_keeps_the_answer() {
+    let h = harness().await;
+    h.db.with(|c| { c.execute_batch("CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON messages WHEN NEW.role = 'assistant' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?; Ok(()) }).unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["keep me"]))).mount(&h.server).await;
+    let sink = Arc::new(VecSink::default());
+    h.rt.start_run(request("r1", "u1", None, "a1", "hi"), sink.clone()).await.unwrap();
+    assert_eq!(wait_terminal(&sink).await.payload.type_name(), "run.unsaved");
+    assert_eq!(h.rt.unsaved_runs().len(), 1);
+    h.rt.discard_unsaved("r1").await.unwrap();
+    assert!(h.rt.unsaved_runs().is_empty());
+    assert!(h.rt.ensure_saved().is_ok());
+}
+
+#[tokio::test]
+async fn retained_answer_capacity_refuses_new_runs_without_evicting_answers() {
+    let mut cfg = config();
+    cfg.guard.enabled = false;
+    let h = harness_with(Db::open_in_memory().unwrap(), cfg).await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_final BEFORE UPDATE ON runs BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        for i in 0..17 {
+            conversations::create(c, &format!("c{i}"), Some("openai"), Some("test-model"), None)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    Mock::given(method("POST")).respond_with(sse(text_reply(&["retained"]))).mount(&h.server).await;
+    for i in 0..16 {
+        let mut req = request(&format!("r{i}"), &format!("u{i}"), None, &format!("a{i}"), "hi");
+        req.conversation_id = format!("c{i}");
+        let sink = Arc::new(VecSink::default());
+        h.rt.start_run(req, sink.clone()).await.unwrap();
+        assert_eq!(wait_terminal(&sink).await.payload.type_name(), "run.unsaved");
+    }
+    let mut next = request("r16", "u16", None, "a16", "hi");
+    next.conversation_id = "c16".into();
+    assert!(h.rt.start_run(next, Arc::new(VecSink::default())).await.is_err());
+    assert_eq!(h.rt.unsaved_runs().len(), 16);
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 16);
+    assert!(h.rt.delete_conversation("c0").await.is_err());
+    h.rt.discard_unsaved("r0").await.unwrap();
+    assert_eq!(h.rt.unsaved_runs().len(), 15);
+    h.rt.delete_conversation("c0").await.unwrap();
+}
+
+#[tokio::test]
+async fn failed_execution_audit_denies_the_side_effect() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch(
+            "CREATE TRIGGER fail_audit BEFORE INSERT ON tool_executions BEGIN SELECT RAISE(FAIL, 'disk full'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let sink = tool_run(&h, json!({ "path": "denied.txt", "content": "never" }), "write_text_file").await;
+    let event =
+        wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = event.payload {
+        h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    }
+    wait_terminal(&sink).await;
+    assert!(!h.workspace.path().join("denied.txt").exists(), "no durable intent means no side effect");
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "audit failures stop the agent");
+}
+
+#[tokio::test]
+async fn failed_approval_decision_audit_never_wakes_the_tool() {
+    let h = harness().await;
+    h.db.with(|c| {
+        c.execute_batch("CREATE TRIGGER fail_decision BEFORE INSERT ON audit_log WHEN NEW.kind = 'approval.approved' BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+        Ok(())
+    }).unwrap();
+    let sink = tool_run(&h, json!({ "path": "unapproved.txt", "content": "never" }), "write_text_file").await;
+    let ev = wait_for(&sink, "approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    if let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = ev.payload {
+        assert!(h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.is_err());
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        !h.workspace.path().join("unapproved.txt").exists(),
+        "failed decision audit must never authorize execution"
+    );
+    assert!(!sink.types().contains(&"tool.started"));
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunFailed { message, .. } if message.contains("approval decision failed"))
+    );
+}
+
+#[tokio::test]
 async fn shutdown_cancels_active_runs_and_waits_for_them() {
     let h = harness().await;
     Mock::given(method("POST"))
@@ -938,7 +1555,7 @@ async fn shutdown_cancels_active_runs_and_waits_for_them() {
 }
 
 // --------------------------------------------------------------------------------------------
-// Frontend (interface) tools and application context, as offered by the CopilotKit layer
+// Frontend (interface) tools and application context, as offered by the local interface registry
 // --------------------------------------------------------------------------------------------
 
 fn theme_tool() -> FrontendToolSpec {
@@ -1037,7 +1654,13 @@ async fn cancelling_while_the_ui_is_working_cleans_up_the_pending_call() {
     let sink = frontend_run(&h, tool_reply("call_ui", "app_set_theme", &json!({ "theme": "light" }))).await;
     wait_for(&sink, "frontend call", |e| matches!(e.payload, AgentEventPayload::ToolFrontendCall { .. })).await;
     h.rt.cancel_run("run1");
-    assert!(matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCancelled { .. }));
+    let end = tokio::time::timeout(Duration::from_secs(2), wait_terminal(&sink)).await.unwrap();
+    assert!(matches!(end.payload, AgentEventPayload::RunFailed { message, .. }
+        if message.contains("may have completed") && message.contains("Do not repeat")));
+    let stored = h.db.with(|c| messages::get(c, "a1")).unwrap().unwrap();
+    assert_eq!(stored.status, MessageStatus::Error);
+    assert!(stored.error.unwrap().contains("may have completed"));
+    assert_eq!(h.server.received_requests().await.unwrap().len(), 1, "uncertain actions never replay");
     let late = FrontendToolOutcome { ok: true, value: None, error: None };
     assert!(h.rt.submit_frontend_result("run1", "call_ui", late).is_err(), "no waiter may outlive the run");
 }

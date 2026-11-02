@@ -1,5 +1,5 @@
 import type { ToolCallMessagePartComponent } from "@assistant-ui/react";
-import { ShimmerText } from "@openai/apps-sdk-ui/components/ShimmerText";
+import { ShimmerLabel } from "@/components/assistant-ui/elements/surfaces";
 import {
   AlertTriangle,
   Ban,
@@ -66,7 +66,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   if (!finished) {
     status = (
       <Row icon={<Wrench className="animate-pulse" />} tone="text-muted-foreground">
-        <ShimmerText>{`${toolLabel(toolName)}…`}</ShimmerText>
+        <ShimmerLabel>{`${toolLabel(toolName)}…`}</ShimmerLabel>
       </Row>
     );
   } else if (isError || live?.phase === "failed") {

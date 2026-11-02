@@ -79,7 +79,10 @@ release build, and CI checks the release binary for their markers.
 
 Set `AI_COMPANION_DATA_DIR` to an **absolute** folder to keep the database and sandbox scratch space there instead of
 `%APPDATA%\dev.aicompanion.app`. A relative path is refused. The E2E tests use this so they never touch your real data.
-Credentials stay in Credential Manager either way.
+Credentials stay in Credential Manager either way. Tests that save or delete keys must also set
+`AI_COMPANION_CREDENTIAL_NAMESPACE` to a unique ASCII letter/digit/hyphen/underscore value (1–80 characters).
+It isolates the credential service without falling back to the default user's keys.
+See [local data and recovery](docs/data-recovery.md) for backup, restore, reset, diagnostics, and isolated cleanup.
 
 ## Quality gates
 
@@ -101,11 +104,14 @@ Dependency updates arrive as Renovate pull requests (`renovate.json`).
 
 ## Signed updates
 
-The updater is **off** by default: the build has no update endpoint and no signing key, and `createUpdaterArtifacts` is
-false. To enable it you need to (1) generate a signing key pair with `pnpm tauri signer generate` and keep the private key
-out of the repository (it is in `.gitignore`), (2) add the public key and your endpoint under `plugins.updater` in
-`src-tauri/tauri.conf.json`, (3) set `createUpdaterArtifacts` to true, and (4) build with `--features updater`. Signature
-verification is never disabled. Until then, `check_for_updates` reports that updates are not configured.
+The updater is **off** in default local/PR builds. Production preparation uses a separately configured
+real updater public key and Authenticode identity, fails closed if either is missing, verifies both
+signature types and uploads prepared artifacts without publishing. About separates checking from
+explicit installation confirmation; unsaved answers block restart and failed downloads can be retried.
+See [release preparation and qualification](docs/release-qualification.md) for the exact stable endpoint,
+protected runner configuration, mandatory live-provider/sandbox checks and owner installation gates.
+No production keys or signed installed acceptance are currently supplied. Attribution provenance and
+fresh hosted billing/spending failures remain public-release blockers.
 
 ## Security model, in short
 
@@ -123,6 +129,11 @@ verification is never disabled. Until then, `check_for_updates` reports that upd
 More detail, including the reasoning behind each decision: [docs/architecture.md](docs/architecture.md).
 
 ## What is and isn't verified
+
+The list below records the original development baseline, not production acceptance for the
+current release branch. Current release gates, fresh hosted billing failure and outstanding signed
+installed/live-provider/native acceptance are documented in
+[release qualification](docs/release-qualification.md).
 
 Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, WebView2 156):
 
@@ -161,9 +172,6 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
 
 ## Known limitations
 
-- **CopilotKit licensing**: the app registers its native agent with CopilotKit as a self-managed agent. CopilotKit's
-  package logs a warning that this belongs to its "Enterprise Intelligence" tier and asks for a `publicLicenseKey` for
-  production use. Settings → About has a field for the key. Check CopilotKit's terms before distributing.
 - **Rig 0.44, not newer**: Rig 0.45+ needs Rust 1.97.1; this project builds on 1.95. Rig Cassette (record/replay for
   Rig) has the same requirement, so it is not used. See `docs/architecture.md`.
 - **SQLx not used**: it cannot share a build with `rusqlite` (both link the native `sqlite3` library with incompatible
@@ -175,7 +183,12 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
   Stop them with `Stop-Process -Name tauri-driver,msedgedriver` (CI machines are discarded anyway). It also downloads the
   matching Edge WebDriver from Microsoft on first use.
 
-## Licence
+## License and dependency notices
 
-No licence has been chosen yet; all rights reserved by the author until one is added. Third-party licences are checked by
-`cargo deny` (permissive licences only).
+The application is MIT licensed; see [LICENSE](LICENSE). Dependency licences remain their owners' terms.
+Run `pnpm notices` after `pnpm install --frozen-lockfile` and `cargo fetch --manifest-path src-tauri/Cargo.toml`
+to reproduce the JavaScript and Rust inventories and bundled licence texts in `THIRD-PARTY-NOTICES.txt`.
+The Rust inventory conservatively includes build, development and optional feature dependencies for Windows x64.
+See [dependency security](docs/dependency-security.md) for the audit policy and any dated exceptions.
+Public distribution additionally requires `pnpm notices:release`; two upstream notice-provenance
+gates currently require resolution, as documented in the [notice-source cache](scripts/notice-sources/README.md).

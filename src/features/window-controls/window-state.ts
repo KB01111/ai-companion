@@ -1,14 +1,17 @@
 import { useEffect } from "react";
 
 import { events } from "@/bindings";
-import { notify } from "@/features/notices/notice-store";
 import { Store, useStore } from "@/lib/store";
-import { api, errorMessage } from "@/lib/tauri";
-import { settingsStore, updateSettings } from "@/features/settings/settings-store";
+import { api } from "@/lib/tauri";
+import {
+  serializeSettingsMutation,
+  settingsStore,
+  updateSettings,
+} from "@/features/settings/settings-store";
 import type { Presentation } from "@/bindings";
 
 /** Whether the companion window is on screen. Rendering work is suspended while it is not. */
-export const visibilityStore = new Store<boolean>(true);
+export const visibilityStore = new Store<boolean>(false);
 
 export interface SettingsDialogState {
   open: boolean;
@@ -27,12 +30,6 @@ export const settingsDialogStore = new Store<SettingsDialogState>({
 
 export function openSettings(section: SettingsDialogState["section"] = "general"): void {
   settingsDialogStore.set({ open: true, section });
-  // The compact launcher is 120 px tall: far too small for a dialog. Grow the window first.
-  if (settingsStore.get().presentation === "compact") {
-    void setPresentation("expanded").catch((error: unknown) => {
-      notify("error", errorMessage(error));
-    });
-  }
 }
 
 export function closeSettings(): void {
@@ -47,7 +44,12 @@ export function useWindowVisible(): boolean {
   return useStore(visibilityStore);
 }
 
-export async function setPresentation(mode: Presentation): Promise<void> {
+export function setPresentation(mode: Presentation): Promise<void> {
+  return serializeSettingsMutation(() => persistPresentation(mode));
+}
+
+async function persistPresentation(mode: Presentation): Promise<void> {
+  const previous = settingsStore.get().presentation;
   settingsStore.update((s) => ({ ...s, presentation: mode }));
   try {
     await api.setPresentation(mode);
@@ -55,14 +57,14 @@ export async function setPresentation(mode: Presentation): Promise<void> {
     // Roll back to what the backend says is true.
     settingsStore.update((s) => ({
       ...s,
-      presentation: mode === "compact" ? "expanded" : "compact",
+      presentation: previous,
     }));
     throw error;
   }
 }
 
 export function togglePresentation(): Promise<void> {
-  return setPresentation(settingsStore.get().presentation === "compact" ? "expanded" : "compact");
+  return setPresentation(settingsStore.get().presentation === "panel" ? "expanded" : "panel");
 }
 
 export function toggleAlwaysOnTop(): Promise<unknown> {
@@ -84,7 +86,15 @@ export function useWindowEvents(handlers: {
       void pending.then((fn) => (cancelled ? fn() : unlisten.push(fn)));
     };
 
-    track(events.visibilityChanged.listen((e) => visibilityStore.set(e.payload.visible)));
+    track(
+      events.visibilityChanged.listen((e) => {
+        visibilityStore.set(e.payload.visible);
+        document.documentElement.dataset.windowVisible = String(e.payload.visible);
+        // Raising an already-visible window must focus the composer too.
+        if (e.payload.visible && e.payload.focus_composer)
+          document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
+      }),
+    );
     track(
       events.presentationChanged.listen((e) =>
         settingsStore.update((s) => ({ ...s, presentation: e.payload.mode })),
@@ -93,7 +103,10 @@ export function useWindowEvents(handlers: {
     track(events.navigate.listen((e) => onNavigate(e.payload.target)));
 
     const onDomVisibility = () => {
-      if (document.hidden) visibilityStore.set(false);
+      if (document.hidden) {
+        visibilityStore.set(false);
+        document.documentElement.dataset.windowVisible = "false";
+      }
     };
     document.addEventListener("visibilitychange", onDomVisibility);
 

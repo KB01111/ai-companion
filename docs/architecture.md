@@ -6,7 +6,7 @@ on its own.
 
 ```
 ┌──────────────────────────── WebView2 (local files only, strict CSP) ────────────────────────────┐
-│  React 19 · assistant-ui (chat) · CopilotKit (interface actions) · WebGPU aurora (worker)       │
+│  React 19 · assistant-ui (chat) · local interface actions · WebGPU aurora (worker)       │
 └───────────────▲───────────────────────────────────────────────────────────────┬───────────────┘
    typed events │ Channel<AgentEvent>                  typed commands (tauri-specta, ACL-scoped)  │
 ┌───────────────┴───────────────────────────────────────────────────────────────▼───────────────┐
@@ -52,12 +52,12 @@ displayed. Anything else is refused and changes nothing. An approval is consumed
 cancelled when its run ends. For file writes the parameters include the SHA-256 of the file as it looked when the diff was
 shown: if it changed, nothing is written.
 
-### Interface tools (CopilotKit and AG-UI)
+### Interface tools (local registry and AG-UI)
 
 Actions that change the app's own UI (switch theme, open Settings, rename the conversation…) are registered in the
-webview with CopilotKit's `useFrontendTool`. They are sent with the run, validated by Rust (name pattern, cannot shadow a
+webview with a local schema/handler registry. They are sent with the run, validated by Rust (name pattern, cannot shadow a
 native tool, at most 16, schema ≤ 8 KB), offered to the model, and when called Rust asks the webview to run the handler
-and reports the result back. CopilotKit never gets file or provider access and does not render the chat. App context
+and reports the result back. The registry has no file or provider access and does not render the chat. App context
 (theme, window mode, conversation title, whether a workspace is selected) goes to the model as **labelled data**, never
 as instructions. The Rust event stream is also exposed as an AG-UI agent (`TauriAgent`), so any AG-UI consumer can use it.
 
@@ -134,8 +134,8 @@ be caught.
 - **Typed IPC**: `tauri-specta` generates `src/bindings.ts` from the Rust commands and events (`export_bindings` test; CI
   fails if the committed file differs). All calls go through `src/lib/tauri.ts`, which turns `{status, error}` results
   into exceptions with the backend's error code.
-- **Styling**: Tailwind 4 and shadcn/ui; one token layer (`src/styles/tokens.css`). OpenAI's Apps SDK UI is used only for
-  its `ShimmerText`, through a CSS bridge, because importing its global CSS would reset Tailwind's theme.
+- **Styling**: Tailwind 4 and shadcn/ui; one token layer (`src/styles/tokens.css`). Status labels reuse
+  the existing assistant-ui shimmer component, including its reduced-motion support.
 - **Windows**: one frameless, non-transparent window (`shadow: true`), compact 560×120 and expanded 620×720 sharing one
   runtime so a draft survives switching. Closing hides to the tray; Quit is explicit. Settings opens by expanding the
   window first, because a dialog does not fit in 120 px.
@@ -158,7 +158,7 @@ A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by
 ## Security decisions
 
 - **No remote code, no telemetry**: the CSP is `default-src 'self'` with `connect-src ipc: http://ipc.localhost`; there are
-  no analytics, crash reporters or CDNs. CopilotKit's telemetry helper (`@scarf/scarf`) has its install script disabled
+  no analytics, crash reporters or CDNs. Dependency installation scripts are opt-in
   in `pnpm-workspace.yaml`.
 - **Capabilities**: `capabilities/default.json` grants the `main` window only the app's own commands (generated from
   `build.rs`'s list) plus `autostart` enable/disable/is-enabled and event listen/unlisten. The test
@@ -205,3 +205,9 @@ checks exist:
    empty group).
 6. The model picker's state is now reset by remounting instead of an effect, and several effects that set state on
    mount were restructured.
+
+The native transport preserves AG-UI standard event names and `companion.*` custom payloads using
+a small structural wire contract. It streams through an async generator; it does not load a framework
+agent or expose an Observable adapter. Interface actions attach during the initial layout effect,
+validate the same schema advertised to the model, and check cancellation before and after execution.
+Actions already committed by an app control cannot be rolled back by cancelling the run.

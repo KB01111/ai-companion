@@ -1,0 +1,17 @@
+{
+  "rootProcessId": 73452,
+  "startedAtUtc": "2026-11-01T01:59:59.0855399Z",
+  "elapsedSeconds": 11.9810448,
+  "logicalProcessors": 24,
+  "processCount": 7,
+  "stableProcessSet": true,
+  "validCpuComparison": true,
+  "cpuSecondsDelta": 4.0,
+  "machineNormalizedCpuPercent": 1.3910862487273787,
+  "oneCoreCpuPercent": 33.38606996945709,
+  "treeWorkingSetBytes": 548986880.0,
+  "treePrivateBytes": 290045952.0,
+  "peakSampledWorkingSetBytes": 548986880,
+  "peakSampledPrivateBytes": 290045952,
+  "note": "Passive 1-second samples. Discard CPU comparison if the process set changed. Working sets may include shared pages. No baseline runtime comparison implied."
+}

@@ -57,11 +57,11 @@ describe("RunContent", () => {
       type: "TOOL_CALL_START",
       toolCallId: "c1",
       toolCallName: "read_text_file",
-    } as never);
-    content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: '{"path":"a' } as never);
+    });
+    content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: '{"path":"a' });
     expect((content.snapshot()[0] as { args: unknown }).args).toEqual({});
-    content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: '.txt"}' } as never);
-    content.apply({ type: "TOOL_CALL_RESULT", toolCallId: "c1", content: '{"bytes":3}' } as never);
+    content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "c1", delta: '.txt"}' });
+    content.apply({ type: "TOOL_CALL_RESULT", toolCallId: "c1", content: '{"bytes":3}' });
     expect(content.snapshot()[0]).toMatchObject({
       type: "tool-call",
       toolName: "read_text_file",
@@ -156,15 +156,13 @@ describe("RunContent", () => {
 
   it("ignores events for ids it never saw", () => {
     const content = new RunContent();
-    expect(
-      content.apply({ type: "TEXT_MESSAGE_CONTENT", messageId: "nope", delta: "x" } as never),
-    ).toBe(false);
-    expect(
-      content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "nope", delta: "{}" } as never),
-    ).toBe(false);
-    expect(
-      content.apply({ type: "TOOL_CALL_RESULT", toolCallId: "nope", content: "1" } as never),
-    ).toBe(false);
+    expect(content.apply({ type: "TEXT_MESSAGE_CONTENT", messageId: "nope", delta: "x" })).toBe(
+      false,
+    );
+    expect(content.apply({ type: "TOOL_CALL_ARGS", toolCallId: "nope", delta: "{}" })).toBe(false);
+    expect(content.apply({ type: "TOOL_CALL_RESULT", toolCallId: "nope", content: "1" })).toBe(
+      false,
+    );
     expect(content.snapshot()).toEqual([]);
   });
 

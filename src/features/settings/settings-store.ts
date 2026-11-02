@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   AppSettings,
   GraphicsProfile,
   Presentation,
@@ -23,7 +23,6 @@ export type Settings = {
   shortcut: string;
   notifications: boolean;
   customInstructions: string;
-  copilotkitLicenseKey: string;
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   lastConversationId: string | null;
@@ -44,13 +43,12 @@ export const DEFAULT_SETTINGS: Settings = {
   shortcut: "Alt+Space",
   notifications: true,
   customInstructions: "",
-  copilotkitLicenseKey: "",
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   lastConversationId: null,
   defaultProvider: null,
   defaultModel: null,
-  presentation: "compact",
+  presentation: "panel",
   expandedWidth: 620,
   expandedHeight: 720,
 };
@@ -67,7 +65,6 @@ export function normalizeSettings(raw: AppSettings): Settings {
     shortcut: raw.shortcut ?? d.shortcut,
     notifications: raw.notifications ?? d.notifications,
     customInstructions: raw.customInstructions ?? d.customInstructions,
-    copilotkitLicenseKey: raw.copilotkitLicenseKey ?? d.copilotkitLicenseKey,
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     lastConversationId: raw.lastConversationId ?? null,
@@ -82,14 +79,40 @@ export function normalizeSettings(raw: AppSettings): Settings {
 /** Settings are owned by the backend; this store is a synchronised read-through cache. */
 export const settingsStore = new Store<Settings>(DEFAULT_SETTINGS);
 
-export async function loadSettings(): Promise<Settings> {
-  const settings = normalizeSettings(await api.getSettings());
-  settingsStore.set(settings);
-  return settings;
+export function loadSettings(): Promise<Settings> {
+  return serializeSettingsMutation(async () => {
+    const settings = normalizeSettings(await api.getSettings());
+    settingsStore.set(settings);
+    return settings;
+  });
 }
 
 /** Apply a change optimistically, then reconcile with what the backend actually stored. */
-export async function updateSettings(patch: SettingsPatch): Promise<Settings> {
+const mutations: (() => void)[] = [];
+let mutating = false;
+
+export function serializeSettingsMutation<T>(action: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const run = () => {
+      mutating = true;
+      void action()
+        .then(resolve, reject)
+        .finally(() => {
+          const next = mutations.shift();
+          if (next) next();
+          else mutating = false;
+        });
+    };
+    if (mutating) mutations.push(run);
+    else run();
+  });
+}
+
+export function updateSettings(patch: SettingsPatch): Promise<Settings> {
+  return serializeSettingsMutation(() => persistSettings(patch));
+}
+
+async function persistSettings(patch: SettingsPatch): Promise<Settings> {
   const before = settingsStore.get();
   const optimistic: Record<string, unknown> = { ...before };
   for (const [key, value] of Object.entries(patch)) {

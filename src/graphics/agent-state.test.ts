@@ -1,4 +1,4 @@
-import type { BaseEvent } from "@ag-ui/client";
+import type { BaseEvent } from "@/copilot/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CUSTOM } from "@/copilot/ag-ui";
