@@ -1,5 +1,11 @@
 import { useEffect, useRef } from "react";
-import { ArrowLeft, Brush, Database, Info, KeyRound, Settings, Shield } from "lucide-react";
+import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
+import { PaintBrushIcon as Brush } from "@phosphor-icons/react/dist/csr/PaintBrush";
+import { DatabaseIcon as Database } from "@phosphor-icons/react/dist/csr/Database";
+import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
+import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
+import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
+import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";

@@ -1,5 +1,10 @@
 ﻿import { useAuiState } from "@assistant-ui/react";
-import { ChevronDown, Cpu, KeyRound, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { CaretDownIcon as ChevronDown } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
+import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
+import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { ArrowClockwiseIcon as RefreshCw } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
+import { SlidersHorizontalIcon as SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";

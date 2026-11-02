@@ -1,4 +1,5 @@
-import { KeyRound, Sparkles } from "lucide-react";
+import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
+import { SparkleIcon as Sparkles } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { Button } from "@/components/ui/button";
 import {
   refreshProviders,

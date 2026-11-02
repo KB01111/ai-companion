@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, Circle, Settings } from "lucide-react";
+import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { CircleIcon as Circle } from "@phosphor-icons/react/dist/csr/Circle";
+import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Button } from "@/components/ui/button";
 import {

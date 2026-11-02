@@ -6,13 +6,11 @@ import {
   type FC,
   isValidElement,
 } from "react";
-import {
-  XIcon,
-  PlusIcon,
-  FileText,
-  Loader2Icon,
-  AlertCircleIcon,
-} from "lucide-react";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
+import { FileTextIcon as FileText } from "@phosphor-icons/react/dist/csr/FileText";
+import { CircleNotchIcon as Loader2Icon } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { WarningCircleIcon as AlertCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import {
   AttachmentPrimitive,
   ComposerPrimitive,

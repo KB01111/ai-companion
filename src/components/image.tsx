@@ -3,16 +3,14 @@
 import { memo, useState, useEffect, useCallback, useRef, type PropsWithChildren } from "react";
 import { createPortal } from "react-dom";
 import { cva, type VariantProps } from "class-variance-authority";
-import {
-  CopyIcon,
-  DownloadIcon,
-  ImageIcon,
-  ImageOffIcon,
-  Loader2Icon,
-  RefreshCwIcon,
-  ShieldAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
+import { DownloadSimpleIcon as DownloadIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
+import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
+import { ImageBrokenIcon as ImageOffIcon } from "@phosphor-icons/react/dist/csr/ImageBroken";
+import { CircleNotchIcon as Loader2Icon } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { ArrowClockwiseIcon as RefreshCwIcon } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
+import { ShieldWarningIcon as ShieldAlertIcon } from "@phosphor-icons/react/dist/csr/ShieldWarning";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { ImageMessagePart, ImageMessagePartComponent } from "@assistant-ui/react";
 import { cn } from "@/lib/utils";
 import { hostOf, safeHref } from "@/components/assistant-ui/utils/href";

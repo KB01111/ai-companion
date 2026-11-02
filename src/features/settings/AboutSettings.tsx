@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { useEffect, useState } from "react";
 
 import type { AppInfo, UpdateStatus } from "@/bindings";

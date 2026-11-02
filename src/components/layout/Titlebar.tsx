@@ -1,17 +1,15 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  ArrowUpRight,
-  History,
-  Maximize2,
-  Minimize,
-  Minus,
-  Pin,
-  PinOff,
-  Settings,
-  SquarePen,
-  X,
-} from "lucide-react";
+import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { ClockCounterClockwiseIcon as History } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
+import { CornersOutIcon as Maximize2 } from "@phosphor-icons/react/dist/csr/CornersOut";
+import { CopySimpleIcon as Minimize } from "@phosphor-icons/react/dist/csr/CopySimple";
+import { MinusIcon as Minus } from "@phosphor-icons/react/dist/csr/Minus";
+import { PushPinIcon as Pin } from "@phosphor-icons/react/dist/csr/PushPin";
+import { PushPinSlashIcon as PinOff } from "@phosphor-icons/react/dist/csr/PushPinSlash";
+import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
+import { NotePencilIcon as SquarePen } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { useSettings } from "@/features/settings/settings-store";
 import {

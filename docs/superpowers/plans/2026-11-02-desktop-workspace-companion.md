@@ -10,6 +10,7 @@ Approved user plan, implementation record. Base: latest origin/master on 2026-11
 - Normal launch/reopen opens main; hotkey opens/toggles companion only; Windows autostart opens neither.
 - Preserve configurable Alt+Space and existing conflict fallback. Tray left-click opens main; right-click includes exact text Open companion window.
 - Refine existing charcoal/aurora visual system, including light/system themes, accessible keyboard controls and reduced motion.
+- User update: use Phosphor icons throughout both windows, replacing Lucide with the official React package.
 - Use RTK for shell commands. Work only on codex/full-desktop-workspace. Do not push or publish without a later user request.
 - Follow focused test-first cycles for meaningful behavior. Cargo builds/tests may reuse CARGO_TARGET_DIR=D:\D-Projekt\KB-LLM\src-tauri\target to avoid duplicating large artifacts.
 

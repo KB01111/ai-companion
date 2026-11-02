@@ -1,4 +1,6 @@
-import { Check, ShieldAlert, X } from "lucide-react";
+import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
+import { ShieldWarningIcon as ShieldAlert } from "@phosphor-icons/react/dist/csr/ShieldWarning";
+import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";

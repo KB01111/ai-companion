@@ -1,4 +1,8 @@
-﻿import { CheckCircle2, Eye, EyeOff, Loader2, Trash2 } from "lucide-react";
+﻿import { CheckCircleIcon as CheckCircle2 } from "@phosphor-icons/react/dist/csr/CheckCircle";
+import { EyeIcon as Eye } from "@phosphor-icons/react/dist/csr/Eye";
+import { EyeSlashIcon as EyeOff } from "@phosphor-icons/react/dist/csr/EyeSlash";
+import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
+import { TrashIcon as Trash2 } from "@phosphor-icons/react/dist/csr/Trash";
 import { useState } from "react";
 
 import type { ProviderId, ProviderStatus } from "@/bindings";

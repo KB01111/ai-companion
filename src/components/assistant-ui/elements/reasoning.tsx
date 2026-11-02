@@ -11,7 +11,8 @@ import {
 } from "react";
 import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 import { cva, type VariantProps } from "class-variance-authority";
-import { BrainIcon, ChevronDownIcon } from "lucide-react";
+import { BrainIcon } from "@phosphor-icons/react/dist/csr/Brain";
+import { CaretDownIcon as ChevronDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { cn } from "@/lib/utils";
 import {
   CollapsibleRoot as Collapsible,
