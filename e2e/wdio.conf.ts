@@ -49,7 +49,7 @@ export const config = {
   capabilities: [
     { browserName: "tauri", "tauri:options": { application: binary, args: ["--autostart"] } },
   ],
-  logLevel: "warn",
+  logLevel: "info",
   outputDir: resolve(import.meta.dirname, "logs"),
   waitforTimeout: 15_000,
   connectionRetryTimeout: 120_000,
