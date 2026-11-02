@@ -88,3 +88,53 @@ it("reconciles overlapping initial and shared loads without rejecting history in
   first(page(["stale"], null));
   await expect(initial).resolves.toMatchObject({ messages: [{ id: "latest" }] });
 });
+
+it("rebases loading earlier onto an overlapping authoritative branch refresh", async () => {
+  const a = { ...page(["A"], "older-A"), headId: "A" };
+  const b = { ...page(["B"], "older-B"), headId: "B" };
+  historyPages.set({ "branch-race": a });
+  let finishRefresh!: (value: ReturnType<typeof page>) => void;
+  loadBranchPage
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+    )
+    .mockImplementation((_id: string, head: string) =>
+      Promise.resolve({ ...page([`older-${head}`], null), headId: head }),
+    );
+  const refresh = loadPagedHistory("branch-race");
+  const earlier = earlierHistory("branch-race");
+  finishRefresh(b);
+  expect((await refresh).headId).toBe("B");
+  const result = await earlier;
+  expect(result.headId).toBe("B");
+  expect(result.messages.map((m) => m.id)).toEqual(["older-B", "B"]);
+  expect(historyPages.get()["branch-race"]).toBe(result);
+  expect(loadBranchPage).not.toHaveBeenCalledWith("branch-race", "A", "older-A");
+});
+
+it("preserves a newly completed same-head answer when loading earlier overlaps its refresh", async () => {
+  const a = { ...page(["answer"], "older"), headId: "answer" };
+  historyPages.set({ "answer-race": a });
+  let finishRefresh!: (value: ReturnType<typeof page>) => void;
+  loadBranchPage
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishRefresh = resolve;
+      }),
+    )
+    .mockResolvedValue({ ...page(["root"], null), headId: "answer" });
+  const refresh = loadPagedHistory("answer-race");
+  const earlier = earlierHistory("answer-race");
+  finishRefresh({
+    ...a,
+    messages: [{ ...a.messages[0]!, parts: [{ type: "text", text: "completed answer" }] }],
+  });
+  await refresh;
+  const result = await earlier;
+  expect(result.messages.at(-1)?.parts).toEqual([{ type: "text", text: "completed answer" }]);
+  expect(historyPages.get()["answer-race"]?.messages.at(-1)?.parts).toEqual([
+    { type: "text", text: "completed answer" },
+  ]);
+});

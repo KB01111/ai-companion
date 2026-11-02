@@ -1,5 +1,5 @@
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { handleChatShortcut } from "@/features/conversations/chat-shortcuts";
@@ -23,7 +23,9 @@ export function Shell() {
   const title = useAuiState((s) => s.threadListItem.title);
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historySearch, setHistorySearch] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const sidebar = useRef<HTMLDivElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const { textSize } = useSettings();
   const newConversation = useCallback(() => {
@@ -32,6 +34,7 @@ export function Shell() {
     setHistoryOpen(false);
   }, [aui]);
   const toggleHistory = useCallback(() => {
+    setHistorySearch(false);
     if (!companion && window.matchMedia("(min-width: 960px)").matches) setSidebarOpen((v) => !v);
     else setHistoryOpen((v) => !v);
   }, [companion]);
@@ -48,13 +51,17 @@ export function Shell() {
           );
         },
         search: () => {
-          if (!companion && window.matchMedia("(min-width: 960px)").matches) setSidebarOpen(true);
-          else setHistoryOpen(true);
-          requestAnimationFrame(() =>
-            document
-              .querySelector<HTMLInputElement>('[data-slot="aui_thread-list-search"] input')
-              ?.focus(),
-          );
+          if (!companion && window.matchMedia("(min-width: 960px)").matches) {
+            setSidebarOpen(true);
+            requestAnimationFrame(() =>
+              sidebar.current
+                ?.querySelector<HTMLInputElement>('[data-slot="aui_thread-list-search"] input')
+                ?.focus(),
+            );
+          } else {
+            setHistorySearch(true);
+            setHistoryOpen(true);
+          }
         },
         help: () => setHelpOpen(true),
       });
@@ -80,6 +87,7 @@ export function Shell() {
         <div className="flex min-h-0 flex-1">
           {!companion && (
             <div
+              ref={sidebar}
               data-sidebar-open={sidebarOpen}
               className={cn("hidden", sidebarOpen && "min-[960px]:block")}
             >
@@ -98,7 +106,11 @@ export function Shell() {
           </div>
         </div>
       </div>
-      <ConversationDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
+      <ConversationDrawer
+        open={historyOpen}
+        focusSearch={historySearch}
+        onClose={() => setHistoryOpen(false)}
+      />
       <NoticeHost />
       <Button
         variant="ghost"

@@ -56,6 +56,13 @@ export function loadPagedHistory(id: string, reset = false): Promise<BranchPage>
 }
 
 export async function earlierHistory(id: string): Promise<BranchPage> {
+  // Rebase onto authoritative work already in flight before assigning pagination a generation.
+  // A newer refresh can arrive while awaiting, so wait until the latest request is stable.
+  let latest: Promise<BranchPage> | undefined;
+  do {
+    latest = latestLoads.get(id);
+    if (latest) await latest;
+  } while (latest !== latestLoads.get(id));
   const page = historyPages.get()[id];
   if (!page?.nextCursor) throw new Error("There are no earlier messages to load.");
   return request(id, async () =>
