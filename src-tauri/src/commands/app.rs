@@ -44,6 +44,13 @@ pub fn app_ready(app: AppHandle, caller: WebviewWindow) -> bool {
     companion::ready(&app, caller.label())
 }
 
+/// Functional navigation can begin only after this caller's event listeners are installed.
+#[tauri::command]
+#[specta::specta]
+pub fn set_navigation_ready(app: AppHandle, caller: WebviewWindow, ready: bool) {
+    companion::navigation_ready(&app, caller.label(), ready);
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn set_overlay_open(caller: WebviewWindow, controller: State<'_, Arc<WindowController>>, open: bool) {

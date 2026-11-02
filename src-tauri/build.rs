@@ -6,6 +6,7 @@
 const COMMANDS: &[&str] = &[
     "open_external",
     "app_ready",
+    "set_navigation_ready",
     "get_app_info",
     "get_settings",
     "get_sandbox_status",

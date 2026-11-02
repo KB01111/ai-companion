@@ -56,6 +56,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             app_ready,
+            set_navigation_ready,
             get_app_info,
             get_settings,
             get_sandbox_status,

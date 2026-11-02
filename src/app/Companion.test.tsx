@@ -8,11 +8,15 @@ import { conversation } from "../../tests/fixtures";
 const h = vi.hoisted(() => {
   const handlers: Record<string, (e: { payload: unknown }) => void> = {};
   const listen = (name: string) => (cb: (e: { payload: unknown }) => void) => {
-    handlers[name] = cb;
-    return Promise.resolve(() => delete handlers[name]);
+    const install = () => {
+      handlers[name] = cb;
+      return () => delete handlers[name];
+    };
+    return h.registration ? h.registration.then(install) : Promise.resolve(install());
   };
   return {
     role: "companion",
+    registration: undefined as Promise<void> | undefined,
     handlers,
     events: {
       visibilityChanged: () => ({ listen: listen("visibility") }),
@@ -27,6 +31,7 @@ const h = vi.hoisted(() => {
       hideCompanion: vi.fn(),
       showMain: vi.fn(),
       setOverlayOpen: vi.fn(),
+      setNavigationReady: vi.fn(),
       updateSettings: vi.fn(),
       setPresentation: vi.fn(),
     },
@@ -84,6 +89,8 @@ import { Companion } from "./Companion";
 
 beforeEach(() => {
   h.role = "companion";
+  h.registration = undefined;
+  h.api.setNavigationReady.mockReset().mockResolvedValue(undefined);
   h.api.showMain.mockReset().mockResolvedValue(undefined);
   h.api.setOverlayOpen.mockReset().mockResolvedValue(undefined);
   h.switchToThread.mockReset();
@@ -117,6 +124,30 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
 };
 
 describe("Companion window behaviour", () => {
+  it("waits for listener registration before accepting queued navigation", async () => {
+    let registered!: () => void;
+    h.registration = new Promise<void>((resolve) => {
+      registered = resolve;
+    });
+    render(<Companion />);
+    expect(h.api.setNavigationReady).not.toHaveBeenCalledWith(true);
+    await act(async () => registered());
+    await waitFor(() => expect(h.api.setNavigationReady).toHaveBeenCalledWith(true));
+    expect(h.handlers["navigate"]).toBeDefined();
+  });
+
+  it("does not accept navigation if delayed registration completes after unmount", async () => {
+    let registered!: () => void;
+    h.registration = new Promise<void>((resolve) => {
+      registered = resolve;
+    });
+    const view = render(<Companion />);
+    view.unmount();
+    await act(async () => registered());
+    expect(h.api.setNavigationReady).not.toHaveBeenCalledWith(true);
+    expect(h.api.setNavigationReady).toHaveBeenCalledWith(false);
+    expect(h.handlers["navigate"]).toBeUndefined();
+  });
   it("leaves main visible on Escape and persists only main's selected conversation", async () => {
     h.role = "main";
     render(<Companion />);

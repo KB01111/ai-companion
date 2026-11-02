@@ -42,6 +42,7 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 
 export const api = {
   appReady: () => commands.appReady(),
+  setNavigationReady: (ready: boolean) => commands.setNavigationReady(ready),
   getAppInfo: () => unwrap(commands.getAppInfo()),
   getSettings: () => commands.getSettings(),
   getSandboxStatus: () => commands.getSandboxStatus(),

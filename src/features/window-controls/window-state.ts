@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { events } from "@/bindings";
 import { Store, useStore } from "@/lib/store";
@@ -93,15 +93,21 @@ export function toggleAlwaysOnTop(): Promise<unknown> {
  * page-visibility signal) and presentation changes triggered from the tray or the backend.
  */
 export function useWindowEvents(handlers: { onNavigate: (navigation: Navigate) => void }): void {
-  const { onNavigate } = handlers;
+  const onNavigate = useRef(handlers.onNavigate);
+  useLayoutEffect(() => {
+    onNavigate.current = handlers.onNavigate;
+  }, [handlers.onNavigate]);
   useEffect(() => {
     const unlisten: Array<() => void> = [];
     let cancelled = false;
     const track = (pending: Promise<() => void>) => {
-      void pending.then((fn) => (cancelled ? fn() : unlisten.push(fn)));
+      return pending.then((fn) => {
+        if (cancelled) fn();
+        else unlisten.push(fn);
+      });
     };
 
-    track(
+    const visibility = track(
       events.visibilityChanged(nativeEventWindow()).listen((e) => {
         visibilityStore.set(e.payload.visible);
         document.documentElement.dataset.windowVisible = String(e.payload.visible);
@@ -110,12 +116,20 @@ export function useWindowEvents(handlers: { onNavigate: (navigation: Navigate) =
           document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
       }),
     );
-    track(
+    const presentation = track(
       events
         .presentationChanged(nativeEventWindow())
         .listen((e) => settingsStore.update((s) => ({ ...s, presentation: e.payload.mode }))),
     );
-    track(events.navigate(nativeEventWindow()).listen((e) => onNavigate(e.payload)));
+    const navigation = track(
+      events.navigate(nativeEventWindow()).listen((e) => onNavigate.current(e.payload)),
+    );
+    // Native show readiness also covers error screens; functional navigation needs installed listeners.
+    void Promise.all([visibility, presentation, navigation])
+      .then(() => {
+        if (!cancelled) return api.setNavigationReady(true);
+      })
+      .catch((error: unknown) => notify("info", errorMessage(error)));
 
     const onDomVisibility = () => {
       if (document.hidden) {
@@ -127,8 +141,9 @@ export function useWindowEvents(handlers: { onNavigate: (navigation: Navigate) =
 
     return () => {
       cancelled = true;
+      void api.setNavigationReady(false).catch(() => undefined);
       unlisten.forEach((fn) => fn());
       document.removeEventListener("visibilitychange", onDomVisibility);
     };
-  }, [onNavigate]);
+  }, []);
 }

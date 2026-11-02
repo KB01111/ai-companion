@@ -89,6 +89,7 @@ impl Drop for DialogGuard {
 pub struct WindowState {
     visible: AtomicBool,
     ready: AtomicBool,
+    navigation_ready: AtomicBool,
     start_hidden: bool,
     dialogs: AtomicUsize,
     pub overlay_open: AtomicBool,
@@ -105,6 +106,7 @@ impl WindowState {
         Self {
             visible: AtomicBool::new(false),
             ready: AtomicBool::new(false),
+            navigation_ready: AtomicBool::new(false),
             start_hidden,
             dialogs: AtomicUsize::new(0),
             overlay_open: AtomicBool::new(false),
@@ -139,16 +141,17 @@ impl WindowState {
         self.is_visible() && !self.dialog_open() && !self.overlay_open.load(Ordering::SeqCst)
     }
 
-    fn request_show(&self, navigation: Option<Navigate>) -> bool {
+    fn request_show(&self, navigation: Option<Navigate>) -> (bool, Option<Navigate>) {
         let mut pending = self.pending.lock().unwrap();
-        if !self.ready.load(Ordering::SeqCst) {
+        let display_ready = self.ready.load(Ordering::SeqCst);
+        if !display_ready {
             pending.0 = true;
-            if let Some(navigation) = navigation {
-                pending.1.push(navigation);
-            }
-            false
+        }
+        if display_ready && self.navigation_ready.load(Ordering::SeqCst) {
+            (display_ready, navigation)
         } else {
-            true
+            pending.1.extend(navigation);
+            (display_ready, None)
         }
     }
 
@@ -156,9 +159,21 @@ impl WindowState {
         let mut pending = self.pending.lock().unwrap();
         let first = self.mark_ready();
         let show = pending.0 || (first && !self.start_hidden);
-        let navigation = std::mem::take(&mut pending.1);
+        // Displaying a startup failure is safe; consuming its requested destination is not.
+        let navigation =
+            if self.navigation_ready.load(Ordering::SeqCst) { std::mem::take(&mut pending.1) } else { Vec::new() };
         pending.0 = false;
         (show, navigation)
+    }
+
+    fn navigation_ready_action(&self, ready: bool) -> Vec<Navigate> {
+        let mut pending = self.pending.lock().unwrap();
+        self.navigation_ready.store(ready, Ordering::SeqCst);
+        if ready && self.ready.load(Ordering::SeqCst) {
+            std::mem::take(&mut pending.1)
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn start_hidden(&self) -> bool {
@@ -205,6 +220,13 @@ pub fn ready(app: &AppHandle, label: &str) -> bool {
     ctl.is_visible()
 }
 
+pub fn navigation_ready(app: &AppHandle, label: &str, ready: bool) {
+    let Some(ctl) = controller_for(app, label) else { return };
+    for navigation in ctl.navigation_ready_action(ready) {
+        let _ = navigation.emit_to(app, label);
+    }
+}
+
 fn set_visible(app: &AppHandle, label: &str, visible: bool, focus_composer: bool) {
     let Some(ctl) = controller_for(app, label) else { return };
     ctl.visible.store(visible, Ordering::SeqCst);
@@ -218,7 +240,7 @@ pub fn show(app: &AppHandle) {
 
 pub fn show_for(app: &AppHandle, label: &str) {
     let Some(ctl) = controller_for(app, label) else { return };
-    if !ctl.request_show(None) {
+    if !ctl.request_show(None).0 {
         return;
     }
     let Some(w) = app.get_webview_window(label) else { return };
@@ -286,10 +308,10 @@ pub fn toggle(app: &AppHandle) {
 
 pub fn show_main(app: &AppHandle, navigation: Option<Navigate>) {
     let Some(ctl) = controller_for(app, MAIN) else { return };
-    if !ctl.request_show(navigation.clone()) {
-        return;
+    let (show, navigation) = ctl.request_show(navigation);
+    if show {
+        show_for(app, MAIN);
     }
-    show_for(app, MAIN);
     if let Some(navigation) = navigation {
         let _ = navigation.emit_to(app, MAIN);
     }
@@ -517,14 +539,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn displaying_a_startup_failure_retains_requested_navigation_for_retry() {
+        let main = WindowController::new(true, Presentation::Panel).state(MAIN);
+        main.request_show(Some(Navigate::Settings { section: SettingsSection::Providers }));
+        let (show, destinations) = main.ready_action();
+        assert!(show, "the requested window may display its startup failure");
+        assert!(destinations.is_empty(), "a failure screen has no navigation listener");
+        assert_eq!(main.pending.lock().unwrap().1.len(), 1, "retry must retain the destination");
+        let (show, immediate) = main.request_show(Some(Navigate::Conversation { id: "retry-thread".into() }));
+        assert!(show, "an already displayed error screen can still be raised");
+        assert_eq!(immediate, None, "requests during failure remain queued too");
+        assert!(main.ready_action().1.is_empty(), "another displayed frame must not consume navigation");
+        assert_eq!(
+            main.navigation_ready_action(true),
+            vec![
+                Navigate::Settings { section: SettingsSection::Providers },
+                Navigate::Conversation { id: "retry-thread".into() },
+            ]
+        );
+        assert!(main.navigation_ready_action(true).is_empty(), "retry delivers each destination once");
+        main.navigation_ready_action(false);
+        assert_eq!(main.request_show(Some(Navigate::NewConversation)), (true, None));
+        assert!(main.ready_action().1.is_empty(), "a detached listener must stop delivery again");
+        assert_eq!(main.navigation_ready_action(true), vec![Navigate::NewConversation]);
+    }
+
+    #[test]
     fn autostart_activation_waits_for_its_own_frontend_and_keeps_all_navigation() {
         let ctl = WindowController::new(true, Presentation::Panel);
         let main = ctl.state(MAIN);
         let companion = ctl.state(COMPANION);
-        assert!(!main.request_show(Some(Navigate::Conversation { id: "one".into() })));
-        assert!(!main.request_show(Some(Navigate::Settings { section: SettingsSection::Providers })));
+        assert!(!main.request_show(Some(Navigate::Conversation { id: "one".into() })).0);
+        assert!(!main.request_show(Some(Navigate::Settings { section: SettingsSection::Providers })).0);
         assert!(!companion.ready_action().0, "companion ready cannot reveal main or itself");
         assert!(!main.ready.load(Ordering::SeqCst));
+        assert!(
+            main.navigation_ready_action(true).is_empty(),
+            "listeners alone do not reveal or navigate before display readiness"
+        );
         let (show, queued) = main.ready_action();
         assert!(show, "an explicit activation overrides background startup");
         assert_eq!(

@@ -23,6 +23,7 @@
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
     "allow-app-ready",
+    "allow-set-navigation-ready",
     "allow-get-app-info",
     "allow-get-settings",
     "allow-get-sandbox-status",

@@ -11,6 +11,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
+	/**  Functional navigation can begin only after this caller's event listeners are installed. */
+	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
