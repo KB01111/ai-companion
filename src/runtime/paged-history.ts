@@ -61,7 +61,14 @@ export async function earlierHistory(id: string): Promise<BranchPage> {
   let latest: Promise<BranchPage> | undefined;
   do {
     latest = latestLoads.get(id);
-    if (latest) await latest;
+    if (latest) {
+      try {
+        await latest;
+      } catch {
+        // Retry the cached page only if newer authoritative work has not replaced this failure.
+        if (latestLoads.get(id) === latest) break;
+      }
+    }
   } while (latest !== latestLoads.get(id));
   const page = historyPages.get()[id];
   if (!page?.nextCursor) throw new Error("There are no earlier messages to load.");

@@ -138,3 +138,50 @@ it("preserves a newly completed same-head answer when loading earlier overlaps i
     { type: "text", text: "completed answer" },
   ]);
 });
+
+it("retries loading earlier from cached history after a transient refresh failure", async () => {
+  loadBranchPage
+    .mockResolvedValueOnce(page(["A"], "older-A"))
+    .mockRejectedValueOnce(new Error("transient refresh failure"))
+    .mockResolvedValueOnce(page(["older-A"], null));
+  await loadPagedHistory("recovered");
+  await expect(loadPagedHistory("recovered")).rejects.toThrow("transient refresh failure");
+  const recovered = await earlierHistory("recovered");
+  expect(recovered.messages.map((m) => m.id)).toEqual(["older-A", "A"]);
+  expect(loadBranchPage).toHaveBeenCalledTimes(3);
+  expect(historyPages.get()["recovered"]).toBe(recovered);
+});
+
+it("waits for a newer authoritative refresh when the stale load being awaited fails", async () => {
+  loadBranchPage.mockResolvedValueOnce({ ...page(["A"], "older-A"), headId: "A" });
+  await loadPagedHistory("stale-failure");
+  let failStale!: (error: Error) => void;
+  let finishNew!: (value: ReturnType<typeof page>) => void;
+  loadBranchPage
+    .mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failStale = reject;
+      }),
+    )
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishNew = resolve;
+      }),
+    )
+    .mockImplementation((_id: string, head: string) =>
+      Promise.resolve({ ...page([`older-${head}`], null), headId: head }),
+    );
+  const stale = loadPagedHistory("stale-failure");
+  const staleFailure = expect(stale).rejects.toThrow("stale failed");
+  const earlier = earlierHistory("stale-failure");
+  const newer = loadPagedHistory("stale-failure");
+  failStale(new Error("stale failed"));
+  await staleFailure;
+  expect(loadBranchPage).toHaveBeenCalledTimes(3);
+  finishNew({ ...page(["B"], "older-B"), headId: "B" });
+  await newer;
+  const result = await earlier;
+  expect(result.headId).toBe("B");
+  expect(result.messages.map((m) => m.id)).toEqual(["older-B", "B"]);
+  expect(loadBranchPage).not.toHaveBeenCalledWith("stale-failure", "A", "older-A");
+});
