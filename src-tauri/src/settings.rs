@@ -69,6 +69,9 @@ pub struct AppSettings {
     pub sandbox_enabled: bool,
     pub sandbox_backend: SandboxBackendChoice,
     pub last_conversation_id: Option<String>,
+    pub last_main_conversation_id: Option<String>,
+    pub last_companion_conversation_id: Option<String>,
+    pub main_geometry_migrated: bool,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub presentation: Presentation,
@@ -91,6 +94,9 @@ impl Default for AppSettings {
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             last_conversation_id: None,
+            last_main_conversation_id: None,
+            last_companion_conversation_id: None,
+            main_geometry_migrated: false,
             default_provider: None,
             default_model: None,
             presentation: Presentation::Panel,
@@ -115,6 +121,8 @@ pub struct SettingsPatch {
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub last_conversation_id: Option<String>,
+    pub last_main_conversation_id: Option<String>,
+    pub last_companion_conversation_id: Option<String>,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub expanded_width: Option<f64>,
@@ -162,6 +170,12 @@ impl AppSettings {
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = if v.is_empty() { None } else { Some(v) };
         }
+        if let Some(v) = patch.last_main_conversation_id {
+            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty());
+        }
+        if let Some(v) = patch.last_companion_conversation_id {
+            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty());
+        }
         if let Some(v) = patch.default_provider {
             self.default_provider = Some(v).filter(|s| !s.is_empty());
         }
@@ -187,7 +201,13 @@ fn clamp_dim(v: f64, min: f64, max: f64) -> AppResult<f64> {
 }
 
 pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
-    Ok(kv::get::<AppSettings>(conn, KEY)?.unwrap_or_default())
+    let Some(raw) = kv::get::<serde_json::Value>(conn, KEY)? else { return Ok(AppSettings::default()) };
+    let mut settings: AppSettings = serde_json::from_value(raw.clone())?;
+    // Presence matters: an explicitly cleared main selection must not resurrect a legacy thread.
+    if raw.get("lastMainConversationId").is_none() {
+        settings.last_main_conversation_id = settings.last_conversation_id.clone();
+    }
+    Ok(settings)
 }
 
 pub struct SettingsStore {
@@ -224,6 +244,26 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_selection_seeds_main_only_and_cleared_main_stays_cleared() {
+        // Use the actual schema and settings load path, including JSON field presence.
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"lastConversationId":"legacy"}))).unwrap();
+        let loaded = db.with(|c| load(c)).unwrap();
+        assert_eq!(loaded.last_main_conversation_id.as_deref(), Some("legacy"));
+        assert_eq!(loaded.last_companion_conversation_id, None);
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"lastConversationId":"legacy", "lastMainConversationId":null, "lastCompanionConversationId":"small"}))).unwrap();
+        let mut loaded = db.with(|c| load(c)).unwrap();
+        assert_eq!(loaded.last_main_conversation_id, None);
+        loaded.apply(SettingsPatch { last_main_conversation_id: Some("large".into()), ..Default::default() }).unwrap();
+        assert_eq!(loaded.last_companion_conversation_id.as_deref(), Some("small"));
+        loaded
+            .apply(SettingsPatch { last_companion_conversation_id: Some(String::new()), ..Default::default() })
+            .unwrap();
+        assert_eq!(loaded.last_main_conversation_id.as_deref(), Some("large"));
+        assert_eq!(loaded.last_companion_conversation_id, None);
+    }
 
     #[test]
     fn legacy_launcher_migrates_to_panel_and_preserves_expanded_size() {

@@ -6,6 +6,7 @@ import { ConversationDrawer } from "@/features/conversations/ConversationDrawer"
 import { NoticeHost } from "@/features/notices/NoticeHost";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { useSettings } from "@/features/settings/settings-store";
+import { windowRole } from "@/features/window-controls/window-role";
 import { AuroraBackground } from "@/graphics/AuroraBackground";
 
 import { Titlebar } from "./Titlebar";
@@ -17,7 +18,7 @@ import { Titlebar } from "./Titlebar";
 export function Shell() {
   const aui = useAui();
   const { presentation } = useSettings();
-  const expanded = presentation === "expanded";
+  const expanded = windowRole() === "main" || presentation === "expanded";
   const title = useAuiState((s) => s.threadListItem.title);
   const [historyOpen, setHistoryOpen] = useState(false);
 

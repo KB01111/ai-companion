@@ -9,16 +9,21 @@ use crate::{
         recovery::{self, DataProfile},
         Db,
     },
-    windows::companion::WindowController,
+    windows::companion::{WindowController, WindowState},
 };
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
-async fn pick(app: &AppHandle, window: &WindowController, save: Option<&str>) -> Option<std::path::PathBuf> {
+async fn pick(
+    app: &AppHandle,
+    window: &Arc<WindowState>,
+    caller: &WebviewWindow,
+    save: Option<&str>,
+) -> Option<std::path::PathBuf> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    window.set_dialog_open(true);
-    let dialog = app.dialog().file();
+    let _dialog_guard = window.native_dialog();
+    let dialog = app.dialog().file().set_parent(caller);
     if let Some(name) = save {
         dialog.set_file_name(name).save_file(move |v| {
             let _ = tx.send(v);
@@ -28,20 +33,21 @@ async fn pick(app: &AppHandle, window: &WindowController, save: Option<&str>) ->
             let _ = tx.send(v);
         });
     }
-    let picked = rx.await.ok().flatten().and_then(|v| v.into_path().ok());
-    window.set_dialog_open(false);
-    picked
+    rx.await.ok().flatten().and_then(|v| v.into_path().ok())
 }
 
-async fn confirm(app: &AppHandle, window: &WindowController, message: &str) -> bool {
+async fn confirm(app: &AppHandle, window: &Arc<WindowState>, caller: &WebviewWindow, message: &str) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    window.set_dialog_open(true);
-    app.dialog().message(message).title("AI Companion data").buttons(MessageDialogButtons::OkCancel).show(move |v| {
-        let _ = tx.send(v);
-    });
-    let accepted = rx.await.unwrap_or(false);
-    window.set_dialog_open(false);
-    accepted
+    let _dialog_guard = window.native_dialog();
+    app.dialog()
+        .message(message)
+        .parent(caller)
+        .title("AI Companion data")
+        .buttons(MessageDialogButtons::OkCancel)
+        .show(move |v| {
+            let _ = tx.send(v);
+        });
+    rx.await.unwrap_or(false)
 }
 
 fn external_target(profile: &DataProfile, path: &std::path::Path) -> Result<(), AppError> {
@@ -60,18 +66,21 @@ pub async fn export_conversation(
     db: State<'_, Db>,
     profile: State<'_, DataProfile>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
     id: String,
 ) -> CmdResult<bool> {
+    let window = window.state(caller.label());
     if !confirm(
         &app,
         &window,
+        &caller,
         "This readable export contains unencrypted conversation text and tool results. Store it somewhere private.",
     )
     .await
     {
         return Ok(false);
     }
-    let Some(path) = pick(&app, &window, Some("conversation.md")).await else {
+    let Some(path) = pick(&app, &window, &caller, Some("conversation.md")).await else {
         return Ok(false);
     };
     external_target(&profile, &path)?;
@@ -105,9 +114,11 @@ pub async fn backup_data(
     db: State<'_, Db>,
     profile: State<'_, DataProfile>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
 ) -> CmdResult<bool> {
-    if !confirm(&app,&window,"Backups contain unencrypted conversations and settings. API keys remain in Credential Manager and are not included.").await{return Ok(false);}
-    let Some(path) = pick(&app, &window, Some("companion-backup.sqlite")).await else {
+    let window = window.state(caller.label());
+    if !confirm(&app,&window,&caller,"Backups contain unencrypted conversations and settings. API keys remain in Credential Manager and are not included.").await{return Ok(false);}
+    let Some(path) = pick(&app, &window, &caller, Some("companion-backup.sqlite")).await else {
         return Ok(false);
     };
     external_target(&profile, &path)?;
@@ -122,11 +133,13 @@ pub async fn restore_data(
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
 ) -> CmdResult<bool> {
-    let Some(path) = pick(&app, &window, None).await else {
+    let window = window.state(caller.label());
+    let Some(path) = pick(&app, &window, &caller, None).await else {
         return Ok(false);
     };
-    if !confirm(&app,&window,"Restore this backup and restart? Current data will be kept as pre-restore.sqlite. Restored workspace permissions will be cleared. API keys are unchanged.").await{return Ok(false);}
+    if !confirm(&app,&window,&caller,"Restore this backup and restart? Current data will be kept as pre-restore.sqlite. Restored workspace permissions will be cleared. API keys are unchanged.").await{return Ok(false);}
     runtime.prepare_data_change().await?;
     let dir = profile.0.clone();
     let result = tokio::task::spawn_blocking(move || recovery::stage_restore(&dir, &path))
@@ -148,14 +161,16 @@ pub async fn reset_data(
     profile: State<'_, DataProfile>,
     secrets: State<'_, Secrets>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
     delete_credentials: bool,
 ) -> CmdResult<bool> {
+    let window = window.state(caller.label());
     let message = if delete_credentials {
         "Reset all conversations/settings and delete this profile's saved API keys? The app will restart. Export a backup first if needed."
     } else {
         "Reset all conversations/settings? Saved API keys will be kept. The app will restart. Export a backup first if needed."
     };
-    if !confirm(&app, &window, message).await {
+    if !confirm(&app, &window, &caller, message).await {
         return Ok(false);
     }
     runtime.prepare_data_change().await?;
@@ -183,8 +198,10 @@ pub async fn export_diagnostics(
     db: State<'_, Db>,
     profile: State<'_, DataProfile>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
 ) -> CmdResult<bool> {
-    let Some(path) = pick(&app, &window, Some("companion-diagnostics.json")).await else {
+    let window = window.state(caller.label());
+    let Some(path) = pick(&app, &window, &caller, Some("companion-diagnostics.json")).await else {
         return Ok(false);
     };
     external_target(&profile, &path)?;

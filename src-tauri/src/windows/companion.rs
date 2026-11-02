@@ -1,10 +1,10 @@
 //! The floating companion window: visibility, panel/expanded presentation and placement.
 //!
-//! There is a single, long-lived webview. "Hiding" only hides the native window, so React state,
+//! Both roles use long-lived webviews. "Hiding" only hides the native window, so React state,
 //! drafts and in-flight runs are untouched and re-showing is instant.
 
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 
@@ -17,13 +17,15 @@ use tauri_specta::Event;
 use crate::settings::{Presentation, SettingsStore};
 
 pub const MAIN: &str = "main";
+pub const COMPANION: &str = "companion";
+pub const MAIN_SIZE: (f64, f64) = (1180.0, 800.0);
+pub const MAIN_MIN: (f64, f64) = (760.0, 560.0);
 pub const PANEL_SIZE: (f64, f64) = (420.0, 600.0);
 pub const PANEL_MIN: (f64, f64) = (320.0, 360.0);
 pub const EXPANDED_MIN: (f64, f64) = (480.0, 360.0);
 
-/// Only the window position is persisted by the window-state plugin; sizes are owned by the
-/// presentation modes below.
-pub const STATE_FLAGS: StateFlags = StateFlags::POSITION;
+/// The plugin persists geometry under each native label, without restoring startup visibility.
+pub const STATE_FLAGS: StateFlags = StateFlags::POSITION.union(StateFlags::SIZE);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct VisibilityChanged {
@@ -36,23 +38,61 @@ pub struct PresentationChanged {
     pub mode: Presentation,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
-#[serde(rename_all = "kebab-case")]
-pub enum NavigateTarget {
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event, PartialEq, Eq)]
+#[serde(tag = "target", rename_all = "kebab-case")]
+pub enum Navigate {
     NewConversation,
-    Settings,
+    Settings { section: SettingsSection },
+    Conversation { id: String },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-pub struct Navigate {
-    pub target: NavigateTarget,
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SettingsSection {
+    General,
+    Providers,
+    Commands,
+    Graphics,
+    About,
 }
 
+/// One native state per persistent webview. Only companion follows the global shortcut.
 pub struct WindowController {
+    main: Arc<WindowState>,
+    companion: Arc<WindowState>,
+}
+
+impl WindowController {
+    pub fn new(autostart: bool, presentation: Presentation) -> Self {
+        Self {
+            main: Arc::new(WindowState::new(autostart, Presentation::Expanded)),
+            companion: Arc::new(WindowState::new(true, presentation)),
+        }
+    }
+
+    pub fn state(&self, label: &str) -> Arc<WindowState> {
+        match label {
+            MAIN => self.main.clone(),
+            COMPANION => self.companion.clone(),
+            _ => unreachable!("only configured local webviews may call native commands"),
+        }
+    }
+}
+
+pub struct DialogGuard(Arc<WindowState>);
+impl Drop for DialogGuard {
+    fn drop(&mut self) {
+        self.0.dialogs.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub struct WindowState {
     visible: AtomicBool,
     ready: AtomicBool,
     start_hidden: bool,
-    dialog_open: AtomicBool,
+    dialogs: AtomicUsize,
+    pub overlay_open: AtomicBool,
+    pending: Mutex<(bool, Vec<Navigate>)>,
     resize_generation: AtomicU64,
     presentation: Mutex<Presentation>,
     previous_focus: Mutex<Option<isize>>,
@@ -60,13 +100,15 @@ pub struct WindowController {
     constrained_size: Mutex<Option<(u32, u32)>>,
 }
 
-impl WindowController {
+impl WindowState {
     pub fn new(start_hidden: bool, presentation: Presentation) -> Self {
         Self {
             visible: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             start_hidden,
-            dialog_open: AtomicBool::new(false),
+            dialogs: AtomicUsize::new(0),
+            overlay_open: AtomicBool::new(false),
+            pending: Mutex::new((false, Vec::new())),
             resize_generation: AtomicU64::new(0),
             presentation: Mutex::new(presentation),
             previous_focus: Mutex::new(None),
@@ -83,13 +125,40 @@ impl WindowController {
         self.visible.load(Ordering::SeqCst)
     }
 
-    /// Native dialogs take focus; hide-on-blur must not fire while one is open.
-    pub fn set_dialog_open(&self, open: bool) {
-        self.dialog_open.store(open, Ordering::SeqCst);
+    /// Count overlapping dialogs so a second dialog cannot prematurely release blur protection.
+    pub fn native_dialog(self: &Arc<Self>) -> DialogGuard {
+        self.dialogs.fetch_add(1, Ordering::SeqCst);
+        DialogGuard(self.clone())
     }
 
     pub fn dialog_open(&self) -> bool {
-        self.dialog_open.load(Ordering::SeqCst)
+        self.dialogs.load(Ordering::SeqCst) > 0
+    }
+
+    pub fn can_hide_on_blur(&self) -> bool {
+        self.is_visible() && !self.dialog_open() && !self.overlay_open.load(Ordering::SeqCst)
+    }
+
+    fn request_show(&self, navigation: Option<Navigate>) -> bool {
+        let mut pending = self.pending.lock().unwrap();
+        if !self.ready.load(Ordering::SeqCst) {
+            pending.0 = true;
+            if let Some(navigation) = navigation {
+                pending.1.push(navigation);
+            }
+            false
+        } else {
+            true
+        }
+    }
+
+    fn ready_action(&self) -> (bool, Vec<Navigate>) {
+        let mut pending = self.pending.lock().unwrap();
+        let first = self.mark_ready();
+        let show = pending.0 || (first && !self.start_hidden);
+        let navigation = std::mem::take(&mut pending.1);
+        pending.0 = false;
+        (show, navigation)
     }
 
     pub fn start_hidden(&self) -> bool {
@@ -113,31 +182,54 @@ impl WindowController {
 }
 
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window(MAIN)
+    app.get_webview_window(COMPANION)
 }
 
-fn controller(app: &AppHandle) -> Option<tauri::State<'_, Arc<WindowController>>> {
-    app.try_state::<Arc<WindowController>>()
+fn controller(app: &AppHandle) -> Option<Arc<WindowState>> {
+    controller_for(app, COMPANION)
 }
 
-fn set_visible(app: &AppHandle, visible: bool, focus_composer: bool) {
-    let Some(ctl) = controller(app) else { return };
+fn controller_for(app: &AppHandle, label: &str) -> Option<Arc<WindowState>> {
+    app.try_state::<Arc<WindowController>>().map(|c| c.state(label))
+}
+
+pub fn ready(app: &AppHandle, label: &str) -> bool {
+    let Some(ctl) = controller_for(app, label) else { return false };
+    let (show, navigation) = ctl.ready_action();
+    if show {
+        show_for(app, label);
+    }
+    for navigation in navigation {
+        let _ = navigation.emit_to(app, label);
+    }
+    ctl.is_visible()
+}
+
+fn set_visible(app: &AppHandle, label: &str, visible: bool, focus_composer: bool) {
+    let Some(ctl) = controller_for(app, label) else { return };
     ctl.visible.store(visible, Ordering::SeqCst);
-    let _ = VisibilityChanged { visible, focus_composer }.emit(app);
+    let _ = VisibilityChanged { visible, focus_composer }.emit_to(app, label);
 }
 
 /// Reveal the window, bring it to the foreground and focus it.
 pub fn show(app: &AppHandle) {
-    let Some(ctl) = controller(app) else { return };
-    let Some(w) = window(app) else { return };
+    show_for(app, COMPANION);
+}
+
+pub fn show_for(app: &AppHandle, label: &str) {
+    let Some(ctl) = controller_for(app, label) else { return };
+    if !ctl.request_show(None) {
+        return;
+    }
+    let Some(w) = app.get_webview_window(label) else { return };
     if !w.is_focused().unwrap_or(false) {
         *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
     }
-    place_on_screen(app, &w, !ctl.is_visible());
+    place_on_screen(app, &w, label == COMPANION && !ctl.is_visible());
     let _ = w.unminimize();
     let shown = w.show().is_ok();
     focus(app, &w);
-    set_visible(app, shown && w.is_visible().unwrap_or(false), true);
+    set_visible(app, label, shown && w.is_visible().unwrap_or(false), true);
 }
 
 fn focus(app: &AppHandle, w: &WebviewWindow) {
@@ -145,7 +237,7 @@ fn focus(app: &AppHandle, w: &WebviewWindow) {
     if !w.is_focused().unwrap_or(false) {
         // Windows can refuse to hand over the foreground; flashing always-on-top is the
         // sanctioned way to raise the window without a custom native layer.
-        let keep = app.state::<Arc<SettingsStore>>().get().always_on_top;
+        let keep = w.label() == COMPANION && app.state::<Arc<SettingsStore>>().get().always_on_top;
         let _ = w.set_always_on_top(true);
         let _ = w.set_focus();
         let _ = w.set_always_on_top(keep);
@@ -153,11 +245,15 @@ fn focus(app: &AppHandle, w: &WebviewWindow) {
 }
 
 pub fn hide(app: &AppHandle) {
-    let Some(ctl) = controller(app) else { return };
-    let Some(w) = window(app) else { return };
+    hide_for(app, COMPANION);
+}
+
+pub fn hide_for(app: &AppHandle, label: &str) {
+    let Some(ctl) = controller_for(app, label) else { return };
+    let Some(w) = app.get_webview_window(label) else { return };
     let restore = w.is_focused().unwrap_or(false);
     if w.hide().is_ok() {
-        set_visible(app, false, false);
+        set_visible(app, label, false, false);
         if restore {
             if let Some(previous) = ctl.previous_focus.lock().unwrap().take() {
                 crate::platform::windows::restore_foreground(previous);
@@ -184,13 +280,19 @@ pub fn toggle(app: &AppHandle) {
             *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
         }
         focus(app, &w);
-        set_visible(app, true, true);
+        set_visible(app, COMPANION, true, true);
     }
 }
 
-pub fn navigate(app: &AppHandle, target: NavigateTarget) {
-    show(app);
-    let _ = Navigate { target }.emit(app);
+pub fn show_main(app: &AppHandle, navigation: Option<Navigate>) {
+    let Some(ctl) = controller_for(app, MAIN) else { return };
+    if !ctl.request_show(navigation.clone()) {
+        return;
+    }
+    show_for(app, MAIN);
+    if let Some(navigation) = navigation {
+        let _ = navigation.emit_to(app, MAIN);
+    }
 }
 
 fn to_logical(w: &WebviewWindow) -> Option<(f64, f64)> {
@@ -220,7 +322,7 @@ pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64
         }
     }
     place_on_screen(app, &w, false);
-    let _ = PresentationChanged { mode }.emit(app);
+    let _ = PresentationChanged { mode }.emit_to(app, COMPANION);
 }
 
 /// Called on window resize events; remembers the expanded size once the user stops dragging.
@@ -248,7 +350,7 @@ pub fn remember_expanded_size(app: &AppHandle) {
     let Some((width, height)) = window(app).and_then(|w| to_logical(&w)) else { return };
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let ctl = app.state::<Arc<WindowController>>();
+        let ctl = app.state::<Arc<WindowController>>().state(COMPANION);
         if !ctl.resize_settled(generation).await {
             return;
         }
@@ -326,12 +428,14 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
     let (win_w, win_h) = fit_size(area, win_w, win_h);
     // Physical work-area bounds handle small/high-DPI monitors even below the nominal logical minimum.
     let scale = w.scale_factor().unwrap_or(1.0);
-    let minimum = if controller(app).is_some_and(|ctl| ctl.presentation() == Presentation::Expanded) {
+    let minimum = if w.label() == MAIN {
+        MAIN_MIN
+    } else if controller_for(app, w.label()).is_some_and(|ctl| ctl.presentation() == Presentation::Expanded) {
         EXPANDED_MIN
     } else {
         PANEL_MIN
     };
-    if let Some(ctl) = controller(app) {
+    if let Some(ctl) = controller_for(app, w.label()) {
         let next = (area, scale.to_bits(), ctl.presentation());
         let changed = {
             let mut bounds = ctl.bounds.lock().unwrap();
@@ -348,7 +452,7 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
         }
     }
     if !maximized && (win_w, win_h) != (size.width as i32, size.height as i32) {
-        if let Some(ctl) = controller(app) {
+        if let Some(ctl) = controller_for(app, w.label()) {
             *ctl.constrained_size.lock().unwrap() = Some((win_w as u32, win_h as u32));
             ctl.resize_generation.fetch_add(1, Ordering::SeqCst);
         }
@@ -369,17 +473,33 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
 }
 
 pub fn reconcile_geometry(app: &AppHandle) {
-    if controller(app).is_none() {
+    for label in [MAIN, COMPANION] {
+        reconcile_geometry_for(app, label);
+    }
+}
+
+pub fn reconcile_geometry_for(app: &AppHandle, label: &str) {
+    if controller_for(app, label).is_none() {
         return;
     }
-    if let Some(w) = window(app) {
+    if let Some(w) = app.get_webview_window(label) {
         place_on_screen(app, &w, false);
     }
 }
 
-pub fn sync_visibility(app: &AppHandle) {
-    if let Some(w) = window(app) {
-        set_visible(app, w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false), false);
+pub fn sync_visibility(app: &AppHandle, label: &str) {
+    if let Some(w) = app.get_webview_window(label) {
+        set_visible(app, label, w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false), false);
+    }
+}
+
+/// Ignore old panel geometry; migrate a valid legacy expanded size exactly once.
+pub fn legacy_main_size(settings: &crate::settings::AppSettings) -> (f64, f64) {
+    let (w, h) = (settings.expanded_width, settings.expanded_height);
+    if w.is_finite() && h.is_finite() && (MAIN_MIN.0..=4000.0).contains(&w) && (MAIN_MIN.1..=4000.0).contains(&h) {
+        (w, h)
+    } else {
+        MAIN_SIZE
     }
 }
 
@@ -396,9 +516,102 @@ fn clamp_into(area: Rect, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn autostart_activation_waits_for_its_own_frontend_and_keeps_all_navigation() {
+        let ctl = WindowController::new(true, Presentation::Panel);
+        let main = ctl.state(MAIN);
+        let companion = ctl.state(COMPANION);
+        assert!(!main.request_show(Some(Navigate::Conversation { id: "one".into() })));
+        assert!(!main.request_show(Some(Navigate::Settings { section: SettingsSection::Providers })));
+        assert!(!companion.ready_action().0, "companion ready cannot reveal main or itself");
+        assert!(!main.ready.load(Ordering::SeqCst));
+        let (show, queued) = main.ready_action();
+        assert!(show, "an explicit activation overrides background startup");
+        assert_eq!(
+            serde_json::to_value(queued).unwrap(),
+            serde_json::json!([
+                {"target":"conversation", "id":"one"}, {"target":"settings", "section":"providers"}
+            ])
+        );
+        assert!(!main.ready_action().0, "a duplicate ready does not summon a hidden window");
+    }
+
+    #[test]
+    fn ordinary_startup_reveals_main_only_and_dialogs_are_independent() {
+        let ctl = WindowController::new(false, Presentation::Panel);
+        let main = ctl.state(MAIN);
+        let companion = ctl.state(COMPANION);
+        assert!(main.ready_action().0);
+        assert!(!companion.ready_action().0);
+        let dialog = companion.native_dialog();
+        let nested = companion.native_dialog();
+        assert!(companion.dialog_open());
+        assert!(!main.dialog_open());
+        drop(dialog);
+        assert!(companion.dialog_open());
+        drop(nested);
+        assert!(!companion.dialog_open());
+    }
+
+    #[test]
+    fn blur_waits_for_overlays_and_native_dialogs_in_the_same_window() {
+        let ctl = WindowController::new(false, Presentation::Panel);
+        let companion = ctl.state(COMPANION);
+        companion.visible.store(true, Ordering::SeqCst);
+        assert!(companion.can_hide_on_blur());
+        companion.overlay_open.store(true, Ordering::SeqCst);
+        assert!(!companion.can_hide_on_blur());
+        companion.overlay_open.store(false, Ordering::SeqCst);
+        let dialog = companion.native_dialog();
+        assert!(!companion.can_hide_on_blur());
+        drop(dialog);
+        assert!(companion.can_hide_on_blur());
+    }
+
+    #[test]
+    fn main_migrates_valid_expanded_geometry_but_never_legacy_panel_dimensions() {
+        let mut settings = crate::settings::AppSettings::default();
+        assert_eq!(legacy_main_size(&settings), MAIN_SIZE);
+        settings.expanded_width = 900.0;
+        settings.expanded_height = 800.0;
+        assert_eq!(legacy_main_size(&settings), (900.0, 800.0));
+        for invalid in [f64::NAN, f64::INFINITY, 420.0, 4001.0] {
+            settings.expanded_width = invalid;
+            assert_eq!(legacy_main_size(&settings), MAIN_SIZE);
+        }
+    }
+
+    #[test]
+    fn navigation_preserves_the_destination_conversation_and_settings_section() {
+        let conversation: Navigate =
+            serde_json::from_value(serde_json::json!({"target":"conversation","id":"thread-7"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(conversation).unwrap(),
+            serde_json::json!({"target":"conversation","id":"thread-7"})
+        );
+        let settings: Navigate =
+            serde_json::from_value(serde_json::json!({"target":"settings","section":"providers"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(settings).unwrap(),
+            serde_json::json!({"target":"settings","section":"providers"})
+        );
+    }
+
+    #[test]
+    fn two_persistent_windows_start_hidden_with_independent_desktop_sizes() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let windows = config["app"]["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0]["label"], "main");
+        assert_eq!(windows[0]["width"], 1180);
+        assert_eq!(windows[0]["minWidth"], 760);
+        assert_eq!(windows[1]["label"], "companion");
+        assert!(windows.iter().all(|w| w["visible"] == false));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn resize_then_maximize_before_debounce_does_not_save_the_pending_dimensions() {
-        let ctl = Arc::new(WindowController::new(false, Presentation::Expanded));
+        let ctl = Arc::new(WindowState::new(false, Presentation::Expanded));
         let pending = ctl.begin_resize(true).unwrap();
         let waiting = ctl.clone();
         let save = tokio::spawn(async move { waiting.resize_settled(pending).await });
@@ -452,12 +665,12 @@ mod tests {
 
     #[test]
     fn controller_tracks_state() {
-        let c = WindowController::new(true, Presentation::Panel);
+        let c = Arc::new(WindowState::new(true, Presentation::Panel));
         assert!(!c.is_visible());
         assert!(c.start_hidden());
         assert!(c.mark_ready());
         assert!(!c.mark_ready(), "ready is reported once");
-        c.set_dialog_open(true);
+        let _dialog = c.native_dialog();
         assert!(c.dialog_open());
         assert_eq!(c.presentation(), Presentation::Panel);
     }

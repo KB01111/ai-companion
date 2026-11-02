@@ -13,6 +13,8 @@ import {
   useWindowVisible,
 } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
+import type { Navigate } from "@/bindings";
+import { conversationSelectionKey, windowRole } from "@/features/window-controls/window-role";
 
 import { Shell } from "@/components/layout/Shell";
 
@@ -38,30 +40,54 @@ export function Companion() {
   }, [aui]);
 
   const onNavigate = useCallback(
-    (target: "new-conversation" | "settings") => {
-      if (target === "settings") openSettings();
+    (navigation: Navigate) => {
+      if (navigation.target === "settings") openSettings(navigation.section);
+      else if (navigation.target === "conversation")
+        void aui.threads().switchToThread(navigation.id);
       else newConversation();
     },
-    [newConversation],
+    [aui, newConversation],
   );
   useWindowEvents({ onNavigate });
 
   // Remember which conversation is open so the next launch continues it.
   useEffect(() => {
-    if (remoteId && remoteId !== settingsStore.get().lastConversationId) {
-      void updateSettings({ lastConversationId: remoteId }).catch(() => undefined);
+    const key = conversationSelectionKey();
+    if (remoteId && remoteId !== settingsStore.get()[key]) {
+      void updateSettings({ [key]: remoteId }).catch(() => undefined);
     }
   }, [remoteId]);
 
   // Escape hides the window, unless something on top of it is using Escape.
   useEffect(() => {
+    if (windowRole() !== "companion") return;
+    let overlayOpen = false;
+    const syncOverlay = () => {
+      const open = Boolean(document.querySelector(OVERLAY_SELECTOR));
+      if (open !== overlayOpen) {
+        overlayOpen = open;
+        void api.setOverlayOpen(open).catch(() => undefined);
+      }
+    };
+    const observer = new MutationObserver(syncOverlay);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["role"],
+    });
+    syncOverlay();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (document.querySelector(OVERLAY_SELECTOR)) return;
       void api.hideCompanion();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", onKey);
+      if (overlayOpen) void api.setOverlayOpen(false).catch(() => undefined);
+    };
   }, []);
 
   // Summoning the window from anywhere should land the cursor in the composer.

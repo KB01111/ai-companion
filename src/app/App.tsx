@@ -6,7 +6,8 @@ import { putConversation } from "@/features/conversations/conversation-store";
 import { refreshProviders } from "@/features/settings/providers-store";
 import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
-import { visibilityStore } from "@/features/window-controls/window-state";
+import { hideCurrentWindow, visibilityStore } from "@/features/window-controls/window-state";
+import { conversationSelectionKey } from "@/features/window-controls/window-role";
 
 import { Companion } from "./Companion";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -30,9 +31,10 @@ async function bootstrap(): Promise<string | undefined> {
   const settings = await loadSettings();
   // Not needed to paint; the model picker shows its empty state until this lands.
   void refreshProviders().catch(() => undefined);
-  if (!settings.lastConversationId) return undefined;
+  const lastConversationId = settings[conversationSelectionKey()];
+  if (!lastConversationId) return undefined;
   try {
-    const conversation = await api.getConversation(settings.lastConversationId);
+    const conversation = await api.getConversation(lastConversationId);
     putConversation(conversation);
     return conversation.id;
   } catch (error) {
@@ -80,7 +82,7 @@ function StartupFailure({ message, onRetry }: { message: string; onRetry: () => 
           <Button size="sm" onClick={onRetry}>
             Try again
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => void api.hideCompanion()}>
+          <Button size="sm" variant="ghost" onClick={() => void hideCurrentWindow()}>
             Hide
           </Button>
         </div>

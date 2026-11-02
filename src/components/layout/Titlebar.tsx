@@ -6,8 +6,9 @@ import {
   openSettings,
   togglePresentation,
   toggleAlwaysOnTop,
+  hideCurrentWindow,
 } from "@/features/window-controls/window-state";
-import { api } from "@/lib/tauri";
+import { windowRole } from "@/features/window-controls/window-role";
 import { cn } from "@/lib/utils";
 
 interface TitlebarProps {
@@ -66,15 +67,17 @@ export function Titlebar({
       </div>
 
       <div className="no-drag flex items-center gap-0.5">
-        <TooltipIconButton
-          tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
-          side="bottom"
-          className={cn(iconButton, alwaysOnTop && "text-foreground")}
-          aria-pressed={alwaysOnTop}
-          onClick={() => void toggleAlwaysOnTop()}
-        >
-          {alwaysOnTop ? <PinOff /> : <Pin />}
-        </TooltipIconButton>
+        {windowRole() === "companion" && (
+          <TooltipIconButton
+            tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
+            side="bottom"
+            className={cn(iconButton, alwaysOnTop && "text-foreground")}
+            aria-pressed={alwaysOnTop}
+            onClick={() => void toggleAlwaysOnTop()}
+          >
+            {alwaysOnTop ? <PinOff /> : <Pin />}
+          </TooltipIconButton>
+        )}
         <TooltipIconButton
           tooltip="Settings"
           side="bottom"
@@ -95,7 +98,7 @@ export function Titlebar({
           tooltip="Hide (keeps running in the tray)"
           side="bottom"
           className={cn(iconButton, "hover:bg-destructive/15 hover:text-destructive")}
-          onClick={() => void api.hideCompanion()}
+          onClick={() => void hideCurrentWindow()}
         >
           <X />
         </TooltipIconButton>

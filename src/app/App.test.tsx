@@ -13,13 +13,19 @@ const { api, native } = vi.hoisted(() => ({
     getConversation: vi.fn(),
     listUnsavedRuns: vi.fn(),
     hideCompanion: vi.fn(),
+    controlMain: vi.fn(),
   },
-  native: { present: true },
+  native: { present: true, role: "main" },
 }));
 vi.mock("@/lib/tauri", () => ({
   api,
   hasNativeBackend: () => native.present,
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
+}));
+vi.mock("@/features/window-controls/window-role", () => ({
+  windowRole: () => native.role,
+  conversationSelectionKey: () =>
+    native.role === "main" ? "lastMainConversationId" : "lastCompanionConversationId",
 }));
 
 const runtimeProps = vi.fn();
@@ -45,6 +51,7 @@ import { App } from "./App";
 
 beforeEach(() => {
   native.present = true;
+  native.role = "main";
   crash.on = false;
   Object.values(api).forEach((f) => f.mockReset());
   api.appReady.mockResolvedValue(undefined);
@@ -60,6 +67,28 @@ beforeEach(() => {
 });
 
 describe("App boot", () => {
+  it("bootstraps companion from its own last thread without taking main's selection", async () => {
+    native.role = "companion";
+    api.getSettings.mockResolvedValue({
+      lastMainConversationId: "large",
+      lastCompanionConversationId: "small",
+    });
+    api.getConversation.mockResolvedValue(conversation({ id: "small" }));
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(api.getConversation).toHaveBeenCalledWith("small");
+    expect(runtimeProps).toHaveBeenLastCalledWith("small");
+    expect(settingsStore.get().lastMainConversationId).toBe("large");
+  });
+
+  it("does not migrate the legacy main thread into companion", async () => {
+    native.role = "companion";
+    api.getSettings.mockResolvedValue({ lastConversationId: "legacy" });
+    render(<App />);
+    await screen.findByTestId("companion");
+    expect(api.getConversation).not.toHaveBeenCalled();
+    expect(runtimeProps).toHaveBeenLastCalledWith(undefined);
+  });
   it("shows the window once settings are loaded, and tells the backend the first frame is on screen", async () => {
     render(<App />);
     expect(await screen.findByTestId("companion")).toBeInTheDocument();
@@ -131,7 +160,7 @@ describe("App when startup fails", () => {
     api.getSettings.mockRejectedValue(new Error("nope"));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Hide" }));
-    expect(api.hideCompanion).toHaveBeenCalled();
+    expect(api.controlMain).toHaveBeenCalledWith("hide");
   });
 
   it("keeps a rendering crash inside the window instead of leaving it blank", async () => {

@@ -20,6 +20,9 @@ export const commands = {
 	setPresentation: (mode: Presentation) => typedError<null, CommandError>(__TAURI_INVOKE("set_presentation", { mode })),
 	showCompanion: () => __TAURI_INVOKE<void>("show_companion"),
 	hideCompanion: () => __TAURI_INVOKE<void>("hide_companion"),
+	showMain: (navigation: Navigate | null) => typedError<null, CommandError>(__TAURI_INVOKE("show_main", { navigation })),
+	controlMain: (action: MainWindowAction) => typedError<null, CommandError>(__TAURI_INVOKE("control_main", { action })),
+	setOverlayOpen: (open: boolean) => __TAURI_INVOKE<void>("set_overlay_open", { open }),
 	/**  Called by a trusted link activation, never by a model tool or navigation callback. */
 	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
@@ -128,6 +131,9 @@ export type AppSettings = {
 	sandboxEnabled?: boolean,
 	sandboxBackend?: SandboxBackendChoice,
 	lastConversationId?: string | null,
+	lastMainConversationId?: string | null,
+	lastCompanionConversationId?: string | null,
+	mainGeometryMigrated?: boolean,
 	defaultProvider?: string | null,
 	defaultModel?: string | null,
 	presentation?: Presentation,
@@ -204,6 +210,8 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
+export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+
 /**
  *  One piece of message content. The shape mirrors assistant-ui's content parts so the frontend
  *  can use it directly.
@@ -230,11 +238,7 @@ export type ModelSettings = {
 	contextWindow: number | null,
 };
 
-export type Navigate = {
-	target: NavigateTarget,
-};
-
-export type NavigateTarget = "new-conversation" | "settings";
+export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
 
 export type PermissionLevel = 
 /**  Reads inside the approved workspace; runs without asking. */
@@ -299,11 +303,15 @@ export type SettingsPatch = {
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	lastConversationId?: string | null,
+	lastMainConversationId?: string | null,
+	lastCompanionConversationId?: string | null,
 	defaultProvider?: string | null,
 	defaultModel?: string | null,
 	expandedWidth?: number | null,
 	expandedHeight?: number | null,
 };
+
+export type SettingsSection = "general" | "providers" | "commands" | "graphics" | "about";
 
 export type ShortcutStatus = {
 	/**  The shortcut the user asked for. */

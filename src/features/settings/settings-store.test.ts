@@ -26,6 +26,22 @@ beforeEach(() => {
 });
 
 describe("normalizeSettings", () => {
+  it("seeds only main from the legacy conversation and preserves separate selections", () => {
+    expect(normalizeSettings({ lastConversationId: "legacy" })).toMatchObject({
+      lastMainConversationId: "legacy",
+      lastCompanionConversationId: null,
+    });
+    expect(
+      normalizeSettings({
+        lastConversationId: "legacy",
+        lastMainConversationId: null,
+        lastCompanionConversationId: "small",
+      }),
+    ).toMatchObject({
+      lastMainConversationId: null,
+      lastCompanionConversationId: "small",
+    });
+  });
   it("fills everything the backend left out with the defaults", () => {
     expect(normalizeSettings({})).toEqual(DEFAULT_SETTINGS);
   });

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
@@ -56,6 +56,7 @@ pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<Conver
 #[tauri::command]
 #[specta::specta]
 pub async fn create_conversation(
+    caller: WebviewWindow,
     db: State<'_, Db>,
     settings: State<'_, Arc<SettingsStore>>,
     provider: Option<ProviderId>,
@@ -67,9 +68,14 @@ pub async fn create_conversation(
     let id = uuid::Uuid::new_v4().to_string();
     let conv = db.call(move |c| conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)).await?;
     let id = conv.id.clone();
+    let main = caller.label() == crate::windows::companion::MAIN;
     settings
         .update(move |s| {
-            s.last_conversation_id = Some(id);
+            if main {
+                s.last_main_conversation_id = Some(id);
+            } else {
+                s.last_companion_conversation_id = Some(id);
+            }
             Ok(())
         })
         .await?;
@@ -92,14 +98,20 @@ pub async fn delete_conversation(
 ) -> CmdResult<()> {
     check_id(&id)?;
     runtime.delete_conversation(&id).await?;
-    if settings.get().last_conversation_id.as_deref() == Some(id.as_str()) {
-        settings
-            .update(|s| {
+    settings
+        .update(|s| {
+            if s.last_main_conversation_id.as_deref() == Some(id.as_str()) {
+                s.last_main_conversation_id = None;
+            }
+            if s.last_companion_conversation_id.as_deref() == Some(id.as_str()) {
+                s.last_companion_conversation_id = None;
+            }
+            if s.last_conversation_id.as_deref() == Some(id.as_str()) {
                 s.last_conversation_id = None;
-                Ok(())
-            })
-            .await?;
-    }
+            }
+            Ok(())
+        })
+        .await?;
     Ok(())
 }
 
@@ -171,16 +183,19 @@ pub async fn pick_workspace(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,
     window: State<'_, Arc<WindowController>>,
+    caller: WebviewWindow,
     id: String,
 ) -> CmdResult<Option<ConversationSummary>> {
     check_id(&id)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
-    window.set_dialog_open(true);
-    app.dialog().file().set_title("Choose the workspace folder the assistant may use").pick_folder(move |picked| {
-        let _ = tx.send(picked);
-    });
+    let window = window.state(caller.label());
+    let _dialog_guard = window.native_dialog();
+    app.dialog().file().set_parent(&caller).set_title("Choose the workspace folder the assistant may use").pick_folder(
+        move |picked| {
+            let _ = tx.send(picked);
+        },
+    );
     let picked = rx.await.ok().flatten();
-    window.set_dialog_open(false);
 
     let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
         return Ok(None);

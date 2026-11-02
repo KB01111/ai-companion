@@ -12,16 +12,24 @@ const h = vi.hoisted(() => {
     return Promise.resolve(() => delete handlers[name]);
   };
   return {
+    role: "companion",
     handlers,
     events: {
-      visibilityChanged: { listen: listen("visibility") },
-      presentationChanged: { listen: listen("presentation") },
-      navigate: { listen: listen("navigate") },
+      visibilityChanged: () => ({ listen: listen("visibility") }),
+      presentationChanged: () => ({ listen: listen("presentation") }),
+      navigate: () => ({ listen: listen("navigate") }),
     },
     aui: { remoteId: "conv1", title: "Planning" },
     switchToNewThread: vi.fn(),
+    switchToThread: vi.fn(),
     rename: vi.fn(),
-    api: { hideCompanion: vi.fn(), updateSettings: vi.fn(), setPresentation: vi.fn() },
+    api: {
+      hideCompanion: vi.fn(),
+      showMain: vi.fn(),
+      setOverlayOpen: vi.fn(),
+      updateSettings: vi.fn(),
+      setPresentation: vi.fn(),
+    },
     interfaceProps: {
       current: undefined as
         | undefined
@@ -34,13 +42,19 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@/bindings", () => ({ events: h.events }));
+vi.mock("@/features/window-controls/window-role", () => ({
+  windowRole: () => h.role,
+  conversationSelectionKey: () =>
+    h.role === "main" ? "lastMainConversationId" : "lastCompanionConversationId",
+  nativeEventWindow: () => ({ label: h.role }),
+}));
 vi.mock("@/lib/tauri", () => ({
   api: h.api,
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 vi.mock("@assistant-ui/react", () => ({
   useAui: () => ({
-    threads: () => ({ switchToNewThread: h.switchToNewThread }),
+    threads: () => ({ switchToNewThread: h.switchToNewThread, switchToThread: h.switchToThread }),
     threadListItem: () => ({ rename: h.rename }),
   }),
   useAuiState: (select: (s: unknown) => unknown) =>
@@ -69,6 +83,10 @@ import { settingsDialogStore, visibilityStore } from "@/features/window-controls
 import { Companion } from "./Companion";
 
 beforeEach(() => {
+  h.role = "companion";
+  h.api.showMain.mockReset().mockResolvedValue(undefined);
+  h.api.setOverlayOpen.mockReset().mockResolvedValue(undefined);
+  h.switchToThread.mockReset();
   h.aui.remoteId = "conv1";
   h.aui.title = "Planning";
   h.interfaceProps.current = undefined;
@@ -80,7 +98,11 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation((patch: object) => Promise.resolve({ ...settingsStore.get(), ...patch }));
   h.api.setPresentation.mockReset().mockResolvedValue(undefined);
-  settingsStore.set({ ...DEFAULT_SETTINGS, presentation: "expanded", lastConversationId: "conv1" });
+  settingsStore.set({
+    ...DEFAULT_SETTINGS,
+    presentation: "expanded",
+    lastCompanionConversationId: "conv1",
+  });
   conversationStore.set({});
   noticeStore.set([]);
   settingsDialogStore.set({ open: false, section: "general" });
@@ -95,6 +117,31 @@ const press = (key: string, init: KeyboardEventInit = {}) => {
 };
 
 describe("Companion window behaviour", () => {
+  it("leaves main visible on Escape and persists only main's selected conversation", async () => {
+    h.role = "main";
+    render(<Companion />);
+    press("Escape");
+    expect(h.api.hideCompanion).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(h.api.updateSettings).toHaveBeenCalledWith({ lastMainConversationId: "conv1" }),
+    );
+    expect(settingsStore.get().lastCompanionConversationId).toBe("conv1");
+  });
+
+  it("opens companion settings in main with the requested section", () => {
+    render(<Companion />);
+    h.interfaceProps.current!.controls.openSettings("providers");
+    expect(h.api.showMain).toHaveBeenCalledWith({ target: "settings", section: "providers" });
+    expect(settingsDialogStore.get().open).toBe(false);
+  });
+
+  it("selects the exact conversation sent to main", async () => {
+    h.role = "main";
+    render(<Companion />);
+    await waitFor(() => expect(h.handlers["navigate"]).toBeDefined());
+    act(() => h.handlers["navigate"]!({ payload: { target: "conversation", id: "conv7" } }));
+    expect(h.switchToThread).toHaveBeenCalledWith("conv7");
+  });
   it("hides the window on Escape", () => {
     render(<Companion />);
     press("Escape");
@@ -136,9 +183,10 @@ describe("Companion window behaviour", () => {
   });
 
   it("opens Settings and starts a new conversation when the tray asks", async () => {
+    h.role = "main";
     render(<Companion />);
     await waitFor(() => expect(h.handlers["navigate"]).toBeDefined());
-    act(() => h.handlers["navigate"]!({ payload: { target: "settings" } }));
+    act(() => h.handlers["navigate"]!({ payload: { target: "settings", section: "general" } }));
     expect(settingsDialogStore.get().open).toBe(true);
     act(() => h.handlers["navigate"]!({ payload: { target: "new-conversation" } }));
     expect(h.switchToNewThread).toHaveBeenCalledTimes(1);
@@ -170,10 +218,10 @@ describe("Companion window behaviour", () => {
     h.aui.remoteId = "conv2";
     const { rerender } = render(<Companion />);
     await waitFor(() =>
-      expect(h.api.updateSettings).toHaveBeenCalledWith({ lastConversationId: "conv2" }),
+      expect(h.api.updateSettings).toHaveBeenCalledWith({ lastCompanionConversationId: "conv2" }),
     );
     h.api.updateSettings.mockClear();
-    settingsStore.set({ ...settingsStore.get(), lastConversationId: "conv2" });
+    settingsStore.set({ ...settingsStore.get(), lastCompanionConversationId: "conv2" });
     rerender(<Companion />);
     expect(h.api.updateSettings).not.toHaveBeenCalled();
   });
@@ -220,6 +268,7 @@ describe("Local interface actions", () => {
   });
 
   it("opens only real settings sections, whatever the model asks for", async () => {
+    h.role = "main";
     await mounted();
     const { openSettings } = h.interfaceProps.current!.controls;
     openSettings("providers");

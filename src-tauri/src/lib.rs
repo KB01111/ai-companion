@@ -20,7 +20,8 @@ pub mod windows;
 #[cfg(all(not(debug_assertions), any(feature = "devtools", feature = "mcp-bridge")))]
 compile_error!("the `devtools` and `mcp-bridge` features are for debug builds only");
 
-use std::{sync::Arc, time::Duration};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -41,7 +42,9 @@ use crate::{
     state::Secrets,
     storage::{messages, Db},
     windows::{
-        companion::{self, Navigate, PresentationChanged, VisibilityChanged, WindowController, MAIN, STATE_FLAGS},
+        companion::{
+            self, Navigate, PresentationChanged, VisibilityChanged, WindowController, COMPANION, MAIN, STATE_FLAGS,
+        },
         shortcut::{self, ShortcutManager, ShortcutStatusChanged},
         tray,
     },
@@ -61,6 +64,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_presentation,
             show_companion,
             hide_companion,
+            show_main,
+            control_main,
+            set_overlay_open,
             open_external,
             quit_app,
             check_for_updates,
@@ -123,7 +129,7 @@ pub fn quit(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Some(runtime) = app.try_state::<AgentRuntime>() {
             if runtime.prepare_exit().await.is_err() {
-                companion::show(&app);
+                companion::show_main(&app, None);
                 return;
             }
         }
@@ -149,9 +155,10 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
         if !settings.get().notifications {
             return;
         }
-        let in_front = companion::window(&app)
-            .map(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
-            .unwrap_or(false);
+        let in_front = [MAIN, COMPANION].iter().any(|label| {
+            app.get_webview_window(label)
+                .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+        });
         if in_front || platform::windows::user_is_busy() {
             return;
         }
@@ -163,6 +170,7 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
 /// to another folder: a portable install, or an isolated profile for automated tests. Credentials
 /// stay in Windows Credential Manager either way.
 pub const DATA_DIR_ENV: &str = "AI_COMPANION_DATA_DIR";
+struct LaunchActivation(AtomicBool);
 
 /// The folder for the app's own data: the per-user default, unless `override_dir` is set. An
 /// override must be an absolute path, because a relative one would depend on how the app was
@@ -263,6 +271,9 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(SandboxHandle(sandbox_backend));
     app.manage(runtime);
     app.manage(controller.clone());
+    if app.state::<LaunchActivation>().0.load(Ordering::SeqCst) {
+        companion::show_main(&handle, None);
+    }
     app.manage(shortcuts.clone());
     windows::system_events::install(&handle)?;
 
@@ -272,19 +283,17 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     if let Some(w) = companion::window(&handle) {
         let _ = w.set_always_on_top(current.always_on_top);
     }
-    companion::set_presentation(&handle, current.presentation, (current.expanded_width, current.expanded_height));
-
-    // The window stays hidden until the UI reports it has mounted, to avoid a blank flash. If the
-    // UI never reports (a broken build), show the window anyway so the failure is visible.
-    if !autostart_launch {
-        let handle = handle.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(6)).await;
-            if handle.state::<Arc<WindowController>>().mark_ready() {
-                companion::show(&handle);
-            }
-        });
+    if !current.main_geometry_migrated {
+        if let Some(w) = handle.get_webview_window(MAIN) {
+            let (width, height) = companion::legacy_main_size(&current);
+            w.set_size(tauri::LogicalSize::new(width, height))?;
+        }
+        tauri::async_runtime::block_on(settings.update(|s| {
+            s.main_geometry_migrated = true;
+            Ok(())
+        }))?;
     }
+    companion::reconcile_geometry(&handle);
     Ok(())
 }
 
@@ -309,7 +318,7 @@ fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::A
 }
 
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
-    if window.label() != MAIN {
+    if ![MAIN, COMPANION].contains(&window.label()) {
         return;
     }
     let app = window.app_handle();
@@ -320,30 +329,35 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 app.try_state::<Arc<WindowController>>().is_some(),
                 || {
                     api.prevent_close();
-                    companion::hide(app);
+                    companion::hide_for(app, window.label());
                 },
                 || app.exit(1),
             );
         }
-        WindowEvent::Focused(false) => {
+        WindowEvent::Focused(false) if window.label() == COMPANION => {
             if let (Some(settings), Some(ctl)) =
                 (app.try_state::<Arc<SettingsStore>>(), app.try_state::<Arc<WindowController>>())
             {
-                if settings.get().hide_on_blur && ctl.is_visible() && !ctl.dialog_open() {
+                let state = ctl.state(COMPANION);
+                if settings.get().hide_on_blur && state.can_hide_on_blur() {
                     companion::hide(app);
                 }
             }
         }
         WindowEvent::Focused(true) | WindowEvent::ScaleFactorChanged { .. } => {
-            companion::reconcile_geometry(app);
-            companion::sync_visibility(app);
+            companion::reconcile_geometry_for(app, window.label());
+            companion::sync_visibility(app, window.label());
         }
         WindowEvent::Resized(_) if app.try_state::<Arc<WindowController>>().is_some() => {
-            companion::sync_visibility(app);
-            companion::reconcile_geometry(app);
-            companion::remember_expanded_size(app);
+            companion::sync_visibility(app, window.label());
+            companion::reconcile_geometry_for(app, window.label());
+            if window.label() == COMPANION {
+                companion::remember_expanded_size(app);
+            }
         }
-        WindowEvent::Moved(_) => companion::reconcile_geometry(app),
+        WindowEvent::Moved(_) => {
+            companion::reconcile_geometry_for(app, window.label());
+        }
         _ => {}
     }
 }
@@ -388,9 +402,12 @@ pub fn run() {
 
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
+        .manage(LaunchActivation(AtomicBool::new(false)))
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // Record intent before checking setup: either setup or this callback will queue it.
+            app.state::<LaunchActivation>().0.store(true, Ordering::SeqCst);
             if app.try_state::<Arc<WindowController>>().is_some() {
-                companion::show(app);
+                companion::show_main(app, None);
             }
         }))
         .plugin(window_state.build())
@@ -494,7 +511,7 @@ mod tests {
     fn capability_grants_exactly_the_registered_commands() {
         let capability: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).expect("capability JSON parses");
-        assert_eq!(capability["windows"], serde_json::json!(["main"]), "only the local main window");
+        assert_eq!(capability["windows"], serde_json::json!(["main", "companion"]), "only the two local app windows");
         assert!(capability.get("remote").is_none(), "no remote origin may be granted anything");
 
         let permissions: Vec<&str> = capability["permissions"]

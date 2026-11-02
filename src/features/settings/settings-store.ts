@@ -26,6 +26,8 @@ export type Settings = {
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   lastConversationId: string | null;
+  lastMainConversationId: string | null;
+  lastCompanionConversationId: string | null;
   defaultProvider: string | null;
   defaultModel: string | null;
   presentation: Presentation;
@@ -46,6 +48,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   lastConversationId: null,
+  lastMainConversationId: null,
+  lastCompanionConversationId: null,
   defaultProvider: null,
   defaultModel: null,
   presentation: "panel",
@@ -68,6 +72,11 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     lastConversationId: raw.lastConversationId ?? null,
+    lastMainConversationId:
+      raw.lastMainConversationId === undefined
+        ? (raw.lastConversationId ?? null)
+        : raw.lastMainConversationId,
+    lastCompanionConversationId: raw.lastCompanionConversationId ?? null,
     defaultProvider: raw.defaultProvider ?? null,
     defaultModel: raw.defaultModel ?? null,
     presentation: raw.presentation ?? d.presentation,
