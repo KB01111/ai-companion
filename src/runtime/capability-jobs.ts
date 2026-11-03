@@ -2,6 +2,16 @@ import { useEffect, useState } from "react";
 import { events, type CapabilityJob } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
 
+export function isUnresolvedCapabilityJob(job: CapabilityJob): boolean {
+  return job.status === "running" || (job.error?.startsWith("Result not saved") ?? false);
+}
+
+/** Recovery controls must outlive history churn; only resolved records may be evicted. */
+function limitResolvedHistory(jobs: CapabilityJob[]): CapabilityJob[] {
+  let resolved = 0;
+  return jobs.filter((job) => isUnresolvedCapabilityJob(job) || resolved++ < 200);
+}
+
 /** Subscribe first, then reconcile the durable snapshot; events arriving during fetch win. */
 export function useCapabilityJobs() {
   const [jobs, setJobs] = useState<CapabilityJob[]>([]);
@@ -16,7 +26,7 @@ export function useCapabilityJobs() {
         if (!alive) return;
         if (loading) observed.set(payload.job.id, payload.job);
         setJobs((previous) =>
-          [payload.job, ...previous.filter((j) => j.id !== payload.job.id)].slice(0, 200),
+          limitResolvedHistory([payload.job, ...previous.filter((j) => j.id !== payload.job.id)]),
         );
       })
       .then(async (unlisten) => {
@@ -26,7 +36,14 @@ export function useCapabilityJobs() {
         }
         stop = unlisten;
         const saved = await api.listCapabilityJobs();
-        if (alive) setJobs([...observed.values(), ...saved.filter((j) => !observed.has(j.id))]);
+        if (alive) {
+          setJobs(
+            limitResolvedHistory([
+              ...observed.values(),
+              ...saved.filter((j) => !observed.has(j.id)),
+            ]),
+          );
+        }
         loading = false;
         observed.clear();
       })

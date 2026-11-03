@@ -1,15 +1,13 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
-import { useCapabilityJobs } from "./capability-jobs";
+import { isUnresolvedCapabilityJob, useCapabilityJobs } from "./capability-jobs";
 import { ContentData } from "@/components/chat/ContentData";
 
 export function CapabilityJobs() {
   const { jobs, error } = useCapabilityJobs();
   const [failure, setFailure] = useState<string>();
-  const active = jobs.filter(
-    (j) => j.status === "running" || (j.error?.startsWith("Result not saved") ?? false),
-  );
+  const active = jobs.filter(isUnresolvedCapabilityJob);
   if (!active.length && !failure && !error) return null;
   const run = (action: Promise<unknown>) => {
     void action.catch((e) => setFailure(errorMessage(e)));
