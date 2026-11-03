@@ -1,6 +1,9 @@
 //! Narrow attachment transfers. External paths come exclusively from native dialogs.
 use crate::{
-    agent::runtime::AgentRuntime,
+    agent::runtime::{
+        jobs::{CapabilityResult, JobStatus},
+        AgentRuntime,
+    },
     error::{AppError, CmdResult},
     storage::{assets, models::AssetRef, recovery::DataProfile, Db},
     windows::companion::WindowController,
@@ -12,6 +15,8 @@ use tauri_plugin_dialog::DialogExt;
 #[tauri::command]
 #[specta::specta]
 pub async fn import_asset_bytes(
+    app: AppHandle,
+    db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     conversation_id: String,
@@ -24,10 +29,16 @@ pub async fn import_asset_bytes(
         )
         .into());
     }
-    let dir = profile.0.clone();
-    Ok(runtime
-        .profile_operation(move |c| assets::import(c, &dir, &conversation_id, &filename, bytes.as_slice()))
-        .await?)
+    import_owned(
+        app,
+        &runtime,
+        db.inner().clone(),
+        profile.0.clone(),
+        conversation_id,
+        filename,
+        std::io::Cursor::new(bytes),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -35,6 +46,7 @@ pub async fn import_asset_bytes(
 pub async fn pick_asset(
     app: AppHandle,
     runtime: State<'_, AgentRuntime>,
+    db: State<'_, Db>,
     profile: State<'_, DataProfile>,
     window: State<'_, Arc<WindowController>>,
     caller: WebviewWindow,
@@ -46,7 +58,14 @@ pub async fn pick_asset(
     app.dialog()
         .file()
         .set_parent(&caller)
-        .add_filter("Attachments", &["txt", "md", "csv", "json", "png", "jpg", "jpeg", "webp", "pdf", "wav", "mp3"])
+        .add_filter(
+            "Attachments",
+            &[
+                "txt", "md", "csv", "json", "rs", "ts", "tsx", "js", "jsx", "py", "css", "html", "xml", "yaml", "yml",
+                "toml", "cs", "cpp", "h", "go", "java", "sql", "sh", "ps1", "docx", "xlsx", "png", "jpg", "jpeg",
+                "webp", "pdf", "wav", "mp3",
+            ],
+        )
         .pick_file(move |v| {
             let _ = tx.send(v);
         });
@@ -59,9 +78,74 @@ pub async fn pick_asset(
         .and_then(|s| s.to_str())
         .ok_or_else(|| AppError::InvalidInput("Unsupported filename.".into()))?
         .to_string();
-    Ok(Some(
-        runtime.profile_operation(move |c| assets::import(c, &dir, &conversation_id, &name, File::open(path)?)).await?,
-    ))
+    let file = File::open(path)
+        .map_err(|_| AppError::InvalidInput("Could not open the selected file. Choose it again.".into()))?;
+    Ok(Some(import_owned(app, &runtime, db.inner().clone(), dir, conversation_id, name, file).await?))
+}
+
+async fn import_owned(
+    app: AppHandle,
+    runtime: &AgentRuntime,
+    db: Db,
+    profile: std::path::PathBuf,
+    conversation: String,
+    filename: String,
+    source: impl std::io::Read + Send + 'static,
+) -> CmdResult<AssetRef> {
+    let id = runtime
+        .start_capability_job(
+            "attachment-import",
+            Some(conversation.clone()),
+            Some(super::capabilities::observer(app)),
+            move |ctx| async move {
+                ctx.progress(10).await?;
+                let token = ctx.token.clone();
+                let asset = ctx
+                    .blocking(move || {
+                        db.with(|c| assets::import_cancellable(c, &profile, &conversation, &filename, source, &token))
+                    })
+                    .await?;
+                ctx.progress(90).await?;
+                Ok(CapabilityResult::ImportedAsset { asset })
+            },
+        )
+        .await?;
+    loop {
+        let job = runtime.capability_jobs().await?.into_iter().find(|j| j.id == id).ok_or_else(|| {
+            AppError::Internal("Attachment operation is unavailable. Retry attaching the file.".into())
+        })?;
+        if job.status != JobStatus::Running {
+            if let Some(error) = job.error {
+                return Err(AppError::InvalidInput(error).into());
+            }
+            return match job.result {
+                Some(CapabilityResult::ImportedAsset { asset }) => Ok(asset),
+                _ => Err(AppError::InvalidInput("Attachment import cancelled. Attach the file again to retry.".into())
+                    .into()),
+            };
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn capture_screenshot(
+    runtime: State<'_, AgentRuntime>,
+    profile: State<'_, DataProfile>,
+    conversation_id: String,
+) -> CmdResult<AssetRef> {
+    let dir = profile.0.clone();
+    Ok(runtime
+        .profile_operation(move |c| {
+            crate::storage::conversations::get(c, &conversation_id)?;
+            let png = crate::screenshot::capture_primary()?;
+            let mut asset = assets::import(c, &dir, &conversation_id, "Screenshot.png", png.as_slice())?;
+            c.execute("UPDATE assets SET provenance='explicit-primary-display-screenshot' WHERE id=?1", [&asset.id])?;
+            asset.provenance = "explicit-primary-display-screenshot".into();
+            Ok(asset)
+        })
+        .await?)
 }
 
 #[tauri::command]
@@ -100,6 +184,17 @@ pub async fn read_asset_preview(
             let asset = assets::get(c, &conversation_id, &id)?;
             let bytes = assets::read(c, &dir, &conversation_id, &id)?;
             crate::storage::asset_preview::thumbnail(&bytes, &asset.mime)
+        })
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_asset_context(db: State<'_, Db>, conversation_id: String, id: String) -> CmdResult<Option<String>> {
+    Ok(db
+        .call(move |c| {
+            assets::get(c, &conversation_id, &id)?;
+            assets::context(c, &id)
         })
         .await?)
 }

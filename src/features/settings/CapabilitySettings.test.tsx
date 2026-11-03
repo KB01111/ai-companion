@@ -6,11 +6,17 @@ const mock = vi.hoisted(() => ({
   test: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
+  shared: [] as ((e: { payload: { kind: string } }) => void)[],
   listeners: [] as ((e: { payload: { job: CapabilityJob } }) => void)[],
 }));
 vi.mock("@/bindings", () => ({
   events: {
-    sharedStateChanged: { listen: async () => () => {} },
+    sharedStateChanged: {
+      listen: async (fn: (e: { payload: { kind: string } }) => void) => {
+        mock.shared.push(fn);
+        return () => {};
+      },
+    },
     capabilityJobChanged: {
       listen: async (fn: (e: { payload: { job: CapabilityJob } }) => void) => {
         mock.listeners.push(fn);
@@ -32,6 +38,7 @@ vi.mock("@/lib/tauri", () => ({
 import { CapabilitySettings } from "./CapabilitySettings";
 beforeEach(() => {
   mock.listeners = [];
+  mock.shared = [];
   mock.get.mockReset().mockResolvedValue({
     openaiKeySet: false,
     tavilyKeySet: false,
@@ -42,6 +49,32 @@ beforeEach(() => {
   });
   mock.test.mockReset().mockResolvedValue("test-job");
   mock.save.mockReset().mockResolvedValue(undefined);
+});
+it("reconciles clean vision selections across two shared profile revisions", async () => {
+  const base = await mock.get();
+  mock.get.mockResolvedValue({ ...base, openaiKeySet: true, visionModel: "gpt-4.1" });
+  render(<CapabilitySettings />);
+  const select = await screen.findByLabelText("Vision model");
+  expect(select).toHaveValue("gpt-4.1");
+  mock.get.mockResolvedValue({ ...base, openaiKeySet: true, visionModel: "gpt-4o" });
+  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  await waitFor(() => expect(select).toHaveValue("gpt-4o"));
+  mock.get.mockResolvedValue({ ...base, openaiKeySet: true, visionModel: "gpt-5" });
+  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  await waitFor(() => expect(select).toHaveValue("gpt-5"));
+});
+it("surfaces a conflict when another window changes the base of a local vision edit", async () => {
+  const base = await mock.get();
+  mock.get.mockResolvedValue({ ...base, visionModel: "gpt-4.1" });
+  render(<CapabilitySettings />);
+  const select = await screen.findByLabelText("Vision model");
+  fireEvent.change(select, { target: { value: "" } });
+  mock.get.mockResolvedValue({ ...base, visionModel: "gpt-4o" });
+  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  expect(await screen.findByRole("alert")).toHaveTextContent("saved vision model changed");
+  expect(select).toHaveValue("");
+  fireEvent.change(select, { target: { value: "gpt-4o" } });
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 it("tests the separate capability key and saves an explicitly selected vision model", async () => {
   render(<CapabilitySettings />);

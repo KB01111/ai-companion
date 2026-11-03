@@ -1804,13 +1804,14 @@ struct RunHook {
 
 impl AgentHook for RunHook {
     async fn on_completion_call(&self, _ctx: &HookContext, event: CompletionCallEvent<'_>) -> CompletionCallAction {
-        match context_budget::bounded(
+        match context_budget::bounded_for_model(
             event.history,
             event.prompt,
             self.original_history,
             self.fixed_tokens,
             self.capacity,
             self.output,
+            &self.shared.model_name,
         ) {
             Ok((history, omitted, _)) => {
                 self.shared.emit(AgentEventPayload::ContextUpdated {
@@ -1876,7 +1877,7 @@ fn finish_label(f: Option<&RigFinish>) -> String {
 }
 
 impl RunTask {
-    async fn execute(self) {
+    async fn execute(mut self) {
         let s = &self.shared;
         s.emit(AgentEventPayload::RunStarted {
             assistant_message_id: s.assistant_id.clone(),
@@ -1884,8 +1885,96 @@ impl RunTask {
             provider: s.provider.clone(),
             model: s.model_name.clone(),
         });
-        let outcome = self.drive().await;
+        let outcome = match self.prepare_visual_context().await {
+            Ok(()) => self.drive().await,
+            Err(_) if self.shared.token.is_cancelled() => Outcome::Cancelled,
+            Err(error) => Outcome::Failed(error),
+        };
         self.finish(outcome).await;
+    }
+
+    async fn prepare_visual_context(&mut self) -> AppResult<()> {
+        use crate::storage::assets;
+        let native = crate::vision::native_images(&self.shared.provider, &self.shared.model_name);
+        let db = self.shared.inner.db.clone();
+        let owner = self.shared.conversation_id.clone();
+        let head = self.shared.user_id.clone();
+        let (branch, profile) = db
+            .call(move |c| {
+                let profile = c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
+                Ok((messages::branch(c, &owner, &head)?, profile))
+            })
+            .await?;
+        let images: Vec<_> = branch
+            .iter()
+            .filter(|m| m.role == MessageRole::User)
+            .flat_map(|m| m.parts.iter())
+            .filter_map(|p| p.asset())
+            .filter(|a| (!native && a.mime.starts_with("image/")) || a.mime == "application/pdf")
+            .cloned()
+            .collect();
+        if images.is_empty() {
+            return Ok(());
+        }
+        let profile = profile.ok_or_else(|| AppError::Database("Attachment profile unavailable.".into()))?;
+        let mut visuals = HashMap::new();
+        let mut visual_bytes = 0usize;
+        for asset in images {
+            let cached = db.with(|c| assets::context(c, &asset.id))?;
+            let scanned = asset.mime == "application/pdf"
+                && cached.as_ref().is_some_and(|s| s.contains("No local text recognized."));
+            if !scanned && cached.is_some() {
+                continue;
+            }
+            let configuration = if scanned && native {
+                None
+            } else {
+                Some(crate::vision::configuration(&db, &*self.shared.inner.secrets)?)
+            };
+            let image_db = db.clone();
+            let image_profile = profile.clone();
+            let image_asset = asset.clone();
+            let token = self.shared.token.clone();
+            let images = tokio::task::spawn_blocking(move || {
+                crate::vision::image_inputs(&image_db, &image_profile, &image_asset, &token)
+            })
+            .await
+            .map_err(|_| AppError::Internal("Image preparation stopped.".into()))??;
+            if configuration.is_none() {
+                use base64::Engine;
+                use rig_core::message::{DocumentSourceKind, Image, ImageMediaType, UserContent};
+                let mut pages = Vec::new();
+                for (label, png) in images {
+                    visual_bytes = visual_bytes.saturating_add(png.len());
+                    if visual_bytes > 64 * 1024 * 1024 {
+                        return Err(AppError::InvalidInput(
+                            "Visual context exceeds 64 MiB. Use fewer PDF pages.".into(),
+                        ));
+                    }
+                    pages.push(UserContent::text(format!(
+                        "[Native PDF page image: {label}; bounded to 1600 pixels per side]"
+                    )));
+                    pages.push(UserContent::Image(Image {
+                        data: DocumentSourceKind::Base64(base64::engine::general_purpose::STANDARD.encode(png)),
+                        media_type: Some(ImageMediaType::PNG),
+                        ..Default::default()
+                    }));
+                }
+                visuals.insert(asset.id, pages);
+                continue;
+            }
+            let (key, model) = configuration.unwrap();
+            let text = crate::vision::describe_inputs(&key, &model, images, &self.shared.token).await?;
+            if self.shared.token.is_cancelled() {
+                return Err(AppError::InvalidInput("Vision cancelled.".into()));
+            }
+            db.with(|c| assets::save_context(c, &asset.id, &text))?;
+        }
+        let mut history =
+            db.call(move |c| history::to_messages_with_visuals(c, Some(&profile), &branch, native, &visuals)).await?;
+        self.prompt = history.pop().ok_or_else(|| AppError::Database("Missing visual-context prompt.".into()))?;
+        self.history = history;
+        Ok(())
     }
 
     fn fixed_tokens(&self) -> u64 {
@@ -1922,13 +2011,14 @@ impl RunTask {
         let guard = &self.shared.inner.guard;
         let (capacity, fallback) = self.budget_capacity();
         self.shared.emit(AgentEventPayload::ContextUpdated { context_window: capacity, fallback, omitted_messages: 0 });
-        let estimate = match context_budget::bounded(
+        let estimate = match context_budget::bounded_for_model(
             &self.history,
             &self.prompt,
             self.history.len(),
             self.fixed_tokens(),
             capacity,
             u64::from(self.settings.max_output_tokens.unwrap_or(1024)),
+            &self.shared.model_name,
         ) {
             Ok((_, _, estimate)) => estimate,
             Err(error) => return Outcome::Failed(AppError::InvalidInput(error)),

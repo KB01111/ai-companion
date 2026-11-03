@@ -19,7 +19,7 @@ pub struct CapabilityJobChanged {
     pub job: CapabilityJob,
 }
 
-fn observer(app: AppHandle) -> JobObserver {
+pub(crate) fn observer(app: AppHandle) -> JobObserver {
     Arc::new(move |job| {
         if let Some(owner) = &job.conversation_id {
             SharedStateChanged::history(&app, owner, false);

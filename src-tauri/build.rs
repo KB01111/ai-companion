@@ -6,6 +6,9 @@
 const COMMANDS: &[&str] = &[
     "open_external",
     "app_ready",
+    "capture_screenshot",
+    "research_action",
+    "describe_attachment",
     "get_capability_profile",
     "test_capability_service",
     "save_capability_service",
@@ -17,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "pick_asset",
     "read_asset",
     "read_asset_preview",
+    "read_asset_context",
     "export_asset",
     "set_navigation_ready",
     "get_app_info",

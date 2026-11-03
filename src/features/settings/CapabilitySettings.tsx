@@ -15,7 +15,11 @@ function ServiceSetup({
 }) {
   const [key, setKey] = useState("");
   const [jobId, setJobId] = useState<string>();
-  const [vision, setVision] = useState(profile.visionModel ?? "");
+  // Clean forms derive from shared state; edits keep the base they were made against.
+  const [visionEdit, setVisionEdit] = useState<{ base: string; value: string } | null>(null);
+  const savedVision = profile.visionModel ?? "";
+  const vision = visionEdit?.value ?? savedVision;
+  const visionConflict = visionEdit !== null && visionEdit.base !== savedVision;
   const [working, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const { jobs } = useCapabilityJobs();
@@ -56,6 +60,7 @@ function ServiceSetup({
       setKey("");
       setJobId(undefined);
       await refresh();
+      setVisionEdit(null);
       setMessage("Capability service saved in Credential Manager.");
     } catch (e) {
       setMessage(errorMessage(e));
@@ -92,12 +97,22 @@ function ServiceSetup({
             <select
               aria-label="Vision model"
               value={vision}
-              onChange={(e) => setVision(e.target.value)}
+              onChange={(e) => {
+                setVisionEdit(
+                  e.target.value === savedVision
+                    ? null
+                    : { base: savedVision, value: e.target.value },
+                );
+              }}
               className="mt-1 w-full rounded-md border bg-background px-3 py-2"
             >
               <option value="">Choose after testing the connection</option>
               {Array.from(
-                new Set([...models, ...(profile.visionModel ? [profile.visionModel] : [])]),
+                new Set([
+                  ...models,
+                  ...(profile.visionModel ? [profile.visionModel] : []),
+                  ...(vision ? [vision] : []),
+                ]),
               ).map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -105,6 +120,11 @@ function ServiceSetup({
               ))}
             </select>
           </label>
+          {visionConflict && (
+            <p role="alert" className="text-xs">
+              The saved vision model changed in another window. Choose a model again before saving.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             Transcription: {profile.transcriptionModel}. Live speech: {profile.realtimeModel}.
             Images: {profile.imageModel}. Vision stays disabled until you select a model.
@@ -115,7 +135,7 @@ function ServiceSetup({
         <Button size="sm" variant="outline" disabled={!key && !saved} onClick={() => void test()}>
           Test connection
         </Button>
-        <Button size="sm" disabled={!tested} onClick={() => void save()}>
+        <Button size="sm" disabled={!tested || visionConflict} onClick={() => void save()}>
           Save service
         </Button>
         {saved && (

@@ -11,7 +11,9 @@ layout and icons are retained. See [upgrade compatibility](upgrade-compatibility
 installer migration and the required installed upgrade checks.
 
 Prepared artifacts are not release approval. Review the exact artifact hashes and the
-[qualification checklist](release-qualification.md) before publication. Images, attachments
-and voice are outside this release. No telemetry or analytics. Updates are user initiated.
+[qualification checklist](release-qualification.md) before publication. Owned attachments, local document/OCR
+observations, native/fallback vision and explicit screenshot/Tavily research actions are implemented;
+see [capability setup and limits](attachments-and-research.md). Voice remains a later phase.
+No telemetry or analytics. Updates are user initiated.
 The source repository and draft artifacts may remain private; the stable updater endpoint
 works only when the owner deliberately publishes reachable release assets.

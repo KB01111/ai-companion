@@ -2,7 +2,17 @@
 use crate::error::{AppError, AppResult};
 use std::io::Cursor;
 
+pub fn model_image(bytes: &[u8], mime: &str) -> AppResult<Vec<u8>> {
+    resize(bytes, mime, 2048, 32 * 1024 * 1024)
+}
+pub(crate) fn pdf_page(bytes: &[u8]) -> AppResult<Vec<u8>> {
+    resize(bytes, "image/png", 1600, 4 * 1024 * 1024)
+}
+
 pub fn thumbnail(bytes: &[u8], mime: &str) -> AppResult<Vec<u8>> {
+    resize(bytes, mime, 512, 2 * 1024 * 1024)
+}
+fn resize(bytes: &[u8], mime: &str, side: u32, max_output: usize) -> AppResult<Vec<u8>> {
     let invalid = || {
         AppError::InvalidInput("Image preview is unavailable: damaged image or exceeds 8192 pixels per side / 16 megapixels. Save the original file to view it elsewhere.".into())
     };
@@ -29,10 +39,12 @@ pub fn thumbnail(bytes: &[u8], mime: &str) -> AppResult<Vec<u8>> {
         return Err(invalid());
     }
     // decode() reads a single still frame, never AnimationDecoder's unbounded frame iterator.
-    let preview = reader().decode().map_err(|_| invalid())?.thumbnail(512, 512).to_rgba8();
+    let decoded = reader().decode().map_err(|_| invalid())?;
+    let preview =
+        if width > side || height > side { decoded.thumbnail(side, side).to_rgba8() } else { decoded.to_rgba8() };
     let mut output = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(preview).write_to(&mut output, image::ImageFormat::Png).map_err(|_| invalid())?;
-    if output.get_ref().len() > 2 * 1024 * 1024 {
+    if output.get_ref().len() > max_output {
         return Err(invalid());
     }
     Ok(output.into_inner())
@@ -45,6 +57,13 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(width, height).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
         bytes.into_inner()
+    }
+    #[test]
+    fn provider_image_preserves_ordinary_screenshot_resolution_separately_from_ui_thumbnail() {
+        let result = model_image(&png(1920, 1080), "image/png").unwrap();
+        assert_eq!(image::load_from_memory(&result).unwrap().width(), 1920);
+        let result = model_image(&png(4096, 2048), "image/png").unwrap();
+        assert_eq!(image::load_from_memory(&result).unwrap().width(), 2048);
     }
     #[test]
     fn produces_small_static_previews_and_rejects_decode_bombs() {

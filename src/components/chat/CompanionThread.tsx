@@ -6,6 +6,7 @@ import { ToolGroup } from "./ToolGroup";
 import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
 import { AttachButton } from "./AttachButton";
+import { CapabilityActions } from "./CapabilityActions";
 
 function ComposerExtra() {
   return (
@@ -13,6 +14,7 @@ function ComposerExtra() {
       <ModelSelector />
       <WorkspaceButton />
       <AttachButton />
+      <CapabilityActions />
     </>
   );
 }

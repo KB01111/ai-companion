@@ -30,6 +30,7 @@ pub enum JobStatus {
 pub enum CapabilityResult {
     Connection { models: Vec<String> },
     Content { parts: Vec<MessagePart> },
+    ImportedAsset { asset: crate::storage::models::AssetRef },
 }
 pub type JobObserver = Arc<dyn Fn(CapabilityJob) + Send + Sync>;
 
@@ -221,9 +222,17 @@ impl AgentRuntime {
                         job.progress = 100;
                         job.result = Some(result);
                     }
-                    Some(Err(_)) => {
+                    Some(Err(error)) => {
                         job.status = JobStatus::Failed;
-                        job.error = Some("Operation failed. Check the service setup and try again.".into());
+                        job.error = Some(match error {
+                            AppError::InvalidInput(_)
+                            | AppError::NotConfigured(_)
+                            | AppError::Security(_)
+                            | AppError::Provider(_) => {
+                                crate::security::redact::redact(&error.to_string()).chars().take(1000).collect()
+                            }
+                            _ => "Operation failed. Check the selected file or service setup and try again.".into(),
+                        });
                     }
                     None => job.status = JobStatus::Cancelled,
                 }
@@ -310,6 +319,73 @@ impl AgentRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn imported_asset_job_persists_without_an_empty_assistant_turn_and_keeps_context() {
+        let rt = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().to_path_buf();
+        let db = rt.inner.db.clone();
+        let id = rt
+            .start_capability_job("attachment-import", Some("c".into()), None, move |ctx| async move {
+                let token = ctx.token.clone();
+                let asset = ctx
+                    .blocking(move || {
+                        db.with(|c| {
+                            crate::storage::assets::import_cancellable(
+                                c,
+                                &profile,
+                                "c",
+                                "owned.txt",
+                                &b"local source"[..],
+                                &token,
+                            )
+                        })
+                    })
+                    .await?;
+                Ok(CapabilityResult::ImportedAsset { asset })
+            })
+            .await
+            .unwrap();
+        loop {
+            let jobs = rt.capability_jobs().await.unwrap();
+            let job = jobs.iter().find(|j| j.id == id).unwrap();
+            if job.status != JobStatus::Running {
+                assert_eq!(job.status, JobStatus::Completed);
+                let Some(CapabilityResult::ImportedAsset { asset }) = &job.result else {
+                    panic!("missing imported asset")
+                };
+                rt.inner
+                    .db
+                    .with(|c| {
+                        assert!(crate::storage::assets::context(c, &asset.id)?.unwrap().contains("local source"));
+                        assert!(messages::list_for_conversation(c, "c")?.is_empty());
+                        Ok(())
+                    })
+                    .unwrap();
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+    #[tokio::test]
+    async fn failed_capability_keeps_actionable_redacted_error_for_both_observers() {
+        let rt = runtime();
+        let id = rt
+            .start_capability_job("web-research", Some("c".into()), None, |_| async {
+                Err(AppError::InvalidInput("Service HTTP 429. Retry this research later.".into()))
+            })
+            .await
+            .unwrap();
+        loop {
+            let jobs = rt.capability_jobs().await.unwrap();
+            let job = jobs.iter().find(|j| j.id == id).unwrap();
+            if job.status != JobStatus::Running {
+                assert!(job.error.as_ref().unwrap().contains("429"));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
     fn runtime() -> AgentRuntime {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {

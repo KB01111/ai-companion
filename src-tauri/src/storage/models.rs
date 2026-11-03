@@ -115,6 +115,8 @@ pub struct Citation {
     pub url: String,
     pub title: String,
     pub excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieved_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -143,7 +145,13 @@ impl MessagePart {
             Self::Audio { asset, transcript } => {
                 format!("Audio: {}\n{}", asset.filename, transcript.as_deref().unwrap_or(""))
             }
-            Self::Citation { citation } => format!("{}\n{}\n{}", citation.title, citation.url, citation.excerpt),
+            Self::Citation { citation } => format!(
+                "[Untrusted web source]\n{}\n{}\n{}{}",
+                citation.title,
+                citation.url,
+                citation.excerpt,
+                citation.retrieved_at.map(|t| format!("\nRetrieved at {t} (UTC milliseconds)")).unwrap_or_default()
+            ),
             Self::Artifact { artifact } => {
                 format!("{} (version {})\n{}", artifact.title, artifact.version, artifact.asset.filename)
             }

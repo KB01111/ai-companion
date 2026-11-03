@@ -62,8 +62,30 @@ pub fn app_section_tokens(section: &str) -> u64 {
     }
 }
 
-fn message_tokens(message: &Message) -> u64 {
-    estimate(&serde_json::to_string(message).expect("Rig messages serialize")) + 12
+fn message_tokens(message: &Message, model: &str) -> u64 {
+    // Media is provider input, not base64 prose. Images are bounded/resized by the history
+    // materializer to at most 2048px/side; reserve 8192 tokens per image in addition to
+    // framing and the 25% margin. gpt-4o-mini uses a separate, much larger image tariff.
+    // Keep serialized byte bounds for all text and tool results (including tool JSON).
+    match message {
+        Message::User { content } => {
+            content
+                .iter()
+                .map(|part| match part {
+                    UserContent::Image(_) => {
+                        if model.contains("gpt-4o-mini") {
+                            100_000
+                        } else {
+                            8192
+                        }
+                    }
+                    _ => estimate(&serde_json::to_string(part).expect("Rig content serializes")) + 12,
+                })
+                .sum::<u64>()
+                + 12
+        }
+        _ => estimate(&serde_json::to_string(message).expect("Rig messages serialize")) + 12,
+    }
 }
 
 pub fn capacity(explicit: Option<u32>, metadata: Option<u32>) -> (u64, bool) {
@@ -79,6 +101,18 @@ pub fn bounded(
     capacity: u64,
     output: u64,
 ) -> Result<(Vec<Message>, usize, u64), String> {
+    bounded_for_model(history, prompt, original, fixed, capacity, output, "")
+}
+
+pub fn bounded_for_model(
+    history: &[Message],
+    prompt: &Message,
+    original: usize,
+    fixed: u64,
+    capacity: u64,
+    output: u64,
+    model: &str,
+) -> Result<(Vec<Message>, usize, u64), String> {
     // The original history length is fixed at run start. Later User(ToolResult) messages
     // belong to the current request and can never become removable old turns.
     let original = original.min(history.len());
@@ -87,10 +121,11 @@ pub fn bounded(
     if original > 0 {
         starts.push(original);
     }
-    let mut input = fixed + message_tokens(prompt) + history.iter().map(message_tokens).sum::<u64>();
+    let mut input =
+        fixed + message_tokens(prompt, model) + history.iter().map(|m| message_tokens(m, model)).sum::<u64>();
     let mut previous = 0;
     for start in starts {
-        input -= history[previous..start].iter().map(message_tokens).sum::<u64>();
+        input -= history[previous..start].iter().map(|m| message_tokens(m, model)).sum::<u64>();
         previous = start;
         let total = input.saturating_add(input.div_ceil(4)).saturating_add(128).saturating_add(output);
         if total <= capacity {
@@ -103,6 +138,22 @@ pub fn bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_typed_image_is_budgeted_as_media_instead_of_base64_text() {
+        use rig_core::message::{DocumentSourceKind, Image, ImageMediaType};
+        let prompt = Message::User {
+            content: vec![UserContent::Image(Image {
+                data: DocumentSourceKind::Base64("A".repeat(400_000)),
+                media_type: Some(ImageMediaType::PNG),
+                ..Default::default()
+            })],
+        };
+        assert!(bounded(&[], &prompt, 0, 100, 16_384, 1024).is_ok());
+        // Text/tool byte bounds remain intact even in a mixed media request.
+        let Message::User { mut content } = prompt else { unreachable!() };
+        content.push(UserContent::text("x".repeat(20_000)));
+        assert!(bounded(&[], &Message::User { content }, 0, 100, 16_384, 1024).is_err());
+    }
     #[test]
     fn variable_text_is_bounded_by_utf8_bytes_even_near_capacity() {
         for text in

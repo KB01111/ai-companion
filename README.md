@@ -183,15 +183,19 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
 - The GitHub Actions workflow and Renovate have never run (no repository yet). The workflow's pinned action SHAs were
   checked against GitHub's tags, and `renovate.json` passes Renovate's strict validator.
 
+## Attachments and research
+
+Owned attachments, local document observations, explicit primary-display screenshots, native/fallback vision and Tavily Search/Extract are available from the composer. See [setup, limits and privacy](docs/attachments-and-research.md). Capability services use separate credentials from chat providers.
+
 ## Known limitations
 
 - **Rig 0.44, not newer**: Rig 0.45+ needs Rust 1.97.1; this project builds on 1.95. Rig Cassette (record/replay for
   Rig) has the same requirement, so it is not used. See `docs/architecture.md`.
 - **SQLx not used**: it cannot share a build with `rusqlite` (both link the native `sqlite3` library with incompatible
   `libsqlite3-sys` ranges). A test compiles every SQL statement against the migrated schema instead.
-- **No unrestricted shell, no computer control, no image or audio input**: by design for this release.
+- **No unrestricted shell or automatic computer control**. Screenshot attachment is an explicit composer action.
 - The assistant's command sandbox cannot run `dir` or PowerShell (see above), and the isolation session has open network.
-- One conversation window, one instance, English UI only.
+- One application instance, independent workspace/companion chats with shared history, English UI only.
 - The WebdriverIO Tauri service leaves its `tauri-driver` and `msedgedriver` processes running after a local `pnpm e2e`.
   Stop them with `Stop-Process -Name tauri-driver,msedgedriver` (CI machines are discarded anyway). It also downloads the
   matching Edge WebDriver from Microsoft on first use.

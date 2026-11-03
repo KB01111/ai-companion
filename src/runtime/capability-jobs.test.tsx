@@ -45,6 +45,22 @@ beforeEach(() => {
   state.cancel.mockReset().mockResolvedValue(undefined);
   state.resolve.mockReset().mockResolvedValue(undefined);
 });
+it("keeps failed research guidance visible without offering a save retry", async () => {
+  state.list.mockResolvedValue([
+    {
+      ...running,
+      id: "failure",
+      capability: "web-research",
+      status: "failed",
+      error: "Service HTTP 429. Retry research later.",
+    },
+  ]);
+  render(<CapabilityJobs />);
+  expect(await screen.findByText(/Service HTTP 429/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry save" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss operation" }));
+  expect(screen.queryByText(/Service HTTP 429/)).toBeNull();
+});
 
 const retained: CapabilityJob = {
   ...running,

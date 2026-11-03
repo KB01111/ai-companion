@@ -9,14 +9,18 @@
 pub mod agent;
 pub mod capabilities;
 pub mod commands;
+pub mod documents;
 pub mod environment;
 pub mod error;
 pub mod platform;
+pub mod research;
+pub mod screenshot;
 pub mod security;
 pub mod settings;
 pub mod shared_state;
 pub mod state;
 pub mod storage;
+pub mod vision;
 pub mod windows;
 
 // Development tooling can drive the app and read its IPC traffic. It must never ship.
@@ -55,10 +59,13 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, assets::*, capabilities::*, chat::*, conversations::*, data::*, providers::*};
+    use commands::{app::*, assets::*, capabilities::*, chat::*, conversations::*, data::*, providers::*, research::*};
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             app_ready,
+            capture_screenshot,
+            research_action,
+            describe_attachment,
             get_capability_profile,
             test_capability_service,
             save_capability_service,
@@ -70,6 +77,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             pick_asset,
             read_asset,
             read_asset_preview,
+            read_asset_context,
             export_asset,
             set_navigation_ready,
             get_app_info,
@@ -302,7 +310,12 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let runtime = AgentRuntime::new(
         db.clone(),
         secrets.clone(),
-        Arc::new(ToolRegistry::builtin().with(Arc::new(sandbox_tool))),
+        Arc::new(
+            ToolRegistry::builtin()
+                .with(Arc::new(sandbox_tool))
+                .with(Arc::new(agent::tools::research::ResearchTool::new(false, secrets.clone())))
+                .with(Arc::new(agent::tools::research::ResearchTool::new(true, secrets.clone()))),
+        ),
         Some(make_observer(handle.clone(), settings.clone())),
         RuntimeConfig::default(),
     );

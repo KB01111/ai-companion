@@ -11,6 +11,9 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
+	captureScreenshot: (conversationId: string) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("capture_screenshot", { conversationId })),
+	researchAction: (conversationId: string, input: string, extract: boolean) => typedError<string, CommandError>(__TAURI_INVOKE("research_action", { conversationId, input, extract })),
+	describeAttachment: (conversationId: string, id: string) => typedError<string, CommandError>(__TAURI_INVOKE("describe_attachment", { conversationId, id })),
 	getCapabilityProfile: () => typedError<CapabilityProfile, CommandError>(__TAURI_INVOKE("get_capability_profile")),
 	testCapabilityService: (service: CapabilityService, key: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("test_capability_service", { service, key })),
 	saveCapabilityService: (service: CapabilityService, key: string | null, visionModel: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("save_capability_service", { service, key, visionModel })),
@@ -22,6 +25,7 @@ export const commands = {
 	pickAsset: (conversationId: string) => typedError<AssetRef | null, CommandError>(__TAURI_INVOKE("pick_asset", { conversationId })),
 	readAsset: (conversationId: string, id: string, offset: number) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset", { conversationId, id, offset })),
 	readAssetPreview: (conversationId: string, id: string) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset_preview", { conversationId, id })),
+	readAssetContext: (conversationId: string, id: string) => typedError<string | null, CommandError>(__TAURI_INVOKE("read_asset_context", { conversationId, id })),
 	exportAsset: (conversationId: string, id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_asset", { conversationId, id })),
 	/**  Functional navigation can begin only after this caller's event listeners are installed. */
 	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
@@ -258,7 +262,7 @@ export type CapabilityProfile = {
 	imageModel: string,
 };
 
-export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] };
+export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef };
 
 export type CapabilityService = "openai" | "tavily";
 
@@ -267,6 +271,7 @@ export type Citation = {
 	url: string,
 	title: string,
 	excerpt: string,
+	retrievedAt?: number | null,
 };
 
 /**  The error shape the frontend receives. */

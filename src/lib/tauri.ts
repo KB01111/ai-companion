@@ -41,6 +41,11 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  researchAction: (conversationId: string, input: string, extract: boolean) =>
+    unwrap(commands.researchAction(conversationId, input, extract)),
+  describeAttachment: (conversationId: string, id: string) =>
+    unwrap(commands.describeAttachment(conversationId, id)),
+  captureScreenshot: (conversationId: string) => unwrap(commands.captureScreenshot(conversationId)),
   getCapabilityProfile: () => unwrap(commands.getCapabilityProfile()),
   testCapabilityService: (
     service: Parameters<typeof commands.testCapabilityService>[0],
@@ -64,6 +69,8 @@ export const api = {
     unwrap(commands.readAsset(conversationId, id, offset)),
   readAssetPreview: (conversationId: string, id: string) =>
     unwrap(commands.readAssetPreview(conversationId, id)),
+  readAssetContext: (conversationId: string, id: string) =>
+    unwrap(commands.readAssetContext(conversationId, id)),
   exportAsset: (conversationId: string, id: string) =>
     unwrap(commands.exportAsset(conversationId, id)),
   appReady: () => commands.appReady(),

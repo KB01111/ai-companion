@@ -3,10 +3,13 @@ import { useAuiState } from "@assistant-ui/react";
 import type { AssetRef, MessagePart } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
+import { SourcePanel } from "./SourcePanel";
 
 function AssetCard({ asset }: { asset: AssetRef }) {
   const [preview, setPreview] = useState<string>();
   const [error, setError] = useState<string>();
+  const [working, setWorking] = useState(false);
+  const [context, setContext] = useState<string>();
   useEffect(() => {
     let alive = true;
     let url: string | undefined;
@@ -48,6 +51,59 @@ function AssetCard({ asset }: { asset: AssetRef }) {
       )}
       <p className="truncate">{asset.filename}</p>
       <span className="text-muted-foreground">{Math.ceil(asset.size / 1024)} KiB</span>
+      {(asset.mime === "text/plain" ||
+        asset.mime === "application/pdf" ||
+        asset.mime.includes("officedocument")) && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={working}
+          onClick={() => {
+            setWorking(true);
+            void api
+              .readAssetContext(asset.conversationId, asset.id)
+              .then((text) =>
+                setContext(
+                  text ??
+                    "No saved document context. Attach this document again to extract local context.",
+                ),
+              )
+              .catch((e) => setError(errorMessage(e)))
+              .finally(() => setWorking(false));
+          }}
+        >
+          Preview document context
+        </Button>
+      )}
+      {context && (
+        <details open className="my-2">
+          <summary>Document context</summary>
+          <p className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{context}</p>
+        </details>
+      )}
+      {(asset.mime.startsWith("image/") || asset.mime === "application/pdf") && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={working}
+          onClick={() => {
+            setWorking(true);
+            void api
+              .describeAttachment(asset.conversationId, asset.id)
+              .catch((e) => setError(errorMessage(e)))
+              .finally(() => setWorking(false));
+          }}
+        >
+          Describe attachment
+        </Button>
+      )}
+      {asset.provenance !== "user" && (
+        <p className="text-xs text-muted-foreground">
+          {asset.provenance === "explicit-primary-display-screenshot"
+            ? "Explicit primary display capture"
+            : asset.provenance}
+        </p>
+      )}
       <Button
         variant="ghost"
         size="sm"
@@ -92,19 +148,7 @@ export function ContentData({ data }: { data: MessagePart }) {
         </details>
       );
     case "citation":
-      return (
-        <blockquote className="my-2 border-l-2 border-primary pl-3 text-sm">
-          <button
-            className="text-primary underline"
-            onClick={() => {
-              void api.openExternal(data.citation.url).catch(() => undefined);
-            }}
-          >
-            {data.citation.title}
-          </button>
-          <p>{data.citation.excerpt}</p>
-        </blockquote>
-      );
+      return <SourcePanel sources={[data.citation]} />;
     default:
       return null;
   }

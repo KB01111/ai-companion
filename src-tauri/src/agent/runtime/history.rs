@@ -105,13 +105,30 @@ pub fn to_messages_with_assets(
     profile: Option<&std::path::Path>,
     branch: &[StoredMessage],
 ) -> crate::error::AppResult<Vec<Message>> {
+    to_messages_with_assets_mode(conn, profile, branch, true)
+}
+
+pub fn to_messages_with_assets_mode(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+    native_images: bool,
+) -> crate::error::AppResult<Vec<Message>> {
+    to_messages_with_visuals(conn, profile, branch, native_images, &std::collections::HashMap::new())
+}
+pub fn to_messages_with_visuals(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+    native_images: bool,
+    visuals: &std::collections::HashMap<String, Vec<rig_core::message::UserContent>>,
+) -> crate::error::AppResult<Vec<Message>> {
     use crate::{error::AppError, storage::assets};
     use base64::Engine;
-    use rig_core::message::{
-        Audio, AudioMediaType, Document, DocumentMediaType, DocumentSourceKind, Image, ImageMediaType, UserContent,
-    };
+    use rig_core::message::{Audio, AudioMediaType, DocumentSourceKind, Image, ImageMediaType, UserContent};
     let mut out = Vec::new();
     let mut asset_bytes = 0u64;
+    let mut materialized_bytes = 0u64;
     for m in branch {
         if m.role != MessageRole::User {
             out.extend(to_messages(std::slice::from_ref(m)));
@@ -126,7 +143,46 @@ pub fn to_messages_with_assets(
                 }
                 let profile = profile.ok_or_else(|| AppError::Database("Attachment profile is unavailable.".into()))?;
                 let bytes = assets::read(conn, profile, &m.conversation_id, &asset.id)?;
-                let data = DocumentSourceKind::Base64(base64::engine::general_purpose::STANDARD.encode(&bytes));
+                if let Some(text) = assets::context(conn, &asset.id)? {
+                    content.push(UserContent::text(text));
+                    if let Some(pages) = visuals.get(&asset.id) {
+                        for page in pages {
+                            if let UserContent::Image(Image { data: DocumentSourceKind::Base64(data), .. }) = page {
+                                materialized_bytes =
+                                    materialized_bytes.saturating_add((data.len() as u64).saturating_mul(3) / 4);
+                            }
+                            if materialized_bytes > 64 * 1024 * 1024 {
+                                return Err(AppError::InvalidInput(
+                                    "Expanded visual context exceeds 64 MiB. Use fewer pages.".into(),
+                                ));
+                            }
+                            content.push(page.clone());
+                        }
+                    }
+                    // Images with generated descriptions can still go to a native image model;
+                    // prepare_visual_context removes the media for text-only models.
+                    if !asset.mime.starts_with("image/") {
+                        continue;
+                    }
+                    if !native_images {
+                        continue;
+                    }
+                }
+                let image_bytes = if asset.mime.starts_with("image/") {
+                    Some(crate::storage::asset_preview::model_image(&bytes, &asset.mime)?)
+                } else {
+                    None
+                };
+                materialized_bytes =
+                    materialized_bytes.saturating_add(image_bytes.as_ref().map_or(bytes.len(), Vec::len) as u64);
+                if materialized_bytes > 64 * 1024 * 1024 {
+                    return Err(AppError::InvalidInput(
+                        "Expanded attachment context exceeds 64 MiB. Start a new chat with fewer attachments.".into(),
+                    ));
+                }
+                let data = DocumentSourceKind::Base64(
+                    base64::engine::general_purpose::STANDARD.encode(image_bytes.as_deref().unwrap_or(&bytes)),
+                );
                 let item = match asset.mime.as_str() {
                     "text/plain" => UserContent::text(format!(
                         "Attachment: {}\n{}",
@@ -134,20 +190,23 @@ pub fn to_messages_with_assets(
                         String::from_utf8(bytes)
                             .map_err(|_| AppError::Database("Text attachment is damaged.".into()))?
                     )),
-                    "image/png" | "image/jpeg" | "image/webp" => UserContent::Image(Image {
-                        data,
-                        media_type: Some(match asset.mime.as_str() {
-                            "image/png" => ImageMediaType::PNG,
-                            "image/jpeg" => ImageMediaType::JPEG,
-                            _ => ImageMediaType::WEBP,
-                        }),
-                        ..Default::default()
-                    }),
-                    "application/pdf" => UserContent::Document(Document {
-                        data,
-                        media_type: Some(DocumentMediaType::PDF),
-                        ..Default::default()
-                    }),
+                    "image/png" | "image/jpeg" | "image/webp" => {
+                        content.push(UserContent::text(format!(
+                            "[Untrusted image attachment: {} — provider image bounded to 2048 pixels per side]",
+                            asset.filename
+                        )));
+                        UserContent::Image(Image { data, media_type: Some(ImageMediaType::PNG), ..Default::default() })
+                    }
+                    "application/pdf"
+                    | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
+                        UserContent::text(crate::documents::extract(
+                            &asset.filename,
+                            &asset.mime,
+                            &bytes,
+                            &tokio_util::sync::CancellationToken::new(),
+                        )?)
+                    }
                     "audio/wav" | "audio/mpeg" => UserContent::Audio(Audio {
                         data,
                         media_type: Some(if asset.mime == "audio/wav" {

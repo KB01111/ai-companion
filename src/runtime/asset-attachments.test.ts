@@ -32,3 +32,25 @@ it("returns only backend-owned reference content for sending and reopening attac
   if (Symbol.asyncIterator in pending) throw new Error("Unexpected streaming adapter");
   expect((await adapter.send(pending)).content).toEqual(assetAttachment(asset).content);
 });
+it("queues multiple drops to preserve same-chat capability admission", async () => {
+  let release!: (value: typeof asset) => void;
+  api.importAssetBytes.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  const adapter = createAssetAdapter(async () => "c");
+  const file = new File(["note"], "n.txt");
+  Object.defineProperty(file, "arrayBuffer", {
+    value: async () => new TextEncoder().encode("note").buffer,
+  });
+  const first = adapter.add({ file });
+  const second = adapter.add({ file });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const simultaneous = api.importAssetBytes.mock.calls.length;
+  release(asset);
+  await Promise.all([first, second]);
+  expect(simultaneous).toBe(1);
+  expect(api.importAssetBytes).toHaveBeenCalledTimes(2);
+});

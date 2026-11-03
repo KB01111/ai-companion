@@ -19,6 +19,19 @@ pub fn import(
     filename: &str,
     source: impl Read,
 ) -> AppResult<AssetRef> {
+    import_cancellable(conn, profile, conversation, filename, source, &tokio_util::sync::CancellationToken::new())
+}
+pub fn import_cancellable(
+    conn: &Connection,
+    profile: &Path,
+    conversation: &str,
+    filename: &str,
+    source: impl Read,
+    cancel: &tokio_util::sync::CancellationToken,
+) -> AppResult<AssetRef> {
+    if cancel.is_cancelled() {
+        return Err(AppError::InvalidInput("Attachment import cancelled.".into()));
+    }
     super::conversations::get(conn, conversation)?;
     if filename.is_empty() || filename.len() > 200 || filename.chars().any(|c| c.is_control() || "/\\:".contains(c)) {
         return Err(AppError::InvalidInput("Choose a simple filename without path characters.".into()));
@@ -37,6 +50,14 @@ pub fn import(
         drop(out);
         let bytes = fs::read(&stage)?;
         validate_bytes(mime, &bytes)?;
+        let observation = if mime == "text/plain" || mime == "application/pdf" || mime.contains("officedocument") {
+            Some(crate::documents::extract(filename, mime, &bytes, cancel)?)
+        } else {
+            None
+        };
+        if cancel.is_cancelled() {
+            return Err(AppError::InvalidInput("Attachment import cancelled.".into()));
+        }
         let hash = hex::encode(Sha256::digest(&bytes));
         let target = blob_path(profile, &hash)?;
         if target.exists() {
@@ -55,10 +76,29 @@ pub fn import(
             provenance: "user".into(),
         };
         insert(conn, &asset)?;
+        if let Some(text) = observation {
+            save_context(conn, &asset.id, &text)?;
+        }
         Ok(asset)
     })();
     let _ = fs::remove_file(stage);
     result
+}
+pub fn context(conn: &Connection, id: &str) -> AppResult<Option<String>> {
+    let text: Option<String> = conn
+        .query_row("SELECT substr(observation,1,200001) FROM asset_context WHERE asset_id=?1", [id], |r| r.get(0))
+        .optional()?;
+    if text.as_ref().is_some_and(|s| s.len() > crate::documents::MAX_TEXT_BYTES) {
+        return Err(AppError::Database("Attachment observation exceeds the supported text limit.".into()));
+    }
+    Ok(text)
+}
+pub fn save_context(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
+    if text.len() > crate::documents::MAX_TEXT_BYTES {
+        return Err(AppError::InvalidInput("Attachment observation exceeds the text limit.".into()));
+    }
+    conn.execute("INSERT INTO asset_context(asset_id,observation) VALUES(?1,?2) ON CONFLICT(asset_id) DO UPDATE SET observation=excluded.observation",params![id,text])?;
+    Ok(())
 }
 pub fn read(conn: &Connection, profile: &Path, conversation: &str, id: &str) -> AppResult<Vec<u8>> {
     let asset = get(conn, conversation, id)?;
@@ -135,6 +175,9 @@ pub fn fork_parts(
         owned.conversation_id = target.into();
         owned.project_id = None;
         insert(conn, &owned)?;
+        if let Some(text) = context(conn, &asset.id)? {
+            save_context(conn, &owned.id, &text)?;
+        }
         *asset = owned;
     }
     Ok(())
@@ -174,14 +217,20 @@ pub fn cleanup(conn: &Connection, profile: &Path) -> AppResult<()> {
 
 fn mime_for(filename: &str) -> AppResult<&'static str> {
     match filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
-        "txt" | "md" | "csv" | "json" | "rs" | "ts" | "py" | "log" => Ok("text/plain"),
+        "txt" | "md" | "markdown" | "csv" | "json" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "log" | "css"
+        | "html" | "xml" | "yaml" | "yml" | "toml" | "c" | "cpp" | "h" | "cs" | "go" | "java" | "sql" | "sh"
+        | "ps1" => Ok("text/plain"),
+        "docx" => Ok("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "xlsx" => Ok("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         "png" => Ok("image/png"),
         "jpg" | "jpeg" => Ok("image/jpeg"),
         "webp" => Ok("image/webp"),
         "pdf" => Ok("application/pdf"),
         "wav" => Ok("audio/wav"),
         "mp3" => Ok("audio/mpeg"),
-        _ => Err(AppError::InvalidInput("Supported attachments: text, PNG, JPEG, WebP, PDF, WAV and MP3.".into())),
+        _ => Err(AppError::InvalidInput(
+            "Supported attachments: UTF-8 text/source, CSV, DOCX, XLSX, PNG, JPEG, WebP, PDF, WAV and MP3.".into(),
+        )),
     }
 }
 
@@ -192,6 +241,8 @@ fn validate_bytes(mime: &str, bytes: &[u8]) -> AppResult<()> {
         "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
         "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
         "application/pdf" => bytes.starts_with(b"%PDF-"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => bytes.starts_with(b"PK\x03\x04"),
         "audio/wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
         "audio/mpeg" => bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0),
         _ => false,
@@ -235,7 +286,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {
             conversations::create(c, "c", None, None, None)?;
-            for (owner, name) in [("c", "../../outside"), ("missing", "note.txt"), ("c", "script.html")] {
+            for (owner, name) in [("c", "../../outside"), ("missing", "note.txt"), ("c", "unsupported.bin")] {
                 assert!(import(c, dir.path(), owner, name, &b"hello"[..]).is_err());
             }
             assert!(import(c, dir.path(), "c", "huge.txt", std::io::repeat(b'x').take(MAX_ASSET_BYTES + 1)).is_err());

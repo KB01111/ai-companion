@@ -7,8 +7,17 @@ import { ContentData } from "@/components/chat/ContentData";
 export function CapabilityJobs() {
   const { jobs, error } = useCapabilityJobs();
   const [failure, setFailure] = useState<string>();
+  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const active = jobs.filter(isUnresolvedCapabilityJob);
-  if (!active.length && !failure && !error) return null;
+  const failed = jobs
+    .filter(
+      (j) =>
+        !isUnresolvedCapabilityJob(j) &&
+        ["failed", "cancelled", "interrupted"].includes(j.status) &&
+        !dismissed.has(j.id),
+    )
+    .slice(0, 5);
+  if (!active.length && !failed.length && !failure && !error) return null;
   const run = (action: Promise<unknown>) => {
     void action.catch((e) => setFailure(errorMessage(e)));
   };
@@ -37,6 +46,9 @@ export function CapabilityJobs() {
                   )}
                 </div>
               )}
+              {job.result?.type === "importedAsset" && (
+                <ContentData data={{ type: "asset", asset: job.result.asset }} />
+              )}
               <Button size="sm" onClick={() => run(api.resolveCapabilitySave(job.id, false))}>
                 Retry save
               </Button>
@@ -49,6 +61,35 @@ export function CapabilityJobs() {
               </Button>
             </>
           )}
+        </div>
+      ))}
+      {failed.map((job) => (
+        <div key={job.id} className="mt-2 flex flex-wrap items-center gap-2">
+          <p role="alert">
+            {job.capability}:{" "}
+            {job.error ??
+              (job.status === "interrupted"
+                ? "Operation interrupted by restart."
+                : "Operation cancelled.")}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Retry from{" "}
+            {job.capability === "web-research"
+              ? "Research"
+              : job.capability === "vision"
+                ? "Describe attachment"
+                : job.capability === "attachment-import"
+                  ? "Attach file"
+                  : "the capability service setup"}
+            .
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDismissed((previous) => new Set([...previous, job.id]))}
+          >
+            Dismiss operation
+          </Button>
         </div>
       ))}
       {(failure || error) && <p role="alert">{failure || error}</p>}

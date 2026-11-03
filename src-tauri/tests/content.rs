@@ -2,6 +2,61 @@ use helios_ai_lib::storage::{conversations, messages, models::MessagePart, Db};
 use serde_json::json;
 
 #[test]
+fn extracted_documents_and_retrieved_citations_survive_restart_and_fork() {
+    use helios_ai_lib::storage::{assets, models::*};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("owned.sqlite");
+    let db = Db::open(&path).unwrap();
+    db.with(|c| {
+        conversations::create(c, "c", None, None, None)?;
+        let asset = assets::import(c, dir.path(), "c", "source.csv", &b"Name,Count\nOwned source,42\n"[..])?;
+        let citation = helios_ai_lib::research::Source {
+            url: "https://example.com/source".into(),
+            title: "Source title".into(),
+            excerpt: "Bounded evidence".into(),
+            retrieved_at: 1762185000000,
+        }
+        .part();
+        messages::upsert(
+            c,
+            &StoredMessage {
+                id: "evidence".into(),
+                conversation_id: "c".into(),
+                parent_id: None,
+                role: MessageRole::Assistant,
+                parts: vec![MessagePart::Asset { asset }, citation],
+                status: MessageStatus::Complete,
+                stop_reason: None,
+                provider: None,
+                model: None,
+                usage: None,
+                error: None,
+                created_at: 1,
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    drop(db);
+    let db = Db::open(&path).unwrap();
+    db.with(|c| {
+        let original = messages::get(c, "evidence")?.unwrap();
+        let fork = messages::fork(c, "c", "evidence")?;
+        let copied = messages::list_for_conversation(c, &fork.id)?;
+        assert_eq!(copied[0].parts[1], original.parts[1]);
+        let asset = copied[0].parts[0].asset().unwrap();
+        assert!(assets::context(c, &asset.id)?.unwrap().contains("source.csv"));
+        conversations::delete(c, "c")?;
+        assert!(assets::read(c, dir.path(), &fork.id, &asset.id)?.starts_with(b"Name,Count"));
+        let MessagePart::Citation { citation } = &copied[0].parts[1] else { panic!("missing citation") };
+        assert_eq!(citation.retrieved_at, Some(1762185000000));
+        assert_eq!(citation.excerpt, "Bounded evidence");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn content_contract_roundtrips_media_citations_artifacts_and_summaries() {
     for value in [
         json!({"type":"asset","asset":{"id":"asset-id","conversationId":"c","sha256":"hash","mime":"image/png","size":5,"filename":"image.png","provenance":"user","projectId":null}}),

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContentData } from "./ContentData";
 import type { AssetRef } from "@/bindings";
@@ -7,6 +7,7 @@ const native = vi.hoisted(() => ({
   readAsset: vi.fn(),
   readAssetPreview: vi.fn(),
   exportAsset: vi.fn(),
+  readAssetContext: vi.fn(),
 }));
 vi.mock("@/lib/tauri", () => ({ api: native, errorMessage: (e: Error) => e.message }));
 const asset: AssetRef = {
@@ -20,6 +21,26 @@ const asset: AssetRef = {
   provenance: "user",
 };
 afterEach(() => vi.clearAllMocks());
+it("previews locally extracted document provenance through the owned context endpoint", async () => {
+  native.readAssetContext.mockResolvedValue(
+    "[Local document observation — source.docx]\nUseful local text",
+  );
+  render(
+    <ContentData
+      data={{
+        type: "asset",
+        asset: {
+          ...asset,
+          mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          filename: "source.docx",
+        },
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview document context" }));
+  expect(await screen.findByText(/Useful local text/)).toBeInTheDocument();
+  expect(native.readAssetContext).toHaveBeenCalledWith("owner", "asset");
+});
 it("displays only the backend bounded thumbnail and releases its local URL", async () => {
   native.readAssetPreview.mockResolvedValue([1, 2]);
   const create = vi.fn(() => "blob:thumbnail"),
