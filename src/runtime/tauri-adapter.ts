@@ -86,6 +86,11 @@ export const tauriChatModel: ChatModelAdapter = {
     const extras = copilotBridge.runExtras();
     const conversation = getConversation(conversationId);
     const assistantMessageId = unstable_assistantMessageId ?? newId();
+    const assets = [...last.content, ...last.attachments.flatMap((a) => a.content)].flatMap((p) => {
+      if (p.type !== "data" || p.name !== "helios-content") return [];
+      const data = p.data as { type?: string; asset?: { id?: unknown } } | null;
+      return data?.type === "asset" && typeof data.asset?.id === "string" ? [data.asset.id] : [];
+    });
     const input: RunAgentInput = {
       threadId: conversationId,
       runId: newId(),
@@ -98,6 +103,14 @@ export const tauriChatModel: ChatModelAdapter = {
         userMessageId: last.id,
         parentId,
         assistantMessageId,
+        ...(assets.length
+          ? {
+              parts: [
+                ...(textOf(last).trim() ? [{ type: "text", text: textOf(last) }] : []),
+                ...Array.from(new Set(assets)).map((assetId) => ({ type: "asset", assetId })),
+              ],
+            }
+          : {}),
       },
     };
 

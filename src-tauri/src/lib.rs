@@ -7,6 +7,7 @@
 //! * `commands`: the IPC surface, exported to TypeScript by tauri-specta.
 
 pub mod agent;
+pub mod capabilities;
 pub mod commands;
 pub mod environment;
 pub mod error;
@@ -54,10 +55,22 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, chat::*, conversations::*, data::*, providers::*};
+    use commands::{app::*, assets::*, capabilities::*, chat::*, conversations::*, data::*, providers::*};
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             app_ready,
+            get_capability_profile,
+            test_capability_service,
+            save_capability_service,
+            remove_capability_key,
+            list_capability_jobs,
+            cancel_capability_job,
+            resolve_capability_save,
+            import_asset_bytes,
+            pick_asset,
+            read_asset,
+            read_asset_preview,
+            export_asset,
             set_navigation_ready,
             get_app_info,
             get_settings,
@@ -112,6 +125,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .events(tauri_specta::collect_events![
             VisibilityChanged,
+            commands::capabilities::CapabilityJobChanged,
             PresentationChanged,
             Navigate,
             ShortcutStatusChanged,
@@ -242,6 +256,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let open = (|| {
         storage::recovery::apply_staged_reset(&data_dir)?;
         storage::recovery::apply_staged_restore(&data_dir)?;
+        storage::backup::cleanup_staging(&data_dir)?;
         Db::open(&data_dir.join("companion.db"))
     })();
     let db = match open {
@@ -256,6 +271,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
     }
     db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
+    db.with(|c| storage::assets::cleanup(c, &data_dir))?;
     tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
@@ -332,15 +348,15 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
 /// Setup returns to the event loop before showing recovery dialogs: no blocking on the UI thread.
 fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::AppError) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a valid SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
+    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a complete ZIP or legacy SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
     let handle = app.clone();
     app.dialog().message(message).title("Helios AI recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
         if !accepted {handle.exit(1);return;}
         let app=handle.clone();
-        handle.dialog().file().set_title("Choose a SQLite backup to restore").pick_file(move |picked| {
+        handle.dialog().file().set_title("Choose a backup to restore").add_filter("Helios backup",&["zip","sqlite","db"]).pick_file(move |picked| {
             let Some(path)=picked.and_then(|p|p.into_path().ok()) else {app.exit(1);return;};
             tauri::async_runtime::spawn(async move {
-                match tokio::task::spawn_blocking(move ||storage::recovery::stage_restore(&profile,&path)).await {
+                match tokio::task::spawn_blocking(move ||storage::backup::stage_complete(&profile,&path)).await {
                     Ok(Ok(()))=>app.restart(),
                     _=> {let handle=app.clone();app.dialog().message("The backup could not be validated. Your original data is unchanged. Restart to try another backup.").title("Recovery failed").show(move |_|handle.exit(1));}
                 }

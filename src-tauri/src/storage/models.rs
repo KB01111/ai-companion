@@ -66,6 +66,22 @@ pub enum MessagePart {
     Text {
         text: String,
     },
+    Asset {
+        asset: AssetRef,
+    },
+    Citation {
+        citation: Citation,
+    },
+    Artifact {
+        artifact: ArtifactVersion,
+    },
+    Audio {
+        asset: AssetRef,
+        transcript: Option<String>,
+    },
+    ReasoningSummary {
+        text: String,
+    },
     ToolCall {
         tool_call_id: String,
         tool_name: String,
@@ -76,6 +92,66 @@ pub enum MessagePart {
         #[serde(default)]
         is_error: bool,
     },
+}
+
+/// Immutable backend metadata. IDs alone never grant access: every read also checks ownership.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetRef {
+    pub id: String,
+    pub conversation_id: String,
+    pub project_id: Option<String>,
+    pub sha256: String,
+    pub mime: String,
+    pub size: u64,
+    pub filename: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactVersion {
+    pub id: String,
+    pub version: u32,
+    pub title: String,
+    pub asset: AssetRef,
+}
+
+impl MessagePart {
+    pub fn asset(&self) -> Option<&AssetRef> {
+        match self {
+            Self::Asset { asset } | Self::Audio { asset, .. } => Some(asset),
+            Self::Artifact { artifact } => Some(&artifact.asset),
+            _ => None,
+        }
+    }
+
+    /// Readable projection for search, plain export and non-media model context.
+    pub fn readable(&self) -> String {
+        match self {
+            Self::Text { text } | Self::ReasoningSummary { text } => text.clone(),
+            Self::Asset { asset } => format!("Attachment: {} ({}, {} bytes)", asset.filename, asset.mime, asset.size),
+            Self::Audio { asset, transcript } => {
+                format!("Audio: {}\n{}", asset.filename, transcript.as_deref().unwrap_or(""))
+            }
+            Self::Citation { citation } => format!("{}\n{}\n{}", citation.title, citation.url, citation.excerpt),
+            Self::Artifact { artifact } => {
+                format!("{} (version {})\n{}", artifact.title, artifact.version, artifact.asset.filename)
+            }
+            Self::ToolCall { tool_name, result, .. } => {
+                format!("Tool: {tool_name}\n{}", result.as_ref().unwrap_or(&JsonValue::Null))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
@@ -198,11 +274,11 @@ pub struct ConversationPage {
 pub fn search_text(parts: &[MessagePart]) -> String {
     let mut out = String::new();
     for part in parts {
-        if let MessagePart::Text { text } = part {
+        if !matches!(part, MessagePart::ToolCall { .. }) {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str(text);
+            out.push_str(&part.readable());
         }
     }
     out.chars().take(20_000).collect()

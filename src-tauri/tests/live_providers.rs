@@ -47,6 +47,7 @@ async fn real_provider_matrix() {
                     run_id: "live-run".into(),
                     conversation_id: "live".into(),
                     user_message: UserMessageInput {
+                        parts: None,
                         id: "live-user".into(),
                         parent_id: None,
                         text: "Reply with the single word READY.".into(),

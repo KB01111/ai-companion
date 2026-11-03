@@ -64,6 +64,12 @@ pub fn expand_assistant(parts: &[MessagePart]) -> Vec<Message> {
                 });
                 assistant.push(AssistantContent::ToolCall(call));
             }
+            other => {
+                if !results.is_empty() {
+                    flush(&mut out, &mut assistant, &mut results);
+                }
+                assistant.push(AssistantContent::text(other.readable()));
+            }
         }
     }
     flush(&mut out, &mut assistant, &mut results);
@@ -91,6 +97,75 @@ pub fn to_messages(branch: &[StoredMessage]) -> Vec<Message> {
         }
     }
     out
+}
+
+/// Model history is reconstructed from owned blobs, never renderer URLs or filesystem paths.
+pub fn to_messages_with_assets(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+) -> crate::error::AppResult<Vec<Message>> {
+    use crate::{error::AppError, storage::assets};
+    use base64::Engine;
+    use rig_core::message::{
+        Audio, AudioMediaType, Document, DocumentMediaType, DocumentSourceKind, Image, ImageMediaType, UserContent,
+    };
+    let mut out = Vec::new();
+    let mut asset_bytes = 0u64;
+    for m in branch {
+        if m.role != MessageRole::User {
+            out.extend(to_messages(std::slice::from_ref(m)));
+            continue;
+        }
+        let mut content = Vec::new();
+        for part in &m.parts {
+            if let Some(asset) = part.asset() {
+                asset_bytes = asset_bytes.saturating_add(asset.size);
+                if asset_bytes > 64 * 1024 * 1024 {
+                    return Err(AppError::InvalidInput("This branch contains more than 64 MiB of attachments. Start a new chat with only the files needed for this request.".into()));
+                }
+                let profile = profile.ok_or_else(|| AppError::Database("Attachment profile is unavailable.".into()))?;
+                let bytes = assets::read(conn, profile, &m.conversation_id, &asset.id)?;
+                let data = DocumentSourceKind::Base64(base64::engine::general_purpose::STANDARD.encode(&bytes));
+                let item = match asset.mime.as_str() {
+                    "text/plain" => UserContent::text(format!(
+                        "Attachment: {}\n{}",
+                        asset.filename,
+                        String::from_utf8(bytes)
+                            .map_err(|_| AppError::Database("Text attachment is damaged.".into()))?
+                    )),
+                    "image/png" | "image/jpeg" | "image/webp" => UserContent::Image(Image {
+                        data,
+                        media_type: Some(match asset.mime.as_str() {
+                            "image/png" => ImageMediaType::PNG,
+                            "image/jpeg" => ImageMediaType::JPEG,
+                            _ => ImageMediaType::WEBP,
+                        }),
+                        ..Default::default()
+                    }),
+                    "application/pdf" => UserContent::Document(Document {
+                        data,
+                        media_type: Some(DocumentMediaType::PDF),
+                        ..Default::default()
+                    }),
+                    "audio/wav" | "audio/mpeg" => UserContent::Audio(Audio {
+                        data,
+                        media_type: Some(if asset.mime == "audio/wav" {
+                            AudioMediaType::WAV
+                        } else {
+                            AudioMediaType::MP3
+                        }),
+                    }),
+                    _ => return Err(AppError::InvalidInput("Unsupported attachment type.".into())),
+                };
+                content.push(item);
+            } else {
+                content.push(UserContent::text(part.readable()));
+            }
+        }
+        out.push(Message::User { content });
+    }
+    Ok(out)
 }
 
 pub fn system_prompt(custom: Option<&str>, workspace_display: Option<&str>, tools_enabled: bool) -> String {

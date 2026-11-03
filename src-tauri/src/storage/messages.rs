@@ -20,7 +20,10 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<StoredMessage> {
         conversation_id: r.get(1)?,
         parent_id: r.get(2)?,
         role: MessageRole::parse(&role).unwrap_or(MessageRole::Assistant),
-        parts: serde_json::from_str(&content).unwrap_or_default(),
+        parts: serde_json::from_str(&content).map_err(|_| rusqlite::Error::FromSqlConversionFailure(
+            4, rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, "This message contains unsupported or damaged content. Preserve a backup and use a compatible version to recover it.")),
+        ))?,
         status: MessageStatus::parse(&status),
         stop_reason: r.get(6)?,
         provider: r.get(7)?,
@@ -37,6 +40,7 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Option<StoredMessage>> {
 
 /// Insert or update a message. A message id can never move to a different conversation.
 pub fn upsert(conn: &Connection, msg: &StoredMessage) -> AppResult<()> {
+    super::assets::validate_parts(conn, &msg.conversation_id, &msg.parts)?;
     if let Some(existing) = get(conn, &msg.id)? {
         if existing.conversation_id != msg.conversation_id {
             return Err(AppError::Security("message belongs to a different conversation".into()));
@@ -205,6 +209,7 @@ pub fn fork(conn: &Connection, conversation_id: &str, head_id: &str) -> AppResul
     )?;
     let mut parent = None;
     for mut message in chain {
+        super::assets::fork_parts(&tx, conversation_id, &id, &mut message.parts)?;
         message.id = uuid::Uuid::new_v4().to_string();
         message.conversation_id = id.clone();
         message.parent_id = parent;
@@ -225,6 +230,7 @@ pub fn fork(conn: &Connection, conversation_id: &str, head_id: &str) -> AppResul
 
 /// Recover from a crash or quit mid-run. Partial assistant content is kept but flagged.
 pub fn mark_interrupted(conn: &Connection) -> AppResult<usize> {
+    crate::agent::runtime::jobs::mark_interrupted(conn)?;
     let now = now_ms();
     let runs =
         conn.execute("UPDATE runs SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'", [now])?;

@@ -11,6 +11,18 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
+	getCapabilityProfile: () => typedError<CapabilityProfile, CommandError>(__TAURI_INVOKE("get_capability_profile")),
+	testCapabilityService: (service: CapabilityService, key: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("test_capability_service", { service, key })),
+	saveCapabilityService: (service: CapabilityService, key: string | null, visionModel: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("save_capability_service", { service, key, visionModel })),
+	removeCapabilityKey: (service: CapabilityService) => typedError<null, CommandError>(__TAURI_INVOKE("remove_capability_key", { service })),
+	listCapabilityJobs: () => typedError<CapabilityJob[], CommandError>(__TAURI_INVOKE("list_capability_jobs")),
+	cancelCapabilityJob: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("cancel_capability_job", { id })),
+	resolveCapabilitySave: (id: string, discard: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("resolve_capability_save", { id, discard })),
+	importAssetBytes: (conversationId: string, filename: string, bytes: number[]) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("import_asset_bytes", { conversationId, filename, bytes })),
+	pickAsset: (conversationId: string) => typedError<AssetRef | null, CommandError>(__TAURI_INVOKE("pick_asset", { conversationId })),
+	readAsset: (conversationId: string, id: string, offset: number) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset", { conversationId, id, offset })),
+	readAssetPreview: (conversationId: string, id: string) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset_preview", { conversationId, id })),
+	exportAsset: (conversationId: string, id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_asset", { conversationId, id })),
 	/**  Functional navigation can begin only after this caller's event listeners are installed. */
 	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
@@ -89,6 +101,7 @@ export const commands = {
 /** Events */
 export const events = {
 	agentObservation: makeEvent<AgentObservation, AgentObservation>("agent-observation"),
+	capabilityJobChanged: makeEvent<CapabilityJobChanged, CapabilityJobChanged>("capability-job-changed"),
 	navigate: makeEvent<Navigate, Navigate>("navigate"),
 	presentationChanged: makeEvent<PresentationChanged, PresentationChanged>("presentation-changed"),
 	sharedStateChanged: makeEvent<SharedStateChanged, SharedStateChanged>("shared-state-changed"),
@@ -187,6 +200,25 @@ export type ApprovalPreview = {
 	diff: DiffPreview | null,
 };
 
+export type ArtifactVersion = {
+	id: string,
+	version: number,
+	title: string,
+	asset: AssetRef,
+};
+
+/**  Immutable backend metadata. IDs alone never grant access: every read also checks ownership. */
+export type AssetRef = {
+	id: string,
+	conversationId: string,
+	projectId: string | null,
+	sha256: string,
+	mime: string,
+	size: number,
+	filename: string,
+	provenance: string,
+};
+
 /**  Branch controls never need alternate message bodies. */
 export type BranchHead = {
 	id: string,
@@ -200,6 +232,41 @@ export type BranchPage = {
 	/**  The first displayed message keeps its canonical parent; this cursor fetches that earlier turn. */
 	nextCursor: string | null,
 	branches: BranchHead[],
+};
+
+export type CapabilityJob = {
+	id: string,
+	conversationId: string | null,
+	capability: string,
+	status: JobStatus,
+	progress: number,
+	result: CapabilityResult | null,
+	error: string | null,
+	updatedAt: number,
+};
+
+export type CapabilityJobChanged = {
+	job: CapabilityJob,
+};
+
+export type CapabilityProfile = {
+	openaiKeySet: boolean,
+	tavilyKeySet: boolean,
+	visionModel: string | null,
+	transcriptionModel: string,
+	realtimeModel: string,
+	imageModel: string,
+};
+
+export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] };
+
+export type CapabilityService = "openai" | "tavily";
+
+export type Citation = {
+	id: string,
+	url: string,
+	title: string,
+	excerpt: string,
 };
 
 /**  The error shape the frontend receives. */
@@ -261,13 +328,15 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
+export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
+
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
 
 /**
  *  One piece of message content. The shape mirrors assistant-ui's content parts so the frontend
  *  can use it directly.
  */
-export type MessagePart = { type: "text"; text: string } | { type: "tool-call"; toolCallId: string; toolName: string; args: Value; argsText: string; result?: Value | null; isError?: boolean };
+export type MessagePart = { type: "text"; text: string } | { type: "asset"; asset: AssetRef } | { type: "citation"; citation: Citation } | { type: "artifact"; artifact: ArtifactVersion } | { type: "audio"; asset: AssetRef; transcript: string | null } | { type: "reasoning-summary"; text: string } | { type: "tool-call"; toolCallId: string; toolName: string; args: Value; argsText: string; result?: Value | null; isError?: boolean };
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -446,7 +515,10 @@ export type UserMessageInput = {
 	id: string,
 	parentId: string | null,
 	text: string,
+	parts?: UserPartInput[] | null,
 };
+
+export type UserPartInput = { type: "text"; text: string } | { type: "asset"; assetId: string };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 

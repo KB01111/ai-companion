@@ -41,6 +41,31 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  getCapabilityProfile: () => unwrap(commands.getCapabilityProfile()),
+  testCapabilityService: (
+    service: Parameters<typeof commands.testCapabilityService>[0],
+    key: string | null,
+  ) => unwrap(commands.testCapabilityService(service, key)),
+  saveCapabilityService: (
+    service: Parameters<typeof commands.saveCapabilityService>[0],
+    key: string | null,
+    visionModel: string | null,
+  ) => unwrap(commands.saveCapabilityService(service, key, visionModel)),
+  removeCapabilityKey: (service: Parameters<typeof commands.removeCapabilityKey>[0]) =>
+    unwrap(commands.removeCapabilityKey(service)),
+  listCapabilityJobs: () => unwrap(commands.listCapabilityJobs()),
+  cancelCapabilityJob: (id: string) => unwrap(commands.cancelCapabilityJob(id)),
+  resolveCapabilitySave: (id: string, discard: boolean) =>
+    unwrap(commands.resolveCapabilitySave(id, discard)),
+  importAssetBytes: (conversationId: string, filename: string, bytes: number[]) =>
+    unwrap(commands.importAssetBytes(conversationId, filename, bytes)),
+  pickAsset: (conversationId: string) => unwrap(commands.pickAsset(conversationId)),
+  readAsset: (conversationId: string, id: string, offset: number) =>
+    unwrap(commands.readAsset(conversationId, id, offset)),
+  readAssetPreview: (conversationId: string, id: string) =>
+    unwrap(commands.readAssetPreview(conversationId, id)),
+  exportAsset: (conversationId: string, id: string) =>
+    unwrap(commands.exportAsset(conversationId, id)),
   appReady: () => commands.appReady(),
   setNavigationReady: (ready: boolean) => commands.setNavigationReady(ready),
   getAppInfo: () => unwrap(commands.getAppInfo()),

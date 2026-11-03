@@ -24,6 +24,7 @@ import {
 import { api } from "@/lib/tauri";
 
 import { fromBackendParts } from "./run-content";
+import { storedAttachments } from "./asset-attachments";
 import { loadPagedHistory, rememberDisplayedBoundary } from "./paged-history";
 
 /** assistant-ui hands out a local id until a thread is initialised; map it to the conversation. */
@@ -83,7 +84,10 @@ export function toRepository(snapshot: ThreadSnapshot): ExportedMessageRepositor
             id: m.id,
             role: "user",
             createdAt: new Date(m.createdAt),
-            content: fromBackendParts(m.parts).filter((p) => p.type === "text"),
+            content: fromBackendParts(m.parts.filter((p) => p.type !== "asset")).filter(
+              (p) => p.type !== "tool-call",
+            ),
+            attachments: storedAttachments(m.parts),
           } as const)
         : ({
             id: m.id,

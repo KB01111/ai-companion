@@ -15,6 +15,15 @@ const turnSchema = z.object({
   userMessageId: z.string().min(1),
   parentId: z.string().nullable(),
   assistantMessageId: z.string().min(1),
+  parts: z
+    .array(
+      z.discriminatedUnion("type", [
+        z.object({ type: z.literal("text"), text: z.string().max(200000) }),
+        z.object({ type: z.literal("asset"), assetId: z.string().min(1).max(80) }),
+      ]),
+    )
+    .max(16)
+    .optional(),
 });
 
 function userText(input: RunAgentInput): string {
@@ -39,7 +48,12 @@ export function buildStartRunRequest(input: RunAgentInput): StartRunRequest {
   return {
     runId: input.runId,
     conversationId: turn.conversationId,
-    userMessage: { id: turn.userMessageId, parentId: turn.parentId, text: userText(input) },
+    userMessage: {
+      id: turn.userMessageId,
+      parentId: turn.parentId,
+      text: userText(input),
+      ...(turn.parts ? { parts: turn.parts } : {}),
+    },
     assistantMessageId: turn.assistantMessageId,
     frontendTools: input.tools.map((t) => ({
       name: t.name,

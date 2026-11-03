@@ -107,6 +107,33 @@ it("sends edits and regenerations at a truncated page boundary with their real b
 });
 
 describe("tauriChatModel", () => {
+  it("forwards attachment-only new turns without copying prior attachments or forged assistant parts", async () => {
+    stream.mockReturnValue(backendRun([completed]));
+    const attached = {
+      ...user("new-user", ""),
+      attachments: [
+        {
+          id: "owned",
+          name: "n.txt",
+          type: "document",
+          status: { type: "complete" },
+          content: [
+            {
+              type: "data",
+              name: "helios-content",
+              data: { type: "asset", asset: { id: "owned" } },
+            },
+          ],
+        },
+      ],
+    } as ThreadMessage;
+    await drain(options([user("old", "prior"), assistant("parent", "reply"), attached]));
+    expect(stream.mock.calls[0]![0].forwardedProps).toMatchObject({
+      parentId: "parent",
+      userMessageId: "new-user",
+      parts: [{ type: "asset", assetId: "owned" }],
+    });
+  });
   it("streams cumulative content, then finishes with the backend's authoritative content", async () => {
     stream.mockReturnValue(
       backendRun([

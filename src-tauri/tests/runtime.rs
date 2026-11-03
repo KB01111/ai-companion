@@ -572,7 +572,12 @@ fn request(run: &str, user: &str, parent: Option<&str>, assistant: &str, text: &
     StartRunRequest {
         run_id: run.into(),
         conversation_id: "conv1".into(),
-        user_message: UserMessageInput { id: user.into(), parent_id: parent.map(Into::into), text: text.into() },
+        user_message: UserMessageInput {
+            parts: None,
+            id: user.into(),
+            parent_id: parent.map(Into::into),
+            text: text.into(),
+        },
         assistant_message_id: assistant.into(),
         frontend_tools: vec![],
         context: vec![],

@@ -1,4 +1,6 @@
 pub mod app;
+pub mod assets;
+pub mod capabilities;
 pub mod chat;
 pub mod conversations;
 pub mod data;

@@ -66,6 +66,18 @@
     "allow-submit-frontend-tool-result",
     "allow-list-unsaved-runs",
     "allow-retry-run-save",
-    "allow-discard-run-result"
+    "allow-discard-run-result",
+    "allow-import-asset-bytes",
+    "allow-pick-asset",
+    "allow-read-asset",
+    "allow-read-asset-preview",
+    "allow-export-asset",
+    "allow-get-capability-profile",
+    "allow-test-capability-service",
+    "allow-save-capability-service",
+    "allow-remove-capability-key",
+    "allow-list-capability-jobs",
+    "allow-cancel-capability-job",
+    "allow-resolve-capability-save"
   ]
 }

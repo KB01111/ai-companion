@@ -39,7 +39,7 @@ async fn run_once(provider: &str, model: &str, server: &MockServer, base_path: &
         StartRunRequest {
             run_id: "r1".into(),
             conversation_id: "c1".into(),
-            user_message: UserMessageInput { id: "u1".into(), parent_id: None, text: "hello".into() },
+            user_message: UserMessageInput { parts: None, id: "u1".into(), parent_id: None, text: "hello".into() },
             assistant_message_id: "a1".into(),
             frontend_tools: vec![],
             context: vec![],

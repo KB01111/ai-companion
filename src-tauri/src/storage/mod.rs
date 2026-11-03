@@ -1,7 +1,10 @@
 //! SQLite persistence. The Rust core is the only code that touches the database; the frontend
 //! can only call narrow, typed commands.
 
+pub mod asset_preview;
+pub mod assets;
 pub mod audit;
+pub mod backup;
 pub mod conversations;
 pub mod diagnostics;
 pub mod kv;
@@ -33,6 +36,8 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0002_history_ownership.sql"),
     },
     Migration { version: 3, name: "chat_navigation", sql: include_str!("../../migrations/0003_chat_navigation.sql") },
+    Migration { version: 4, name: "content", sql: include_str!("../../migrations/0004_content.sql") },
+    Migration { version: 5, name: "capability_jobs", sql: include_str!("../../migrations/0005_capability_jobs.sql") },
 ];
 
 pub fn now_ms() -> i64 {

@@ -10,6 +10,7 @@ static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         // Provider key shapes: sk-..., sk-ant-..., sk-or-v1-...
         r"sk-[A-Za-z0-9_\-]{8,}",
+        r"tvly-[A-Za-z0-9_\-]{8,}",
         // Authorization headers / bearer tokens.
         r"(?i)bearer\s+[A-Za-z0-9._~+/\-]{8,}=*",
         // x-api-key / api-key style assignments.
@@ -44,6 +45,7 @@ mod tests {
 
     #[test]
     fn masks_common_key_shapes() {
+        assert!(!redact("Tavily tvly-dev-abcdef123456789").contains("abcdef123456789"));
         assert_eq!(redact("key sk-proj-ABCDEFGH12345678 end"), "key [redacted] end");
         assert!(!redact("Authorization: Bearer abcdefghijklmnop").contains("abcdefghijklmnop"));
         assert!(!redact(r#"{"x-api-key": "abcdef123456"}"#).contains("abcdef123456"));

@@ -1,0 +1,499 @@
+//! Durable capability work shares chat admission and profile lifecycle fencing.
+use super::*;
+use crate::storage::models::MessagePart;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilityJob {
+    pub id: String,
+    pub conversation_id: Option<String>,
+    pub capability: String,
+    pub status: JobStatus,
+    pub progress: u8,
+    pub result: Option<CapabilityResult>,
+    pub error: Option<String>,
+    pub updated_at: i64,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum JobStatus {
+    Running,
+    Completed,
+    Cancelled,
+    Failed,
+    Interrupted,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CapabilityResult {
+    Connection { models: Vec<String> },
+    Content { parts: Vec<MessagePart> },
+}
+pub type JobObserver = Arc<dyn Fn(CapabilityJob) + Send + Sync>;
+
+#[derive(Clone)]
+pub struct JobContext {
+    pub token: CancellationToken,
+    runtime: AgentRuntime,
+    id: String,
+    work: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+pub(super) struct JobControl {
+    token: CancellationToken,
+    snapshot: CapabilityJob,
+    observer: Option<JobObserver>,
+    finished: bool,
+}
+
+impl JobContext {
+    /// Capability executors must use this seam for blocking imports/processing. Cancelling the
+    /// async request does not release lifecycle admission until the real blocking work returns.
+    pub async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::task::spawn_blocking(move || {
+            let _ = tx.send(work());
+        });
+        self.work.lock().unwrap().push(handle);
+        rx.await.map_err(|_| AppError::Internal("Capability processing stopped unexpectedly.".into()))?
+    }
+    pub async fn progress(&self, value: u8) -> AppResult<()> {
+        let _guard = self.runtime.inner.lifecycle.lock().await;
+        if self.token.is_cancelled() {
+            return Ok(());
+        }
+        let (job, observer) = {
+            let mut jobs = self.runtime.inner.jobs.lock().unwrap();
+            let Some(control) = jobs.get_mut(&self.id) else {
+                return Ok(());
+            };
+            control.snapshot.progress = value.min(99).max(control.snapshot.progress);
+            control.snapshot.updated_at = crate::storage::now_ms();
+            (control.snapshot.clone(), control.observer.clone())
+        };
+        self.runtime.inner.db.with(|c| save(c, &job))?;
+        if let Some(observer) = observer {
+            observer(job);
+        }
+        Ok(())
+    }
+}
+
+pub fn save(conn: &rusqlite::Connection, job: &CapabilityJob) -> AppResult<()> {
+    conn.execute("INSERT INTO capability_jobs(id,conversation_id,state_json,updated_at) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json,updated_at=excluded.updated_at", rusqlite::params![job.id,job.conversation_id,serde_json::to_string(job)?,job.updated_at])?;
+    Ok(())
+}
+
+fn list(conn: &rusqlite::Connection) -> AppResult<Vec<CapabilityJob>> {
+    let mut stmt = conn.prepare("SELECT state_json FROM capability_jobs ORDER BY updated_at DESC LIMIT 200")?;
+    let raw = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    raw.into_iter()
+        .map(|v| {
+            serde_json::from_str(&v).map_err(|_| {
+                AppError::Database(
+                    "A capability job record is damaged. Preserve a complete backup before recovery.".into(),
+                )
+            })
+        })
+        .collect()
+}
+
+pub fn mark_interrupted(conn: &rusqlite::Connection) -> AppResult<()> {
+    let mut stmt =
+        conn.prepare("SELECT state_json FROM capability_jobs WHERE json_extract(state_json,'$.status')='running'")?;
+    let raw = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    for value in raw {
+        let mut job: CapabilityJob = serde_json::from_str(&value).map_err(|_| {
+            AppError::Database("A capability job record is damaged. Preserve a complete backup before recovery.".into())
+        })?;
+        job.status = JobStatus::Interrupted;
+        job.error = Some("The app stopped before this operation completed. Start it again to retry.".into());
+        job.updated_at = crate::storage::now_ms();
+        save(conn, &job)?;
+    }
+    Ok(())
+}
+
+fn persist_result(conn: &mut rusqlite::Connection, job: &CapabilityJob) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    if job.status == JobStatus::Completed {
+        if let (Some(owner), Some(CapabilityResult::Content { parts })) = (&job.conversation_id, &job.result) {
+            let message = StoredMessage {
+                id: job.id.clone(),
+                conversation_id: owner.clone(),
+                parent_id: conversations::head(&tx, owner)?,
+                role: MessageRole::Assistant,
+                parts: parts.clone(),
+                status: MessageStatus::Complete,
+                stop_reason: Some("stop".into()),
+                provider: None,
+                model: Some(job.capability.clone()),
+                usage: None,
+                error: None,
+                created_at: job.updated_at,
+            };
+            // Idempotent retry cannot reparent a successfully published result.
+            if messages::insert_if_absent(&tx, &message)? {
+                conversations::set_head(&tx, owner, &message.id)?;
+            }
+        }
+    }
+    save(&tx, job)?;
+    tx.commit()?;
+    Ok(())
+}
+
+impl AgentRuntime {
+    /// Backend-only executor seam. IPC exposes concrete operations, never arbitrary closures/run IDs.
+    pub async fn start_capability_job<F, Fut>(
+        &self,
+        capability: &str,
+        conversation: Option<String>,
+        observer: Option<JobObserver>,
+        task: F,
+    ) -> AppResult<String>
+    where
+        F: FnOnce(JobContext) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = AppResult<CapabilityResult>> + Send + 'static,
+    {
+        let _guard = self.inner.lifecycle.lock().await;
+        if self.inner.stopping.load(Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("The app is preparing to restart.".into()));
+        }
+        if self.inner.jobs.lock().unwrap().len() >= 16 {
+            return Err(AppError::InvalidInput("Wait for existing operations or save their results first.".into()));
+        }
+        if let Some(owner) = &conversation {
+            if self.is_running(owner) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == *owner) {
+                return Err(AppError::InvalidInput("An operation is already active in this conversation.".into()));
+            }
+            self.inner.db.with(|c| conversations::get(c, owner))?;
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let snapshot = CapabilityJob {
+            id: id.clone(),
+            conversation_id: conversation,
+            capability: capability.into(),
+            status: JobStatus::Running,
+            progress: 0,
+            result: None,
+            error: None,
+            updated_at: crate::storage::now_ms(),
+        };
+        self.inner.db.with(|c| save(c, &snapshot))?;
+        let token = CancellationToken::new();
+        self.inner.jobs.lock().unwrap().insert(
+            id.clone(),
+            JobControl {
+                token: token.clone(),
+                snapshot: snapshot.clone(),
+                observer: observer.clone(),
+                finished: false,
+            },
+        );
+        if let Some(observer) = &observer {
+            observer(snapshot);
+        }
+        let rt = self.clone();
+        let job_id = id.clone();
+        tokio::spawn(async move {
+            let work = Arc::new(Mutex::new(Vec::new()));
+            let ctx = JobContext { token: token.clone(), runtime: rt.clone(), id: job_id.clone(), work: work.clone() };
+            let outcome = tokio::select! { biased; _=token.cancelled()=>None, value=task(ctx)=>Some(value) };
+            let blocking = std::mem::take(&mut *work.lock().unwrap());
+            for handle in blocking {
+                let _ = handle.await;
+            }
+            let _guard = rt.inner.lifecycle.lock().await;
+            let mut job = rt.inner.jobs.lock().unwrap().get(&job_id).unwrap().snapshot.clone();
+            job.updated_at = crate::storage::now_ms();
+            if token.is_cancelled() || rt.inner.stopping.load(Ordering::SeqCst) {
+                job.status = JobStatus::Cancelled;
+            } else {
+                match outcome {
+                    Some(Ok(result)) => {
+                        job.status = JobStatus::Completed;
+                        job.progress = 100;
+                        job.result = Some(result);
+                    }
+                    Some(Err(_)) => {
+                        job.status = JobStatus::Failed;
+                        job.error = Some("Operation failed. Check the service setup and try again.".into());
+                    }
+                    None => job.status = JobStatus::Cancelled,
+                }
+            }
+            let saved = rt.inner.db.with(|c| persist_result(c, &job));
+            if saved.is_ok() {
+                rt.inner.jobs.lock().unwrap().remove(&job_id);
+            } else {
+                job.error = Some("Result not saved. Retry saving or explicitly discard it before closing.".into());
+                let mut jobs = rt.inner.jobs.lock().unwrap();
+                let control = jobs.get_mut(&job_id).unwrap();
+                control.snapshot = job.clone();
+                control.finished = true;
+            }
+            if let Some(observer) = observer {
+                observer(job);
+            }
+        });
+        Ok(id)
+    }
+    pub fn cancel_capability_job(&self, id: &str) {
+        if let Some(job) = self.inner.jobs.lock().unwrap().get(id) {
+            job.token.cancel();
+        }
+    }
+    pub async fn capability_jobs(&self) -> AppResult<Vec<CapabilityJob>> {
+        let mut jobs = self.inner.db.call(|c| list(c)).await?;
+        for control in self.inner.jobs.lock().unwrap().values() {
+            jobs.retain(|j| j.id != control.snapshot.id);
+            jobs.push(control.snapshot.clone());
+        }
+        jobs.sort_by_key(|j| std::cmp::Reverse(j.updated_at));
+        Ok(jobs)
+    }
+    pub(super) fn has_capability(&self, owner: &str) -> bool {
+        self.inner.jobs.lock().unwrap().values().any(|c| c.snapshot.conversation_id.as_deref() == Some(owner))
+    }
+    pub(super) fn unsaved_capabilities(&self) -> bool {
+        self.inner.jobs.lock().unwrap().values().any(|c| c.finished)
+    }
+    pub(super) async fn quiesce_capabilities(&self) -> AppResult<()> {
+        for control in self.inner.jobs.lock().unwrap().values() {
+            control.token.cancel();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if self.inner.jobs.lock().unwrap().values().all(|c| c.finished) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(AppError::InvalidInput("Operations are still stopping. Try again shortly.".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if self.unsaved_capabilities() {
+            return Err(AppError::InvalidInput("Save or discard the pending capability result first.".into()));
+        }
+        Ok(())
+    }
+    pub async fn resolve_capability_save(&self, id: &str, discard: bool) -> AppResult<()> {
+        let _guard = self.inner.lifecycle.lock().await;
+        let mut job = {
+            let jobs = self.inner.jobs.lock().unwrap();
+            let control = jobs
+                .get(id)
+                .filter(|c| c.finished)
+                .ok_or_else(|| AppError::NotFound("No unsaved capability result.".into()))?;
+            control.snapshot.clone()
+        };
+        job.error = None;
+        if discard {
+            job.result = None;
+            job.status = JobStatus::Cancelled;
+        }
+        self.inner.db.with(|c| persist_result(c, &job))?;
+        let control = self.inner.jobs.lock().unwrap().remove(id).unwrap();
+        if let Some(observer) = control.observer {
+            observer(job);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn runtime() -> AgentRuntime {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            conversations::create(c, "c", None, None, None)?;
+            Ok(())
+        })
+        .unwrap();
+        AgentRuntime::new(
+            db,
+            Arc::new(crate::security::secrets::MemoryStore::default()),
+            Arc::new(ToolRegistry::builtin()),
+            None,
+            RuntimeConfig::default(),
+        )
+    }
+    #[test]
+    fn startup_interrupts_jobs_beyond_the_observation_page() {
+        let rt = runtime();
+        rt.inner
+            .db
+            .with(|c| {
+                for n in 0..205 {
+                    save(
+                        c,
+                        &CapabilityJob {
+                            id: n.to_string(),
+                            conversation_id: None,
+                            capability: "test".into(),
+                            status: JobStatus::Running,
+                            progress: 0,
+                            result: None,
+                            error: None,
+                            updated_at: n,
+                        },
+                    )?;
+                }
+                mark_interrupted(c)?;
+                let remaining: i64 = c.query_row(
+                    "SELECT count(*) FROM capability_jobs WHERE json_extract(state_json,'$.status')='running'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(remaining, 0);
+                Ok(())
+            })
+            .unwrap();
+    }
+    #[tokio::test]
+    async fn cancellation_drains_real_blocking_work_before_releasing_admission() {
+        let rt = runtime();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+        let id = rt
+            .start_capability_job("test", Some("c".into()), None, |ctx| async move {
+                ctx.blocking(move || {
+                    let _ = started_tx.send(());
+                    finish_rx.recv().unwrap();
+                    Ok(())
+                })
+                .await?;
+                Ok(CapabilityResult::Content { parts: vec![] })
+            })
+            .await
+            .unwrap();
+        started_rx.await.unwrap();
+        rt.cancel_capability_job(&id);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(rt.is_running("c"));
+        finish_tx.send(()).unwrap();
+        rt.prepare_data_change().await.unwrap();
+        assert!(!rt.is_running("c"));
+        assert_eq!(rt.capability_jobs().await.unwrap()[0].status, JobStatus::Cancelled);
+    }
+    #[tokio::test]
+    async fn dropped_import_caller_does_not_release_profile_fence() {
+        let rt = runtime();
+        let worker = rt.clone();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (finish_tx, finish_rx) = std::sync::mpsc::channel();
+        let caller = tokio::spawn(async move {
+            worker
+                .profile_operation(move |_| {
+                    let _ = started_tx.send(());
+                    finish_rx.recv().unwrap();
+                    Ok(())
+                })
+                .await
+        });
+        started_rx.await.unwrap();
+        caller.abort();
+        let change = rt.prepare_data_change();
+        tokio::pin!(change);
+        let premature = tokio::time::timeout(Duration::from_millis(30), &mut change).await.is_ok();
+        finish_tx.send(()).unwrap();
+        assert!(!premature, "caller cancellation must not detach a profile writer");
+        change.await.unwrap();
+    }
+    #[tokio::test]
+    async fn jobs_admit_once_and_cancel_before_profile_replacement() {
+        let rt = runtime();
+        let id = rt
+            .start_capability_job("test", Some("c".into()), None, |_| async { std::future::pending().await })
+            .await
+            .unwrap();
+        assert!(rt.is_running("c"));
+        assert!(rt
+            .start_capability_job("test", Some("c".into()), None, |_| async {
+                Ok(CapabilityResult::Content { parts: vec![] })
+            })
+            .await
+            .is_err());
+        rt.prepare_data_change().await.unwrap();
+        assert!(!rt.is_running("c"));
+        let job = rt.capability_jobs().await.unwrap().into_iter().find(|j| j.id == id).unwrap();
+        assert_eq!(job.status, JobStatus::Cancelled);
+        assert!(job.result.is_none());
+        assert!(rt
+            .start_capability_job("test", None, None, |_| async { Ok(CapabilityResult::Content { parts: vec![] }) })
+            .await
+            .is_err());
+    }
+    #[tokio::test]
+    async fn result_is_durable_and_shared_observers_see_terminal_state() {
+        let rt = runtime();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sender = Arc::new(Mutex::new(Some(tx)));
+        let observer: JobObserver = Arc::new(move |job| {
+            if job.status != JobStatus::Running {
+                if let Some(tx) = sender.lock().unwrap().take() {
+                    let _ = tx.send(job);
+                }
+            }
+        });
+        let id = rt
+            .start_capability_job("test", None, Some(observer), |_| async {
+                Ok(CapabilityResult::Connection { models: vec!["vision-model".into()] })
+            })
+            .await
+            .unwrap();
+        let terminal = tokio::time::timeout(Duration::from_secs(2), rx).await.unwrap().unwrap();
+        assert_eq!(terminal.status, JobStatus::Completed);
+        assert_eq!(terminal.id, id);
+        assert_eq!(rt.capability_jobs().await.unwrap()[0], terminal);
+    }
+    #[tokio::test]
+    async fn unsaved_content_holds_admission_and_retries_without_duplicate_messages() {
+        let rt = runtime();
+        rt.inner.db.with(|c| {
+            c.execute_batch("CREATE TRIGGER fail_capability BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'disk full'); END;")?;
+            Ok(())
+        }).unwrap();
+        let id = rt
+            .start_capability_job("test", Some("c".into()), None, |_| async {
+                Ok(CapabilityResult::Content { parts: vec![MessagePart::Text { text: "keep this answer".into() }] })
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !rt.unsaved_capabilities() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(rt.is_running("c"));
+        assert!(rt.prepare_data_change().await.is_err());
+        assert!(rt.capability_jobs().await.unwrap()[0].result.is_some());
+        rt.inner
+            .db
+            .with(|c| {
+                c.execute_batch("DROP TRIGGER fail_capability")?;
+                Ok(())
+            })
+            .unwrap();
+        rt.resolve_capability_save(&id, false).await.unwrap();
+        assert!(!rt.is_running("c"));
+        rt.inner
+            .db
+            .with(|c| {
+                assert_eq!(messages::list_for_conversation(c, "c")?.len(), 1);
+                assert_eq!(conversations::head(c, "c")?, Some(id.clone()));
+                Ok(())
+            })
+            .unwrap();
+        assert!(rt.resolve_capability_save(&id, false).await.is_err());
+    }
+}

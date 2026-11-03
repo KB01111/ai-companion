@@ -1,0 +1,42 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ContentData } from "./ContentData";
+import type { AssetRef } from "@/bindings";
+
+const native = vi.hoisted(() => ({
+  readAsset: vi.fn(),
+  readAssetPreview: vi.fn(),
+  exportAsset: vi.fn(),
+}));
+vi.mock("@/lib/tauri", () => ({ api: native, errorMessage: (e: Error) => e.message }));
+const asset: AssetRef = {
+  id: "asset",
+  conversationId: "owner",
+  projectId: null,
+  sha256: "a".repeat(64),
+  mime: "image/png",
+  size: 900000,
+  filename: "picture.png",
+  provenance: "user",
+};
+afterEach(() => vi.clearAllMocks());
+it("displays only the backend bounded thumbnail and releases its local URL", async () => {
+  native.readAssetPreview.mockResolvedValue([1, 2]);
+  const create = vi.fn(() => "blob:thumbnail"),
+    revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: revoke });
+  const view = render(<ContentData data={{ type: "asset", asset }} />);
+  await waitFor(() => expect(screen.getByRole("img")).toHaveAttribute("src", "blob:thumbnail"));
+  expect(native.readAssetPreview).toHaveBeenCalledWith("owner", "asset");
+  expect(native.readAsset).not.toHaveBeenCalled();
+  view.unmount();
+  expect(revoke).toHaveBeenCalledWith("blob:thumbnail");
+  vi.unstubAllGlobals();
+});
+it("keeps saving available when an image is unsuitable for preview", async () => {
+  native.readAssetPreview.mockRejectedValue(new Error("Image is too large to preview."));
+  render(<ContentData data={{ type: "asset", asset }} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("too large");
+  expect(screen.getByRole("button", { name: "Save file" })).toBeEnabled();
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+});

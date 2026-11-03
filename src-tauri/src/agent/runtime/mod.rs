@@ -16,6 +16,7 @@
 pub mod context_budget;
 pub mod frontend;
 pub mod history;
+pub mod jobs;
 pub mod observation;
 
 use std::{
@@ -117,7 +118,7 @@ mod cancellation_tests {
         let request = |conversation_id: &str| StartRunRequest {
             run_id: "second".into(),
             conversation_id: conversation_id.into(),
-            user_message: UserMessageInput { id: "u".into(), parent_id: None, text: "hello".into() },
+            user_message: UserMessageInput { parts: None, id: "u".into(), parent_id: None, text: "hello".into() },
             assistant_message_id: "a".into(),
             frontend_tools: vec![],
             context: vec![],
@@ -417,6 +418,7 @@ mod cancellation_tests {
                         run_id: "r2".into(),
                         conversation_id: "c1".into(),
                         user_message: UserMessageInput {
+                            parts: None,
                             id: "u2".into(),
                             parent_id: Some("a1".into()),
                             text: "next".into(),
@@ -479,6 +481,44 @@ pub struct UserMessageInput {
     pub id: String,
     pub parent_id: Option<String>,
     pub text: String,
+    #[serde(default)]
+    pub parts: Option<Vec<UserPartInput>>,
+}
+
+#[derive(Debug, Clone, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum UserPartInput {
+    Text { text: String },
+    Asset { asset_id: String },
+}
+
+impl UserMessageInput {
+    pub fn resolve_parts(&self, conn: &rusqlite::Connection, conversation: &str) -> AppResult<Vec<MessagePart>> {
+        let mut parts = Vec::new();
+        let input = self.parts.clone().unwrap_or_else(|| vec![UserPartInput::Text { text: self.text.clone() }]);
+        if input.len() > 16 {
+            return Err(AppError::InvalidInput("Use at most 16 content parts per message.".into()));
+        }
+        let mut text_bytes = 0;
+        for part in input {
+            match part {
+                UserPartInput::Text { text } => {
+                    text_bytes += text.len();
+                    if !text.trim().is_empty() {
+                        parts.push(MessagePart::Text { text });
+                    }
+                }
+                UserPartInput::Asset { asset_id } => {
+                    let asset = crate::storage::assets::get(conn, conversation, &asset_id)?;
+                    parts.push(MessagePart::Asset { asset });
+                }
+            }
+        }
+        if parts.is_empty() || text_bytes > 200_000 {
+            return Err(AppError::InvalidInput("Message is empty or too long.".into()));
+        }
+        Ok(parts)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Type)]
@@ -565,6 +605,7 @@ struct Inner {
     config: RuntimeConfig,
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
+    jobs: Mutex<HashMap<String, jobs::JobControl>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
     stopping: AtomicBool,
@@ -606,6 +647,7 @@ impl AgentRuntime {
                 config,
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
+                jobs: Mutex::new(HashMap::new()),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -641,6 +683,25 @@ impl AgentRuntime {
         &self.inner.tools
     }
 
+    /// Data writers share lifecycle admission with chat and profile replacement.
+    pub async fn profile_operation<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&mut rusqlite::Connection) -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        // The owned task keeps admission until the blocking write really ends even when its
+        // IPC caller/window disappears. Dropping a JoinHandle does not abort this continuation.
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _guard = runtime.inner.lifecycle.lock().await;
+            if runtime.inner.stopping.load(Ordering::SeqCst) {
+                return Err(AppError::InvalidInput("The app is preparing to restart.".into()));
+            }
+            runtime.inner.db.call(operation).await
+        })
+        .await
+        .map_err(|_| AppError::Internal("Profile operation stopped unexpectedly.".into()))?
+    }
+
     /// Circuit-breaker and pacing state for a provider.
     pub async fn provider_health(&self, provider: ProviderId) -> ProviderHealth {
         self.inner.guard.health(provider).await
@@ -648,6 +709,7 @@ impl AgentRuntime {
 
     pub fn is_running(&self, conversation_id: &str) -> bool {
         self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == conversation_id)
+            || self.has_capability(conversation_id)
     }
 
     pub fn active_run_count(&self) -> usize {
@@ -659,7 +721,7 @@ impl AgentRuntime {
     }
 
     pub fn ensure_saved(&self) -> AppResult<()> {
-        if self.inner.pending.lock().unwrap().is_empty() {
+        if self.inner.pending.lock().unwrap().is_empty() && !self.unsaved_capabilities() {
             Ok(())
         } else {
             Err(AppError::InvalidInput(
@@ -702,7 +764,18 @@ impl AgentRuntime {
             ));
         }
         let id = id.to_string();
-        self.inner.db.call(move |c| conversations::delete(c, &id)).await
+        self.inner
+            .db
+            .call(move |c| {
+                conversations::delete(c, &id)?;
+                if let Some(profile) =
+                    c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf)
+                {
+                    crate::storage::assets::cleanup(c, &profile)?;
+                }
+                Ok(())
+            })
+            .await
     }
 
     pub async fn set_workspace(
@@ -765,7 +838,12 @@ impl AgentRuntime {
         if self.inner.stopping.swap(true, Ordering::SeqCst) {
             return Err(AppError::InvalidInput("A restart or data change is already in progress.".into()));
         }
-        Ok(())
+        drop(_admission);
+        let result = self.quiesce_capabilities().await;
+        if result.is_err() {
+            self.resume_after_failed_exit();
+        }
+        result
     }
 
     /// Seal new starts before cancelling, then inspect results produced during shutdown too.
@@ -775,6 +853,10 @@ impl AgentRuntime {
             self.inner.stopping.store(true, Ordering::SeqCst);
         }
         self.shutdown(Duration::from_secs(3)).await;
+        if let Err(error) = self.quiesce_capabilities().await {
+            self.resume_after_failed_exit();
+            return Err(error);
+        }
         // Finalization publishes pending answers before removing the active run.
         let active = self.active_run_count();
         #[cfg(test)]
@@ -952,7 +1034,7 @@ impl AgentRuntime {
             }
         }
         let text = req.user_message.text.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && req.user_message.parts.as_ref().is_none_or(|p| p.is_empty()) {
             return Err(AppError::InvalidInput("message is empty".into()));
         }
         if text.len() > 200_000 {
@@ -1024,12 +1106,15 @@ impl AgentRuntime {
             let (run_id, conv_id) = (req.run_id.clone(), req.conversation_id.clone());
             let (user_id, parent_id, assistant_id) =
                 (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
-            let (user_text, provider_name, model_label) =
-                (text.clone(), provider_id.as_str().to_string(), model_name.clone());
+            let (user_input, provider_name, model_label) =
+                (req.user_message.clone(), provider_id.as_str().to_string(), model_name.clone());
             inner
                 .db
                 .call(move |c| {
+                    let profile =
+                        c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
                     let tx = c.transaction()?;
+                    let user_parts = user_input.resolve_parts(&tx, &conv_id)?;
                     messages::insert_if_absent(
                         &tx,
                         &StoredMessage {
@@ -1037,7 +1122,7 @@ impl AgentRuntime {
                             conversation_id: conv_id.clone(),
                             parent_id,
                             role: MessageRole::User,
-                            parts: vec![MessagePart::Text { text: user_text }],
+                            parts: user_parts,
                             status: MessageStatus::Complete,
                             stop_reason: None,
                             provider: None,
@@ -1067,8 +1152,9 @@ impl AgentRuntime {
                     conversations::set_head(&tx, &conv_id, &assistant_id)?;
                     audit::run_started(&tx, &run_id, &conv_id, &assistant_id, &provider_name, &model_label)?;
                     let branch = messages::branch(&tx, &conv_id, &user_id)?;
+                    let model_messages = history::to_messages_with_assets(&tx, profile.as_deref(), &branch)?;
                     tx.commit()?;
-                    Ok(branch)
+                    Ok(model_messages)
                 })
                 .await
         };
@@ -1081,7 +1167,7 @@ impl AgentRuntime {
         };
 
         // The branch ends with the user message just stored: it is the prompt, the rest history.
-        let mut conversation_messages = history::to_messages(&branch);
+        let mut conversation_messages = branch;
         let prompt = conversation_messages.pop().unwrap_or_else(|| Message::user(text.clone()));
 
         let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());

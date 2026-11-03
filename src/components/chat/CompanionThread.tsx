@@ -5,12 +5,14 @@ import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
 import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
+import { AttachButton } from "./AttachButton";
 
 function ComposerExtra() {
   return (
     <>
       <ModelSelector />
       <WorkspaceButton />
+      <AttachButton />
     </>
   );
 }

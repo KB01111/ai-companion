@@ -1,0 +1,247 @@
+//! Profile-owned immutable blobs. Only native commands supply external paths.
+use super::models::AssetRef;
+use crate::error::{AppError, AppResult};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_INLINE_BYTES: usize = 4 * 1024 * 1024;
+
+pub fn import(
+    conn: &Connection,
+    profile: &Path,
+    conversation: &str,
+    filename: &str,
+    source: impl Read,
+) -> AppResult<AssetRef> {
+    super::conversations::get(conn, conversation)?;
+    if filename.is_empty() || filename.len() > 200 || filename.chars().any(|c| c.is_control() || "/\\:".contains(c)) {
+        return Err(AppError::InvalidInput("Choose a simple filename without path characters.".into()));
+    }
+    let mime = mime_for(filename)?;
+    let root = root(profile)?;
+    let stage = root.join(format!(".stage-{}", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut out = fs::OpenOptions::new().create_new(true).write(true).open(&stage)?;
+        let size = std::io::copy(&mut source.take(MAX_ASSET_BYTES + 1), &mut out)?;
+        if size == 0 || size > MAX_ASSET_BYTES {
+            return Err(AppError::InvalidInput("Attachments must be between 1 byte and 32 MiB.".into()));
+        }
+        out.flush()?;
+        out.sync_all()?;
+        drop(out);
+        let bytes = fs::read(&stage)?;
+        validate_bytes(mime, &bytes)?;
+        let hash = hex::encode(Sha256::digest(&bytes));
+        let target = blob_path(profile, &hash)?;
+        if target.exists() {
+            verify_file(&target, &hash, size)?;
+        } else {
+            super::recovery::replace_file(&stage, &target)?;
+        }
+        let asset = AssetRef {
+            id: uuid::Uuid::new_v4().to_string(),
+            conversation_id: conversation.into(),
+            project_id: None,
+            sha256: hash,
+            mime: mime.into(),
+            size,
+            filename: filename.into(),
+            provenance: "user".into(),
+        };
+        insert(conn, &asset)?;
+        Ok(asset)
+    })();
+    let _ = fs::remove_file(stage);
+    result
+}
+pub fn read(conn: &Connection, profile: &Path, conversation: &str, id: &str) -> AppResult<Vec<u8>> {
+    let asset = get(conn, conversation, id)?;
+    verify_file(&blob_path(profile, &asset.sha256)?, &asset.sha256, asset.size)
+}
+
+pub fn root(profile: &Path) -> AppResult<PathBuf> {
+    let root = profile.join("assets");
+    if !root.exists() {
+        fs::create_dir(&root)?;
+    }
+    if fs::symlink_metadata(&root)?.file_type().is_symlink()
+        || !dunce::canonicalize(&root)?.starts_with(dunce::canonicalize(profile)?)
+    {
+        return Err(AppError::Security("Asset folder leaves the profile.".into()));
+    }
+    Ok(root)
+}
+
+pub fn blob_path(profile: &Path, hash: &str) -> AppResult<PathBuf> {
+    if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+        return Err(AppError::Security("Invalid asset hash.".into()));
+    }
+    let path = root(profile)?.join(hash);
+    if path.exists()
+        && (fs::symlink_metadata(&path)?.file_type().is_symlink()
+            || !dunce::canonicalize(&path)?.starts_with(dunce::canonicalize(profile)?))
+    {
+        return Err(AppError::Security("Asset file leaves the profile.".into()));
+    }
+    Ok(path)
+}
+
+pub fn verify_file(path: &Path, hash: &str, size: u64) -> AppResult<Vec<u8>> {
+    if size == 0 || size > MAX_ASSET_BYTES || fs::metadata(path)?.len() != size {
+        return Err(AppError::Database("Attachment is missing or damaged. Restore a complete backup.".into()));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(MAX_ASSET_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != size || hex::encode(Sha256::digest(&bytes)) != hash {
+        return Err(AppError::Database("Attachment checksum failed. Restore a complete backup.".into()));
+    }
+    Ok(bytes)
+}
+
+pub fn get(conn: &Connection, conversation: &str, id: &str) -> AppResult<AssetRef> {
+    conn.query_row("SELECT id,conversation_id,project_id,sha256,mime,size,filename,provenance FROM assets WHERE id=?1 AND conversation_id=?2", params![id,conversation], |r| Ok(AssetRef {
+        id:r.get(0)?, conversation_id:r.get(1)?, project_id:r.get(2)?, sha256:r.get(3)?, mime:r.get(4)?, size:r.get::<_, i64>(5)? as u64, filename:r.get(6)?, provenance:r.get(7)?
+    })).optional()?.ok_or_else(|| AppError::NotFound("Attachment does not belong to this conversation.".into()))
+}
+
+fn insert(conn: &Connection, a: &AssetRef) -> AppResult<()> {
+    conn.execute("INSERT INTO assets(id,conversation_id,project_id,sha256,mime,size,filename,provenance,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![a.id,a.conversation_id,a.project_id,a.sha256,a.mime,a.size as i64,a.filename,a.provenance,super::now_ms()])?;
+    Ok(())
+}
+
+/// Called inside the fork transaction; a fresh reference grants only the new conversation access.
+pub fn fork_parts(
+    conn: &Connection,
+    source: &str,
+    target: &str,
+    parts: &mut [super::models::MessagePart],
+) -> AppResult<()> {
+    use super::models::MessagePart;
+    for part in parts {
+        let asset = match part {
+            MessagePart::Asset { asset } | MessagePart::Audio { asset, .. } => asset,
+            MessagePart::Artifact { artifact } => &mut artifact.asset,
+            _ => continue,
+        };
+        let mut owned = get(conn, source, &asset.id)?;
+        owned.id = uuid::Uuid::new_v4().to_string();
+        owned.conversation_id = target.into();
+        owned.project_id = None;
+        insert(conn, &owned)?;
+        *asset = owned;
+    }
+    Ok(())
+}
+
+pub fn validate_parts(conn: &Connection, conversation: &str, parts: &[super::models::MessagePart]) -> AppResult<()> {
+    for asset in parts.iter().filter_map(|p| p.asset()) {
+        if &get(conn, conversation, &asset.id)? != asset {
+            return Err(AppError::Security("Attachment metadata does not match its owner.".into()));
+        }
+    }
+    Ok(())
+}
+
+/// Only hash-named immutable blobs without any owner are eligible. Recovery copies retain blobs.
+pub fn cleanup(conn: &Connection, profile: &Path) -> AppResult<()> {
+    if profile.join("pre-restore.sqlite").exists()
+        || profile.join("pre-upgrade.sqlite").exists()
+        || profile.join("restore-transaction.json").exists()
+        || profile.join("restore-pending.sqlite").exists()
+    {
+        return Ok(());
+    }
+    for entry in fs::read_dir(root(profile)?)? {
+        let entry = entry?;
+        let hash = entry.file_name().to_string_lossy().into_owned();
+        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) || !entry.file_type()?.is_file() {
+            continue;
+        }
+        let refs: i64 = conn.query_row("SELECT count(*) FROM assets WHERE sha256=?1", [&hash], |r| r.get(0))?;
+        if refs == 0 {
+            fs::remove_file(blob_path(profile, &hash)?)?;
+        }
+    }
+    Ok(())
+}
+
+fn mime_for(filename: &str) -> AppResult<&'static str> {
+    match filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "txt" | "md" | "csv" | "json" | "rs" | "ts" | "py" | "log" => Ok("text/plain"),
+        "png" => Ok("image/png"),
+        "jpg" | "jpeg" => Ok("image/jpeg"),
+        "webp" => Ok("image/webp"),
+        "pdf" => Ok("application/pdf"),
+        "wav" => Ok("audio/wav"),
+        "mp3" => Ok("audio/mpeg"),
+        _ => Err(AppError::InvalidInput("Supported attachments: text, PNG, JPEG, WebP, PDF, WAV and MP3.".into())),
+    }
+}
+
+fn validate_bytes(mime: &str, bytes: &[u8]) -> AppResult<()> {
+    let valid = match mime {
+        "text/plain" => std::str::from_utf8(bytes).is_ok() && !bytes.contains(&0),
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        "application/pdf" => bytes.starts_with(b"%PDF-"),
+        "audio/wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
+        "audio/mpeg" => bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0),
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(AppError::InvalidInput("Attachment contents do not match its supported file type.".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::{conversations, Db};
+
+    #[test]
+    fn imported_blobs_are_owned_immutable_and_integrity_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            conversations::create(c, "c", None, None, None)?;
+            conversations::create(c, "other", None, None, None)?;
+            let a = import(c, dir.path(), "c", "note.txt", &b"precious content"[..])?;
+            assert_eq!(a.filename, "note.txt");
+            assert_eq!(a.mime, "text/plain");
+            assert_eq!(a.size, 16);
+            assert_eq!(read(c, dir.path(), "c", &a.id)?, b"precious content");
+            assert!(read(c, dir.path(), "other", &a.id).is_err());
+            assert!(read(c, dir.path(), "c", "../../outside").is_err());
+            std::fs::write(dir.path().join("assets").join(&a.sha256), b"tampered")?;
+            assert!(read(c, dir.path(), "c", &a.id).is_err());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn invalid_imports_leave_no_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            conversations::create(c, "c", None, None, None)?;
+            for (owner, name) in [("c", "../../outside"), ("missing", "note.txt"), ("c", "script.html")] {
+                assert!(import(c, dir.path(), owner, name, &b"hello"[..]).is_err());
+            }
+            assert!(import(c, dir.path(), "c", "huge.txt", std::io::repeat(b'x').take(MAX_ASSET_BYTES + 1)).is_err());
+            assert_eq!(c.query_row("SELECT count(*) FROM assets", [], |r| r.get::<_, i64>(0))?, 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+}

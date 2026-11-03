@@ -22,6 +22,7 @@ import { DataSettings } from "./DataSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { SandboxSettings } from "./SandboxSettings";
+import { CapabilitySettings } from "./CapabilitySettings";
 const sections = [
   {
     id: "general",
@@ -132,6 +133,7 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="providers">
               <ProviderSettings />
+              <CapabilitySettings />
             </TabsContent>
             <TabsContent value="commands">
               <SandboxSettings />

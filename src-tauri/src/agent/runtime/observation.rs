@@ -151,7 +151,7 @@ mod tests {
             run_id: "r".into(),
             conversation_id: "c".into(),
             assistant_message_id: "a".into(),
-            user_message: UserMessageInput { id: "u".into(), parent_id: None, text: "hello".into() },
+            user_message: UserMessageInput { parts: None, id: "u".into(), parent_id: None, text: "hello".into() },
             frontend_tools: vec![],
             context: vec![],
         };
