@@ -18,6 +18,8 @@ pub mod frontend;
 pub mod history;
 pub mod jobs;
 pub mod observation;
+#[cfg(all(test, windows))]
+mod pdf_tests;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -1920,9 +1922,34 @@ impl RunTask {
         let mut visuals = HashMap::new();
         let mut visual_bytes = 0usize;
         for asset in images {
-            let cached = db.with(|c| assets::context(c, &asset.id))?;
-            let scanned = asset.mime == "application/pdf"
-                && cached.as_ref().is_some_and(|s| s.contains("No local text recognized."));
+            let mut cached = db.with(|c| assets::context(c, &asset.id))?;
+            let mut pdf_state =
+                if asset.mime == "application/pdf" { db.with(|c| assets::pdf_state(c, &asset.id))? } else { None };
+            let mut prepared_images = None;
+            if asset.mime == "application/pdf" && pdf_state.is_none() {
+                let work_db = db.clone();
+                let work_profile = profile.clone();
+                let work_asset = asset.clone();
+                let work_owner = self.shared.conversation_id.clone();
+                let token = self.shared.token.clone();
+                let context = tokio::task::spawn_blocking(move || {
+                    let bytes = work_db.with(|c| assets::read(c, &work_profile, &work_owner, &work_asset.id))?;
+                    crate::documents::prepare_pdf(&work_asset.filename, &bytes, &token)
+                })
+                .await
+                .map_err(|_| AppError::Internal("Local PDF preparation stopped.".into()))??;
+                let state = if context.requires_visual { assets::PdfState::Visual } else { assets::PdfState::Text };
+                db.with(|c| {
+                    if self.shared.token.is_cancelled() {
+                        return Err(AppError::InvalidInput("PDF preparation cancelled.".into()));
+                    }
+                    assets::save_context_with_pdf_state(c, &asset.id, &context.text, Some(state))
+                })?;
+                cached = Some(context.text);
+                pdf_state = Some(state);
+                prepared_images = Some(context.images);
+            }
+            let scanned = pdf_state == Some(assets::PdfState::Visual);
             if !scanned && cached.is_some() {
                 continue;
             }
@@ -1931,15 +1958,20 @@ impl RunTask {
             } else {
                 Some(crate::vision::configuration(&db, &*self.shared.inner.secrets)?)
             };
-            let image_db = db.clone();
-            let image_profile = profile.clone();
-            let image_asset = asset.clone();
-            let token = self.shared.token.clone();
-            let images = tokio::task::spawn_blocking(move || {
-                crate::vision::image_inputs(&image_db, &image_profile, &image_asset, &token)
-            })
-            .await
-            .map_err(|_| AppError::Internal("Image preparation stopped.".into()))??;
+            let images = match prepared_images {
+                Some(images) => images,
+                None => {
+                    let image_db = db.clone();
+                    let image_profile = profile.clone();
+                    let image_asset = asset.clone();
+                    let token = self.shared.token.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::vision::image_inputs(&image_db, &image_profile, &image_asset, &token)
+                    })
+                    .await
+                    .map_err(|_| AppError::Internal("Image preparation stopped.".into()))??
+                }
+            };
             if configuration.is_none() {
                 use base64::Engine;
                 use rig_core::message::{DocumentSourceKind, Image, ImageMediaType, UserContent};
@@ -1968,7 +2000,14 @@ impl RunTask {
             if self.shared.token.is_cancelled() {
                 return Err(AppError::InvalidInput("Vision cancelled.".into()));
             }
-            db.with(|c| assets::save_context(c, &asset.id, &text))?;
+            db.with(|c| {
+                assets::save_context_with_pdf_state(
+                    c,
+                    &asset.id,
+                    &text,
+                    (asset.mime == "application/pdf").then_some(assets::PdfState::Described),
+                )
+            })?;
         }
         let mut history =
             db.call(move |c| history::to_messages_with_visuals(c, Some(&profile), &branch, native, &visuals)).await?;

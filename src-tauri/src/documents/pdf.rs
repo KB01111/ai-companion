@@ -11,6 +11,7 @@ pub struct Page {
     pub number: u32,
     pub png: Vec<u8>,
     pub text: String,
+    pub has_text: bool,
 }
 pub fn pages(bytes: &[u8], cancel: &CancellationToken) -> AppResult<Vec<Page>> {
     check(cancel)?;
@@ -56,6 +57,9 @@ pub fn pages(bytes: &[u8], cancel: &CancellationToken) -> AppResult<Vec<Page>> {
     writer.DetachStream().map_err(|_| invalid())?;
     input.Seek(0).map_err(|_| invalid())?;
     let document = wait!(PdfDocument::LoadFromStreamAsync(&input));
+    #[cfg(test)]
+    testing::entered(bytes, cancel);
+    check(cancel)?;
     if document.IsPasswordProtected().map_err(|_| invalid())? {
         return Err(invalid());
     }
@@ -108,9 +112,44 @@ pub fn pages(bytes: &[u8], cancel: &CancellationToken) -> AppResult<Vec<Page>> {
             String::new()
         };
         bitmap.Close().map_err(|_| invalid())?;
-        pages.push(Page {number:i+1,png,text:if text.trim().is_empty() {"No local text recognized. Use Describe attachment with an OpenAI vision service for visual context; Windows OCR requires an installed recognition language.".into()} else {text}});
+        let has_text = !text.trim().is_empty();
+        pages.push(Page {number:i+1,png,has_text,text:if !has_text {"No local text recognized. Use Describe attachment with an OpenAI vision service for visual context; Windows OCR requires an installed recognition language.".into()} else {text}});
     }
     Ok(pages)
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    struct Pause {
+        bytes: Vec<u8>,
+        entered: tokio::sync::oneshot::Sender<CancellationToken>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+    static NEXT: std::sync::Mutex<Option<Pause>> = std::sync::Mutex::new(None);
+    pub(crate) fn pause_next(
+        bytes: &[u8],
+    ) -> (tokio::sync::oneshot::Receiver<CancellationToken>, std::sync::mpsc::Sender<()>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        *NEXT.lock().unwrap() = Some(Pause { bytes: bytes.to_vec(), entered: tx, release: wait });
+        (rx, release)
+    }
+    pub(crate) fn entered(bytes: &[u8], cancel: &CancellationToken) {
+        let pause = {
+            let mut next = NEXT.lock().unwrap();
+            if next.as_ref().is_some_and(|p| p.bytes == bytes) {
+                next.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pause) = pause {
+            if pause.entered.send(cancel.clone()).is_ok() {
+                let _ = pause.release.recv_timeout(std::time::Duration::from_secs(3));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

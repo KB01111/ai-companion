@@ -141,6 +141,13 @@ pub fn to_messages_with_visuals(
                 if asset_bytes > 64 * 1024 * 1024 {
                     return Err(AppError::InvalidInput("This branch contains more than 64 MiB of attachments. Start a new chat with only the files needed for this request.".into()));
                 }
+                if asset.mime == "application/pdf" && assets::context(conn, &asset.id)?.is_none() {
+                    assets::get(conn, &m.conversation_id, &asset.id)?;
+                    // Legacy PDFs have no observation row. The admitted run backfills them
+                    // with its cancellation token after initial transcript persistence.
+                    content.push(UserContent::text(format!("[PDF context pending: {}]", asset.filename)));
+                    continue;
+                }
                 let profile = profile.ok_or_else(|| AppError::Database("Attachment profile is unavailable.".into()))?;
                 let bytes = assets::read(conn, profile, &m.conversation_id, &asset.id)?;
                 if let Some(text) = assets::context(conn, &asset.id)? {
@@ -197,8 +204,7 @@ pub fn to_messages_with_visuals(
                         )));
                         UserContent::Image(Image { data, media_type: Some(ImageMediaType::PNG), ..Default::default() })
                     }
-                    "application/pdf"
-                    | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                     | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
                         UserContent::text(crate::documents::extract(
                             &asset.filename,

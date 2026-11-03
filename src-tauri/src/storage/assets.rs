@@ -12,6 +12,22 @@ use std::{
 pub const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_INLINE_BYTES: usize = 4 * 1024 * 1024;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PdfState {
+    Text,
+    Visual,
+    Described,
+}
+impl PdfState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Visual => "visual",
+            Self::Described => "described",
+        }
+    }
+}
+
 pub fn import(
     conn: &Connection,
     profile: &Path,
@@ -50,8 +66,11 @@ pub fn import_cancellable(
         drop(out);
         let bytes = fs::read(&stage)?;
         validate_bytes(mime, &bytes)?;
-        let observation = if mime == "text/plain" || mime == "application/pdf" || mime.contains("officedocument") {
-            Some(crate::documents::extract(filename, mime, &bytes, cancel)?)
+        let observation = if mime == "application/pdf" {
+            let context = crate::documents::prepare_pdf(filename, &bytes, cancel)?;
+            Some((context.text, Some(if context.requires_visual { PdfState::Visual } else { PdfState::Text })))
+        } else if mime == "text/plain" || mime.contains("officedocument") {
+            Some((crate::documents::extract(filename, mime, &bytes, cancel)?, None))
         } else {
             None
         };
@@ -76,8 +95,8 @@ pub fn import_cancellable(
             provenance: "user".into(),
         };
         insert(conn, &asset)?;
-        if let Some(text) = observation {
-            save_context(conn, &asset.id, &text)?;
+        if let Some((text, state)) = observation {
+            save_context_with_pdf_state(conn, &asset.id, &text, state)?;
         }
         Ok(asset)
     })();
@@ -94,10 +113,32 @@ pub fn context(conn: &Connection, id: &str) -> AppResult<Option<String>> {
     Ok(text)
 }
 pub fn save_context(conn: &Connection, id: &str, text: &str) -> AppResult<()> {
+    save_context_with_pdf_state(conn, id, text, None)
+}
+pub(crate) fn pdf_state(conn: &Connection, id: &str) -> AppResult<Option<PdfState>> {
+    let state: Option<String> = conn
+        .query_row("SELECT pdf_state FROM asset_context WHERE asset_id=?1", [id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    state
+        .map(|state| match state.as_str() {
+            "text" => Ok(PdfState::Text),
+            "visual" => Ok(PdfState::Visual),
+            "described" => Ok(PdfState::Described),
+            _ => Err(AppError::Database("Unsupported PDF observation state.".into())),
+        })
+        .transpose()
+}
+pub(crate) fn save_context_with_pdf_state(
+    conn: &Connection,
+    id: &str,
+    text: &str,
+    state: Option<PdfState>,
+) -> AppResult<()> {
     if text.len() > crate::documents::MAX_TEXT_BYTES {
         return Err(AppError::InvalidInput("Attachment observation exceeds the text limit.".into()));
     }
-    conn.execute("INSERT INTO asset_context(asset_id,observation) VALUES(?1,?2) ON CONFLICT(asset_id) DO UPDATE SET observation=excluded.observation",params![id,text])?;
+    conn.execute("INSERT INTO asset_context(asset_id,observation,pdf_state) VALUES(?1,?2,?3) ON CONFLICT(asset_id) DO UPDATE SET observation=excluded.observation,pdf_state=excluded.pdf_state",params![id,text,state.map(PdfState::as_str)])?;
     Ok(())
 }
 pub fn read(conn: &Connection, profile: &Path, conversation: &str, id: &str) -> AppResult<Vec<u8>> {
@@ -176,7 +217,7 @@ pub fn fork_parts(
         owned.project_id = None;
         insert(conn, &owned)?;
         if let Some(text) = context(conn, &asset.id)? {
-            save_context(conn, &owned.id, &text)?;
+            save_context_with_pdf_state(conn, &owned.id, &text, pdf_state(conn, &asset.id)?)?;
         }
         *asset = owned;
     }

@@ -39,6 +39,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 4, name: "content", sql: include_str!("../../migrations/0004_content.sql") },
     Migration { version: 5, name: "capability_jobs", sql: include_str!("../../migrations/0005_capability_jobs.sql") },
     Migration { version: 6, name: "asset_context", sql: include_str!("../../migrations/0006_asset_context.sql") },
+    Migration {
+        version: 7,
+        name: "pdf_context_state",
+        sql: include_str!("../../migrations/0007_pdf_context_state.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {

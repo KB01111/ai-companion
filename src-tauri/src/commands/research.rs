@@ -73,7 +73,14 @@ pub async fn describe_attachment(
                 if ctx.token.is_cancelled() {
                     return Err(AppError::InvalidInput("Vision cancelled.".into()));
                 }
-                db.with(|c| crate::storage::assets::save_context(c, &asset.id, &text))?;
+                db.with(|c| {
+                    crate::storage::assets::save_context_with_pdf_state(
+                        c,
+                        &asset.id,
+                        &text,
+                        (asset.mime == "application/pdf").then_some(crate::storage::assets::PdfState::Described),
+                    )
+                })?;
                 Ok(CapabilityResult::Content { parts: vec![crate::storage::models::MessagePart::Text { text }] })
             },
         )
