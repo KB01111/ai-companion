@@ -22,20 +22,22 @@ impl OAuthConfig {
     }
 }
 
-pub fn callback_code(query: &str, state: &str, issuer: &str) -> Result<String, ()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidCallback;
+pub fn callback_code(query: &str, state: &str, issuer: &str) -> Result<String, InvalidCallback> {
     let mut fields = std::collections::HashMap::new();
     for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
         if fields.insert(k.into_owned(), v.into_owned()).is_some() {
-            return Err(());
+            return Err(InvalidCallback);
         }
     }
     if fields.get("state").map(String::as_str) != Some(state)
         || fields.get("iss").map(String::as_str) != Some(issuer)
         || fields.contains_key("error")
     {
-        return Err(());
+        return Err(InvalidCallback);
     }
-    fields.remove("code").filter(|s| !s.is_empty() && s.len() <= 8192).ok_or(())
+    fields.remove("code").filter(|s| !s.is_empty() && s.len() <= 8192).ok_or(InvalidCallback)
 }
 use crate::error::{AppError, AppResult};
 use base64::Engine;
@@ -171,7 +173,7 @@ pub async fn authorize(
             let result = target
                 .filter(|_| valid)
                 .and_then(|t| t.strip_prefix("/callback?"))
-                .ok_or(())
+                .ok_or(InvalidCallback)
                 .and_then(|q| callback_code(q, &state, &config.issuer));
             let body = if result.is_ok() {
                 "Authorization received. You can close this window."

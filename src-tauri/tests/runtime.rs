@@ -541,7 +541,7 @@ async fn configured_mcp_is_a_real_named_rig_tool_with_exact_approval_and_owned_r
         id: uuid::Uuid::new_v4().to_string(),
         title: "Rig fixture MCP".into(),
         transport: Transport::Stdio {
-            program: python.into(),
+            program: python,
             args: vec![format!("{}/tests/fixtures/mcp_server.py", env!("CARGO_MANIFEST_DIR"))],
             secret_env: None,
         },

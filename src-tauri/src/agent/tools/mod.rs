@@ -6,6 +6,7 @@
 //! every precondition because the world may have changed while the user was deciding.
 
 pub mod analysis;
+pub mod automation;
 pub mod fs;
 pub mod images;
 pub mod memory;

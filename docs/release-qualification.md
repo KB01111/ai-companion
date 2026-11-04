@@ -1,7 +1,14 @@
 # Release preparation and qualification
 
-See [the 2026-11-01 verification record](verification-2026-11-01.md) for local test counts,
-the rebuilt artifact hash, actual panel screenshot, idle CPU/memory sample and remaining gates.
+See [the current Helios 0.2.0 verification record](verification-2026-11-04.md) for resulting features,
+local non-GUI evidence and precise remaining gates. Earlier screenshots and idle samples are
+historical artifact evidence, not current-branch acceptance. Task9 explicitly skipped browser,
+helper, driver, UIA and desktop launches; visual/startup/hotkey/idle/installed acceptance is unverified.
+
+Full six-package Python analysis is **KNOWN FAILED and disabled**: required pandas/_ctypes/OLE
+cannot import under the enforced MXC policy. Verified installation, strict native bounds and the
+closed5,343-file namespace do not qualify that failed stack. Schedules and restored profiles must
+not infer usability from installed files.
 
 Local and PR builds are unsigned development artifacts; their updater is off and About says
 updates are unconfigured. They must not be distributed as a production release. PR CI requires
@@ -121,4 +128,7 @@ and its asset hosts. WebView2 installation may contact Microsoft; code-signing t
 checks and OS notifications may involve Windows services. No analytics or telemetry are added.
 Updates are explicitly checked and confirmed in About. Installation blocks unsaved answers,
 quiesces active work, verifies the updater signature, and restarts; failed installation resumes
-runtime admission and can be retried. Attachment/image/voice input is outside this text release.
+runtime admission and can be retried. Attachments, images, dictation, agent voice and Realtime
+read-aloud now have explicit capability configuration and ownership controls; actual device/provider
+acceptance remains separate. Managed browser/UIA actions need explicit volatile target grants;
+current fixture passes do not establish actual platform behavior or signed helper acceptance.

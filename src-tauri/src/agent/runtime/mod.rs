@@ -614,6 +614,8 @@ struct Inner {
     jobs: Mutex<HashMap<String, jobs::JobControl>>,
     voice: Arc<crate::voice::Registry>,
     mcp: Arc<crate::integrations::client::Registry>,
+    automation: Arc<crate::automation::Registry>,
+    automation_stopping: Mutex<HashSet<String>>,
     #[cfg(test)]
     media_endpoint: Mutex<Option<String>>,
     #[cfg(test)]
@@ -699,6 +701,7 @@ impl AgentRuntime {
             self.inner.closing_temporary.lock().unwrap().extend(ids.iter().cloned());
             for id in &ids {
                 self.cancel_conversation(id);
+                self.cancel_automation_jobs(id);
             }
         }
         while ids.iter().any(|id| {
@@ -723,6 +726,7 @@ impl AgentRuntime {
             .retain(|_, j| !j.snapshot.conversation_id.as_ref().is_some_and(|id| ids.contains(id)));
         for id in &ids {
             self.inner.mcp.drain(Some(id), None).await?;
+            self.inner.automation.drain(Some(id)).await;
             self.inner.db.discard_temporary(id)?;
             self.inner.workspace_access.lock().unwrap().remove(id);
         }
@@ -751,6 +755,8 @@ impl AgentRuntime {
                 jobs: Mutex::new(HashMap::new()),
                 voice: Arc::new(crate::voice::Registry::default()),
                 mcp: Arc::new(crate::integrations::client::Registry::default()),
+                automation: Arc::new(crate::automation::Registry::default()),
+                automation_stopping: Mutex::new(HashSet::new()),
                 #[cfg(test)]
                 media_endpoint: Mutex::new(None),
                 #[cfg(test)]
@@ -792,6 +798,65 @@ impl AgentRuntime {
     }
     pub fn integrations(&self) -> Arc<crate::integrations::client::Registry> {
         self.inner.mcp.clone()
+    }
+    pub fn automation(&self) -> Arc<crate::automation::Registry> {
+        self.inner.automation.clone()
+    }
+    fn cancel_automation_jobs(&self, owner: &str) -> Vec<String> {
+        let jobs = self
+            .inner
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|j| {
+                j.snapshot.conversation_id.as_deref() == Some(owner) && j.snapshot.capability.starts_with("automation")
+            })
+            .map(|j| j.snapshot.id.clone())
+            .collect::<Vec<_>>();
+        for id in &jobs {
+            self.cancel_capability_job(id);
+        }
+        jobs
+    }
+    pub async fn stop_automation(&self, owner: &str) -> AppResult<()> {
+        let rt = self.clone();
+        let owner = owner.to_string();
+        tokio::spawn(async move {
+            let (jobs, runs) = {
+                let _guard = rt.inner.lifecycle.lock().await;
+                if !rt.inner.automation_stopping.lock().unwrap().insert(owner.clone()) {
+                    return Err(AppError::InvalidInput("Automation is already stopping.".into()));
+                }
+                let jobs = rt.cancel_automation_jobs(&owner);
+                let runs = rt
+                    .inner
+                    .runs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, r)| r.conversation_id == owner)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                for id in &runs {
+                    rt.cancel_run(id);
+                }
+                (jobs, runs)
+            };
+            rt.inner.automation.drain(Some(&owner)).await;
+            while jobs.iter().any(|id| rt.inner.jobs.lock().unwrap().get(id).is_some_and(|j| !j.finished))
+                || runs.iter().any(|id| rt.inner.runs.lock().unwrap().contains_key(id))
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // A cancelled pending start may have installed a now-cancelled slot while draining.
+            rt.inner.automation.drain(Some(&owner)).await;
+            let _guard = rt.inner.lifecycle.lock().await;
+            rt.inner.automation_stopping.lock().unwrap().remove(&owner);
+            Ok(())
+        })
+        .await
+        .map_err(|_| AppError::Internal("Automation cleanup stopped unexpectedly.".into()))?
     }
     pub fn integration_tools(&self) -> Vec<Arc<dyn Tool>> {
         self.inner.mcp.tools(&self.inner.db, self.inner.secrets.clone(), "catalog")
@@ -917,6 +982,7 @@ impl AgentRuntime {
             ));
         }
         self.inner.mcp.drain(Some(id), None).await?;
+        self.inner.automation.drain(Some(id)).await;
         let id = id.to_string();
         self.inner
             .db
@@ -1250,6 +1316,7 @@ impl AgentRuntime {
         let mut native: Vec<&str> = inner.tools.all().iter().chain(mcp_tools.iter()).map(|t| t.name()).collect();
         native.push("propose_memory");
         native.extend(["generate_image", "edit_image", "run_python_analysis"]);
+        native.extend(super::tools::automation::NAMES);
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
 
@@ -2440,6 +2507,13 @@ impl RunTask {
 
     fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools = self.shared.inner.tools.all().to_vec();
+        for observe in [true, false] {
+            tools.push(Arc::new(super::tools::automation::AutomationTool::new(
+                self.shared.inner.automation.clone(),
+                self.shared.conversation_id.clone(),
+                observe,
+            )));
+        }
         tools.extend(self.shared.inner.mcp.tools(
             &self.shared.inner.db,
             self.shared.inner.secrets.clone(),

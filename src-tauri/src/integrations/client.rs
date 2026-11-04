@@ -348,6 +348,7 @@ impl Tool for McpTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }
+    #[allow(clippy::misnamed_getters)] // Tool::name must expose the scoped native name, never the untrusted remote name.
     fn name(&self) -> &str {
         &self.remote.native_name
     }

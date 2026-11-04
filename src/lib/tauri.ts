@@ -42,6 +42,16 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  automationState: (conversationId: string) => unwrap(commands.automationState(conversationId)),
+  automationWindows: (conversationId: string) => unwrap(commands.automationWindows(conversationId)),
+  automationControl: (
+    conversationId: string,
+    action: Parameters<typeof commands.automationControl>[1],
+  ) => unwrap(commands.automationControl(conversationId, action)),
+  automationPreview: (
+    conversationId: string,
+    action: Parameters<typeof commands.automationPreview>[1],
+  ) => unwrap(commands.automationPreview(conversationId, action)),
   integrationState: () => unwrap(commands.integrationState()),
   integrationAction: (action: Parameters<typeof commands.integrationAction>[0]) =>
     unwrap(commands.integrationAction(action)),

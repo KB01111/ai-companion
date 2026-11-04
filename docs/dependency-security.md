@@ -1,5 +1,11 @@
 # Dependency security
 
+## Current candidate refresh (2026-11-04)
+
+Production audit is clean after pinning **KaTeX0.18.2** across direct, rehype-katex and micromark-extension-math paths. [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7) affects earlier versions. Published rehype7.0.1/micromark3.1.0 still request^0.16, so the exact workspace override is explicitly qualified by accessible math/raw-HTML tests, a reproduced inherited-trust javascript-link/remote-image regression, the full380-test frontend suite and production build with bundled local fonts. No advisory exception was added.
+
+The current full audit still has **13 development-only advisories (7high/5moderate/1low)**; those findings below remain open. Rust cargo-deny passes advisories/bans/licenses/sources with patched rmcp1.4.0. Ordinary notices generate714 entries and the3 integrity tests pass; strict public-distribution notices still fail exactly the two attribution provenance gates documented below. These results do not establish live or signed-install acceptance.
+
 Run `pnpm audit --prod` and `cargo deny check` in `src-tauri` against the committed lockfiles.
 High and critical production advisories block release. Lower-severity exceptions must record
 applicability, mitigation and an expiry date here; there are currently no production advisory exceptions.

@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod automation;
 pub mod capabilities;
 pub mod commands;
 pub mod documents;
@@ -66,11 +67,15 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        analysis::*, app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
+        analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
         integrations::*, media::*, providers::*, research::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            automation_state,
+            automation_windows,
+            automation_control,
+            automation_preview,
             integration_state,
             integration_action,
             schedule_state,

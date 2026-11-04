@@ -9,6 +9,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	automationState: (conversationId: string) => typedError<AutomationState, CommandError>(__TAURI_INVOKE("automation_state", { conversationId })),
+	automationWindows: (conversationId: string) => typedError<NativeTarget[], CommandError>(__TAURI_INVOKE("automation_windows", { conversationId })),
+	automationControl: (conversationId: string, action: AutomationControl) => typedError<string, CommandError>(__TAURI_INVOKE("automation_control", { conversationId, action })),
+	automationPreview: (conversationId: string, action: Action) => typedError<ActionPreview, CommandError>(__TAURI_INVOKE("automation_preview", { conversationId, action })),
 	integrationState: () => typedError<ConnectorView[], CommandError>(__TAURI_INVOKE("integration_state")),
 	integrationAction: (action: IntegrationAction) => typedError<string, CommandError>(__TAURI_INVOKE("integration_action", { action })),
 	scheduleState: () => typedError<ScheduleState, CommandError>(__TAURI_INVOKE("schedule_state")),
@@ -135,6 +139,14 @@ export const events = {
 };
 
 /* Types */
+export type Action = { type: "navigate"; url: string } | { type: "click"; element: string } | { type: "fill"; element: string; text: string } | { type: "invoke"; element: string } | { type: "value"; element: string; text: string };
+
+export type ActionPreview = {
+	id: string,
+	hash: string,
+	preview: ApprovalPreview,
+};
+
 export type ActiveRunSnapshot = {
 	runId: string,
 	conversationId: string,
@@ -264,6 +276,22 @@ export type AssetRef = {
 	size: number,
 	filename: string,
 	provenance: string,
+};
+
+export type AutomationControl = { type: "install" } | { type: "startBrowser"; url: string } | { type: "grantWindow"; target: NativeTarget } | { type: "observe" } | { type: "stop" } | { type: "decide"; id: string; hash: string; approve: boolean };
+
+export type AutomationState = {
+	target: AutomationView | null,
+	runtimeInstalled: boolean,
+	runtimeVersion: string,
+};
+
+export type AutomationView = {
+	target: string,
+	grant: string,
+	observation: Observation | null,
+	history: string[],
+	expiresInSeconds: number,
 };
 
 /**  Branch controls never need alternate message bodies. */
@@ -397,6 +425,13 @@ export type DiffPreview = {
 	truncated: boolean,
 };
 
+export type Element = {
+	id: string,
+	role: string,
+	label: string,
+	editable: boolean,
+};
+
 export type ErrorCode = "database" | "not_found" | "invalid_input" | "security" | "auth" | "rate_limited" | "network" | "timeout" | "provider" | "cancelled" | "not_configured" | "io" | "internal";
 
 /**  What the webview reports after running a frontend tool. */
@@ -488,12 +523,28 @@ export type ModelSettings = {
 	contextWindow: number | null,
 };
 
+export type NativeTarget = {
+	window: string,
+	pid: number,
+	created: string,
+	executable: string,
+	title: string,
+	rootId: string,
+};
+
 export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
 
 export type OAuthConfig = {
 	issuer: string,
 	clientId: string,
 	scope: string,
+};
+
+export type Observation = {
+	revision: string,
+	location: string,
+	elements: Element[],
+	screenshot: string | null,
 };
 
 export type OutputSelection = {

@@ -7,6 +7,10 @@
     "companion"
   ],
   "permissions": [
+    "allow-automation-state",
+    "allow-automation-windows",
+    "allow-automation-control",
+    "allow-automation-preview",
     "allow-integration-state",
     "allow-integration-action",
     "allow-schedule-state",

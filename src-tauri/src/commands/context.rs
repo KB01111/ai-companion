@@ -39,6 +39,7 @@ pub async fn edit_context(
     let changed = conversation_id.clone();
     let mut tools: Vec<String> = runtime.tools().infos().into_iter().map(|t| t.name.to_string()).collect();
     tools.push("propose_memory".into());
+    tools.extend(crate::agent::tools::automation::NAMES.map(str::to_string));
     tools.extend(runtime.integration_tools().iter().map(|t| t.name().to_string()));
     tools.extend(["generate_image", "edit_image"].map(str::to_string));
     tools.extend(

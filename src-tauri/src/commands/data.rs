@@ -165,6 +165,7 @@ pub async fn restore_data(
 
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)] // Seven arguments are injected native context; only delete_credentials is IPC data.
 pub async fn reset_data(
     app: AppHandle,
     db: State<'_, Db>,

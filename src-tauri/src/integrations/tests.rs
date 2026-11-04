@@ -13,7 +13,7 @@ fn stdio_fixture() -> Connector {
         id: uuid::Uuid::new_v4().to_string(),
         title: "Owned fixture".into(),
         transport: Transport::Stdio {
-            program: python.into(),
+            program: python,
             args: vec![format!("{}/tests/fixtures/mcp_server.py", env!("CARGO_MANIFEST_DIR"))],
             secret_env: Some("FIXTURE_TOKEN".into()),
         },

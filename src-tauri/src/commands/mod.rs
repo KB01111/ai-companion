@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod app;
 pub mod assets;
+pub mod automation;
 pub mod capabilities;
 pub mod chat;
 pub mod context;

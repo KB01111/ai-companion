@@ -4,7 +4,7 @@ Scope: production JavaScript; resolved Windows x64 Rust graph including optional
 
 Application code is MIT; dependencies retain their own terms. Entries reproduce distributed licence/notice files.
 
-pnpm-lock.yaml SHA-256: a36145e1711f2185b9f4c3cb4d77f27558fd8c4cf212c82d27fc8a701b57a696
+pnpm-lock.yaml SHA-256: 1493bf6f4e06a9ff0d65a227d19e9df0cf0132798c7db1436fdfb84eefac1512
 
 src-tauri/Cargo.lock SHA-256: a80fb661cb28214a677b740bcd16d1ba0e49daf19a44f4d8ea79cba1af590b47
 
@@ -4530,7 +4530,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ================================================================================
 
-JavaScript: katex@0.16.47
+JavaScript: katex@0.18.2
 
 License: MIT
 

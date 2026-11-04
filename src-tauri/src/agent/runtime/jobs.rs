@@ -264,6 +264,9 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput("Wait for existing operations or save their results first.".into()));
         }
         if let Some(owner) = &conversation {
+            if capability.starts_with("automation") && self.inner.automation_stopping.lock().unwrap().contains(owner) {
+                return Err(AppError::InvalidInput("Wait for automation to finish stopping.".into()));
+            }
             if self.inner.closing_temporary.lock().unwrap().contains(owner) {
                 return Err(AppError::NotFound("Temporary chat has closed.".into()));
             }
@@ -414,6 +417,7 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput("Save or discard the pending capability result first.".into()));
         }
         self.inner.mcp.drain(None, None).await?;
+        self.inner.automation.drain(None).await;
         Ok(())
     }
     pub async fn resolve_capability_save(&self, id: &str, discard: bool) -> AppResult<()> {
