@@ -75,14 +75,84 @@ struct Control {
 }
 pub struct Registry {
     sessions: Mutex<HashMap<String, Control>>,
+    starts: Mutex<Starts>,
     pub device_gate: Arc<tokio::sync::Semaphore>,
+}
+#[derive(Default)]
+struct Starts {
+    visible: HashMap<String, bool>,
+    pending: HashMap<String, PendingStart>,
+}
+struct PendingStart {
+    owner: String,
+    stop_on_hide: bool,
+    token: CancellationToken,
+    parent: Option<CancellationToken>,
+}
+pub(crate) struct VoiceStart {
+    registry: Arc<Registry>,
+    id: String,
+}
+impl VoiceStart {
+    fn activate(&self, parent: &CancellationToken) -> AppResult<()> {
+        let mut starts = self.registry.starts.lock().unwrap();
+        let allowed = starts.pending.get(&self.id).is_some_and(|p| {
+            !p.token.is_cancelled() && (!p.stop_on_hide || starts.visible.get(&p.owner) != Some(&false))
+        });
+        if !allowed {
+            parent.cancel();
+            return Err(AppError::InvalidInput("Voice start cancelled because its window was hidden.".into()));
+        }
+        starts.pending.get_mut(&self.id).unwrap().parent = Some(parent.clone());
+        Ok(())
+    }
+}
+impl Drop for VoiceStart {
+    fn drop(&mut self) {
+        self.registry.starts.lock().unwrap().pending.remove(&self.id);
+    }
 }
 impl Default for Registry {
     fn default() -> Self {
-        Self { sessions: Mutex::new(HashMap::new()), device_gate: Arc::new(tokio::sync::Semaphore::new(1)) }
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            starts: Mutex::new(Starts::default()),
+            device_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        }
     }
 }
 impl Registry {
+    /// Reserve before awaiting job admission; a later show cannot resurrect a cancelled start.
+    pub(crate) fn reserve(
+        self: &Arc<Self>,
+        owner: &str,
+        stop_on_hide: bool,
+        initially_visible: bool,
+    ) -> AppResult<VoiceStart> {
+        let mut starts = self.starts.lock().unwrap();
+        let visible = *starts.visible.entry(owner.into()).or_insert(initially_visible);
+        if stop_on_hide && !visible {
+            return Err(AppError::InvalidInput("Show the window before starting voice.".into()));
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        starts.pending.insert(
+            id.clone(),
+            PendingStart { owner: owner.into(), stop_on_hide, token: CancellationToken::new(), parent: None },
+        );
+        Ok(VoiceStart { registry: self.clone(), id })
+    }
+    pub(crate) fn visibility(&self, owner: &str, visible: bool) {
+        let mut starts = self.starts.lock().unwrap();
+        starts.visible.insert(owner.into(), visible);
+        if !visible {
+            for pending in starts.pending.values().filter(|p| p.owner == owner && p.stop_on_hide) {
+                pending.token.cancel();
+                if let Some(parent) = &pending.parent {
+                    parent.cancel();
+                }
+            }
+        }
+    }
     pub fn list(&self) -> Vec<VoiceSnapshot> {
         self.sessions.lock().unwrap().values().map(|c| c.snapshot.clone()).collect()
     }
@@ -166,6 +236,7 @@ pub struct SessionInput {
     pub observer: VoiceObserver,
     pub sink: Arc<dyn EventSink>,
     pub permit: tokio::sync::OwnedSemaphorePermit,
+    pub(crate) start: VoiceStart,
 }
 #[async_trait::async_trait]
 trait VoiceIo: Send + Sync {
@@ -206,7 +277,9 @@ pub async fn session(ctx: JobContext, input: SessionInput) -> AppResult<Capabili
     session_with(ctx, input, Arc::new(NativeVoiceIo)).await
 }
 async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>) -> AppResult<CapabilityResult> {
-    let SessionInput { runtime, registry, db, profile, owner, window, key, options, observer, sink, permit } = input;
+    let SessionInput { runtime, registry, db, profile, owner, window, key, options, observer, sink, permit, start } =
+        input;
+    start.activate(&ctx.token)?;
     let pcm = Arc::new(Mutex::new(PcmBuffer::default()));
     let (tx, mut rx) = tokio::sync::mpsc::channel(8);
     let device = ctx.token.child_token();
@@ -241,6 +314,10 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
     let device_io = io.clone();
     ctx.track_device(move || {
         let _permit = permit;
+        if device.is_cancelled() {
+            let _ = ready.send(Err(AppError::InvalidInput("Voice start cancelled.".into())));
+            return;
+        }
         device_io.device(work_pcm, mode != VoiceMode::ReadAloud, mode != VoiceMode::Dictation, name, device, ready);
     });
     ready_rx.await.map_err(|_| AppError::InvalidInput("Audio device initialization stopped.".into()))??;

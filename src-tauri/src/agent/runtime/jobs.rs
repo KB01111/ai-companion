@@ -65,6 +65,21 @@ impl JobContext {
                 !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner)
             })
     }
+    /// Registration and Stop share this lock; the token stays linked even if Stop races the
+    /// subsequent run insertion. A caller cannot manufacture this backend-owned proof.
+    pub(super) fn register_child(&self, runtime: &AgentRuntime, owner: &str, id: &str) -> AppResult<CancellationToken> {
+        if !Arc::ptr_eq(&self.runtime.inner, &runtime.inner) {
+            return Err(AppError::Security("Voice session no longer owns this conversation.".into()));
+        }
+        let mut jobs = runtime.inner.jobs.lock().unwrap();
+        let job = jobs
+            .get_mut(&self.id)
+            .filter(|j| !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner))
+            .ok_or_else(|| AppError::Security("Voice session no longer owns this conversation.".into()))?;
+        let token = job.token.child_token();
+        job.children.push(id.into());
+        Ok(token)
+    }
     pub(crate) async fn agent_turn(
         &self,
         request: StartRunRequest,

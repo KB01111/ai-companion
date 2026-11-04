@@ -64,6 +64,11 @@ pub async fn start_voice(
         )
     })?;
     let window = caller.label().to_string();
+    let start = registry.reserve(
+        &window,
+        options.stop_on_hide,
+        caller.is_visible().map_err(|_| AppError::Internal("Could not read voice window visibility.".into()))?,
+    )?;
     let sink = Arc::new(crate::shared_state::WindowRunSink {
         app: app.clone(),
         owner_window: window.clone(),
@@ -86,6 +91,7 @@ pub async fn start_voice(
         observer,
         sink,
         permit,
+        start,
     };
     let app = caller.app_handle().clone();
     Ok(runtime

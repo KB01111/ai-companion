@@ -615,6 +615,8 @@ struct Inner {
     voice: Arc<crate::voice::Registry>,
     #[cfg(test)]
     media_endpoint: Mutex<Option<String>>,
+    #[cfg(test)]
+    parent_admission_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     closing_temporary: Mutex<HashSet<String>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
@@ -748,6 +750,8 @@ impl AgentRuntime {
                 voice: Arc::new(crate::voice::Registry::default()),
                 #[cfg(test)]
                 media_endpoint: Mutex::new(None),
+                #[cfg(test)]
+                parent_admission_pause: Mutex::new(None),
                 closing_temporary: Mutex::new(HashSet::new()),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
@@ -790,7 +794,25 @@ impl AgentRuntime {
     pub(crate) fn media_fixture(&self, endpoint: String) {
         *self.inner.media_endpoint.lock().unwrap() = Some(endpoint);
     }
+    #[cfg(test)]
+    pub(crate) fn pause_parent_admission(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, observe) = oneshot::channel();
+        let (resume, wait) = oneshot::channel();
+        *self.inner.parent_admission_pause.lock().unwrap() = Some((entered, wait));
+        (observe, resume)
+    }
+    #[cfg(test)]
+    pub(crate) async fn hold_voice_admission(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.lifecycle.lock().await
+    }
     pub fn voice_window_hidden(&self, owner: &str) {
+        self.voice_window_visibility(owner, false);
+    }
+    pub fn voice_window_visibility(&self, owner: &str, visible: bool) {
+        self.inner.voice.visibility(owner, visible);
+        if visible {
+            return;
+        }
         for id in self.inner.voice.hidden(owner) {
             self.cancel_capability_job(&id);
         }
@@ -1144,6 +1166,14 @@ impl AgentRuntime {
         if parent.is_some() && !owns {
             return Err(AppError::Security("Voice session no longer owns this conversation.".into()));
         }
+        #[cfg(test)]
+        if parent.is_some() {
+            let pause = inner.parent_admission_pause.lock().unwrap().take();
+            if let Some((entered, resume)) = pause {
+                let _ = entered.send(());
+                let _ = resume.await;
+            }
+        }
         if self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == req.conversation_id)
             || (self.has_capability(&req.conversation_id) && !owns)
         {
@@ -1242,7 +1272,13 @@ impl AgentRuntime {
         })?;
 
         // Admission is held through registration and persistence; a second caller cannot supersede it.
-        let token = CancellationToken::new();
+        if inner.runs.lock().unwrap().contains_key(&req.run_id) {
+            return Err(AppError::InvalidInput("run id is already in use".into()));
+        }
+        let token = match parent {
+            Some(parent) => parent.register_child(self, &req.conversation_id, &req.run_id)?,
+            None => CancellationToken::new(),
+        };
         let persistence_error = Arc::new(Mutex::new(None));
         {
             let mut runs = inner.runs.lock().unwrap();
@@ -1257,9 +1293,6 @@ impl AgentRuntime {
                     persistence_error: persistence_error.clone(),
                 },
             );
-        }
-        if let Some(parent) = parent {
-            inner.jobs.lock().unwrap().get_mut(parent.id()).unwrap().children.push(req.run_id.clone());
         }
         if self.take_early_cancel(&req.run_id) {
             token.cancel();

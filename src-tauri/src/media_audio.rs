@@ -127,6 +127,10 @@ pub fn run_device(
     cancel: tokio_util::sync::CancellationToken,
     ready: tokio::sync::oneshot::Sender<AppResult<()>>,
 ) -> AppResult<()> {
+    if cancel.is_cancelled() {
+        let _ = ready.send(Err(AppError::InvalidInput("Voice start cancelled.".into())));
+        return Ok(());
+    }
     let host = cpal::default_host();
     let streams = (|| {
         let mic = if input {
@@ -212,14 +216,44 @@ where
         )
         .map_err(|_| device_error())
 }
+struct OutputResampler {
+    rate: u64,
+    phase: u64,
+}
+impl OutputResampler {
+    fn new(rate: u32) -> Self {
+        assert!(rate > 0);
+        Self { rate: rate as u64, phase: 0 }
+    }
+    fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(
+        &mut self,
+        pcm: &mut PcmBuffer,
+        samples: &mut [T],
+        channels: usize,
+    ) {
+        for frame in samples.chunks_exact_mut(channels) {
+            // A held source sample is read from the queue, so interruption cannot leave stale
+            // cached audio. Advance all samples due at this device frame's ending boundary.
+            let current = pcm.output.front().map_or(0.0, |sample| *sample as f32 / i16::MAX as f32);
+            self.phase += RATE as u64;
+            let due = (self.phase / self.rate) as usize;
+            self.phase %= self.rate;
+            for _ in 0..due.min(pcm.output.len()) {
+                pcm.output();
+            }
+            for sample in frame {
+                *sample = T::from_sample(current);
+            }
+        }
+    }
+}
 fn output_stream<T>(device: &cpal::Device, config: &cpal::StreamConfig, pcm: SharedPcm) -> AppResult<cpal::Stream>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
     let channels = config.channels as usize;
     let rate = config.sample_rate as u64;
-    let mut phase = rate;
-    let mut current = 0.0;
+    let mut resampler = OutputResampler::new(config.sample_rate);
     let errors = pcm.clone();
     device
         .build_output_stream(
@@ -228,16 +262,7 @@ where
                 let mut b = pcm.lock().unwrap();
                 let before = b.played;
                 let frames = samples.len() / channels;
-                for frame in samples.chunks_exact_mut(channels) {
-                    if phase >= rate {
-                        phase -= rate;
-                        current = b.output();
-                    }
-                    phase += RATE as u64;
-                    for sample in frame {
-                        *sample = T::from_sample(current);
-                    }
-                }
+                resampler.render(&mut b, samples, channels);
                 if b.played > before {
                     let timestamp = info.timestamp();
                     let latency = timestamp
@@ -259,6 +284,32 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_output_resampling_keeps_duration_and_interruption_offsets_at_all_supported_rates() {
+        for rate in [16_000, 24_000, 44_100, 48_000] {
+            let mut b = PcmBuffer::default();
+            b.queue(&vec![32; RATE * 2]).unwrap();
+            let mut output = OutputResampler::new(rate);
+            // Exercise callback-sized fragments, including boundaries with fractional source phase.
+            let mut frames = rate as usize / 4;
+            while frames > 0 {
+                let n = frames.min(137);
+                output.render(&mut b, &mut vec![0.0f32; n * 2], 2);
+                frames -= n;
+            }
+            assert_eq!(b.played, RATE / 4, "source duration drift at {rate} Hz");
+            assert_eq!(b.interrupt(), 250, "interruption offset at {rate} Hz");
+            let mut silence = [1.0f32; 8];
+            output.render(&mut b, &mut silence, 2);
+            assert!(silence.iter().all(|s| *s == 0.0), "held audio after interruption at {rate}");
+            let mut b = PcmBuffer::default();
+            b.queue(&vec![32; RATE * 2]).unwrap();
+            let mut output = OutputResampler::new(rate);
+            output.render(&mut b, &mut vec![0.0f32; rate as usize * 2], 2);
+            assert_eq!(b.queued(), 0, "one second of source must finish in one second at {rate}");
+            assert_eq!(b.interrupt(), 1000);
+        }
+    }
     #[test]
     fn synthetic_device_pcm_resamples_recording_mutes_and_never_saves_raw_audio() {
         let mut b = PcmBuffer { recording: true, ..Default::default() };

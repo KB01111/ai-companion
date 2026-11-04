@@ -36,6 +36,78 @@ fn options() -> VoiceOptions {
         context: vec![ContextItem { description: "current UI".into(), value: "companion".into() }],
     }
 }
+#[tokio::test]
+async fn stop_during_parent_proof_gap_cannot_register_or_dispatch_child_while_device_drains() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(30))
+                .set_body_raw(reply(json!({"role":"assistant","content":"late"}), "stop"), "text/event-stream"),
+        )
+        .mount(&server)
+        .await;
+    let db = Db::open_in_memory().unwrap();
+    db.with(|c| {
+        conversations::create(c, "gap", Some("openrouter"), Some("openai/gpt-4o-mini"), None)?;
+        Ok(())
+    })
+    .unwrap();
+    let rt = runtime(db, &server.uri());
+    let (proof_tx, proof_rx) = tokio::sync::oneshot::channel();
+    let (device_release, device_wait) = std::sync::mpsc::channel();
+    let (device_entered, device_ready) = tokio::sync::oneshot::channel();
+    let id = rt
+        .start_capability_job("voice", Some("gap".into()), None, move |ctx| async move {
+            ctx.track_device(move || {
+                let _ = device_entered.send(());
+                let _ = device_wait.recv();
+            });
+            let _ = proof_tx.send(ctx);
+            std::future::pending::<AppResult<CapabilityResult>>().await
+        })
+        .await
+        .unwrap();
+    let proof = proof_rx.await.unwrap();
+    device_ready.await.unwrap();
+    let (entered, resume) = rt.pause_parent_admission();
+    let admission = tokio::spawn(async move {
+        proof
+            .agent_turn(
+                StartRunRequest {
+                    run_id: "gap-child".into(),
+                    conversation_id: "gap".into(),
+                    user_message: UserMessageInput {
+                        id: "gap-user".into(),
+                        parent_id: None,
+                        text: "Do not dispatch after Stop".into(),
+                        parts: None,
+                    },
+                    assistant_message_id: "gap-answer".into(),
+                    frontend_tools: vec![],
+                    context: vec![],
+                },
+                Arc::new(VecSink::default()),
+                "main",
+            )
+            .await
+    });
+    entered.await.unwrap();
+    rt.cancel_capability_job(&id);
+    resume.send(()).unwrap();
+    let result = admission.await.unwrap();
+    tokio::task::yield_now().await;
+    let active = rt.active_run_count();
+    let requests = server.received_requests().await.unwrap().len();
+    let still_owned = rt.is_running("gap");
+    device_release.send(()).unwrap();
+    let job = finished(&rt, &id).await;
+    assert!(result.is_err(), "cancelled parent must reject its delayed child admission");
+    assert_eq!(active, 0);
+    assert_eq!(requests, 0);
+    assert!(still_owned, "device drain retains parent admission");
+    assert_eq!(job.status, JobStatus::Cancelled);
+}
 fn runtime(db: Db, endpoint: &str) -> AgentRuntime {
     db.with(|c| kv::set(c, "providerEndpoints", &json!({"openrouter":format!("{endpoint}/v1")}))).unwrap();
     let secrets = Arc::new(MemoryStore::default());
@@ -482,6 +554,99 @@ struct SyntheticVoiceIo {
     transcription: String,
     deny: bool,
 }
+struct CountedVoiceIo {
+    inner: SyntheticVoiceIo,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+#[async_trait::async_trait]
+impl VoiceIo for CountedVoiceIo {
+    fn device(
+        &self,
+        pcm: SharedPcm,
+        input: bool,
+        output: bool,
+        name: Option<String>,
+        cancel: CancellationToken,
+        ready: tokio::sync::oneshot::Sender<AppResult<()>>,
+    ) {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.device(pcm, input, output, name, cancel, ready);
+    }
+    async fn transcribe(&self, key: &str, wav: Vec<u8>, cancel: &CancellationToken) -> AppResult<String> {
+        self.inner.transcribe(key, wav, cancel).await
+    }
+    async fn speak(&self, key: &str, text: &str, pcm: SharedPcm, cancel: &CancellationToken) -> AppResult<String> {
+        self.inner.speak(key, text, pcm, cancel).await
+    }
+}
+#[tokio::test]
+async fn pending_voice_start_respects_owner_hide_before_admission_and_explicit_background_mode() {
+    for stop_on_hide in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("companion.db")).unwrap();
+        db.with(|c| {
+            conversations::create(c, "pending", None, None, None)?;
+            Ok(())
+        })
+        .unwrap();
+        let rt = runtime(db.clone(), "http://127.0.0.1:1");
+        let registry = rt.voice_registry();
+        let mut options = options();
+        options.mode = VoiceMode::Dictation;
+        options.stop_on_hide = stop_on_hide;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let events = observed.clone();
+        let input = SessionInput {
+            runtime: rt.clone(),
+            registry: registry.clone(),
+            db,
+            profile: dir.path().into(),
+            owner: "pending".into(),
+            window: "main".into(),
+            key: "fixture-media-only".into(),
+            options,
+            observer: Arc::new(move |s| events.lock().unwrap().push(s)),
+            sink: Arc::new(VecSink::default()),
+            permit: registry.device_gate.clone().try_acquire_owned().unwrap(),
+            start: registry.reserve("main", stop_on_hide, true).unwrap(),
+        };
+        let admission = rt.hold_voice_admission().await;
+        let start_rt = rt.clone();
+        let (queued, queued_rx) = tokio::sync::oneshot::channel();
+        let io = Arc::new(CountedVoiceIo {
+            inner: SyntheticVoiceIo { transcription: "http://127.0.0.1:1/never".into(), deny: false },
+            calls: calls.clone(),
+        });
+        let start = tokio::spawn(async move {
+            let _ = queued.send(());
+            start_rt
+                .start_capability_job("voice", Some("pending".into()), None, move |ctx| session_with(ctx, input, io))
+                .await
+        });
+        queued_rx.await.unwrap();
+        rt.voice_window_hidden("main");
+        drop(admission);
+        let id = start.await.unwrap().unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if observed.lock().unwrap().iter().any(|s| s.phase == "recording") {
+                break;
+            }
+            if rt.capability_jobs().await.unwrap().iter().any(|j| j.id == id && j.status != JobStatus::Running) {
+                break;
+            }
+            assert!(Instant::now() < until);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let recorded = observed.lock().unwrap().iter().any(|s| s.phase == "recording");
+        rt.cancel_capability_job(&id);
+        finished(&rt, &id).await;
+        assert_eq!(recorded, !stop_on_hide, "pending stop-on-hide start recorded after its owner hid");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), usize::from(!stop_on_hide));
+        assert!(registry.device_gate.clone().try_acquire_owned().is_ok());
+    }
+}
 #[async_trait::async_trait]
 impl VoiceIo for SyntheticVoiceIo {
     fn device(
@@ -558,6 +723,7 @@ async fn synthetic_dictation_session_actual_http_persists_text_and_raw_audio_onl
             observer: Arc::new(move |s| events.lock().unwrap().push(s)),
             sink: Arc::new(VecSink::default()),
             permit,
+            start: registry.reserve("main", true, true).unwrap(),
         };
         let io = Arc::new(SyntheticVoiceIo { transcription: server.uri(), deny: false });
         let id = rt
@@ -631,6 +797,7 @@ async fn synthetic_device_permission_denial_and_stop_discard_unfinished_recordin
             observer: Arc::new(|_| {}),
             sink: Arc::new(VecSink::default()),
             permit: registry.device_gate.clone().try_acquire_owned().unwrap(),
+            start: registry.reserve("main", true, true).unwrap(),
         };
         let io = Arc::new(SyntheticVoiceIo { transcription: "http://127.0.0.1:1/never".into(), deny });
         let id = rt
