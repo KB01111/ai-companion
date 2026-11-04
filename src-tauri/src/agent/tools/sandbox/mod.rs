@@ -47,6 +47,8 @@ pub const MAX_OUTPUT_BYTES: usize = 32 * 1024;
 /// Everything a backend needs to run one command. Paths are absolute and already validated.
 #[derive(Debug, Clone)]
 pub struct SandboxJob {
+    /// Analysis-only host enforcement; absent for the existing approved command tool.
+    pub limits: Option<SandboxLimits>,
     pub command: String,
     pub backend: SandboxBackendChoice,
     /// Mounted read-only (process container only).
@@ -57,6 +59,37 @@ pub struct SandboxJob {
     pub scratch_dir: PathBuf,
     pub timeout: Duration,
     pub max_output_bytes: usize,
+}
+
+pub(crate) type GateRelease = Arc<dyn Fn(&Path) -> Result<(), ToolError> + Send + Sync>;
+#[derive(Clone)]
+pub struct SandboxLimits {
+    pub readonly_paths: Vec<PathBuf>,
+    pub memory_bytes: usize,
+    pub scratch_bytes: u64,
+    pub scratch_files: usize,
+    pub startup_gate: PathBuf,
+    pub(crate) release_gate: Option<GateRelease>,
+}
+impl std::fmt::Debug for SandboxLimits {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SandboxLimits")
+            .field("memory_bytes", &self.memory_bytes)
+            .field("scratch_bytes", &self.scratch_bytes)
+            .finish_non_exhaustive()
+    }
+}
+impl SandboxLimits {
+    pub fn analysis(runtime: PathBuf, scratch: &Path) -> Self {
+        Self {
+            readonly_paths: vec![runtime],
+            memory_bytes: 2 * 1024 * 1024 * 1024,
+            scratch_bytes: 128 * 1024 * 1024,
+            scratch_files: 512,
+            startup_gate: scratch.join(".limits-ready"),
+            release_gate: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -461,6 +494,7 @@ impl Tool for SandboxTool {
             .backend
             .run(
                 SandboxJob {
+                    limits: None,
                     command,
                     backend: approved,
                     workspace_root,

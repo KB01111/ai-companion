@@ -271,6 +271,7 @@ async fn output_is_capped_while_it_is_produced() {
     let scratch = env.scratch_root.join("run-manual");
     std::fs::create_dir_all(&scratch).unwrap();
     let job = SandboxJob {
+        limits: None,
         command: format!("cmd /c \"for /l %i in (1,1,3000) do @echo {}\"", "a".repeat(60)),
         backend: SandboxBackendChoice::ProcessContainer,
         workspace_root: Some(env.ws.clone()),

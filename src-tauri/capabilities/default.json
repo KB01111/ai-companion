@@ -7,6 +7,12 @@
     "companion"
   ],
   "permissions": [
+    "allow-analysis-runtime-status",
+    "allow-install-analysis-runtime",
+    "allow-analysis-action",
+    "allow-artifact-page",
+    "allow-artifact-versions",
+    "allow-revise-artifact",
     "allow-image-action",
     "allow-image-gallery",
     "allow-list-audio-devices",

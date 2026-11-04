@@ -5,6 +5,7 @@ import { api, errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { SourcePanel } from "./SourcePanel";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
+import { ArtifactInspector } from "@/features/analysis/AnalysisControls";
 
 function AssetCard({ asset }: { asset: AssetRef }) {
   const [preview, setPreview] = useState<string>();
@@ -168,6 +169,7 @@ export function ContentData({ data }: { data: MessagePart }) {
             {data.artifact.title} · Version {data.artifact.version}
           </p>
           <AssetCard key={data.artifact.asset.id} asset={data.artifact.asset} />
+          <ArtifactInspector artifact={data.artifact} />
         </section>
       );
     case "reasoning-summary":

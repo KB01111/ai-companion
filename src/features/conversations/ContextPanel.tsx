@@ -30,6 +30,7 @@ const interfaceTools = [
   "propose_memory",
   "generate_image",
   "edit_image",
+  "run_python_analysis",
   "app_set_theme",
   "app_set_window_mode",
   "app_open_settings",

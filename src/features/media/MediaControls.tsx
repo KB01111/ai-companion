@@ -23,6 +23,7 @@ import {
 import { copilotBridge } from "@/copilot/bridge";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 import { ContentData } from "@/components/chat/ContentData";
+import { AnalysisControls } from "@/features/analysis/AnalysisControls";
 
 export function MediaControls() {
   const selected = useAuiState((s) => s.threadListItem.remoteId);
@@ -43,6 +44,7 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
   const [refs, setRefs] = useState<AssetRef[]>([]);
   const [previous, setPrevious] = useState<string | null>(null);
   const [gallery, setGallery] = useState<ArtifactVersion[]>([]);
+  const [galleryCursor, setGalleryCursor] = useState<string | null>(null);
   const [dictations, setDictations] = useState<CapabilityJob[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -109,6 +111,7 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
     setRefs([]);
     setPrevious(null);
     setGallery([]);
+    setGalleryCursor(null);
     void api
       .getCapabilityProfile()
       .then((p) => setEnabled(p.openaiKeySet))
@@ -116,9 +119,14 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
     if (which === "image")
       action(async () => {
         const id = await owner();
-        const result = await api.imageGallery(id);
-        if (aui.threadListItem().getState().remoteId === id && !closedTemporaryChats.get().has(id))
-          setGallery(result);
+        const result = await api.artifactPage(id, null, true);
+        if (
+          aui.threadListItem().getState().remoteId === id &&
+          !closedTemporaryChats.get().has(id)
+        ) {
+          setGallery(result.items);
+          setGalleryCursor(result.nextCursor);
+        }
       });
     if (which === "voice")
       void api
@@ -192,6 +200,7 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
   };
   return (
     <>
+      <AnalysisControls />
       <Button
         type="button"
         variant="ghost"
@@ -476,12 +485,14 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
                 onClick={() =>
                   action(async () => {
                     const id = await owner();
-                    const result = await api.imageGallery(id);
+                    const result = await api.artifactPage(id, null, true);
                     if (
                       !closedTemporaryChats.get().has(id) &&
                       aui.threadListItem().getState().remoteId === id
-                    )
-                      setGallery(result);
+                    ) {
+                      setGallery(result.items);
+                      setGalleryCursor(result.nextCursor);
+                    }
                   })
                 }
               >
@@ -502,6 +513,27 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
                   </Button>
                 </section>
               ))}
+              {galleryCursor && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() =>
+                    action(async () => {
+                      const id = await owner();
+                      const result = await api.artifactPage(id, galleryCursor, true);
+                      if (
+                        !closedTemporaryChats.get().has(id) &&
+                        aui.threadListItem().getState().remoteId === id
+                      ) {
+                        setGallery((old) => [...old, ...result.items]);
+                        setGalleryCursor(result.nextCursor);
+                      }
+                    })
+                  }
+                >
+                  Load more images
+                </Button>
+              )}
             </>
           )}
           {error && (

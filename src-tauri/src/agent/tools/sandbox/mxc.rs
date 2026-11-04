@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SandboxBackend, SandboxJob, SandboxRun};
 use crate::{agent::tools::ToolError, security::redact::redact, settings::SandboxBackendChoice};
+mod limits;
 
 /// How often the wait loop looks at the process, the cancel token and the clock.
 const POLL: Duration = Duration::from_millis(20);
@@ -120,7 +121,12 @@ pub(super) fn build_request(job: &SandboxJob) -> mxc::ContainerRequest {
             });
             req.network = Some(network(mxc::NetworkAction::Deny));
             req.filesystem = Some(mxc::FilesystemPolicy {
-                readonly_paths: job.workspace_root.iter().map(|p| lossy(p)).collect(),
+                readonly_paths: job
+                    .workspace_root
+                    .iter()
+                    .chain(job.limits.iter().flat_map(|l| l.readonly_paths.iter()))
+                    .map(|p| lossy(p))
+                    .collect(),
                 readwrite_paths: vec![lossy(&job.scratch_dir)],
                 denied_paths: Vec::new(),
                 clear_policy_on_exit: Some(true),
@@ -213,6 +219,44 @@ fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRu
     let started = Instant::now();
     let mut process = mxc::spawn(build_request(&job), mxc::SpawnOptions::default()).map_err(|e| map_error(&e))?;
 
+    let _limits = if let Some(limits) = &job.limits {
+        let attach = (|| {
+            if job.backend != SandboxBackendChoice::ProcessContainer
+                || limits.startup_gate != job.scratch_dir.join(".limits-ready")
+            {
+                return Err(ToolError::Denied("Analysis requires a bounded process container.".into()));
+            }
+            let lease = limits::ProcessLimits::attach(process.id(), limits.memory_bytes)?;
+            if cancel.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
+            if started.elapsed() >= job.timeout {
+                return Err(ToolError::Failed("Analysis timed out during trusted startup, before user code.".into()));
+            }
+            if let Some(release) = &limits.release_gate {
+                release(&limits.startup_gate)?;
+            } else {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&limits.startup_gate)
+                    .map_err(|_| ToolError::Failed("Could not release the analysis startup gate.".into()))?;
+            }
+            // Cancellation after gate creation is still linked to the same process lease/wait loop.
+            Ok(lease)
+        })();
+        match attach {
+            Ok(lease) => Some(lease),
+            Err(error) => {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
+
     // Closing stdin up front means a command that reads it sees end-of-file instead of waiting.
     drop(process.take_stdin());
     let stdout_closer = process.stdout_closer();
@@ -225,6 +269,10 @@ fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRu
     let exit_code = loop {
         if cancel.is_cancelled() {
             let _ = process.kill();
+            if job.limits.is_some() {
+                let _ = process.wait();
+                return Err(ToolError::Cancelled);
+            }
             wait_until(Instant::now() + KILL_GRACE, || matches!(process.try_wait(), Ok(Some(_)) | Err(_)));
             return Err(ToolError::Cancelled);
         }
@@ -233,12 +281,26 @@ fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRu
             Ok(None) => {}
             Err(e) => {
                 let _ = process.kill();
+                if job.limits.is_some() {
+                    let _ = process.wait();
+                }
                 return Err(ToolError::Failed(redact(&format!("could not wait for the command: {e}"))));
+            }
+        }
+        if let Some(limits) = &job.limits {
+            if let Err(error) = limits::scratch_usage(&job.scratch_dir, limits.scratch_bytes, limits.scratch_files) {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error);
             }
         }
         if Instant::now() >= deadline {
             timed_out = true;
             let _ = process.kill();
+            if job.limits.is_some() {
+                let _ = process.wait();
+                break None;
+            }
             wait_until(Instant::now() + KILL_GRACE, || matches!(process.try_wait(), Ok(Some(_)) | Err(_)));
             break None;
         }
@@ -281,6 +343,7 @@ mod tests {
 
     fn job(backend: SandboxBackendChoice) -> SandboxJob {
         SandboxJob {
+            limits: None,
             command: "cmd /c dir".into(),
             backend,
             workspace_root: Some(PathBuf::from(r"C:\ws")),

@@ -930,6 +930,20 @@ impl AgentRuntime {
         let _admission = self.inner.lifecycle.lock().await;
         let access = self.workspace_access(id);
         self.cancel_conversation(id);
+        let analysis_jobs: Vec<String> = self
+            .inner
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|job| {
+                job.snapshot.capability == "python-analysis" && job.snapshot.conversation_id.as_deref() == Some(id)
+            })
+            .map(|job| job.snapshot.id.clone())
+            .collect();
+        for job in analysis_jobs {
+            self.cancel_capability_job(&job);
+        }
         // Native tasks own read guards through their real blocking operations. Approval waits do not.
         let mut generation = access.write().await;
         *generation += 1;
@@ -1026,10 +1040,9 @@ impl AgentRuntime {
 
     /// Request cancellation. Safe to call before `start_run` has returned or after the run ended.
     pub fn cancel_run(&self, run_id: &str) {
-        let token = self.inner.runs.lock().unwrap().get(run_id).map(|r| r.token.clone());
+        let token = self.inner.runs.lock().unwrap().get(run_id).map(|r| r.token.cancel());
         match token {
-            Some(t) => {
-                t.cancel();
+            Some(()) => {
                 self.inner.approvals.cancel_run(run_id);
             }
             None => {
@@ -1225,7 +1238,7 @@ impl AgentRuntime {
         }
         let mut native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
         native.push("propose_memory");
-        native.extend(["generate_image", "edit_image"]);
+        native.extend(["generate_image", "edit_image", "run_python_analysis"]);
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
 
@@ -1683,8 +1696,11 @@ impl RunShared {
     /// The body of every tool Rig dispatches: validate, gate on approval, execute, record.
     async fn run_tool(&self, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
         // Keep version allocation, publication and its checkpoint in one ordered image action.
-        let _image =
-            if matches!(name, "generate_image" | "edit_image") { Some(self.image_work.lock().await) } else { None };
+        let _image = if matches!(name, "generate_image" | "edit_image" | "run_python_analysis") {
+            Some(self.image_work.lock().await)
+        } else {
+            None
+        };
         let id = self
             .state
             .lock()
@@ -1877,6 +1893,13 @@ impl RunShared {
 
         let outcome = match result {
             Ok(value) => {
+                if name == "run_python_analysis" {
+                    if let Some(parts) =
+                        value.get("parts").cloned().and_then(|v| serde_json::from_value::<Vec<MessagePart>>(v).ok())
+                    {
+                        self.state.lock().unwrap().parts.extend(parts);
+                    }
+                }
                 if matches!(name, "generate_image" | "edit_image") {
                     if let Some(artifact) = value
                         .get("artifact")
@@ -2407,6 +2430,34 @@ impl RunTask {
     fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools = self.shared.inner.tools.all().to_vec();
         if let Ok(Some(profile)) = self.shared.db.profile_path() {
+            if let Ok(Some(runtime_profile)) = self.shared.inner.db.profile_path() {
+                if crate::analysis::usable(&runtime_profile) {
+                    let shared = self.shared.clone();
+                    let gate: crate::agent::tools::sandbox::GateRelease = Arc::new(move |path| {
+                        let runs = shared.inner.runs.lock().unwrap();
+                        // Voice-parent Stop cancels the linked token under the jobs registry.
+                        let _parent_jobs = shared.inner.jobs.lock().unwrap();
+                        if shared.token.is_cancelled()
+                            || runs.get(&shared.run_id).is_none_or(|r| r.token.is_cancelled())
+                        {
+                            return Err(ToolError::Cancelled);
+                        }
+                        std::fs::OpenOptions::new()
+                            .write(true)
+                            .create_new(true)
+                            .open(path)
+                            .map_err(|_| ToolError::Failed("Could not release analysis startup gate.".into()))?;
+                        Ok(())
+                    });
+                    tools.push(Arc::new(super::tools::analysis::PythonAnalysis::new(
+                        self.shared.db.clone(),
+                        self.shared.conversation_id.clone(),
+                        profile.clone(),
+                        runtime_profile,
+                        gate,
+                    )));
+                }
+            }
             for edit in [false, true] {
                 let tool = super::tools::images::ImageTool::new(
                     edit,

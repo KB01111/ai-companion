@@ -9,6 +9,12 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	analysisRuntimeStatus: () => typedError<AnalysisRuntimeStatus, CommandError>(__TAURI_INVOKE("analysis_runtime_status")),
+	installAnalysisRuntime: () => typedError<string, CommandError>(__TAURI_INVOKE("install_analysis_runtime")),
+	analysisAction: (conversationId: string, request: AnalysisRequest) => typedError<string, CommandError>(__TAURI_INVOKE("analysis_action", { conversationId, request })),
+	artifactPage: (conversationId: string, after: string | null, images: boolean) => typedError<ArtifactPage, CommandError>(__TAURI_INVOKE("artifact_page", { conversationId, after, images })),
+	artifactVersions: (conversationId: string, id: string, before: number | null) => typedError<ArtifactVersion[], CommandError>(__TAURI_INVOKE("artifact_versions", { conversationId, id, before })),
+	reviseArtifact: (conversationId: string, id: string, baseVersion: number, revision: Revision) => typedError<string, CommandError>(__TAURI_INVOKE("revise_artifact", { conversationId, id, baseVersion, revision })),
 	imageAction: (conversationId: string, request: ImageRequest) => typedError<string, CommandError>(__TAURI_INVOKE("image_action", { conversationId, request })),
 	imageGallery: (conversationId: string) => typedError<ArtifactVersion[], CommandError>(__TAURI_INVOKE("image_gallery", { conversationId })),
 	listAudioDevices: () => typedError<string[], CommandError>(__TAURI_INVOKE("list_audio_devices")),
@@ -167,6 +173,23 @@ export type AgentObservation = {
 	event: AgentEvent,
 };
 
+export type AnalysisRequest = {
+	code: string,
+	inputIds: string[],
+	outputs: OutputSelection[],
+	timeoutSeconds: number,
+};
+
+export type AnalysisRuntimeStatus = {
+	id: string,
+	installed: boolean,
+	usable: boolean,
+	supported: boolean,
+	guidance: string | null,
+	downloadBytes: number,
+	packages: string[],
+};
+
 export type AppInfo = {
 	name: string,
 	version: string,
@@ -213,6 +236,11 @@ export type ApprovalPreview = {
 	/**  Plain-language statement of the effect. */
 	effect: string,
 	diff: DiffPreview | null,
+};
+
+export type ArtifactPage = {
+	items: ArtifactVersion[],
+	nextCursor: string | null,
 };
 
 export type ArtifactVersion = {
@@ -440,6 +468,12 @@ export type ModelSettings = {
 
 export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
 
+export type OutputSelection = {
+	filename: string,
+	artifactId: string | null,
+	baseVersion: number | null,
+};
+
 export type PermissionLevel = 
 /**  Reads inside the approved workspace; runs without asking. */
 "read" | 
@@ -484,6 +518,8 @@ export type ProviderStatus = {
 	defaultEndpoint: string,
 	customEndpoint: boolean,
 };
+
+export type Revision = { type: "text"; value: string } | { type: "restore"; value: number };
 
 /**  Which Microsoft Execution Container backend runs sandboxed commands. */
 export type SandboxBackendChoice = 

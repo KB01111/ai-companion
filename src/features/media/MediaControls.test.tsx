@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   control: vi.fn().mockResolvedValue(undefined),
   image: vi.fn().mockResolvedValue("image-job"),
   gallery: vi.fn().mockResolvedValue([]),
+  page: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
   sessions: vi.fn().mockResolvedValue([]),
   profile: vi.fn().mockResolvedValue({ openaiKeySet: true }),
   text: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("@/lib/tauri", () => ({
     voiceControl: mocks.control,
     imageAction: mocks.image,
     imageGallery: mocks.gallery,
+    artifactPage: mocks.page,
     listVoiceSessions: mocks.sessions,
     getCapabilityProfile: mocks.profile,
     listAudioDevices: vi.fn().mockResolvedValue([]),
@@ -38,6 +40,18 @@ beforeEach(() => {
   mocks.sessions.mockResolvedValue([]);
   mocks.jobs.mockResolvedValue([]);
   mocks.profile.mockResolvedValue({ openaiKeySet: true });
+  mocks.page.mockResolvedValue({ items: [], nextCursor: null });
+});
+it("loads image gallery through bounded artifact pages", async () => {
+  mocks.page
+    .mockResolvedValueOnce({ items: [], nextCursor: "older" })
+    .mockResolvedValue({ items: [], nextCursor: null });
+  render(<MediaControls />);
+  fireEvent.click(screen.getByRole("button", { name: "Images" }));
+  const more = await screen.findByRole("button", { name: "Load more images" });
+  expect(mocks.page).toHaveBeenCalledWith("chat", null, true);
+  fireEvent.click(more);
+  await waitFor(() => expect(mocks.page).toHaveBeenLastCalledWith("chat", "older", true));
 });
 it("starts explicit dictation with raw recording opt-in and native lifecycle configuration", async () => {
   render(<MediaControls />);

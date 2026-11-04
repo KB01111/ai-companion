@@ -64,6 +64,17 @@ fn archive(bytes: &[u8], cancel: &CancellationToken) -> AppResult<HashMap<String
     }
     Ok(files)
 }
+/// PPTX is retained/downloaded only. Validate the bounded package without following relationships.
+pub(crate) fn validate_pptx(bytes: &[u8], cancel: &CancellationToken) -> AppResult<()> {
+    let files = archive(bytes, cancel)?;
+    if xml(files.get("[Content_Types].xml").ok_or_else(invalid)?)?.root_element().tag_name().name() != "Types"
+        || xml(files.get("ppt/presentation.xml").ok_or_else(invalid)?)?.root_element().tag_name().name()
+            != "presentation"
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 
 pub(crate) struct PdfContext {
     pub text: String,

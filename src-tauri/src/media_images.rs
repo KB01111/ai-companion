@@ -2,26 +2,12 @@
 use crate::{
     error::{AppError, AppResult},
     media_http::ImageRequest,
-    storage::{
-        assets, messages,
-        models::{ArtifactVersion, MessagePart},
-        Db,
-    },
+    storage::{artifacts, assets, models::ArtifactVersion, Db},
 };
 use std::path::Path;
 use tokio_util::sync::CancellationToken;
 pub fn gallery(db: &Db, owner: &str) -> AppResult<Vec<ArtifactVersion>> {
-    db.with(|c| {
-        crate::storage::conversations::get(c, owner)?;
-        Ok(messages::list_for_conversation(c, owner)?
-            .into_iter()
-            .flat_map(|m| m.parts)
-            .filter_map(|p| match p {
-                MessagePart::Artifact { artifact } if artifact.asset.mime.starts_with("image/") => Some(artifact),
-                _ => None,
-            })
-            .collect())
-    })
+    db.with(|c| Ok(artifacts::page(c, owner, None, true)?.items))
 }
 pub struct PreparedImage {
     pub references: Vec<(String, String, Vec<u8>)>,
@@ -50,12 +36,7 @@ pub fn prepare(
         references.push((a.filename, a.mime, bytes));
     }
     let (id, version) = if let Some(previous) = &request.previous_artifact_id {
-        let v = gallery(db, owner)?
-            .iter()
-            .filter(|a| a.id == *previous)
-            .map(|a| a.version)
-            .max()
-            .ok_or_else(|| AppError::NotFound("Image version does not belong to this chat.".into()))?;
+        let v = db.with(|c| Ok(artifacts::get(c, owner, previous, None)?.version))?;
         (
             previous.clone(),
             v.checked_add(1).ok_or_else(|| AppError::InvalidInput("Image version limit reached.".into()))?,
@@ -75,12 +56,21 @@ pub fn persist(
     cancel: &CancellationToken,
 ) -> AppResult<ArtifactVersion> {
     let (id, version) = identity;
-    let mut asset =
-        db.with(|c| assets::import_cancellable(c, profile, owner, &format!("image-v{version}.png"), &png[..], cancel))?;
-    asset.provenance = "openai-image-generation".into();
     db.with(|c| {
-        c.execute("UPDATE assets SET provenance=?1 WHERE id=?2", rusqlite::params![asset.provenance, asset.id])?;
-        Ok(())
-    })?;
-    Ok(ArtifactVersion { id, version, title: request.prompt.chars().take(100).collect(), asset })
+        let tx = c.transaction()?;
+        if version > 1 {
+            artifacts::check_base(&tx, owner, &id, version - 1)?;
+        }
+        let mut asset =
+            assets::import_cancellable(&tx, profile, owner, &format!("image-v{version}.png"), &png[..], cancel)?;
+        asset.provenance = "openai-image-generation".into();
+        tx.execute("UPDATE assets SET provenance=?1 WHERE id=?2", rusqlite::params![asset.provenance, asset.id])?;
+        let artifact = ArtifactVersion { id, version, title: request.prompt.chars().take(100).collect(), asset };
+        // The admitted run/job's canonical Artifact checkpoint publishes the index.
+        if cancel.is_cancelled() {
+            return Err(AppError::InvalidInput("Image operation cancelled.".into()));
+        }
+        tx.commit()?;
+        Ok(artifact)
+    })
 }

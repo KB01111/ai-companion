@@ -477,12 +477,15 @@ async fn selected_rig_image_tools_require_approval_use_service_http_and_preserve
             sink.events()
         );
         let gallery = crate::media_images::gallery(&db, "images").unwrap();
-        assert_eq!(gallery.len(), version as usize);
-        assert_eq!(gallery.last().unwrap().version, version);
+        assert_eq!(gallery.len(), 1);
+        assert_eq!(gallery[0].version, version);
         assert_eq!(db.with(|c| assets::read(c, dir.path(), "images", &gallery[0].asset.id)).unwrap(), png);
+        let history = db.with(|c| crate::storage::artifacts::versions(c, "images", &gallery[0].id, None)).unwrap();
+        assert_eq!(history.len(), version as usize);
         if version == 2 {
-            assert_eq!(gallery[0].id, gallery[1].id);
-            assert_ne!(gallery[0].asset.id, gallery[1].asset.id);
+            assert_eq!(history[0].id, history[1].id);
+            assert_ne!(history[0].asset.id, history[1].asset.id);
+            assert_eq!(db.with(|c| assets::read(c, dir.path(), "images", &history[1].asset.id)).unwrap(), png);
         }
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 2);
@@ -499,7 +502,14 @@ async fn selected_rig_image_tools_require_approval_use_service_http_and_preserve
     let source = crate::media_images::gallery(&db, "images").unwrap();
     let fork = db.with(|c| messages::fork(c, "images", &conversations::head(c, "images")?.unwrap())).unwrap();
     let forked = crate::media_images::gallery(&db, &fork.id).unwrap();
-    assert_eq!(forked.len(), 2);
+    assert_eq!(forked.len(), 1);
+    let source_versions = db.with(|c| crate::storage::artifacts::versions(c, "images", &source[0].id, None)).unwrap();
+    let fork_versions = db.with(|c| crate::storage::artifacts::versions(c, &fork.id, &forked[0].id, None)).unwrap();
+    assert_eq!(fork_versions.len(), 2);
+    for (original, copy) in source_versions.iter().zip(&fork_versions) {
+        assert_ne!(original.asset.id, copy.asset.id);
+        assert_eq!(db.with(|c| assets::read(c, dir.path(), &fork.id, &copy.asset.id)).unwrap(), png);
+    }
     for (original, copy) in source.iter().zip(&forked) {
         assert_eq!(copy.asset.conversation_id, fork.id);
         assert_ne!(original.asset.id, copy.asset.id);

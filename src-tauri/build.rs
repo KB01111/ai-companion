@@ -4,6 +4,12 @@
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
+    "analysis_runtime_status",
+    "install_analysis_runtime",
+    "analysis_action",
+    "artifact_page",
+    "artifact_versions",
+    "revise_artifact",
     "image_action",
     "image_gallery",
     "list_audio_devices",

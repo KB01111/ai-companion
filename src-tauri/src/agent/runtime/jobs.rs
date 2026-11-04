@@ -52,6 +52,20 @@ pub(super) struct JobControl {
 }
 
 impl JobContext {
+    /// Stop and gate release linearize on the same private registry lock.
+    pub(crate) fn analysis_gate(&self) -> crate::agent::tools::sandbox::GateRelease {
+        let ctx = self.clone();
+        Arc::new(move |path| {
+            let jobs = ctx.runtime.inner.jobs.lock().unwrap();
+            if ctx.token.is_cancelled() || !jobs.get(&ctx.id).is_some_and(|j| !j.finished && !j.token.is_cancelled()) {
+                return Err(crate::agent::tools::ToolError::Cancelled);
+            }
+            std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|_| {
+                crate::agent::tools::ToolError::Failed("Could not release the analysis startup gate.".into())
+            })?;
+            Ok(())
+        })
+    }
     pub(crate) fn track_device(&self, work: impl FnOnce() + Send + 'static) {
         self.work.lock().unwrap().push(tokio::task::spawn_blocking(work));
     }
@@ -102,8 +116,23 @@ impl JobContext {
         &self,
         work: impl FnOnce() -> AppResult<T> + Send + 'static,
     ) -> AppResult<T> {
+        let owner = self
+            .runtime
+            .inner
+            .jobs
+            .lock()
+            .unwrap()
+            .get(&self.id)
+            .filter(|job| job.snapshot.capability == "python-analysis")
+            .and_then(|job| job.snapshot.conversation_id.clone());
+        let workspace_access =
+            if let Some(owner) = owner { Some(self.runtime.workspace_access(&owner).read_owned().await) } else { None };
+        if self.token.is_cancelled() {
+            return Err(AppError::InvalidInput("Operation cancelled before processing.".into()));
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let handle = tokio::task::spawn_blocking(move || {
+            let _workspace_access = workspace_access;
             let _ = tx.send(work());
         });
         self.work.lock().unwrap().push(handle);
@@ -401,6 +430,168 @@ impl AgentRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn artifact_failed_final_save_retains_bytes_without_publishing_then_retries_once() {
+        use crate::storage::{artifacts, assets, models::ArtifactVersion};
+        let rt = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().to_path_buf();
+        let db = rt.inner.db.clone();
+        db.with(|c|{let asset=assets::import(c,&profile,"c","report.md",&b"original"[..])?;artifacts::record(c,"c",&ArtifactVersion{id:"doc".into(),version:1,title:"Report".into(),asset})?;c.execute_batch("CREATE TRIGGER fail_artifact_save BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL,'fixture save failure'); END;")?;Ok(())}).unwrap();
+        let work_db = db.clone();
+        let id = rt
+            .start_capability_job("artifact-edit", Some("c".into()), None, move |ctx| async move {
+                let token = ctx.token.clone();
+                let artifact = ctx
+                    .blocking(move || {
+                        artifacts::revise(
+                            &work_db,
+                            &profile,
+                            "c",
+                            "doc",
+                            1,
+                            artifacts::Revision::Text("changed".into()),
+                            &token,
+                        )
+                    })
+                    .await?;
+                Ok(CapabilityResult::Content { parts: vec![MessagePart::Artifact { artifact }] })
+            })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !rt.unsaved_capabilities() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        db.with(|c| {
+            assert_eq!(artifacts::get(c, "c", "doc", None)?.version, 1);
+            c.execute_batch("DROP TRIGGER fail_artifact_save")?;
+            Ok(())
+        })
+        .unwrap();
+        rt.resolve_capability_save(&id, false).await.unwrap();
+        db.with(|c| {
+            assert_eq!(artifacts::get(c, "c", "doc", None)?.version, 2);
+            assert_eq!(artifacts::versions(c, "c", "doc", None)?.len(), 2);
+            assert_eq!(messages::list_for_conversation(c, "c")?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+        assert!(rt.resolve_capability_save(&id, false).await.is_err());
+    }
+    #[tokio::test]
+    async fn analysis_stop_after_output_staging_does_not_publish_a_version() {
+        use crate::storage::{artifacts, assets, models::ArtifactVersion};
+        let rt = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().to_path_buf();
+        let db = rt.inner.db.clone();
+        db.with(|c| {
+            let asset = assets::import(c, &profile, "c", "report.md", &b"original"[..])?;
+            artifacts::record(c, "c", &ArtifactVersion { id: "doc".into(), version: 1, title: "Report".into(), asset })
+        })
+        .unwrap();
+        let (staged_tx, staged_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let work_db = db.clone();
+        let id = rt
+            .start_capability_job("python-analysis", Some("c".into()), None, move |ctx| async move {
+                let token = ctx.token.clone();
+                let artifact = ctx
+                    .blocking(move || {
+                        let artifact = artifacts::revise(
+                            &work_db,
+                            &profile,
+                            "c",
+                            "doc",
+                            1,
+                            artifacts::Revision::Text("changed".into()),
+                            &token,
+                        )?;
+                        let _ = staged_tx.send(());
+                        release_rx.recv().unwrap();
+                        Ok(artifact)
+                    })
+                    .await?;
+                Ok(CapabilityResult::Content { parts: vec![MessagePart::Artifact { artifact }] })
+            })
+            .await
+            .unwrap();
+        staged_rx.await.unwrap();
+        rt.cancel_capability_job(&id);
+        release_tx.send(()).unwrap();
+        rt.prepare_data_change().await.unwrap();
+        db.with(|c| {
+            assert_eq!(
+                artifacts::get(c, "c", "doc", None)?.version,
+                1,
+                "cancelled staged output must not become a published version"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+    #[tokio::test]
+    async fn analysis_workspace_revocation_cancels_and_waits_for_real_blocking_work() {
+        let rt = runtime();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let id = rt
+            .start_capability_job("python-analysis", Some("c".into()), None, move |ctx| async move {
+                ctx.blocking(move || {
+                    let _ = started_tx.send(());
+                    release_rx.recv().unwrap();
+                    Ok(())
+                })
+                .await?;
+                Ok(CapabilityResult::Content { parts: vec![] })
+            })
+            .await
+            .unwrap();
+        started_rx.await.unwrap();
+        let worker = rt.clone();
+        let change = tokio::spawn(async move { worker.set_workspace("c", None).await });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let finished_early = change.is_finished();
+        let cancelled = rt.inner.jobs.lock().unwrap().get(&id).is_some_and(|j| j.token.is_cancelled());
+        release_tx.send(()).unwrap();
+        change.await.unwrap().unwrap();
+        rt.prepare_data_change().await.unwrap();
+        assert!(!finished_early, "workspace revocation returned before actual analysis work stopped");
+        assert!(cancelled, "workspace revocation must Stop analysis, not wait for its full timeout");
+    }
+    #[tokio::test]
+    async fn analysis_stop_before_native_gate_never_releases_user_code() {
+        let rt = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let gate_path = dir.path().join(".limits-ready");
+        let check_path = gate_path.clone();
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let id = rt
+            .start_capability_job("python-analysis", Some("c".into()), None, move |ctx| async move {
+                let gate = ctx.analysis_gate();
+                ctx.blocking(move || {
+                    let _ = ready_tx.send(());
+                    release_rx.recv().unwrap();
+                    assert!(matches!(gate(&gate_path), Err(crate::agent::tools::ToolError::Cancelled)));
+                    Ok(())
+                })
+                .await?;
+                Ok(CapabilityResult::Content { parts: vec![] })
+            })
+            .await
+            .unwrap();
+        ready_rx.await.unwrap();
+        rt.cancel_capability_job(&id);
+        assert!(rt.is_running("c"));
+        release_tx.send(()).unwrap();
+        rt.prepare_data_change().await.unwrap();
+        assert!(!check_path.exists());
+    }
     #[tokio::test]
     async fn imported_asset_job_persists_without_an_empty_assistant_turn_and_keeps_context() {
         let rt = runtime();

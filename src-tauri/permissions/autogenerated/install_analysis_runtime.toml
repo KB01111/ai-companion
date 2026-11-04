@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-install-analysis-runtime"
+description = "Enables the install_analysis_runtime command without any pre-configured scope."
+commands.allow = ["install_analysis_runtime"]
+
+[[permission]]
+identifier = "deny-install-analysis-runtime"
+description = "Denies the install_analysis_runtime command without any pre-configured scope."
+commands.deny = ["install_analysis_runtime"]

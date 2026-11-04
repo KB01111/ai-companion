@@ -40,6 +40,19 @@ pub fn get(conn: &Connection, id: &str) -> AppResult<Option<StoredMessage>> {
 
 /// Insert or update a message. A message id can never move to a different conversation.
 pub fn upsert(conn: &Connection, msg: &StoredMessage) -> AppResult<()> {
+    conn.execute_batch("SAVEPOINT helios_message_upsert")?;
+    match upsert_inner(conn, msg) {
+        Ok(()) => {
+            conn.execute_batch("RELEASE helios_message_upsert")?;
+            Ok(())
+        }
+        Err(error) => {
+            conn.execute_batch("ROLLBACK TO helios_message_upsert; RELEASE helios_message_upsert")?;
+            Err(error)
+        }
+    }
+}
+fn upsert_inner(conn: &Connection, msg: &StoredMessage) -> AppResult<()> {
     super::assets::validate_parts(conn, &msg.conversation_id, &msg.parts)?;
     if let Some(existing) = get(conn, &msg.id)? {
         if existing.conversation_id != msg.conversation_id {
@@ -84,6 +97,11 @@ pub fn upsert(conn: &Connection, msg: &StoredMessage) -> AppResult<()> {
             if msg.created_at > 0 { msg.created_at } else { now_ms() },
         ],
     )?;
+    for part in &msg.parts {
+        if let super::models::MessagePart::Artifact { artifact } = part {
+            super::artifacts::record(conn, &msg.conversation_id, artifact)?;
+        }
+    }
     Ok(())
 }
 

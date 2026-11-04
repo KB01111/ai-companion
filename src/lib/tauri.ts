@@ -42,6 +42,22 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  analysisRuntimeStatus: () => unwrap(commands.analysisRuntimeStatus()),
+  installAnalysisRuntime: () => unwrap(commands.installAnalysisRuntime()),
+  analysisAction: (
+    conversationId: string,
+    request: Parameters<typeof commands.analysisAction>[1],
+  ) => unwrap(commands.analysisAction(conversationId, request)),
+  artifactPage: (conversationId: string, after: string | null, images: boolean) =>
+    unwrap(commands.artifactPage(conversationId, after, images)),
+  artifactVersions: (conversationId: string, id: string, before: number | null) =>
+    unwrap(commands.artifactVersions(conversationId, id, before)),
+  reviseArtifact: (
+    conversationId: string,
+    id: string,
+    baseVersion: number,
+    revision: Parameters<typeof commands.reviseArtifact>[3],
+  ) => unwrap(commands.reviseArtifact(conversationId, id, baseVersion, revision)),
   imageAction: (conversationId: string, request: Parameters<typeof commands.imageAction>[1]) =>
     unwrap(commands.imageAction(conversationId, request)),
   imageGallery: (conversationId: string) => unwrap(commands.imageGallery(conversationId)),

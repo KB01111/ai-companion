@@ -66,10 +66,16 @@ pub fn import_cancellable(
         drop(out);
         let bytes = fs::read(&stage)?;
         validate_bytes(mime, &bytes)?;
+        if mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" {
+            crate::documents::validate_pptx(&bytes, cancel)?;
+        }
         let observation = if mime == "application/pdf" {
             let context = crate::documents::prepare_pdf(filename, &bytes, cancel)?;
             Some((context.text, Some(if context.requires_visual { PdfState::Visual } else { PdfState::Text })))
-        } else if mime == "text/plain" || mime.contains("officedocument") {
+        } else if mime == "text/plain"
+            || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            || mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        {
             Some((crate::documents::extract(filename, mime, &bytes, cancel)?, None))
         } else {
             None
@@ -263,6 +269,7 @@ fn mime_for(filename: &str) -> AppResult<&'static str> {
         | "ps1" => Ok("text/plain"),
         "docx" => Ok("application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         "xlsx" => Ok("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        "pptx" => Ok("application/vnd.openxmlformats-officedocument.presentationml.presentation"),
         "png" => Ok("image/png"),
         "jpg" | "jpeg" => Ok("image/jpeg"),
         "webp" => Ok("image/webp"),
@@ -270,7 +277,8 @@ fn mime_for(filename: &str) -> AppResult<&'static str> {
         "wav" => Ok("audio/wav"),
         "mp3" => Ok("audio/mpeg"),
         _ => Err(AppError::InvalidInput(
-            "Supported attachments: UTF-8 text/source, CSV, DOCX, XLSX, PNG, JPEG, WebP, PDF, WAV and MP3.".into(),
+            "Supported attachments: UTF-8 text/source, CSV, DOCX, XLSX, PPTX, PNG, JPEG, WebP, PDF, WAV and MP3."
+                .into(),
         )),
     }
 }
@@ -284,6 +292,7 @@ fn validate_bytes(mime: &str, bytes: &[u8]) -> AppResult<()> {
         "application/pdf" => bytes.starts_with(b"%PDF-"),
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => bytes.starts_with(b"PK\x03\x04"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => bytes.starts_with(b"PK\x03\x04"),
         "audio/wav" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
         "audio/mpeg" => bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] & 0xe0 == 0xe0),
         _ => false,

@@ -5,6 +5,7 @@
 //! (`Gate`), and `execute` performs the effect from the *prepared* parameters only, re-checking
 //! every precondition because the world may have changed while the user was deciding.
 
+pub mod analysis;
 pub mod fs;
 pub mod images;
 pub mod memory;

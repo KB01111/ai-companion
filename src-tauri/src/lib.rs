@@ -7,6 +7,7 @@
 //! * `commands`: the IPC surface, exported to TypeScript by tauri-specta.
 
 pub mod agent;
+pub mod analysis;
 pub mod capabilities;
 pub mod commands;
 pub mod documents;
@@ -65,11 +66,17 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, media::*, providers::*,
-        research::*,
+        analysis::*, app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, media::*,
+        providers::*, research::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            analysis_runtime_status,
+            install_analysis_runtime,
+            analysis_action,
+            artifact_page,
+            artifact_versions,
+            revise_artifact,
             image_action,
             image_gallery,
             list_audio_devices,
@@ -315,6 +322,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let sandbox_backend = sandbox::default_backend();
     let sandbox_dir = data_dir.join("sandbox");
     sandbox::purge_stale_scratch(&sandbox_dir);
+    sandbox::purge_stale_scratch(&data_dir.join("analysis-scratch"));
     let sandbox_tool = SandboxTool::new(
         sandbox_backend.clone(),
         {

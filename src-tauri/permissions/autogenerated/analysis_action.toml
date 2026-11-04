@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-analysis-action"
+description = "Enables the analysis_action command without any pre-configured scope."
+commands.allow = ["analysis_action"]
+
+[[permission]]
+identifier = "deny-analysis-action"
+description = "Denies the analysis_action command without any pre-configured scope."
+commands.deny = ["analysis_action"]
