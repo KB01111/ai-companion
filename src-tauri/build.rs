@@ -4,6 +4,10 @@
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
+    "get_context",
+    "edit_context",
+    "create_temporary_chat",
+    "close_temporary_chats",
     "open_external",
     "app_ready",
     "capture_screenshot",

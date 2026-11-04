@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { events, type CapabilityJob } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 export function isUnresolvedCapabilityJob(job: CapabilityJob): boolean {
   return job.status === "running" || (job.error?.startsWith("Result not saved") ?? false);
@@ -20,10 +21,16 @@ export function useCapabilityJobs() {
     let alive = true;
     let stop: (() => void) | undefined;
     const observed = new Map<string, CapabilityJob>();
+    const visible = (job: CapabilityJob) =>
+      !job.conversationId || !closedTemporaryChats.get().has(job.conversationId);
+    const unsubscribeClosed = closedTemporaryChats.subscribe(() => {
+      for (const [id, job] of observed) if (!visible(job)) observed.delete(id);
+      setJobs((previous) => previous.filter(visible));
+    });
     let loading = true;
     void events.capabilityJobChanged
       .listen(({ payload }) => {
-        if (!alive) return;
+        if (!alive || !visible(payload.job)) return;
         if (loading) observed.set(payload.job.id, payload.job);
         setJobs((previous) =>
           limitResolvedHistory([payload.job, ...previous.filter((j) => j.id !== payload.job.id)]),
@@ -40,7 +47,7 @@ export function useCapabilityJobs() {
           setJobs(
             limitResolvedHistory([
               ...observed.values(),
-              ...saved.filter((j) => !observed.has(j.id)),
+              ...saved.filter((j) => !observed.has(j.id) && visible(j)),
             ]),
           );
         }
@@ -53,6 +60,7 @@ export function useCapabilityJobs() {
     return () => {
       alive = false;
       stop?.();
+      unsubscribeClosed();
     };
   }, []);
   return { jobs, error };

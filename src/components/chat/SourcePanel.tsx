@@ -9,13 +9,19 @@ export function SourcePanel({ sources }: { sources: readonly Citation[] }) {
       <ol className="mt-2 space-y-3">
         {sources.map((source) => (
           <li key={source.id}>
-            <button
-              className="text-left text-primary underline underline-offset-2"
-              onClick={() => void api.openExternal(source.url).catch(() => undefined)}
-            >
-              {source.title}
-            </button>
-            <p className="break-all text-xs text-muted-foreground">{source.url}</p>
+            {source.url.startsWith("helios-knowledge:") ? (
+              <p className="font-medium">{source.title}</p>
+            ) : (
+              <button
+                className="text-left text-primary underline underline-offset-2"
+                onClick={() => void api.openExternal(source.url).catch(() => undefined)}
+              >
+                {source.title}
+              </button>
+            )}
+            <p className="break-all text-xs text-muted-foreground">
+              {source.url.startsWith("helios-knowledge:") ? "Local project knowledge" : source.url}
+            </p>
             {source.retrievedAt && (
               <p className="text-xs text-muted-foreground">
                 Retrieved {new Date(source.retrievedAt).toLocaleString()}

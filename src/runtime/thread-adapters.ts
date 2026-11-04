@@ -26,9 +26,14 @@ import { api } from "@/lib/tauri";
 import { fromBackendParts } from "./run-content";
 import { storedAttachments } from "./asset-attachments";
 import { loadPagedHistory, rememberDisplayedBoundary } from "./paged-history";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 /** assistant-ui hands out a local id until a thread is initialised; map it to the conversation. */
 const localToRemote = new Map<string, string>();
+closedTemporaryChats.subscribe(() => {
+  for (const [local, remote] of localToRemote)
+    if (closedTemporaryChats.get().has(remote)) localToRemote.delete(local);
+});
 
 export function resolveConversationId(threadId: string | undefined): string | undefined {
   return threadId === undefined ? undefined : (localToRemote.get(threadId) ?? threadId);
@@ -176,6 +181,7 @@ export const threadListAdapter: RemoteThreadListAdapter = {
   },
 
   async fetch(threadId) {
+    if (closedTemporaryChats.get().has(threadId)) throw new Error("Temporary chat has closed.");
     const conversation = await api.getConversation(threadId);
     putConversation(conversation);
     return {

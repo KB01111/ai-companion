@@ -41,6 +41,11 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  getContext: (id: string) => unwrap(commands.getContext(id)),
+  editContext: (id: string, action: Parameters<typeof commands.editContext>[1]) =>
+    unwrap(commands.editContext(id, action)),
+  createTemporaryChat: () => unwrap(commands.createTemporaryChat()),
+  closeTemporaryChats: () => unwrap(commands.closeTemporaryChats()),
   researchAction: (conversationId: string, input: string, extract: boolean) =>
     unwrap(commands.researchAction(conversationId, input, extract)),
   describeAttachment: (conversationId: string, id: string) =>

@@ -9,6 +9,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	getContext: (conversationId: string) => typedError<ContextState, CommandError>(__TAURI_INVOKE("get_context", { conversationId })),
+	editContext: (conversationId: string, action: ContextAction) => typedError<ContextState, CommandError>(__TAURI_INVOKE("edit_context", { conversationId, action })),
+	createTemporaryChat: () => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_temporary_chat")),
+	closeTemporaryChats: () => typedError<null, CommandError>(__TAURI_INVOKE("close_temporary_chats")),
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
 	captureScreenshot: (conversationId: string) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("capture_screenshot", { conversationId })),
@@ -266,6 +270,13 @@ export type CapabilityResult = { type: "connection"; models: string[] } | { type
 
 export type CapabilityService = "openai" | "tavily";
 
+export type ChatConfig = {
+	projectId: string | null,
+	presetId: string | null,
+	instructions: string,
+	reasoning: string | null,
+};
+
 export type Citation = {
 	id: string,
 	url: string,
@@ -280,9 +291,25 @@ export type CommandError = {
 	message: string,
 };
 
+export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null };
+
 export type ContextItem = {
 	description: string,
 	value: string,
+};
+
+export type ContextState = {
+	config: ChatConfig,
+	projects: Project[],
+	presets: Preset[],
+	memories: Memory[],
+	knowledge: Knowledge[],
+	summaries: Summary[],
+	usedMemoryIds: string[],
+	usedMemories: MemoryUse[],
+	citations: Citation[],
+	temporary: boolean,
+	metadata: ModelMetadata,
 };
 
 export type ConversationPage = {
@@ -335,7 +362,33 @@ export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
 export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 
+export type Knowledge = {
+	id: string,
+	projectId: string,
+	assetId: string,
+	filename: string,
+};
+
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+
+export type Memory = {
+	id: string,
+	scope: string,
+	scopeId: string | null,
+	body: string,
+	status: string,
+	sourceConversationId: string | null,
+	sourceMessageId: string | null,
+	revision: number,
+};
+
+export type MemoryUse = {
+	id: string,
+	revision: number,
+	scope: string,
+	sourceConversationId: string | null,
+	sourceMessageId: string | null,
+};
 
 /**
  *  One piece of message content. The shape mirrors assistant-ui's content parts so the frontend
@@ -351,6 +404,13 @@ export type ModelInfo = {
 	id: string,
 	name: string | null,
 	contextWindow: number | null,
+};
+
+export type ModelMetadata = {
+	contextWindow: number | null,
+	vision: boolean,
+	reasoningLevels: string[],
+	source: string,
 };
 
 /**
@@ -377,9 +437,26 @@ export type PresentationChanged = {
 	mode: Presentation,
 };
 
+export type Preset = {
+	id: string,
+	name: string,
+	instructions: string,
+	tools: string[],
+	provider: string | null,
+	model: string | null,
+	knowledgeIds: string[],
+};
+
 export type PreviewField = {
 	label: string,
 	value: string,
+};
+
+export type Project = {
+	id: string,
+	title: string,
+	instructions: string,
+	libraryId: string,
 };
 
 export type ProviderId = "openai" | "anthropic" | "openrouter";
@@ -479,6 +556,12 @@ export type StoredMessage = {
 	usage: Usage | null,
 	error: string | null,
 	createdAt: number,
+};
+
+export type Summary = {
+	headId: string,
+	messageIds: string[],
+	body: string,
 };
 
 export type Theme = "system" | "dark" | "light";

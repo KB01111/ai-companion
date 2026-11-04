@@ -2,15 +2,28 @@ import type { BranchPage, ThreadSnapshot } from "@/bindings";
 import { putConversation } from "@/features/conversations/conversation-store";
 import { Store } from "@/lib/store";
 import { api } from "@/lib/tauri";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 export const historyPages = new Store<Record<string, BranchPage>>({});
 const requests = new Map<string, number>();
 const latestLoads = new Map<string, Promise<BranchPage>>();
 const displayedParents = new Map<string, string | null>();
+closedTemporaryChats.subscribe(() => {
+  const closed = closedTemporaryChats.get();
+  for (const id of closed) {
+    requests.delete(id);
+    latestLoads.delete(id);
+    displayedParents.delete(id);
+  }
+  historyPages.update((all) =>
+    Object.fromEntries(Object.entries(all).filter(([id]) => !closed.has(id))),
+  );
+});
 export function rememberDisplayedBoundary(snapshot: ThreadSnapshot): void {
   displayedParents.set(snapshot.conversation.id, snapshot.messages[0]?.parentId ?? null);
 }
 function commit(id: string, page: BranchPage, token: number): BranchPage | Promise<BranchPage> {
+  if (closedTemporaryChats.get().has(id)) throw new Error("Temporary chat has closed.");
   // A mount load and shared invalidation can overlap. Both callers must receive the newest
   // committed page; rejecting the mount load would leave assistant-ui in a false error state.
   if (requests.get(id) !== token) return latestLoads.get(id)!;

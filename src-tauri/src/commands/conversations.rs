@@ -60,6 +60,7 @@ pub async fn archived_conversation_page(
 pub async fn set_conversation_archived(app: AppHandle, db: State<'_, Db>, id: String, archived: bool) -> CmdResult<()> {
     check_id(&id)?;
     let changed = id.clone();
+    let db = db.for_conversation(&id)?;
     db.call(move |c| conversations::set_archived(c, &id, archived)).await?;
     crate::shared_state::SharedStateChanged::history(&app, &changed, false);
     Ok(())
@@ -70,6 +71,7 @@ pub async fn set_conversation_archived(app: AppHandle, db: State<'_, Db>, id: St
 pub async fn set_conversation_pinned(app: AppHandle, db: State<'_, Db>, id: String, pinned: bool) -> CmdResult<()> {
     check_id(&id)?;
     let changed = id.clone();
+    let db = db.for_conversation(&id)?;
     db.call(move |c| conversations::set_pinned(c, &id, pinned)).await?;
     crate::shared_state::SharedStateChanged::history(&app, &changed, false);
     Ok(())
@@ -117,6 +119,7 @@ pub async fn load_branch_page(
 ) -> CmdResult<crate::storage::models::BranchPage> {
     check_id(&id)?;
     let pending = runtime.unsaved_runs();
+    let db = db.for_conversation(&id)?;
     let mut page = db
         .call(move |c| {
             messages::branch_page(c, &id, head_id.as_deref(), before.as_deref(), limit.unwrap_or(40) as usize)
@@ -140,6 +143,7 @@ pub async fn load_branch_page(
 #[specta::specta]
 pub async fn get_conversation(db: State<'_, Db>, id: String) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
+    let db = db.for_conversation(&id)?;
     Ok(db.call(move |c| conversations::get(c, &id)).await?)
 }
 
@@ -179,6 +183,7 @@ pub async fn create_conversation(
 pub async fn rename_conversation(app: AppHandle, db: State<'_, Db>, id: String, title: String) -> CmdResult<()> {
     check_id(&id)?;
     let changed = id.clone();
+    let db = db.for_conversation(&id)?;
     db.call(move |c| conversations::rename(c, &id, &title)).await?;
     crate::shared_state::SharedStateChanged::history(&app, &changed, false);
     Ok(())
@@ -231,6 +236,7 @@ async fn clear_deleted_selection(settings: &SettingsStore, id: &str) -> CmdResul
 pub async fn load_thread(db: State<'_, Db>, runtime: State<'_, AgentRuntime>, id: String) -> CmdResult<ThreadSnapshot> {
     check_id(&id)?;
     let pending = runtime.unsaved_runs();
+    let db = db.for_conversation(&id)?;
     let mut snapshot = db
         .call(move |c| {
             let conversation = conversations::get(c, &id)?;
@@ -266,6 +272,7 @@ pub async fn set_conversation_model(
 ) -> CmdResult<ConversationSummary> {
     check_id(&id)?;
     let model = model.trim().to_string();
+    let db = db.for_conversation(&id)?;
     if model.is_empty() || model.chars().count() > 200 || model.chars().any(|c| c.is_control()) {
         return Err(AppError::InvalidInput("the model identifier must be 1-200 printable characters".into()).into());
     }

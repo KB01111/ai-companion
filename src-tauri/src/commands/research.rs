@@ -50,12 +50,13 @@ pub async fn describe_attachment(
     id: String,
 ) -> CmdResult<String> {
     let (key, model) = crate::vision::configuration(&db, &*secrets.0)?;
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
     let asset = db.with(|c| crate::storage::assets::get(c, &conversation_id, &id))?;
     if !asset.mime.starts_with("image/") && asset.mime != "application/pdf" {
         return Err(AppError::InvalidInput("Describe attachment supports images and PDF pages.".into()).into());
     }
-    let db = db.inner().clone();
-    let profile = profile.0.clone();
+    let profile = dir;
     Ok(runtime
         .start_capability_job(
             "vision",

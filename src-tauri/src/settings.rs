@@ -180,13 +180,13 @@ impl AppSettings {
             self.sandbox_backend = v;
         }
         if let Some(v) = patch.last_conversation_id {
-            self.last_conversation_id = if v.is_empty() { None } else { Some(v) };
+            self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.last_main_conversation_id {
-            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty());
+            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.last_companion_conversation_id {
-            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty());
+            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.default_provider {
             self.default_provider = Some(v).filter(|s| !s.is_empty());

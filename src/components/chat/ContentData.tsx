@@ -4,15 +4,25 @@ import type { AssetRef, MessagePart } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { SourcePanel } from "./SourcePanel";
+import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 
 function AssetCard({ asset }: { asset: AssetRef }) {
   const [preview, setPreview] = useState<string>();
   const [error, setError] = useState<string>();
   const [working, setWorking] = useState(false);
   const [context, setContext] = useState<string>();
+  const [added, setAdded] = useState(false);
   useEffect(() => {
     let alive = true;
     let url: string | undefined;
+    const unsubscribeClosed = closedTemporaryChats.subscribe(() => {
+      if (closedTemporaryChats.get().has(asset.conversationId)) {
+        alive = false;
+        if (url) URL.revokeObjectURL(url);
+        setPreview(undefined);
+        setContext(undefined);
+      }
+    });
     if (asset.mime.startsWith("image/") || asset.mime.startsWith("audio/")) {
       void (async () => {
         const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -39,6 +49,7 @@ function AssetCard({ asset }: { asset: AssetRef }) {
     return () => {
       alive = false;
       if (url) URL.revokeObjectURL(url);
+      unsubscribeClosed();
     };
   }, [asset.id, asset.conversationId, asset.mime, asset.size]);
   return (
@@ -62,11 +73,13 @@ function AssetCard({ asset }: { asset: AssetRef }) {
             setWorking(true);
             void api
               .readAssetContext(asset.conversationId, asset.id)
-              .then((text) =>
-                setContext(
-                  text ??
-                    "No saved document context. Attach this document again to extract local context.",
-                ),
+              .then(
+                (text) =>
+                  !closedTemporaryChats.get().has(asset.conversationId) &&
+                  setContext(
+                    text ??
+                      "No saved document context. Attach this document again to extract local context.",
+                  ),
               )
               .catch((e) => setError(errorMessage(e)))
               .finally(() => setWorking(false));
@@ -103,6 +116,23 @@ function AssetCard({ asset }: { asset: AssetRef }) {
             ? "Explicit primary display capture"
             : asset.provenance}
         </p>
+      )}
+      {!asset.conversationId.startsWith("temporary-") && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={working || added}
+          onClick={() => {
+            setWorking(true);
+            void api
+              .editContext(asset.conversationId, { type: "addKnowledge", assetId: asset.id })
+              .then(() => setAdded(true))
+              .catch((e) => setError(errorMessage(e)))
+              .finally(() => setWorking(false));
+          }}
+        >
+          {added ? "Added to project knowledge" : "Add to project knowledge"}
+        </Button>
       )}
       <Button
         variant="ghost"

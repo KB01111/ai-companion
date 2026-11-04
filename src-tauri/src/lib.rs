@@ -59,9 +59,15 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, assets::*, capabilities::*, chat::*, conversations::*, data::*, providers::*, research::*};
+    use commands::{
+        app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, providers::*, research::*,
+    };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            get_context,
+            edit_context,
+            create_temporary_chat,
+            close_temporary_chats,
             app_ready,
             capture_screenshot,
             research_action,
@@ -274,6 +280,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
             return Ok(());
         }
     };
+    db.cleanup_stale_temporary()?;
     let interrupted = db.with(|c| messages::mark_interrupted(c))?;
     if interrupted > 0 {
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
@@ -390,6 +397,20 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 app.try_state::<Arc<WindowController>>().is_some(),
                 || {
                     api.prevent_close();
+                    let handle = app.clone();
+                    let owner = window.label().to_string();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(runtime) = handle.try_state::<AgentRuntime>() {
+                            match runtime.close_temporary_chats(Some(&owner)).await {
+                                Ok(ids) => {
+                                    for id in ids {
+                                        crate::shared_state::SharedStateChanged::history(&handle, &id, true);
+                                    }
+                                }
+                                Err(error) => tracing::warn!("Temporary close pending: {error}"),
+                            }
+                        }
+                    });
                     companion::hide_for(app, window.label());
                 },
                 || app.exit(1),

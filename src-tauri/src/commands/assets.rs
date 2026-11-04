@@ -29,16 +29,9 @@ pub async fn import_asset_bytes(
         )
         .into());
     }
-    import_owned(
-        app,
-        &runtime,
-        db.inner().clone(),
-        profile.0.clone(),
-        conversation_id,
-        filename,
-        std::io::Cursor::new(bytes),
-    )
-    .await
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
+    import_owned(app, &runtime, db, dir, conversation_id, filename, std::io::Cursor::new(bytes)).await
 }
 
 #[tauri::command]
@@ -72,7 +65,8 @@ pub async fn pick_asset(
     let Some(path) = rx.await.ok().flatten().and_then(|v| v.into_path().ok()) else {
         return Ok(None);
     };
-    let dir = profile.0.clone();
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -80,7 +74,7 @@ pub async fn pick_asset(
         .to_string();
     let file = File::open(path)
         .map_err(|_| AppError::InvalidInput("Could not open the selected file. Choose it again.".into()))?;
-    Ok(Some(import_owned(app, &runtime, db.inner().clone(), dir, conversation_id, name, file).await?))
+    Ok(Some(import_owned(app, &runtime, db, dir, conversation_id, name, file).await?))
 }
 
 async fn import_owned(
@@ -131,13 +125,14 @@ async fn import_owned(
 #[tauri::command]
 #[specta::specta]
 pub async fn capture_screenshot(
+    db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     conversation_id: String,
 ) -> CmdResult<AssetRef> {
-    let dir = profile.0.clone();
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
     Ok(runtime
-        .profile_operation(move |c| {
+        .conversation_operation(conversation_id.clone(), move |c| {
             crate::storage::conversations::get(c, &conversation_id)?;
             let png = crate::screenshot::capture_primary()?;
             let mut asset = assets::import(c, &dir, &conversation_id, "Screenshot.png", png.as_slice())?;
@@ -157,7 +152,8 @@ pub async fn read_asset(
     id: String,
     offset: u32,
 ) -> CmdResult<Vec<u8>> {
-    let dir = profile.0.clone();
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
     Ok(db
         .call(move |c| {
             let bytes = assets::read(c, &dir, &conversation_id, &id)?;
@@ -178,7 +174,8 @@ pub async fn read_asset_preview(
     conversation_id: String,
     id: String,
 ) -> CmdResult<Vec<u8>> {
-    let dir = profile.0.clone();
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
     Ok(db
         .call(move |c| {
             let asset = assets::get(c, &conversation_id, &id)?;
@@ -191,6 +188,7 @@ pub async fn read_asset_preview(
 #[tauri::command]
 #[specta::specta]
 pub async fn read_asset_context(db: State<'_, Db>, conversation_id: String, id: String) -> CmdResult<Option<String>> {
+    let db = db.for_conversation(&conversation_id)?;
     Ok(db
         .call(move |c| {
             assets::get(c, &conversation_id, &id)?;
@@ -210,6 +208,8 @@ pub async fn export_asset(
     conversation_id: String,
     id: String,
 ) -> CmdResult<bool> {
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let db = db.for_conversation(&conversation_id)?;
     let owner = conversation_id.clone();
     let asset_id = id.clone();
     let asset = db.call(move |c| assets::get(c, &owner, &asset_id)).await?;
@@ -223,7 +223,6 @@ pub async fn export_asset(
         return Ok(false);
     };
     super::data::external_target(&profile, &path)?;
-    let dir = profile.0.clone();
     db.call(move |c| crate::storage::recovery::atomic_write(&path, &assets::read(c, &dir, &conversation_id, &id)?))
         .await?;
     Ok(true)

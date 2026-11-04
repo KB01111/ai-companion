@@ -2,6 +2,7 @@ pub mod app;
 pub mod assets;
 pub mod capabilities;
 pub mod chat;
+pub mod context;
 pub mod conversations;
 pub mod data;
 pub mod providers;

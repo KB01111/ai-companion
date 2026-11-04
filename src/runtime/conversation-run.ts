@@ -7,6 +7,7 @@ import { visibilityStore } from "@/features/window-controls/window-state";
 import { awaitApproval, forgetTools, markRunning } from "./approvals-store";
 import { contextNotices } from "./context-notices";
 import { RunAttachment } from "./run-observation";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 export const conversationRuns = new Store<Readonly<Record<string, ActiveRunSnapshot | null>>>({});
 export const localRunIds = new Store<ReadonlySet<string>>(new Set());
@@ -14,6 +15,25 @@ const attachments = new Map<
   string,
   { refs: number; observer: RunAttachment; cleanup: () => void }
 >();
+closedTemporaryChats.subscribe(() => {
+  for (const id of closedTemporaryChats.get()) {
+    const run = conversationRuns.get()[id];
+    if (run) {
+      forgetTools(
+        run.parts.flatMap((p) => (p.type === "tool-call" ? [p.toolCallId] : [])),
+        run.assistantMessageId,
+      );
+      localRunIds.update((ids) => new Set([...ids].filter((r) => r !== run.runId)));
+    }
+    disposeObservation(id);
+    conversationRuns.update((all) =>
+      Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)),
+    );
+    contextNotices.update((all) =>
+      Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)),
+    );
+  }
+});
 
 /** Return display ownership only after this terminal run's saved/retained history was imported. */
 export function releaseReconciledRun(id: string, runId: string): void {
@@ -25,6 +45,7 @@ export function releaseReconciledRun(id: string, runId: string): void {
 }
 
 function publish(id: string, next: ActiveRunSnapshot | null) {
+  if (closedTemporaryChats.get().has(id)) return;
   const previous = conversationRuns.get()[id];
   for (const approval of previous?.approvals ?? []) {
     if (

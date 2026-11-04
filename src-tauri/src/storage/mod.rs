@@ -5,8 +5,10 @@ pub mod asset_preview;
 pub mod assets;
 pub mod audit;
 pub mod backup;
+pub mod context;
 pub mod conversations;
 pub mod diagnostics;
+pub mod ephemeral;
 pub mod kv;
 pub mod messages;
 pub mod models;
@@ -44,6 +46,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "pdf_context_state",
         sql: include_str!("../../migrations/0007_pdf_context_state.sql"),
     },
+    Migration {
+        version: 8,
+        name: "workspace_context",
+        sql: include_str!("../../migrations/0008_workspace_context.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {
@@ -53,6 +60,8 @@ pub fn now_ms() -> i64 {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    pub(crate) ephemeral: Arc<Mutex<std::collections::HashMap<String, ephemeral::Temporary>>>,
+    pub(crate) ephemeral_root: Option<std::path::PathBuf>,
 }
 
 impl Db {
@@ -87,7 +96,7 @@ impl Db {
              PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut conn, migrations)?;
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)), ephemeral: Default::default(), ephemeral_root: None })
     }
 
     /// Run a closure with the connection on the current thread.

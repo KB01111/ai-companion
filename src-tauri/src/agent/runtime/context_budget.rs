@@ -62,6 +62,37 @@ pub fn app_section_tokens(section: &str) -> u64 {
     }
 }
 
+fn mini_image_tokens(image: &rig_core::message::Image) -> u64 {
+    use base64::Engine;
+    use rig_core::message::DocumentSourceKind;
+    let DocumentSourceKind::Base64(encoded) = &image.data else {
+        return 100_000;
+    };
+    // Header-only inspection: bounded allocation, no pixel decoding. Unrecognized/oversized
+    // inputs keep the prior blanket reserve. The materializer still enforces all media bounds.
+    let end = encoded.len().min(64 * 1024) / 4 * 4;
+    let Some((width, height)) = base64::engine::general_purpose::STANDARD
+        .decode(&encoded[..end])
+        .ok()
+        .and_then(|bytes| image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok())
+        .and_then(|reader| reader.into_dimensions().ok())
+    else {
+        return 100_000;
+    };
+    if width == 0 || height == 0 || width > 2048 || height > 2048 {
+        return 100_000;
+    }
+    let (mut width, mut height) = (u64::from(width), u64::from(height));
+    let shortest = width.min(height);
+    if shortest > 768 {
+        width = (width * 768).div_ceil(shortest);
+        height = (height * 768).div_ceil(shortest);
+    }
+    // Official gpt-4o-mini high/auto tariff:2833 base +5667 per512px tile. Round dimensions
+    // upward conservatively; the common25% margin, framing and output reserve remain separate.
+    2833 + 5667 * width.div_ceil(512) * height.div_ceil(512)
+}
+
 fn message_tokens(message: &Message, model: &str) -> u64 {
     // Media is provider input, not base64 prose. Images are bounded/resized by the history
     // materializer to at most 2048px/side; reserve 8192 tokens per image in addition to
@@ -72,9 +103,9 @@ fn message_tokens(message: &Message, model: &str) -> u64 {
             content
                 .iter()
                 .map(|part| match part {
-                    UserContent::Image(_) => {
+                    UserContent::Image(image) => {
                         if model.contains("gpt-4o-mini") {
-                            100_000
+                            mini_image_tokens(image)
                         } else {
                             8192
                         }
@@ -254,14 +285,20 @@ mod tests {
             ToolRegistry,
         };
         use std::sync::Arc;
-        let tools = ToolRegistry::builtin().with(Arc::new(SandboxTool::new(
-            Arc::new(UnavailableBackend),
-            Arc::new(|| SandboxPrefs {
-                enabled: true,
-                backend: crate::settings::SandboxBackendChoice::ProcessContainer,
-            }),
-            std::env::temp_dir(),
-        )));
+        let tools = ToolRegistry::builtin()
+            .with(Arc::new(crate::agent::tools::memory::ProposeMemory::new(
+                crate::storage::Db::open_in_memory().unwrap(),
+                "c".into(),
+                "u".into(),
+            )))
+            .with(Arc::new(SandboxTool::new(
+                Arc::new(UnavailableBackend),
+                Arc::new(|| SandboxPrefs {
+                    enabled: true,
+                    backend: crate::settings::SandboxBackendChoice::ProcessContainer,
+                }),
+                std::env::temp_dir(),
+            )));
         let definitions = tools
             .all()
             .iter()

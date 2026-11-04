@@ -4,6 +4,7 @@ import type { AgentEvent, StartRunRequest } from "@/bindings";
 import { api } from "@/lib/tauri";
 import { contextNotices } from "./context-notices";
 import { localRunIds } from "./conversation-run";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 export function isTerminal(event: AgentEvent): boolean {
   const type = event.payload.type;
@@ -33,6 +34,7 @@ export async function* streamRun(
   request: StartRunRequest,
   signal?: AbortSignal,
 ): AsyncGenerator<AgentEvent, void> {
+  if (closedTemporaryChats.get().has(request.conversationId)) return;
   const queue: AgentEvent[] = [];
   let wake: (() => void) | undefined;
   let closed = false;
@@ -40,6 +42,14 @@ export async function* streamRun(
   let abandoned = false;
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
   let failure: unknown;
+  const unsubscribeClosed = closedTemporaryChats.subscribe(() => {
+    if (closedTemporaryChats.get().has(request.conversationId)) {
+      closed = true;
+      abandoned = true;
+      queue.length = 0;
+      wake?.();
+    }
+  });
 
   const channel = new Channel<AgentEvent>();
   localRunIds.update((ids) => new Set([...ids, request.runId]));
@@ -73,6 +83,7 @@ export async function* streamRun(
 
   try {
     for (;;) {
+      if (closedTemporaryChats.get().has(request.conversationId)) return;
       const next = queue.shift();
       if (next) {
         if (isTerminal(next)) sawTerminal = true;
@@ -91,6 +102,8 @@ export async function* streamRun(
     }
   } finally {
     closed = true;
+    queue.length = 0;
+    unsubscribeClosed();
     clearTimeout(graceTimer);
     channel.onmessage = () => undefined;
     signal?.removeEventListener("abort", onAbort);

@@ -163,7 +163,10 @@ async fn selected_media_fixture(
                 "media-chat",
                 provider,
                 model,
-                &helios_ai_lib::storage::models::ModelSettings { context_window: Some(16384), ..Default::default() },
+                &helios_ai_lib::storage::models::ModelSettings {
+                    context_window: if model == "gpt-4.1" || model == "gpt-4o-mini" { None } else { Some(16384) },
+                    ..Default::default()
+                },
             )?;
             let asset = helios_ai_lib::storage::assets::import(
                 c,
@@ -187,7 +190,7 @@ async fn selected_media_fixture(
     let runtime =
         AgentRuntime::new(db.clone(), secrets, Arc::new(ToolRegistry::builtin()), None, RuntimeConfig::default());
     let sink = Arc::new(VecSink::default());
-    runtime.start_run(StartRunRequest {run_id:"media-run".into(),conversation_id:"media-chat".into(),user_message:serde_json::from_value(json!({"id":"media-user","parentId":null,"text":"Read the source detail","parts":[{"type":"text","text":"Read the source detail"},{"type":"asset","assetId":asset.id}]})).unwrap(),assistant_message_id:"media-answer".into(),frontend_tools:vec![],context:vec![]},sink.clone()).await.unwrap();
+    runtime.start_run(StartRunRequest {run_id:"media-run".into(),conversation_id:"media-chat".into(),user_message:serde_json::from_value(json!({"id":"media-user","parentId":null,"text":"Read the source detail","parts":[{"type":"text","text":"Read the source detail"},{"type":"asset","assetId":asset.id}]})).unwrap(),assistant_message_id:"media-answer".into(),frontend_tools:if model=="gpt-4o-mini" {serde_json::from_value(serde_json::from_str::<serde_json::Value>(include_str!("../../src/copilot/context-budget-reference.json")).unwrap()["tools"].clone()).unwrap()}else{vec![]},context:if model=="gpt-4o-mini" {serde_json::from_value(serde_json::from_str::<serde_json::Value>(include_str!("../../src/copilot/context-budget-reference.json")).unwrap()["context"].clone()).unwrap()}else{vec![]}},sink.clone()).await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while !sink.events().iter().any(|e| e.payload.is_terminal()) {
         assert!(Instant::now() < deadline, "media fixture timed out");
@@ -430,4 +433,11 @@ async fn connection_failures_are_reported_as_network_errors() {
     let err = handle.verify().await.unwrap_err();
     assert!(matches!(err.kind, ProviderErrorKind::Network | ProviderErrorKind::Timeout), "{err:?}");
     assert!(err.retryable());
+}
+
+#[tokio::test]
+async fn known_gpt4o_mini_default_capacity_accepts_representative_image_with_app_tools() {
+    let (db, sink, _server, _dir) = selected_media_fixture("openai", "gpt-4o-mini", false, false).await;
+    assert_eq!(final_text(&sink), "media accepted");
+    assert_eq!(db.with(|c| Ok(conversations::get(c, "media-chat")?.model_settings.context_window)).unwrap(), None);
 }

@@ -451,7 +451,15 @@ async fn context_budget_trims_each_model_round_and_keeps_full_sqlite_history() {
     assert_eq!(sent.len(), 4);
     for body in &sent[1..] {
         let wire = body["messages"].to_string();
-        assert!(!wire.contains("old request") && !wire.contains("old answer"));
+        let turns = body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] != "system")
+            .map(|m| m.to_string())
+            .collect::<String>();
+        assert!(!turns.contains("old request") && !turns.contains("old answer"));
+        assert!(wire.contains("Local extractive digest"));
         assert!(wire.contains("current request"), "every round retains the real user prompt: {body}");
         assert_eq!(body["max_tokens"], 1024);
     }
@@ -502,8 +510,8 @@ async fn context_budget_normal_companion_first_turn_fits_unknown_model_fallback(
     assert_eq!(sent.len(), 1);
     assert_eq!(
         sent[0]["tools"].as_array().unwrap().len(),
-        8,
-        "all three native and five real app schemas are advertised"
+        9,
+        "three file tools, memory proposal and five real app schemas are advertised"
     );
     assert!(sent[0]["messages"].to_string().contains("Application context"));
 }

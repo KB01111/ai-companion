@@ -7,6 +7,10 @@
     "companion"
   ],
   "permissions": [
+    "allow-get-context",
+    "allow-edit-context",
+    "allow-create-temporary-chat",
+    "allow-close-temporary-chats",
     "allow-open-external",
     "allow-conversation-page",
     "allow-archived-conversation-page",

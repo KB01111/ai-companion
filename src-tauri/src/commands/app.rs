@@ -80,7 +80,7 @@ pub enum MainWindowAction {
 
 #[tauri::command]
 #[specta::specta]
-pub fn control_main(app: AppHandle, action: MainWindowAction) -> CmdResult<()> {
+pub async fn control_main(app: AppHandle, action: MainWindowAction) -> CmdResult<()> {
     let w = app
         .get_webview_window(MAIN)
         .ok_or_else(|| crate::error::AppError::Internal("Main window is missing".into()))?;
@@ -89,6 +89,7 @@ pub fn control_main(app: AppHandle, action: MainWindowAction) -> CmdResult<()> {
         MainWindowAction::Maximize => w.maximize(),
         MainWindowAction::Restore => w.unmaximize().and_then(|_| w.unminimize()),
         MainWindowAction::Hide => {
+            close_window_temporary(&app, MAIN).await?;
             companion::hide_for(&app, MAIN);
             return Ok(());
         }
@@ -196,11 +197,13 @@ pub fn show_companion(app: AppHandle) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn hide_companion(app: AppHandle) {
+pub async fn hide_companion(app: AppHandle) {
     if app.state::<Arc<WindowController>>().state(companion::COMPANION).dialog_open() {
         return;
     }
-    companion::hide(&app);
+    if close_window_temporary(&app, companion::COMPANION).await.is_ok() {
+        companion::hide(&app);
+    }
 }
 
 /// Called by a trusted link activation, never by a model tool or navigation callback.
@@ -284,4 +287,12 @@ mod updates {
             Err(e) => Err(AppError::Internal(format!("could not check for updates: {e}"))),
         }
     }
+}
+
+async fn close_window_temporary(app: &AppHandle, owner: &str) -> CmdResult<()> {
+    let ids = app.state::<crate::agent::runtime::AgentRuntime>().close_temporary_chats(Some(owner)).await?;
+    for id in ids {
+        crate::shared_state::SharedStateChanged::history(app, &id, true);
+    }
+    Ok(())
 }

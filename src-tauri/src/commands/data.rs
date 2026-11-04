@@ -68,6 +68,12 @@ pub async fn export_conversation(
     caller: WebviewWindow,
     id: String,
 ) -> CmdResult<bool> {
+    if db.is_temporary(&id) {
+        return Err(AppError::InvalidInput(
+            "Temporary transcripts cannot be exported. Copy any text you want to keep before closing.".into(),
+        )
+        .into());
+    }
     let window = window.state(caller.label());
     if !confirm(
         &app,

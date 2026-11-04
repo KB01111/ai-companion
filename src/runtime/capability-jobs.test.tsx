@@ -29,6 +29,7 @@ vi.mock("@/lib/tauri", () => ({
 }));
 import { useCapabilityJobs } from "./capability-jobs";
 import { CapabilityJobs } from "./CapabilityJobs";
+import { forgetTemporaryChat } from "./temporary-lifecycle";
 const running: CapabilityJob = {
   id: "job",
   conversationId: "c",
@@ -44,6 +45,24 @@ beforeEach(() => {
   state.list.mockReset();
   state.cancel.mockReset().mockResolvedValue(undefined);
   state.resolve.mockReset().mockResolvedValue(undefined);
+});
+it("purges temporary results in both windows and ignores late terminal events", async () => {
+  const job = {
+    ...running,
+    conversationId: "temporary-job-close",
+    result: {
+      type: "content" as const,
+      parts: [{ type: "text" as const, text: "private result" }],
+    },
+  };
+  state.list.mockResolvedValue([job]);
+  const main = renderHook(useCapabilityJobs),
+    companion = renderHook(useCapabilityJobs);
+  await waitFor(() => expect(companion.result.current.jobs).toHaveLength(1));
+  act(() => forgetTemporaryChat(job.conversationId));
+  act(() => state.listeners.forEach((receive) => receive({ payload: { job } })));
+  expect(main.result.current.jobs).toHaveLength(0);
+  expect(companion.result.current.jobs).toHaveLength(0);
 });
 it("keeps failed research guidance visible without offering a save retry", async () => {
   state.list.mockResolvedValue([

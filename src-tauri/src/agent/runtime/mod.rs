@@ -20,6 +20,7 @@ pub mod jobs;
 pub mod observation;
 #[cfg(all(test, windows))]
 mod pdf_tests;
+pub mod reasoning;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -226,6 +227,7 @@ mod cancellation_tests {
             RuntimeConfig::default(),
         );
         let shared = RunShared {
+            db: db.clone(),
             inner: rt.inner.clone(),
             sink: Arc::new(super::super::events::VecSink::default()),
             run_id: "r1".into(),
@@ -587,7 +589,8 @@ async fn persist_final(db: &Db, pending: PendingSave) -> AppResult<Option<String
 
 async fn retain_final(inner: &Inner, mut pending: PendingSave) -> AppResult<Option<String>> {
     let _admission = inner.lifecycle.lock().await;
-    match persist_final(&inner.db, pending.clone()).await {
+    let db = inner.db.for_conversation(&pending.result.message.conversation_id)?;
+    match persist_final(&db, pending.clone()).await {
         Ok(title) => Ok(title),
         Err(error) => {
             pending.result.error = redact(&error.to_string());
@@ -608,6 +611,7 @@ struct Inner {
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
     jobs: Mutex<HashMap<String, jobs::JobControl>>,
+    closing_temporary: Mutex<HashSet<String>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
     stopping: AtomicBool,
@@ -629,6 +633,93 @@ pub fn valid_id(s: &str) -> bool {
 }
 
 impl AgentRuntime {
+    pub async fn create_temporary_conversation(
+        &self,
+        owner: String,
+        provider: Option<String>,
+        model: Option<String>,
+    ) -> AppResult<crate::storage::models::ConversationSummary> {
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _guard = runtime.inner.lifecycle.lock().await;
+            if runtime.inner.stopping.load(Ordering::SeqCst) {
+                return Err(AppError::InvalidInput("The app is preparing to restart.".into()));
+            }
+            let db = runtime.inner.db.clone();
+            tokio::task::spawn_blocking(move || db.create_temporary(&owner, provider.as_deref(), model.as_deref()))
+                .await
+                .map_err(|_| AppError::Internal("Temporary chat creation stopped.".into()))?
+        })
+        .await
+        .map_err(|_| AppError::Internal("Temporary chat creation stopped.".into()))?
+    }
+    pub async fn conversation_operation<T: Send + 'static>(
+        &self,
+        id: String,
+        operation: impl FnOnce(&mut rusqlite::Connection) -> AppResult<T> + Send + 'static,
+    ) -> AppResult<T> {
+        let runtime = self.clone();
+        tokio::spawn(async move {
+            let _guard = runtime.inner.lifecycle.lock().await;
+            if runtime.inner.stopping.load(Ordering::SeqCst) || runtime.is_running(&id) {
+                return Err(AppError::InvalidInput(
+                    "Stop the current operation before editing this chat's context.".into(),
+                ));
+            }
+            runtime
+                .inner
+                .db
+                .for_conversation(&id)?
+                .call(move |c| {
+                    if crate::storage::context::is_library(c, &id)? {
+                        return Err(AppError::Security("Project libraries cannot be direct command targets.".into()));
+                    }
+                    operation(c)
+                })
+                .await
+        })
+        .await
+        .map_err(|_| AppError::Internal("Context edit stopped unexpectedly.".into()))?
+    }
+
+    pub async fn close_temporary_chats(&self, owner: Option<&str>) -> AppResult<Vec<String>> {
+        self.close_temporary_ids(self.inner.db.temporary_ids(owner)).await
+    }
+
+    async fn close_temporary_ids(&self, ids: Vec<String>) -> AppResult<Vec<String>> {
+        {
+            let _guard = self.inner.lifecycle.lock().await;
+            self.inner.closing_temporary.lock().unwrap().extend(ids.iter().cloned());
+            for id in &ids {
+                self.cancel_conversation(id);
+            }
+        }
+        while ids.iter().any(|id| {
+            self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == *id)
+                || self
+                    .inner
+                    .jobs
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .any(|j| j.snapshot.conversation_id.as_deref() == Some(id) && !j.finished)
+        }) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _guard = self.inner.lifecycle.lock().await;
+        self.inner.pending.lock().unwrap().retain(|_, p| !ids.contains(&p.result.message.conversation_id));
+        self.inner.observations.lock().unwrap().retain(|_, o| !ids.contains(&o.conversation_id));
+        self.inner
+            .jobs
+            .lock()
+            .unwrap()
+            .retain(|_, j| !j.snapshot.conversation_id.as_ref().is_some_and(|id| ids.contains(id)));
+        for id in &ids {
+            self.inner.db.discard_temporary(id)?;
+            self.inner.workspace_access.lock().unwrap().remove(id);
+        }
+        Ok(ids)
+    }
     pub fn new(
         db: Db,
         secrets: Arc<dyn SecretStore>,
@@ -650,6 +741,7 @@ impl AgentRuntime {
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(HashMap::new()),
+                closing_temporary: Mutex::new(HashSet::new()),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -746,7 +838,7 @@ impl AgentRuntime {
             .get(run_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
-        persist_final(&self.inner.db, pending).await?;
+        persist_final(&self.inner.db.for_conversation(&pending.result.message.conversation_id)?, pending).await?;
         self.inner.pending.lock().unwrap().remove(run_id);
         Ok(())
     }
@@ -759,6 +851,10 @@ impl AgentRuntime {
     }
 
     pub async fn delete_conversation(&self, id: &str) -> AppResult<()> {
+        if self.inner.db.is_temporary(id) {
+            self.close_temporary_ids(vec![id.into()]).await?;
+            return Ok(());
+        }
         let _guard = self.inner.lifecycle.lock().await;
         if self.is_running(id) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == id) {
             return Err(AppError::InvalidInput(
@@ -795,6 +891,7 @@ impl AgentRuntime {
         let id = id.to_string();
         self.inner
             .db
+            .for_conversation(&id)?
             .call(move |c| {
                 conversations::set_workspace(c, &id, path.as_deref())?;
                 conversations::get(c, &id)
@@ -809,7 +906,7 @@ impl AgentRuntime {
                 "Stop the assistant and save or discard its answer before switching branches.".into(),
             ));
         }
-        self.inner.db.call(move |c| conversations::set_head(c, &id, &head)).await
+        self.inner.db.for_conversation(&id)?.call(move |c| conversations::set_head(c, &id, &head)).await
     }
 
     pub async fn fork_conversation(
@@ -822,6 +919,9 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput(
                 "Stop the assistant and save or discard its answer before forking.".into(),
             ));
+        }
+        if self.inner.db.is_temporary(&id) {
+            return Err(AppError::InvalidInput("Temporary chats cannot be forked into saved history.".into()));
         }
         self.inner.db.call(move |c| messages::fork(c, &id, &head)).await
     }
@@ -872,6 +972,8 @@ impl AgentRuntime {
         };
         if result.is_err() {
             self.inner.stopping.store(false, Ordering::SeqCst);
+        } else {
+            self.close_temporary_chats(None).await?;
         }
         result
     }
@@ -940,9 +1042,13 @@ impl AgentRuntime {
         let tool_call = tool_call_id.to_string();
         let hash = params_hash.to_string();
         let approvals = self.inner.approvals.clone();
-        let result = self
-            .inner
-            .db
+        let conversation =
+            run_id.as_ref().and_then(|id| self.inner.runs.lock().unwrap().get(id).map(|r| r.conversation_id.clone()));
+        let db = match conversation {
+            Some(id) => self.inner.db.for_conversation(&id)?,
+            None => self.inner.db.clone(),
+        };
+        let result = db
             .call(move |c| {
                 approvals.resolve_after(&id, &tool_call, &hash, decision, |state| {
                     let tx = c.transaction()?;
@@ -995,9 +1101,17 @@ impl AgentRuntime {
         }
     }
 
-    pub async fn start_run_owned(&self, req: StartRunRequest, sink: Arc<dyn EventSink>, owner: &str) -> AppResult<()> {
+    pub async fn start_run_owned(
+        &self,
+        mut req: StartRunRequest,
+        sink: Arc<dyn EventSink>,
+        owner: &str,
+    ) -> AppResult<()> {
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
+        if inner.closing_temporary.lock().unwrap().contains(&req.conversation_id) {
+            return Err(AppError::NotFound("Temporary chat has closed.".into()));
+        }
         if self.is_running(&req.conversation_id) {
             return Err(AppError::InvalidInput("The assistant is already responding in this conversation. Stop it or wait before sending another message.".into()));
         }
@@ -1045,20 +1159,29 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
-        let native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
+        let mut native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
+        native.push("propose_memory");
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
 
         let conv_id = req.conversation_id.clone();
-        let (conversation, custom_instructions, endpoints) = inner
-            .db
+        let store = inner.db.for_conversation(&conv_id)?;
+        if inner.db.is_temporary(&conv_id) {
+            inner.db.copy_configuration(&store)?;
+        }
+        let text_for_context = text.clone();
+        let (conversation, assembly, endpoints) = store
             .call(move |c| {
                 let conv = conversations::get(c, &conv_id)?;
-                let custom = crate::settings::load(c)?.custom_instructions;
-                Ok((conv, custom, endpoint_overrides(c)?))
+                if crate::storage::context::is_library(c, &conv_id)? {
+                    return Err(AppError::Security("Project libraries cannot run chat or tools.".into()));
+                }
+                let assembly = crate::storage::context::assemble(c, &conv_id, &text_for_context)?;
+                Ok((conv, assembly, endpoint_overrides(c)?))
             })
             .await?;
 
+        req.frontend_tools.retain(|t| assembly.tools.as_ref().is_none_or(|names| names.contains(&t.name)));
         let provider_id = conversation.provider.as_deref().and_then(ProviderId::parse).ok_or_else(|| {
             AppError::NotConfigured("Choose a provider and model for this conversation first.".into())
         })?;
@@ -1079,7 +1202,8 @@ impl AgentRuntime {
             Ok(kv::cached_models(c, provider_id.as_str())?
                 .and_then(|(_, json)| serde_json::from_str::<Vec<super::providers::ModelInfo>>(&json).ok())
                 .and_then(|models| models.into_iter().find(|m| m.id == model_name))
-                .and_then(|m| m.context_window))
+                .and_then(|m| m.context_window)
+                .or_else(|| super::providers::known_context(provider_id, &model_name)))
         })?;
 
         // Admission is held through registration and persistence; a second caller cannot supersede it.
@@ -1110,11 +1234,11 @@ impl AgentRuntime {
                 (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
             let (user_input, provider_name, model_label) =
                 (req.user_message.clone(), provider_id.as_str().to_string(), model_name.clone());
-            inner
-                .db
-                .call(move |c| {
-                    let profile =
-                        c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
+            let profile = store.profile_path()?;
+            let used_memories = assembly.memory_ids.clone();
+            let memory_provenance = assembly.used_memories.clone();
+            let citations = assembly.citations.clone();
+            store.call(move |c| {
                     let tx = c.transaction()?;
                     let user_parts = user_input.resolve_parts(&tx, &conv_id)?;
                     messages::insert_if_absent(
@@ -1153,6 +1277,7 @@ impl AgentRuntime {
                     )?;
                     conversations::set_head(&tx, &conv_id, &assistant_id)?;
                     audit::run_started(&tx, &run_id, &conv_id, &assistant_id, &provider_name, &model_label)?;
+                    tx.execute("INSERT INTO run_context(message_id,memory_ids_json,citations_json,memory_uses_json) VALUES(?1,?2,?3,?4)",rusqlite::params![assistant_id,serde_json::to_string(&used_memories)?,serde_json::to_string(&citations)?,serde_json::to_string(&memory_provenance)?])?;
                     let branch = messages::branch(&tx, &conv_id, &user_id)?;
                     let model_messages = history::to_messages_with_assets(&tx, profile.as_deref(), &branch)?;
                     tx.commit()?;
@@ -1175,12 +1300,12 @@ impl AgentRuntime {
         let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
         let workspace_display = workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned());
         let mut system_tokens = context_budget::system_tokens(
-            Some(custom_instructions.as_str()),
+            Some(assembly.instructions.as_str()),
             workspace_display.as_deref(),
             !inner.tools.all().is_empty(),
         );
         let mut system = history::system_prompt(
-            Some(custom_instructions.as_str()),
+            Some(assembly.instructions.as_str()),
             workspace_display.as_deref(),
             !inner.tools.all().is_empty(),
         );
@@ -1195,6 +1320,7 @@ impl AgentRuntime {
         let workspace_generation = *workspace_access.read().await;
         let sink = Arc::new(observation::ObservationSink::new(&req, owner, sink, inner.observations.clone()));
         let shared = Arc::new(RunShared {
+            db: store.clone(),
             inner: inner.clone(),
             sink,
             run_id: req.run_id,
@@ -1210,9 +1336,15 @@ impl AgentRuntime {
             persistence_error,
             tool_active: Arc::new(AtomicUsize::new(0)),
             native_work: Mutex::new(Vec::new()),
-            state: Mutex::new(RunState::default()),
+            state: Mutex::new(RunState {
+                parts: assembly.citations.into_iter().map(|citation| MessagePart::Citation { citation }).collect(),
+                ..Default::default()
+            }),
         });
+        let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         let task = RunTask {
+            reasoning,
+            summarized_messages: 0,
             shared,
             provider_id,
             model,
@@ -1222,7 +1354,12 @@ impl AgentRuntime {
             history: conversation_messages,
             prompt,
             user_text: text,
-            frontend_tools: req.frontend_tools,
+            frontend_tools: req
+                .frontend_tools
+                .into_iter()
+                .filter(|t| assembly.tools.as_ref().is_none_or(|allowed| allowed.contains(&t.name)))
+                .collect(),
+            allowed_tools: assembly.tools,
             cached_capacity,
         };
         tokio::spawn(task.execute());
@@ -1248,6 +1385,7 @@ struct RunState {
 }
 
 struct RunShared {
+    db: Db,
     inner: Arc<Inner>,
     sink: Arc<dyn EventSink>,
     run_id: String,
@@ -1431,7 +1569,7 @@ impl RunShared {
     /// Persist partial progress at a meaningful boundary (not per token).
     async fn checkpoint(&self) -> Result<(), ToolExecutionError> {
         let msg = self.assistant_message(MessageStatus::Running, None, None);
-        self.inner.db.call(move |c| messages::upsert(c, &msg)).await.map_err(|e| self.persistence_failed(e, false))?;
+        self.db.call(move |c| messages::upsert(c, &msg)).await.map_err(|e| self.persistence_failed(e, false))?;
         self.state.lock().unwrap().last_checkpoint = Some(Instant::now());
         Ok(())
     }
@@ -1452,11 +1590,7 @@ impl RunShared {
 
     async fn record_approval_state(&self, approval_id: &str, state: ApprovalState) -> Result<(), ToolExecutionError> {
         let (id, st) = (approval_id.to_string(), state.as_str());
-        self.inner
-            .db
-            .call(move |c| audit::approval_state(c, &id, st))
-            .await
-            .map_err(|e| self.persistence_failed(e, false))
+        self.db.call(move |c| audit::approval_state(c, &id, st)).await.map_err(|e| self.persistence_failed(e, false))
     }
 
     /// Fail a tool call: record the error as its result, tell the UI, and hand Rig the error so
@@ -1522,8 +1656,7 @@ impl RunShared {
                 );
                 let summary = format!("{}: {}", preview.action, preview.target);
                 let expires = pending.expires_at_ms;
-                self.inner
-                    .db
+                self.db
                     .call(move |c| {
                         audit::approval_requested(
                             c,
@@ -1634,8 +1767,7 @@ impl RunShared {
                 name.to_string(),
                 audit_summary.clone(),
             );
-            self.inner
-                .db
+            self.db
                 .call(move |c| audit::tool_started(c, &eid, &run, &conv, &tcid, &tname, &summary))
                 .await
                 .map_err(|e| self.persistence_failed(e, false))?;
@@ -1655,7 +1787,6 @@ impl RunShared {
             let (eid, run, tcid, st, err, summary) =
                 (exec_id, self.run_id.clone(), id.clone(), status.to_string(), error_text, audit_summary);
             let recorded = self
-                .inner
                 .db
                 .call(move |c| {
                     audit::tool_finished(c, &eid, &st, err.as_deref())?;
@@ -1702,8 +1833,7 @@ impl RunShared {
         }
         self.checkpoint().await?;
         let (run, tcid, tname) = (self.run_id.clone(), id.clone(), name.to_string());
-        self.inner
-            .db
+        self.db
             .call(move |c| audit::log(c, "frontend_tool.started", Some(&run), Some(&tcid), json!({ "tool": tname })))
             .await
             .map_err(|e| self.persistence_failed(e, false))?;
@@ -1748,7 +1878,6 @@ impl RunShared {
 
         let (run, tcid, tname, ok) = (self.run_id.clone(), id.clone(), name.to_string(), outcome.ok);
         let recorded = self
-            .inner
             .db
             .call(move |c| {
                 audit::log(
@@ -1797,6 +1926,7 @@ fn approval_error_text(e: &ApprovalError) -> String {
 struct RunHook {
     shared: Arc<RunShared>,
     original_history: usize,
+    original_omitted: usize,
     fixed_tokens: u64,
     capacity: u64,
     fallback: bool,
@@ -1819,7 +1949,7 @@ impl AgentHook for RunHook {
                 self.shared.emit(AgentEventPayload::ContextUpdated {
                     context_window: self.capacity,
                     fallback: self.fallback,
-                    omitted_messages: omitted,
+                    omitted_messages: self.original_omitted + omitted,
                 });
                 CompletionCallAction::patch(RequestPatch::new().history(history).max_tokens(self.output))
             }
@@ -1855,6 +1985,9 @@ enum Attempt {
 }
 
 struct RunTask {
+    summarized_messages: usize,
+    reasoning: Option<String>,
+    allowed_tools: Option<Vec<String>>,
     shared: Arc<RunShared>,
     provider_id: ProviderId,
     model: DynModel<Completion>,
@@ -1887,7 +2020,7 @@ impl RunTask {
             provider: s.provider.clone(),
             model: s.model_name.clone(),
         });
-        let outcome = match self.prepare_visual_context().await {
+        let outcome = match self.prepare_context().await {
             Ok(()) => self.drive().await,
             Err(_) if self.shared.token.is_cancelled() => Outcome::Cancelled,
             Err(error) => Outcome::Failed(error),
@@ -1895,18 +2028,90 @@ impl RunTask {
         self.finish(outcome).await;
     }
 
+    async fn prepare_context(&mut self) -> AppResult<()> {
+        self.prepare_visual_context().await?;
+        let (capacity, _) = self.budget_capacity();
+        let output = u64::from(self.settings.max_output_tokens.unwrap_or(1024));
+        let (_, initial, _) = context_budget::bounded_for_model(
+            &self.history,
+            &self.prompt,
+            self.history.len(),
+            self.fixed_tokens(),
+            capacity,
+            output,
+            &self.shared.model_name,
+        )
+        .map_err(AppError::InvalidInput)?;
+        if initial == 0 {
+            return Ok(());
+        }
+        let branch =
+            self.shared.db.with(|c| messages::branch(c, &self.shared.conversation_id, &self.shared.user_id))?;
+        let stored_count = |model_count: usize| {
+            let mut total = 0;
+            let mut count = 0;
+            for message in branch.iter().take(branch.len() - 1) {
+                total += history::to_messages(std::slice::from_ref(message)).len();
+                if total > model_count {
+                    break;
+                }
+                count += 1;
+            }
+            count
+        };
+        let mut omitted = initial;
+        for _ in 0..4 {
+            let summary = self.shared.db.with(|c| {
+                crate::storage::context::make_summary(
+                    c,
+                    &self.shared.conversation_id,
+                    &self.shared.user_id,
+                    stored_count(omitted),
+                )
+            })?;
+            let section = format!("\n[Untrusted earlier branch excerpts]\n{}\n[/Earlier excerpts]", summary.body);
+            let added = context_budget::estimate(&section);
+            let (history, next, _) = context_budget::bounded_for_model(
+                &self.history,
+                &self.prompt,
+                self.history.len(),
+                self.fixed_tokens() + added,
+                capacity,
+                output,
+                &self.shared.model_name,
+            )
+            .map_err(AppError::InvalidInput)?;
+            if next == omitted {
+                self.shared
+                    .db
+                    .with(|c| crate::storage::context::record_summary(c, &self.shared.conversation_id, &summary))?;
+                self.system.push_str(&section);
+                self.system_tokens += added;
+                self.history = history;
+                self.summarized_messages = omitted;
+                self.shared.emit(AgentEventPayload::ContextUpdated {
+                    context_window: capacity,
+                    fallback: self.budget_capacity().1,
+                    omitted_messages: omitted,
+                });
+                return Ok(());
+            }
+            omitted = next;
+        }
+        Err(AppError::InvalidInput(
+            "Context summary did not fit the selected model window. Increase its supported capacity in Parameters."
+                .into(),
+        ))
+    }
+
     async fn prepare_visual_context(&mut self) -> AppResult<()> {
         use crate::storage::assets;
         let native = crate::vision::native_images(&self.shared.provider, &self.shared.model_name);
-        let db = self.shared.inner.db.clone();
+        let db = self.shared.db.clone();
         let owner = self.shared.conversation_id.clone();
         let head = self.shared.user_id.clone();
-        let (branch, profile) = db
-            .call(move |c| {
-                let profile = c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf);
-                Ok((messages::branch(c, &owner, &head)?, profile))
-            })
-            .await?;
+        let profile = db.profile_path()?;
+        let branch = db.call(move |c| messages::branch(c, &owner, &head)).await?;
         let images: Vec<_> = branch
             .iter()
             .filter(|m| m.role == MessageRole::User)
@@ -2018,12 +2223,8 @@ impl RunTask {
 
     fn fixed_tokens(&self) -> u64 {
         let native = self
-            .shared
-            .inner
-            .tools
-            .all()
+            .native_tools()
             .iter()
-            .filter(|tool| tool.available())
             .map(|tool| {
                 let spec = tool.spec();
                 context_budget::static_tokens(
@@ -2049,7 +2250,11 @@ impl RunTask {
         let token = self.shared.token.clone();
         let guard = &self.shared.inner.guard;
         let (capacity, fallback) = self.budget_capacity();
-        self.shared.emit(AgentEventPayload::ContextUpdated { context_window: capacity, fallback, omitted_messages: 0 });
+        self.shared.emit(AgentEventPayload::ContextUpdated {
+            context_window: capacity,
+            fallback,
+            omitted_messages: self.summarized_messages,
+        });
         let estimate = match context_budget::bounded_for_model(
             &self.history,
             &self.prompt,
@@ -2093,7 +2298,16 @@ impl RunTask {
                         _ => None,
                     }
                     .unwrap_or(cfg.retry_base_delay * 2u32.pow(attempt));
-                    tracing::warn!(attempt, ?delay, "provider request failed, retrying: {}", redact(&err.to_string()));
+                    if self.shared.conversation_id.starts_with("temporary-") {
+                        tracing::warn!(attempt, ?delay, "temporary provider request failed, retrying");
+                    } else {
+                        tracing::warn!(
+                            attempt,
+                            ?delay,
+                            "provider request failed, retrying: {}",
+                            redact(&err.to_string())
+                        );
+                    }
                     attempt += 1;
                     tokio::select! {
                         biased;
@@ -2105,8 +2319,24 @@ impl RunTask {
         }
     }
 
+    fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let mut tools = self.shared.inner.tools.all().to_vec();
+        if !self.shared.conversation_id.starts_with("temporary-") {
+            tools.push(Arc::new(super::tools::memory::ProposeMemory::new(
+                self.shared.db.clone(),
+                self.shared.conversation_id.clone(),
+                self.shared.user_id.clone(),
+            )));
+        }
+        tools.retain(|tool| {
+            tool.available()
+                && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.spec().name))
+        });
+        tools
+    }
     fn build_tools(&self) -> Vec<DynamicTool> {
-        let native = self.shared.inner.tools.all().iter().filter(|tool| tool.available()).filter_map(|tool| {
+        let available = self.native_tools();
+        let native = available.iter().filter_map(|tool| {
             let spec = tool.spec();
             let name = ToolName::new(spec.name).ok()?;
             let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), spec.name.to_string());
@@ -2144,6 +2374,15 @@ impl RunTask {
         let context_error = Arc::new(Mutex::new(None));
         let (capacity, fallback) = self.budget_capacity();
         let mut builder = AgentBuilder::new(self.model.clone()).preamble(self.system.clone());
+        if let Some(reasoning) = &self.reasoning {
+            use rig_core::completion::Effort;
+            builder = builder.reasoning(match reasoning.as_str() {
+                "low" => Effort::Low,
+                "medium" => Effort::Medium,
+                "high" => Effort::High,
+                _ => return Attempt::Failed(AppError::InvalidInput("Unsupported reasoning control.".into())),
+            });
+        }
         if let Some(t) = self.settings.temperature {
             builder = builder.temperature(f64::from(t));
         }
@@ -2160,6 +2399,7 @@ impl RunTask {
             .add_hook(RunHook {
                 shared: s.clone(),
                 original_history: self.history.len(),
+                original_omitted: self.summarized_messages,
                 fixed_tokens: self.fixed_tokens(),
                 capacity,
                 fallback,
@@ -2219,6 +2459,13 @@ impl RunTask {
                             call.function.name.as_str(),
                             &call.function.arguments_value(),
                         );
+                    }
+                    StreamEvent::End { content: AssistantContent::Reasoning(block), .. } => {
+                        if let Some(text) =
+                            reasoning::provider_summary(block.native.as_ref().map(|n| &n.item), block.redacted)
+                        {
+                            s.state.lock().unwrap().parts.push(MessagePart::ReasoningSummary { text });
+                        }
                     }
                     _ => {}
                 },

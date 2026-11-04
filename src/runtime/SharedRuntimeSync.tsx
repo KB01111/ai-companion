@@ -44,6 +44,7 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
       if (selected !== id) return;
       const token = ++generation;
       if (deleted) {
+        if (id.startsWith("temporary-")) runtime.thread.import({ messages: [] });
         aui.threads().switchToNewThread();
         return;
       }
@@ -60,6 +61,22 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
     const unsubscribe = historyChanges.subscribe(() => {
       const change = historyChanges.get();
       if (!change) return;
+      if (change.deleted && change.id.startsWith("temporary-")) {
+        const list = runtime.threads.getState();
+        const ids = new Set([
+          ...Object.keys(list.threadItems ?? {}),
+          ...list.threadIds,
+          ...list.archivedThreadIds,
+          list.mainThreadId,
+        ]);
+        for (const local of ids) {
+          const item = runtime.threads.getItemById(local);
+          if (item.getState().remoteId !== change.id) continue;
+          const thread = runtime.threads.getById(local);
+          thread.import({ messages: [] });
+          void thread.composer.reset().finally(() => item.detach());
+        }
+      }
       void refreshSelected(change.id, change.deleted).catch(() => undefined);
       reloadList();
     });

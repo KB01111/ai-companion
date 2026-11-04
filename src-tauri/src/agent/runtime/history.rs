@@ -235,21 +235,17 @@ pub fn to_messages_with_visuals(
 
 pub fn system_prompt(custom: Option<&str>, workspace_display: Option<&str>, tools_enabled: bool) -> String {
     let mut s = String::from(
-        "You are Helios AI, a concise and helpful assistant that lives in a floating window on the user's Windows desktop. \
-         Answer directly, use Markdown for structure and fenced code blocks for code, and say so when you are unsure.",
+        "You are Helios AI on the user's Windows desktop. Be concise and direct; use Markdown and fenced code, and state uncertainty.",
     );
     if tools_enabled {
         match workspace_display {
             Some(root) => {
                 s.push_str(&format!(
-                    "\n\nYou can use tools to work with files in the user's workspace folder ({root}). Paths are relative to that folder. \
-                     Reading and listing run immediately. Writing a file is only a proposal: the user sees a diff and must approve it, \
-                     and the tool result tells you whether they did. If a write is rejected, do not retry it unchanged; ask what they want instead. \
-                     Never claim a file was changed unless the tool result confirms it."
+                    "\n\nFile tools use workspace-relative paths in ({root}). Reads/listing run immediately. Writes require the user's approval of a diff. Report changes only after a successful tool result. On rejection, do not retry unchanged; ask the user what to change."
                 ));
             }
             None => s.push_str(
-                "\n\nFile tools exist but no workspace folder has been selected, so they will fail. If the user wants file help, ask them to choose a workspace folder using the folder button in the composer.",
+                "\n\nFile tools have no workspace folder; ask the user to choose one in the composer before file work.",
             ),
         }
     }

@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { conversation } from "../../tests/fixtures";
 import type { StoredMessage } from "@/bindings";
+import { forgetTemporaryChat } from "./temporary-lifecycle";
 const { loadBranchPage } = vi.hoisted(() => ({ loadBranchPage: vi.fn() }));
 vi.mock("@/lib/tauri", () => ({ api: { loadBranchPage } }));
 import {
@@ -34,6 +35,20 @@ const page = (ids: string[], nextCursor: string | null) => ({
 beforeEach(() => {
   historyPages.set({});
   loadBranchPage.mockReset();
+});
+it("discards a late temporary page after close and removes its cached boundary", async () => {
+  let finish!: (value: ReturnType<typeof page>) => void;
+  loadBranchPage.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const loading = loadPagedHistory("temporary-late-page");
+  forgetTemporaryChat("temporary-late-page");
+  finish(page(["private"], null));
+  await expect(loading).rejects.toThrow("Temporary chat has closed");
+  expect(historyPages.get()["temporary-late-page"]).toBeUndefined();
+  expect(canonicalParent("temporary-late-page", null)).toBeNull();
 });
 it("loads only a page and preserves the backend parent of an edited boundary turn", async () => {
   loadBranchPage.mockResolvedValue(page(["old", "new"], "hidden"));

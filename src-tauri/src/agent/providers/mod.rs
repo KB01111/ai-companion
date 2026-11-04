@@ -256,6 +256,39 @@ pub struct ModelInfo {
     pub context_window: Option<u32>,
 }
 
+/// Conservative built-in limits for exact supported model families. Provider metadata and
+/// explicit user overrides take precedence; unknown/local IDs keep the visible fallback.
+pub fn known_context(provider: ProviderId, model: &str) -> Option<u32> {
+    let m = model.rsplit('/').next().unwrap_or(model);
+    match provider {
+        ProviderId::Anthropic
+            if m.starts_with("claude-3")
+                || m.starts_with("claude-sonnet-4")
+                || m.starts_with("claude-opus-4")
+                || m.starts_with("claude-haiku-4") =>
+        {
+            Some(200_000)
+        }
+        ProviderId::OpenAi | ProviderId::OpenRouter => {
+            if m.starts_with("gpt-4.1") {
+                Some(1_047_576)
+            } else if m.starts_with("gpt-4o") || m.starts_with("gpt-4-turbo") {
+                Some(128_000)
+            } else if m.starts_with("gpt-5")
+                || m == "o3"
+                || m.starts_with("o3-")
+                || m == "o4-mini"
+                || m.starts_with("o4-mini-")
+            {
+                Some(200_000)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Per-provider base URL overrides chosen by the user (validated when saved).
 pub fn endpoint_overrides(conn: &rusqlite::Connection) -> AppResult<HashMap<String, String>> {
     Ok(kv::get::<HashMap<String, String>>(conn, ENDPOINTS_KEY)?.unwrap_or_default())

@@ -1,13 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContentData } from "./ContentData";
 import type { AssetRef } from "@/bindings";
+import { forgetTemporaryChat } from "@/runtime/temporary-lifecycle";
 
 const native = vi.hoisted(() => ({
   readAsset: vi.fn(),
   readAssetPreview: vi.fn(),
   exportAsset: vi.fn(),
   readAssetContext: vi.fn(),
+  editContext: vi.fn(),
 }));
 vi.mock("@/lib/tauri", () => ({ api: native, errorMessage: (e: Error) => e.message }));
 const asset: AssetRef = {
@@ -21,6 +23,36 @@ const asset: AssetRef = {
   provenance: "user",
 };
 afterEach(() => vi.clearAllMocks());
+it("promotes a described owned attachment to the chat's project knowledge", async () => {
+  native.readAssetPreview.mockRejectedValue(new Error("no preview"));
+  native.editContext.mockResolvedValue({});
+  render(<ContentData data={{ type: "asset", asset }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Add to project knowledge" }));
+  await screen.findByRole("button", { name: "Added to project knowledge" });
+  expect(native.editContext).toHaveBeenCalledWith("owner", {
+    type: "addKnowledge",
+    assetId: "asset",
+  });
+});
+it("revokes temporary previews in both views on close while they remain mounted", async () => {
+  native.readAssetPreview.mockResolvedValue([1, 2]);
+  let n = 0;
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: () => `blob:temporary-${++n}`, revokeObjectURL: revoke });
+  const temporary = { ...asset, conversationId: "temporary-preview-close" };
+  render(
+    <>
+      <ContentData data={{ type: "asset", asset: temporary }} />
+      <ContentData data={{ type: "asset", asset: temporary }} />
+    </>,
+  );
+  await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(2));
+  act(() => forgetTemporaryChat(temporary.conversationId));
+  expect(revoke).toHaveBeenCalledWith("blob:temporary-1");
+  expect(revoke).toHaveBeenCalledWith("blob:temporary-2");
+  expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  vi.unstubAllGlobals();
+});
 it("previews locally extracted document provenance through the owned context endpoint", async () => {
   native.readAssetContext.mockResolvedValue(
     "[Local document observation — source.docx]\nUseful local text",

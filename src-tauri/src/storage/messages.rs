@@ -207,6 +207,7 @@ pub fn fork(conn: &Connection, conversation_id: &str, head_id: &str) -> AppResul
         "UPDATE conversations SET title=?2,title_is_custom=1,model_settings_json=?3 WHERE id=?1",
         params![id, format!("{} (branch)", source.title), serde_json::to_string(&source.model_settings)?],
     )?;
+    tx.execute("INSERT INTO chat_context(conversation_id,project_id,preset_id,instructions,reasoning) SELECT ?1,project_id,preset_id,instructions,reasoning FROM chat_context WHERE conversation_id=?2",params![id,conversation_id])?;
     let mut parent = None;
     for mut message in chain {
         super::assets::fork_parts(&tx, conversation_id, &id, &mut message.parts)?;

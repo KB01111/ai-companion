@@ -6,6 +6,10 @@ import { api, errorMessage } from "@/lib/tauri";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 import { useStore } from "@/lib/store";
 import { unsavedRevision } from "./shared-state";
+import { closedTemporaryChats } from "./temporary-lifecycle";
+
+const visibleAnswer = (answer: UnsavedRun) =>
+  !closedTemporaryChats.get().has(answer.message.conversationId);
 
 /** Kept outside individual threads so retained answers survive navigation and webview reloads. */
 export function UnsavedAnswers({
@@ -20,17 +24,20 @@ export function UnsavedAnswers({
   const visible = useWindowVisible();
   const revision = useStore(unsavedRevision);
   const refresh = useCallback(async () => {
-    setAnswers(await api.listUnsavedRuns());
+    setAnswers((await api.listUnsavedRuns()).filter(visibleAnswer));
   }, []);
 
   useEffect(() => {
     let mounted = true;
+    const unsubscribeClosed = closedTemporaryChats.subscribe(() =>
+      setAnswers((previous) => previous.filter(visibleAnswer)),
+    );
     const load = () => {
       void api
         .listUnsavedRuns()
         .then((pending) => {
           if (mounted) {
-            setAnswers(pending);
+            setAnswers(pending.filter(visibleAnswer));
             setLoadError(undefined);
           }
         })
@@ -43,6 +50,7 @@ export function UnsavedAnswers({
     return () => {
       mounted = false;
       clearInterval(timer);
+      unsubscribeClosed();
     };
   }, [visible, revision]);
 

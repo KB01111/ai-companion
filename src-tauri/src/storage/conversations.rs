@@ -76,7 +76,7 @@ fn navigation_page(
     let query = query.map(str::trim).filter(|v| !v.is_empty());
     let pattern = query.map(str::trim).filter(|v| !v.is_empty()).map(|v| format!("%{}%", escape_like(v)));
     let sql = format!(
-        "SELECT {cols} FROM conversations c WHERE c.archived=?5
+        "SELECT {cols} FROM conversations c WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) AND c.archived=?5
         AND (c.pinned < ?4 OR (c.pinned = ?4 AND (c.updated_at < ?1 OR (c.updated_at = ?1 AND c.id > ?2))))
         AND (?3 IS NULL OR c.title LIKE ?3 ESCAPE '\\' OR EXISTS
             (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.search_text LIKE ?3 ESCAPE '\\'))
@@ -129,7 +129,7 @@ pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> A
     match query {
         None => {
             let sql = format!(
-                "SELECT {cols} FROM conversations c WHERE 1 = 1 {archived_filter}
+                "SELECT {cols} FROM conversations c WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) {archived_filter}
                  ORDER BY c.pinned DESC, c.updated_at DESC LIMIT 500",
                 cols = prefixed_columns()
             );
@@ -141,7 +141,7 @@ pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> A
             let pattern = format!("%{}%", escape_like(q));
             let sql = format!(
                 "SELECT {cols} FROM conversations c
-                 WHERE (c.title LIKE ?1 ESCAPE '\\'
+                 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) AND (c.title LIKE ?1 ESCAPE '\\'
                         OR EXISTS (SELECT 1 FROM messages m
                                    WHERE m.conversation_id = c.id AND m.search_text LIKE ?1 ESCAPE '\\'))
                  {archived_filter}
@@ -200,6 +200,7 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         [id],
     )?;
     for statement in [
+        "DELETE FROM memories WHERE scope='chat' AND scope_id=?1",
         "DELETE FROM approvals WHERE conversation_id=?1",
         "DELETE FROM tool_executions WHERE conversation_id=?1",
         "DELETE FROM runs WHERE conversation_id=?1",
@@ -214,6 +215,10 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
 
 pub fn set_model(conn: &Connection, id: &str, provider: &str, model: &str, settings: &ModelSettings) -> AppResult<()> {
     settings.validate().map_err(AppError::InvalidInput)?;
+    let old = get(conn, id)?;
+    if old.provider.as_deref() != Some(provider) || old.model.as_deref() != Some(model) {
+        conn.execute("UPDATE chat_context SET reasoning=NULL WHERE conversation_id=?1", [id])?;
+    }
     let n = conn.execute(
         "UPDATE conversations SET provider = ?2, model = ?3, model_settings_json = ?4, updated_at = ?5 WHERE id = ?1",
         params![id, provider, model, serde_json::to_string(settings)?, now_ms()],

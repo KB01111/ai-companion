@@ -43,9 +43,9 @@ pub struct JobContext {
 }
 pub(super) struct JobControl {
     token: CancellationToken,
-    snapshot: CapabilityJob,
+    pub(super) snapshot: CapabilityJob,
     observer: Option<JobObserver>,
-    finished: bool,
+    pub(super) finished: bool,
 }
 
 impl JobContext {
@@ -76,7 +76,7 @@ impl JobContext {
             control.snapshot.updated_at = crate::storage::now_ms();
             (control.snapshot.clone(), control.observer.clone())
         };
-        self.runtime.inner.db.with(|c| save(c, &job))?;
+        self.runtime.job_db(job.conversation_id.as_deref())?.with(|c| save(c, &job))?;
         if let Some(observer) = observer {
             observer(job);
         }
@@ -150,6 +150,12 @@ fn persist_result(conn: &mut rusqlite::Connection, job: &CapabilityJob) -> AppRe
 }
 
 impl AgentRuntime {
+    fn job_db(&self, owner: Option<&str>) -> AppResult<Db> {
+        match owner {
+            Some(id) => self.inner.db.for_conversation(id),
+            None => Ok(self.inner.db.clone()),
+        }
+    }
     /// Backend-only executor seam. IPC exposes concrete operations, never arbitrary closures/run IDs.
     pub async fn start_capability_job<F, Fut>(
         &self,
@@ -170,10 +176,18 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput("Wait for existing operations or save their results first.".into()));
         }
         if let Some(owner) = &conversation {
+            if self.inner.closing_temporary.lock().unwrap().contains(owner) {
+                return Err(AppError::NotFound("Temporary chat has closed.".into()));
+            }
             if self.is_running(owner) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == *owner) {
                 return Err(AppError::InvalidInput("An operation is already active in this conversation.".into()));
             }
-            self.inner.db.with(|c| conversations::get(c, owner))?;
+            self.job_db(Some(owner))?.with(|c| {
+                if crate::storage::context::is_library(c, owner)? {
+                    return Err(AppError::Security("Project libraries cannot run capability jobs.".into()));
+                }
+                conversations::get(c, owner)
+            })?;
         }
         let id = uuid::Uuid::new_v4().to_string();
         let snapshot = CapabilityJob {
@@ -186,7 +200,7 @@ impl AgentRuntime {
             error: None,
             updated_at: crate::storage::now_ms(),
         };
-        self.inner.db.with(|c| save(c, &snapshot))?;
+        self.job_db(snapshot.conversation_id.as_deref())?.with(|c| save(c, &snapshot))?;
         let token = CancellationToken::new();
         self.inner.jobs.lock().unwrap().insert(
             id.clone(),
@@ -237,7 +251,7 @@ impl AgentRuntime {
                     None => job.status = JobStatus::Cancelled,
                 }
             }
-            let saved = rt.inner.db.with(|c| persist_result(c, &job));
+            let saved = rt.job_db(job.conversation_id.as_deref()).and_then(|db| db.with(|c| persist_result(c, &job)));
             if saved.is_ok() {
                 rt.inner.jobs.lock().unwrap().remove(&job_id);
             } else {
@@ -260,6 +274,9 @@ impl AgentRuntime {
     }
     pub async fn capability_jobs(&self) -> AppResult<Vec<CapabilityJob>> {
         let mut jobs = self.inner.db.call(|c| list(c)).await?;
+        for db in self.inner.db.temporary_databases() {
+            jobs.extend(db.call(|c| list(c)).await?);
+        }
         for control in self.inner.jobs.lock().unwrap().values() {
             jobs.retain(|j| j.id != control.snapshot.id);
             jobs.push(control.snapshot.clone());
@@ -307,7 +324,7 @@ impl AgentRuntime {
             job.result = None;
             job.status = JobStatus::Cancelled;
         }
-        self.inner.db.with(|c| persist_result(c, &job))?;
+        self.job_db(job.conversation_id.as_deref())?.with(|c| persist_result(c, &job))?;
         let control = self.inner.jobs.lock().unwrap().remove(id).unwrap();
         if let Some(observer) = control.observer {
             observer(job);
