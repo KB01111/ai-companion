@@ -19,8 +19,17 @@ use std::{
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
-static UNAVAILABLE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, String>>> =
-    std::sync::LazyLock::new(Default::default);
+const COMPATIBILITY_PASSED:&str="Required packages and all eight output formats passed the trusted strict-container compatibility check. Every run probes packages again before user code.";
+const COMPATIBILITY_FAILED:&str="The required analysis packages or output formats failed the trusted strict-container compatibility check. Analysis is unavailable under this runtime/policy combination; no unrestricted fallback is used.";
+const SANDBOX_UNAVAILABLE:&str="The host could not establish the strict analysis process-container policy, including the required closed runtime file namespace. Analysis is unavailable; no weaker sandbox fallback is used.";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QualificationObservation {
+    Unknown,
+    SandboxUnavailable,
+    StartupFailed,
+    TimedOut,
+    Exited,
+}
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -112,10 +121,29 @@ pub(crate) async fn execute_inner(
     cancel: &CancellationToken,
     release_gate: Option<crate::agent::tools::sandbox::GateRelease>,
 ) -> AppResult<Vec<MessagePart>> {
+    execute_observed(db, profile, runtime_profile, owner, request, backend, cancel, release_gate, None).await
+}
+// Only the fixed, host-owned qualification program receives an observation channel. It cannot
+// skip a package probe or alter policy, and ordinary job output has no readiness authority.
+#[allow(clippy::too_many_arguments)]
+async fn execute_observed(
+    db: &Db,
+    profile: &Path,
+    runtime_profile: &Path,
+    owner: &str,
+    request: AnalysisRequest,
+    backend: Arc<dyn SandboxBackend>,
+    cancel: &CancellationToken,
+    release_gate: Option<crate::agent::tools::sandbox::GateRelease>,
+    mut observation: Option<&mut QualificationObservation>,
+) -> AppResult<Vec<MessagePart>> {
     validate(&request)?;
     runtime::check(cancel)?;
     let _runtime_access = runtime::access().read_owned().await;
     if !backend.available(SandboxBackendChoice::ProcessContainer) {
+        if let Some(value) = observation.as_deref_mut() {
+            *value = QualificationObservation::SandboxUnavailable;
+        }
         return Err(AppError::NotConfigured("Python analysis requires a supported Windows process container. Enable Windows sandbox support; there is no unrestricted execution fallback.".into()));
     }
     let verified = runtime::verify(&runtime::location(runtime_profile), cancel)?;
@@ -126,6 +154,7 @@ pub(crate) async fn execute_inner(
         .map(crate::security::paths::Workspace::open)
         .transpose()?
         .map(|w| w.root().to_path_buf());
+    runtime::deny_workspace_overlap(&verified.root, workspace.as_deref())?;
     let scratch_root = profile.join("analysis-scratch");
     std::fs::create_dir_all(&scratch_root)?;
     runtime::plain_metadata(&scratch_root)?;
@@ -167,35 +196,33 @@ pub(crate) async fn execute_inner(
         quote(&verified.root.join("bootstrap.py"))?,
         quote(&scratch.0)?
     );
+    let mut limits = SandboxLimits::analysis(&verified, &scratch.0);
+    limits.release_gate = release_gate;
     let job = SandboxJob {
         command,
         backend: SandboxBackendChoice::ProcessContainer,
         workspace_root: workspace,
-        working_directory: Some(verified.root.clone()),
+        working_directory: Some(scratch.0.clone()),
         scratch_dir: scratch.0.clone(),
         timeout: Duration::from_secs(request.timeout_seconds),
         max_output_bytes: 32 * 1024,
-        limits: Some(SandboxLimits {
-            readonly_paths: vec![verified.root.clone()],
-            memory_bytes: 2 * 1024 * 1024 * 1024,
-            scratch_bytes: 128 * 1024 * 1024,
-            scratch_files: 512,
-            startup_gate: scratch.0.join(".limits-ready"),
-            release_gate,
-        }),
+        limits: Some(limits),
     };
-    let run =
-        backend.run(job, cancel).await.map_err(|e| AppError::InvalidInput(format!("Analysis sandbox stopped: {e}")))?;
+    let run = match backend.run(job, cancel).await {
+        Ok(run) => run,
+        Err(error) => {
+            if let Some(value) = observation.as_deref_mut() {
+                *value = QualificationObservation::StartupFailed;
+            }
+            return Err(AppError::InvalidInput(format!("Analysis sandbox stopped: {error}")));
+        }
+    };
+    if let Some(value) = observation {
+        *value = if run.timed_out { QualificationObservation::TimedOut } else { QualificationObservation::Exited };
+    }
     runtime::check(cancel)?;
     if run.timed_out || run.exit_code != Some(0) {
         let diagnostic = decode_console(&run.stderr);
-        if (run.exit_code == Some(126) && diagnostic.contains("HELIOS_ANALYSIS_RUNTIME_UNAVAILABLE"))
-            || !scratch.0.join(".packages-ready").exists()
-        {
-            let detail=format!("Analysis runtime is installed and integrity-verified but unusable under this strict process-container policy. Required package preflight failed before user code: {}",diagnostic.chars().rev().take(600).collect::<String>().chars().rev().collect::<String>());
-            UNAVAILABLE.lock().unwrap().insert(runtime_profile.to_path_buf(), detail.clone());
-            return Err(AppError::NotConfigured(detail));
-        }
         let tail = diagnostic.chars().rev().take(700).collect::<String>().chars().rev().collect::<String>();
         return Err(AppError::InvalidInput(format!(
             "Analysis {} (exit {:?}). {} {}{}",
@@ -296,14 +323,6 @@ pub struct Qualification {
     pub detail: String,
 }
 pub fn qualification(profile: &Path) -> Option<Qualification> {
-    if let Some(detail) = UNAVAILABLE.lock().unwrap().get(profile).cloned() {
-        return Some(Qualification {
-            runtime_id: runtime::manifest().id.clone(),
-            trust_identity: runtime::trust_identity().into(),
-            usable: false,
-            detail,
-        });
-    }
     let path = profile.join("analysis-runtime-state.json");
     if runtime::plain_metadata(&path).ok()?.len() > 16000 {
         return None;
@@ -338,10 +357,40 @@ pub(crate) async fn qualify(
         outputs,
         timeout_seconds: 120,
     };
-    let outcome =
-        execute_inner(&db, &scratch.0, profile, "runtime-preflight", request, backend, cancel, Some(gate)).await;
+    let mut observation = QualificationObservation::Unknown;
+    let outcome = execute_observed(
+        &db,
+        &scratch.0,
+        profile,
+        "runtime-preflight",
+        request,
+        backend,
+        cancel,
+        Some(gate),
+        Some(&mut observation),
+    )
+    .await;
     runtime::check(cancel)?;
-    let state=Qualification{runtime_id:runtime::manifest().id.clone(),trust_identity:runtime::trust_identity().into(),usable:outcome.is_ok(),detail:match &outcome {Ok(_)=>"Required packages and all eight output formats passed the last process-container compatibility check. Every run probes packages again before user code.".into(),Err(error)=>error.to_string()}};
+    if observation == QualificationObservation::StartupFailed {
+        // A backend start can fail because its time budget elapsed. It is not a package verdict.
+        return Err(AppError::NotConfigured(SANDBOX_UNAVAILABLE.into()));
+    }
+    if observation == QualificationObservation::TimedOut || observation == QualificationObservation::Unknown {
+        return Err(AppError::InvalidInput("The trusted runtime compatibility check did not finish. Existing compatibility was not changed; recheck when ready.".into()));
+    }
+    let detail = if outcome.is_ok() {
+        COMPATIBILITY_PASSED
+    } else if observation == QualificationObservation::SandboxUnavailable {
+        SANDBOX_UNAVAILABLE
+    } else {
+        COMPATIBILITY_FAILED
+    };
+    let state = Qualification {
+        runtime_id: runtime::manifest().id.clone(),
+        trust_identity: runtime::trust_identity().into(),
+        usable: outcome.is_ok(),
+        detail: detail.into(),
+    };
     let target = profile.join("analysis-runtime-state.json");
     if target.exists() {
         runtime::plain_metadata(&target)?;
@@ -350,7 +399,8 @@ pub(crate) async fn qualify(
     std::fs::write(&stage, serde_json::to_vec(&state)?)?;
     crate::storage::recovery::replace_file(&stage, &target)?;
     if state.usable {
-        UNAVAILABLE.lock().unwrap().remove(profile);
+        Ok(())
+    } else {
+        Err(AppError::NotConfigured(detail.into()))
     }
-    outcome.map(|_| ())
 }

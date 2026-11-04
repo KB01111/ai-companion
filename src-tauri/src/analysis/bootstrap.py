@@ -36,8 +36,6 @@ try:
 except Exception as error:
     print("HELIOS_ANALYSIS_RUNTIME_UNAVAILABLE: Required analysis packages cannot load under the strict Windows process-container policy: " + str(error), file=sys.stderr)
     sys.exit(126)
-with open(os.path.join(scratch, ".packages-ready"), "w", encoding="ascii") as marker:
-    marker.write("required packages imported")
 
 os.chdir(scratch)
 with open("request.json", encoding="utf-8") as stream:

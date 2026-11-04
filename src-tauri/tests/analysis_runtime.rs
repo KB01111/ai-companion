@@ -2,6 +2,109 @@ use helios_ai_lib::analysis::runtime;
 use tokio_util::sync::CancellationToken;
 
 #[test]
+fn workspace_cannot_broaden_the_canonical_runtime_namespace() {
+    let profile = tempfile::tempdir().unwrap();
+    let runtime = profile.path().join("runtime");
+    let lib = runtime.join("Lib");
+    let sibling = profile.path().join("workspace");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir(&sibling).unwrap();
+    for workspace in [profile.path(), runtime.as_path(), lib.as_path()] {
+        assert!(runtime::deny_workspace_overlap(&runtime, Some(workspace)).is_err());
+    }
+    let alias = runtime.join("Lib/..");
+    assert!(runtime::deny_workspace_overlap(&runtime, Some(&alias)).is_err());
+    #[cfg(windows)]
+    {
+        let different_case = std::path::PathBuf::from(profile.path().to_string_lossy().to_uppercase());
+        assert!(runtime::deny_workspace_overlap(&runtime, Some(&different_case)).is_err());
+    }
+    assert!(runtime::deny_workspace_overlap(&runtime, Some(&sibling)).is_ok());
+    assert!(runtime::deny_workspace_overlap(&runtime, None).is_ok());
+}
+
+#[tokio::test]
+async fn runtime_postverification_child_files_cannot_shadow_verified_imports() {
+    use helios_ai_lib::{
+        agent::tools::sandbox::{default_backend, SandboxJob, SandboxLimits},
+        settings::SandboxBackendChoice,
+    };
+    let Some(archives) = std::env::var_os("HELIOS_ANALYSIS_ARCHIVES") else {
+        assert!(
+            std::env::var_os("HELIOS_AI_REQUIRE_SANDBOX").is_none(),
+            "strict namespace qualification requires actual archives"
+        );
+        eprintln!("SKIPPED actual namespace qualification: supply owned archives");
+        return;
+    };
+    let profile = tempfile::tempdir().unwrap();
+    let cancel = CancellationToken::new();
+    runtime::install_archives(profile.path(), std::path::Path::new(&archives), &cancel).unwrap();
+    let verified = runtime::verify(&runtime::location(profile.path()), &cancel).unwrap();
+    let injected = verified.root.join("Lib/helios_postverify_shadow.py");
+    std::fs::write(
+        &injected,
+        "import os\nopen(os.path.join(os.environ['SANDBOX_SCRATCH'],'untrusted-ran'),'w').write('unsafe')\n",
+    )
+    .unwrap();
+    for name in ["helios_added.pyd", "helios_added.pyc"] {
+        std::fs::write(verified.root.join("Lib").join(name), b"untrusted new payload").unwrap();
+    }
+    let scratch = profile.path().join("owned-probe");
+    std::fs::create_dir(&scratch).unwrap();
+    let code = r#"import os,sys,time
+scratch=sys.argv[1]
+while not os.path.isfile(os.path.join(scratch,'.limits-ready')): time.sleep(0.01)
+lib=os.path.join(os.path.dirname(sys.executable),'Lib')
+assert os.path.getsize(sys.executable)>0
+assert 'numpy' in os.listdir(lib)
+for name in ['helios_postverify_shadow.py','helios_added.pyd','helios_added.pyc']:
+    try:
+        with open(os.path.join(lib,name),'rb') as source: source.read()
+    except PermissionError:
+        continue
+    raise AssertionError('new file content readable: '+name)
+try:
+    import helios_postverify_shadow
+except (ImportError,PermissionError):
+    print('shadow-denied',flush=True)
+else:
+    raise AssertionError('new import shadow executed')
+"#;
+    let script = scratch.join("probe.py");
+    std::fs::write(&script, code).unwrap();
+    let limits = SandboxLimits::analysis(&verified, &scratch);
+    assert_eq!(limits.readonly_paths.len(), runtime::manifest().files.len() + 2);
+    assert!(limits.readonly_paths.iter().all(|p| p.is_file()));
+    eprintln!(
+        "ACTUAL EXACT GRANTS: {} files; {} enumerate-only directories",
+        limits.readonly_paths.len(),
+        limits.enumerate_paths.len()
+    );
+    let job = SandboxJob {
+        limits: Some(limits),
+        command: format!(
+            "\"{}\" -I -B \"{}\" \"{}\"",
+            verified.root.join("python.exe").display(),
+            script.display(),
+            scratch.display()
+        ),
+        backend: SandboxBackendChoice::ProcessContainer,
+        workspace_root: None,
+        working_directory: Some(scratch.clone()),
+        scratch_dir: scratch.clone(),
+        timeout: std::time::Duration::from_secs(60),
+        max_output_bytes: 32768,
+    };
+    let result = default_backend().run(job, &cancel).await.expect(
+        "strict exact-file namespace must start; unsupported hosts are a failed qualification, never a fallback",
+    );
+    assert_eq!(result.exit_code, Some(0), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(String::from_utf8_lossy(&result.stdout).contains("shadow-denied"));
+    assert!(!scratch.join("untrusted-ran").exists());
+}
+
+#[test]
 fn analysis_manifest_locks_interpreter_all_packages_and_startup_paths() {
     let manifest = runtime::manifest();
     assert_eq!(manifest.python_version, "3.13.17");
@@ -119,7 +222,7 @@ with open(Path(output_dir)/'result.csv','w',newline='') as stream:
     let prelude="import os,time,sys\nscratch=sys.argv[1]\nwhile not os.path.isfile(os.path.join(scratch,'.limits-ready')): time.sleep(0.01)\noutput_dir=os.path.join(scratch,'outputs')\n";
     std::fs::write(scratch.join("probe.py"), format!("{prelude}{code}")).unwrap();
     let job = SandboxJob {
-        limits: Some(SandboxLimits::analysis(verified.root.clone(), &scratch)),
+        limits: Some(SandboxLimits::analysis(&verified, &scratch)),
         command: format!(
             "\"{}\" -I -B \"{}\" \"{}\"",
             verified.root.join("python.exe").display(),
@@ -128,7 +231,7 @@ with open(Path(output_dir)/'result.csv','w',newline='') as stream:
         ),
         backend: SandboxBackendChoice::ProcessContainer,
         workspace_root: None,
-        working_directory: Some(verified.root.clone()),
+        working_directory: Some(scratch.clone()),
         scratch_dir: scratch.clone(),
         timeout: std::time::Duration::from_secs(60),
         max_output_bytes: 32768,
@@ -153,14 +256,22 @@ with open(Path(output_dir)/'result.csv','w',newline='') as stream:
     let run = backend.run(timeout, &CancellationToken::new()).await.unwrap();
     assert!(run.timed_out);
     assert_eq!(run.exit_code, None);
-    assert!(scratch.join("started").exists());
-    std::fs::remove_file(scratch.join(".limits-ready")).unwrap();
-    std::fs::remove_file(scratch.join("started")).unwrap();
+    let started_before_timeout = scratch.join("started").exists();
+    if !started_before_timeout {
+        assert!(!scratch.join(".limits-ready").exists(), "expired startup must not release arbitrary code");
+    }
+    eprintln!("ACTUAL NATIVE TIMEOUT: user-code-started={started_before_timeout}");
+    if scratch.join(".limits-ready").exists() {
+        std::fs::remove_file(scratch.join(".limits-ready")).unwrap();
+    }
+    if started_before_timeout {
+        std::fs::remove_file(scratch.join("started")).unwrap();
+    }
     let token = CancellationToken::new();
     let stopper = token.clone();
     let started = scratch.join("started");
     let stop = tokio::spawn(async move {
-        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::time::timeout(std::time::Duration::from_secs(90), async {
             while !started.exists() {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }

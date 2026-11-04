@@ -65,6 +65,7 @@ pub(crate) type GateRelease = Arc<dyn Fn(&Path) -> Result<(), ToolError> + Send 
 #[derive(Clone)]
 pub struct SandboxLimits {
     pub readonly_paths: Vec<PathBuf>,
+    pub enumerate_paths: Vec<PathBuf>,
     pub memory_bytes: usize,
     pub scratch_bytes: u64,
     pub scratch_files: usize,
@@ -80,9 +81,10 @@ impl std::fmt::Debug for SandboxLimits {
     }
 }
 impl SandboxLimits {
-    pub fn analysis(runtime: PathBuf, scratch: &Path) -> Self {
+    pub fn analysis(runtime: &crate::analysis::runtime::VerifiedRuntime, scratch: &Path) -> Self {
         Self {
-            readonly_paths: vec![runtime],
+            readonly_paths: runtime.files().to_vec(),
+            enumerate_paths: runtime.directories().to_vec(),
             memory_bytes: 2 * 1024 * 1024 * 1024,
             scratch_bytes: 128 * 1024 * 1024,
             scratch_files: 512,

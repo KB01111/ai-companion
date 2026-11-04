@@ -59,7 +59,7 @@ pub fn trust_identity() -> &'static str {
         let mut hash = Sha256::new();
         hash.update(include_bytes!("../../analysis-runtime.lock.json"));
         hash.update(BOOTSTRAP);
-        hash.update(b"mxc-process-ui-disabled-2GiB-one-process-v1");
+        hash.update(b"mxc-process-ui-disabled-2GiB-one-process-exact-files-enumerate-v2");
         hex::encode(hash.finalize())
     });
     &ID
@@ -141,7 +141,49 @@ pub fn lock(path: &Path) -> AppResult<File> {
 }
 pub struct VerifiedRuntime {
     pub root: PathBuf,
+    files: Vec<PathBuf>,
+    directories: Vec<PathBuf>,
     _leases: Vec<File>,
+}
+impl VerifiedRuntime {
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+    pub fn directories(&self) -> &[PathBuf] {
+        &self.directories
+    }
+}
+pub fn deny_workspace_overlap(root: &Path, workspace: Option<&Path>) -> AppResult<()> {
+    let Some(workspace) = workspace else {
+        return Ok(());
+    };
+    let root = dunce::canonicalize(root)?;
+    let workspace = dunce::canonicalize(workspace)?;
+    #[cfg(windows)]
+    fn child_of(child: &Path, parent: &Path) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+        let child = child.as_os_str().encode_wide().collect::<Vec<_>>();
+        let mut parent = parent.as_os_str().encode_wide().collect::<Vec<_>>();
+        while parent.last().is_some_and(|c| *c == 92 || *c == 47) {
+            parent.pop();
+        }
+        if child.len() < parent.len() || (child.len() > parent.len() && !matches!(child[parent.len()], 92 | 47)) {
+            return false;
+        }
+        // SAFETY: immutable UTF-16 slices; ordinal case folding matches Windows path identity.
+        unsafe { CompareStringOrdinal(&child[..parent.len()], &parent, true) == CSTR_EQUAL }
+    }
+    #[cfg(not(windows))]
+    fn child_of(child: &Path, parent: &Path) -> bool {
+        child.starts_with(parent)
+    }
+    if child_of(&root, &workspace) || child_of(&workspace, &root) {
+        return Err(AppError::Security(
+            "Analysis workspace overlaps the protected runtime namespace. Choose a separate workspace folder.".into(),
+        ));
+    }
+    Ok(())
 }
 fn expected() -> BTreeMap<String, Payload> {
     let mut files = manifest().files.clone();
@@ -213,7 +255,20 @@ pub fn verify(root: &Path, cancel: &CancellationToken) -> AppResult<VerifiedRunt
     if seen.len() != expected.len() {
         return Err(invalid("missing runtime files"));
     }
-    Ok(VerifiedRuntime { root: root.to_path_buf(), _leases: leases })
+    let root = dunce::canonicalize(root)?;
+    let files = expected.keys().map(|name| root.join(name)).collect::<Vec<_>>();
+    let mut directories = BTreeSet::from([root.clone()]);
+    for file in &files {
+        let mut parent = file.parent();
+        while let Some(path) = parent {
+            if !path.starts_with(&root) {
+                break;
+            }
+            directories.insert(path.to_path_buf());
+            parent = path.parent();
+        }
+    }
+    Ok(VerifiedRuntime { root, files, directories: directories.into_iter().collect(), _leases: leases })
 }
 
 pub async fn download(profile: &Path, cancel: &CancellationToken) -> AppResult<PathBuf> {
