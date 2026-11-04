@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { DiffView } from "@/features/approvals/DiffView";
 import { api, errorMessage } from "@/lib/tauri";
 import type { ConversationSummary, Schedule, ScheduleAction, ScheduleState } from "@/bindings";
 
@@ -156,6 +157,17 @@ export function ScheduledWork({ manage = false }: { manage?: boolean }) {
               {f.label}: {f.value}
             </p>
           ))}
+          {p.preview.diff && (
+            <>
+              <DiffView diff={p.preview.diff} />
+              {p.preview.diff.truncated && (
+                <p className="text-xs text-muted-foreground">
+                  Not all changes are shown. Reject this action and request a smaller change to
+                  review the full content.
+                </p>
+              )}
+            </>
+          )}
           <p className="text-xs text-muted-foreground">
             Approve this exact action once. Expires {new Date(p.expiresAt).toLocaleTimeString()}.
           </p>
