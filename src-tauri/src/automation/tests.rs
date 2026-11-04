@@ -108,6 +108,172 @@ struct Fixture {
     closed: Arc<AtomicUsize>,
     blocked: bool,
 }
+struct Failing {
+    closed: Arc<AtomicUsize>,
+}
+struct ClosingFailure {
+    started: Option<tokio::sync::oneshot::Sender<()>>,
+    release: Option<tokio::sync::oneshot::Receiver<()>>,
+    closed: Arc<AtomicUsize>,
+}
+#[async_trait::async_trait]
+impl Driver for ClosingFailure {
+    fn browser(&self) -> bool {
+        true
+    }
+    async fn observe(&mut self, _: &CancellationToken) -> AppResult<Observation> {
+        Err(failed())
+    }
+    async fn act(&mut self, _: &Action, _: &Observation, _: &CancellationToken) -> AppResult<()> {
+        Err(failed())
+    }
+    async fn close(&mut self) {
+        if let Some(tx) = self.started.take() {
+            let _ = tx.send(());
+        }
+        if let Some(rx) = self.release.take() {
+            let _ = rx.await;
+        }
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+#[tokio::test]
+async fn retirement_reserves_capacity_until_close_and_cannot_remove_replacement() {
+    let r = Arc::new(Registry::default());
+    let closed = Arc::new(AtomicUsize::new(0));
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    r.grant(
+        "owned",
+        "old".into(),
+        Box::new(ClosingFailure { started: Some(tx), release: Some(wait), closed: closed.clone() }),
+    )
+    .await
+    .unwrap();
+    let old = r.slots.lock().unwrap()["owned"].clone();
+    for n in 0..7 {
+        r.grant(&format!("other{n}"), "other".into(), Box::new(Failing { closed: closed.clone() })).await.unwrap();
+    }
+    let observing = {
+        let r = r.clone();
+        tokio::spawn(async move { r.observe("owned", &CancellationToken::new()).await })
+    };
+    rx.await.unwrap();
+    assert_eq!(closed.load(Ordering::SeqCst), 0);
+    assert_eq!(r.view("owned").unwrap().expires_in_seconds, 0);
+    assert!(r
+        .grant("overlap", "overlap".into(), Box::new(Failing { closed: Arc::new(AtomicUsize::new(0)) }))
+        .await
+        .is_err());
+    let replacing = {
+        let r = r.clone();
+        let closed = closed.clone();
+        tokio::spawn(async move {
+            r.grant(
+                "owned",
+                "replacement".into(),
+                Box::new(Fixture {
+                    revision: Arc::new(AtomicUsize::new(4)),
+                    effects: Arc::new(AtomicUsize::new(0)),
+                    closed,
+                    blocked: false,
+                }),
+            )
+            .await
+        })
+    };
+    tokio::task::yield_now().await;
+    assert!(!replacing.is_finished());
+    release.send(()).unwrap();
+    assert!(observing.await.unwrap().is_err());
+    replacing.await.unwrap().unwrap();
+    r.observe("owned", &CancellationToken::new()).await.unwrap();
+    let pending = r.preview("owned", fill()).unwrap();
+    r.retire("owned", old, true, "late old retirement").await;
+    assert!(r.available("owned"));
+    assert_eq!(r.view("owned").unwrap().target, "replacement");
+    assert_eq!(r.approvals.state(&pending.id), Some(crate::agent::permissions::ApprovalState::Pending));
+    r.drain(None).await;
+}
+#[tokio::test]
+async fn retired_history_is_bounded_and_profile_drain_clears_it() {
+    let r = Registry::default();
+    let closed = Arc::new(AtomicUsize::new(0));
+    for n in 0..20 {
+        let owner = format!("history{n}");
+        r.grant(&owner, "owned".into(), Box::new(Failing { closed: closed.clone() })).await.unwrap();
+        assert!(r.observe(&owner, &CancellationToken::new()).await.is_err());
+    }
+    assert_eq!(r.slots.lock().unwrap().len(), 0);
+    assert_eq!(r.retired.lock().unwrap().len(), 16);
+    r.drain(None).await;
+    assert!(r.retired.lock().unwrap().is_empty());
+}
+#[async_trait::async_trait]
+impl Driver for Failing {
+    fn browser(&self) -> bool {
+        true
+    }
+    async fn observe(&mut self, _: &CancellationToken) -> AppResult<Observation> {
+        Err(failed())
+    }
+    async fn act(&mut self, _: &Action, _: &Observation, _: &CancellationToken) -> AppResult<()> {
+        Err(failed())
+    }
+    async fn close(&mut self) {
+        self.closed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+#[tokio::test]
+async fn eight_failed_slots_release_capacity_and_keep_bounded_owner_history() {
+    let r = Registry::default();
+    let closed = Arc::new(AtomicUsize::new(0));
+    for n in 0..8 {
+        let owner = format!("failed{n}");
+        r.grant(&owner, "owned failed target".into(), Box::new(Failing { closed: closed.clone() })).await.unwrap();
+        assert!(r.observe(&owner, &CancellationToken::new()).await.is_err());
+    }
+    assert_eq!(closed.load(Ordering::SeqCst), 8);
+    r.grant("new", "new".into(), Box::new(Failing { closed }))
+        .await
+        .expect("Closed failed slots must not consume live capacity");
+    assert_eq!(r.view("failed0").unwrap().expires_in_seconds, 0);
+    r.drain(None).await;
+    assert!(r.view("failed0").is_none());
+}
+#[tokio::test(start_paused = true)]
+async fn eight_expired_slots_release_capacity_and_pending_approvals() {
+    let r = Registry::default();
+    let closed = Arc::new(AtomicUsize::new(0));
+    for n in 0..8 {
+        r.grant(
+            &format!("expired{n}"),
+            "owned".into(),
+            Box::new(Fixture {
+                revision: Arc::new(AtomicUsize::new(0)),
+                effects: Arc::new(AtomicUsize::new(0)),
+                closed: closed.clone(),
+                blocked: false,
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    r.observe("expired0", &CancellationToken::new()).await.unwrap();
+    let pending = r.preview("expired0", fill()).unwrap();
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(901)).await;
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(closed.load(Ordering::SeqCst), 8);
+    r.grant("new", "new".into(), Box::new(Failing { closed }))
+        .await
+        .expect("Closed expired slots must not consume capacity");
+    assert!(r.approvals.state(&pending.id).is_none());
+    assert_eq!(r.view("expired0").unwrap().expires_in_seconds, 0);
+    r.drain(None).await;
+}
 #[async_trait::async_trait]
 impl Driver for Fixture {
     fn browser(&self) -> bool {

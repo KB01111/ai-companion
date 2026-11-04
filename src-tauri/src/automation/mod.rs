@@ -8,7 +8,10 @@ use serde_json::{json, Value};
 use specta::Type;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -176,11 +179,14 @@ struct Slot {
     id: String,
     identity: String,
     browser: bool,
-    created: Instant,
+    created: tokio::time::Instant,
     token: CancellationToken,
     driver: tokio::sync::Mutex<Box<dyn Driver>>,
     last: Mutex<Option<Observation>>,
     history: Mutex<Vec<String>>,
+    retiring: AtomicBool,
+    retain_history: AtomicBool,
+    closed: CancellationToken,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PreparedAction {
@@ -207,19 +213,23 @@ struct Pending {
     owner: String,
     prepared: PreparedAction,
 }
+type WindowInventory = Option<(Instant, Vec<NativeTarget>)>;
+#[derive(Clone)]
 pub struct Registry {
-    slots: Mutex<HashMap<String, Arc<Slot>>>,
-    pending: Mutex<HashMap<String, Pending>>,
-    targets: Mutex<Option<(Instant, Vec<NativeTarget>)>>,
-    approvals: crate::agent::permissions::ApprovalManager,
+    slots: Arc<Mutex<HashMap<String, Arc<Slot>>>>,
+    pending: Arc<Mutex<HashMap<String, Pending>>>,
+    targets: Arc<Mutex<WindowInventory>>,
+    approvals: Arc<crate::agent::permissions::ApprovalManager>,
+    retired: Arc<Mutex<HashMap<String, AutomationView>>>,
 }
 impl Default for Registry {
     fn default() -> Self {
         Self {
-            slots: Mutex::default(),
-            pending: Mutex::default(),
-            targets: Mutex::default(),
-            approvals: crate::agent::permissions::ApprovalManager::new(Duration::from_secs(60)),
+            slots: Arc::default(),
+            pending: Arc::default(),
+            targets: Arc::default(),
+            approvals: Arc::new(crate::agent::permissions::ApprovalManager::new(Duration::from_secs(60))),
+            retired: Arc::default(),
         }
     }
 }
@@ -253,13 +263,74 @@ impl Registry {
         self.slot(owner).is_ok()
     }
     pub fn view(&self, owner: &str) -> Option<AutomationView> {
-        self.slot(owner).ok().map(|s| AutomationView {
+        let slot = self.slots.lock().unwrap().get(owner).cloned();
+        slot.map(|s| AutomationView {
             target: s.identity.clone(),
             grant: s.id.clone(),
-            observation: s.last.lock().unwrap().clone(),
+            observation: if !s.token.is_cancelled() && s.created.elapsed() < Duration::from_secs(900) {
+                s.last.lock().unwrap().clone()
+            } else {
+                None
+            },
             history: s.history.lock().unwrap().clone(),
-            expires_in_seconds: 900u32.saturating_sub(s.created.elapsed().as_secs() as u32),
+            expires_in_seconds: if s.token.is_cancelled() {
+                0
+            } else {
+                900u32.saturating_sub(s.created.elapsed().as_secs() as u32)
+            },
         })
+        .or_else(|| self.retired.lock().unwrap().get(owner).cloned())
+    }
+    fn begin_retire(&self, owner: &str, slot: Arc<Slot>, retain_history: bool, reason: &'static str) {
+        if !retain_history {
+            slot.retain_history.store(false, Ordering::SeqCst);
+        }
+        slot.token.cancel();
+        self.pending.lock().unwrap().retain(|_, p| !(p.owner == owner && p.prepared.binding.grant == slot.id));
+        self.approvals.cancel_run(&slot.id);
+        self.approvals.forget_run(&slot.id);
+        if slot.retiring.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        *slot.last.lock().unwrap() = None;
+        let registry = self.clone();
+        let owner = owner.to_string();
+        tokio::spawn(async move {
+            // Keep the exact entry reserved until the real process/transport has drained.
+            slot.driver.lock().await.close().await;
+            let mut slots = registry.slots.lock().unwrap();
+            if slots.get(&owner).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
+                slots.remove(&owner);
+                if slot.retain_history.load(Ordering::SeqCst) {
+                    let mut history = slot.history.lock().unwrap().clone();
+                    history.push(reason.into());
+                    if history.len() > 40 {
+                        history.remove(0);
+                    }
+                    let mut retired = registry.retired.lock().unwrap();
+                    if retired.len() >= 16 && !retired.contains_key(&owner) {
+                        if let Some(key) = retired.keys().next().cloned() {
+                            retired.remove(&key);
+                        }
+                    }
+                    retired.insert(
+                        owner,
+                        AutomationView {
+                            target: slot.identity.clone(),
+                            grant: slot.id.clone(),
+                            observation: None,
+                            history,
+                            expires_in_seconds: 0,
+                        },
+                    );
+                }
+            }
+            slot.closed.cancel();
+        });
+    }
+    async fn retire(&self, owner: &str, slot: Arc<Slot>, retain_history: bool, reason: &'static str) {
+        self.begin_retire(owner, slot.clone(), retain_history, reason);
+        slot.closed.cancelled().await;
     }
     pub async fn grant(&self, owner: &str, identity: String, driver: Box<dyn Driver>) -> AppResult<()> {
         self.drain(Some(owner)).await;
@@ -268,11 +339,14 @@ impl Registry {
             id: uuid::Uuid::new_v4().to_string(),
             identity,
             browser,
-            created: Instant::now(),
+            created: tokio::time::Instant::now(),
             token: CancellationToken::new(),
             driver: tokio::sync::Mutex::new(driver),
             last: Mutex::new(None),
             history: Mutex::new(vec!["Target granted for 15 minutes".into()]),
+            retiring: AtomicBool::new(false),
+            retain_history: AtomicBool::new(true),
+            closed: CancellationToken::new(),
         });
         let accepted = {
             let mut slots = self.slots.lock().unwrap();
@@ -290,8 +364,11 @@ impl Registry {
         }
         let token = slot.token.clone();
         let weak = Arc::downgrade(&slot);
+        let registry = self.clone();
+        let owner = owner.to_string();
+        let deadline = slot.created + Duration::from_secs(900);
         tokio::spawn(async move {
-            tokio::select! {biased;_=token.cancelled()=>{},_=tokio::time::sleep(Duration::from_secs(900))=>{if let Some(slot)=weak.upgrade(){slot.token.cancel();slot.driver.lock().await.close().await;}}}
+            tokio::select! {biased;_=token.cancelled()=>{},_=tokio::time::sleep_until(deadline)=>{if let Some(slot)=weak.upgrade(){registry.retire(&owner,slot,true,"Target expired; select a target again").await;}}}
         });
         Ok(())
     }
@@ -300,17 +377,23 @@ impl Registry {
             *self.targets.lock().unwrap() = None;
         }
         let removed = {
-            let mut slots = self.slots.lock().unwrap();
-            let keys = slots.keys().filter(|k| owner.is_none_or(|o| o == k.as_str())).cloned().collect::<Vec<_>>();
-            keys.into_iter().filter_map(|k| slots.remove(&k)).collect::<Vec<_>>()
+            let slots = self.slots.lock().unwrap();
+            slots
+                .iter()
+                .filter(|(k, _)| owner.is_none_or(|o| o == k.as_str()))
+                .map(|(k, s)| {
+                    s.retain_history.store(false, Ordering::SeqCst);
+                    (k.clone(), s.clone())
+                })
+                .collect::<Vec<_>>()
         };
+        self.retired.lock().unwrap().retain(|id, _| owner.is_some_and(|o| id != o));
         self.pending.lock().unwrap().retain(|_, p| owner.is_some_and(|o| p.owner != o));
-        for slot in &removed {
-            slot.token.cancel();
-            self.approvals.cancel_run(&slot.id);
+        for (id, slot) in &removed {
+            self.begin_retire(id, slot.clone(), false, "Target stopped");
         }
-        for slot in removed {
-            slot.driver.lock().await.close().await;
+        for (_, slot) in removed {
+            slot.closed.cancelled().await;
         }
     }
     pub async fn observe(&self, owner: &str, cancel: &CancellationToken) -> AppResult<Observation> {
@@ -322,18 +405,18 @@ impl Registry {
             tokio::pin!(operation);
             tokio::select! { biased;_=cancel.cancelled()=>{op.cancel();let _=operation.await;slot.token.cancel();Err(failed())},r=&mut operation=>r }
         };
-        match result {
-            Ok(o) => {
-                self.slot(owner)?;
-                *slot.last.lock().unwrap() = Some(o.clone());
-                Ok(o)
+        let result = result.and_then(|o| {
+            if !self.slot(owner).is_ok_and(|current| Arc::ptr_eq(&current, &slot)) {
+                return Err(denied());
             }
-            Err(e) => {
-                slot.token.cancel();
-                driver.close().await;
-                Err(e)
-            }
+            *slot.last.lock().unwrap() = Some(o.clone());
+            Ok(o)
+        });
+        drop(driver);
+        if result.is_err() {
+            self.retire(owner, slot, true, "Target stopped or unavailable; select a target again").await;
         }
+        result
     }
     pub fn prepare(&self, owner: &str, action: Action) -> AppResult<(PreparedAction, ApprovalPreview)> {
         let slot = self.slot(owner)?;
@@ -385,12 +468,16 @@ impl Registry {
     pub fn preview(&self, owner: &str, action: Action) -> AppResult<ActionPreview> {
         let (prepared, preview) = self.prepare(owner, action)?;
         let hash = hash_params(&serde_json::to_value(&prepared)?);
-        let a = self.approvals.request(&prepared.binding.grant, &prepared.binding.grant, &hash);
         let mut pending = self.pending.lock().unwrap();
+        if self.slot(owner)?.id != prepared.binding.grant {
+            return Err(denied());
+        }
         pending.retain(|_, p| p.owner != owner);
         if pending.len() >= 8 {
             return Err(failed());
         }
+        self.approvals.forget_run(&prepared.binding.grant);
+        let a = self.approvals.request(&prepared.binding.grant, &prepared.binding.grant, &hash);
         pending.insert(a.id.clone(), Pending { owner: owner.into(), prepared });
         Ok(ActionPreview { id: a.id, hash, preview })
     }
@@ -449,10 +536,9 @@ impl Registry {
             tokio::pin!(result);
             tokio::select! { biased;_=cancel.cancelled()=>{op.cancel();let _=result.await;slot.token.cancel();Err(failed())},r=&mut result=>r }
         };
+        drop(driver);
         if result.is_err() {
-            slot.token.cancel();
-            *slot.last.lock().unwrap() = None;
-            driver.close().await;
+            self.retire(owner, slot, true, "Action stopped or target changed; select a target again").await;
         }
         result
     }

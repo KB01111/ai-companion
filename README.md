@@ -32,6 +32,8 @@ Grants are volatile, conversation-owned and expire after 15 minutes. Every mutat
 
 ### Files and sandboxed work
 
+Text entry rechecks the exact focused control after focus handlers run. Unexpected browser targets remain paused and stop the session; only the selected page resumes after its guards are installed. Expired or failed grants release capacity after actual cleanup, retaining only bounded chat-owned history. These policies have source/protocol-fixture evidence; actual browser/UIA runtime acceptance remains unverified.
+
 Workspace reads are confined and rechecked; sensitive filenames ask first. Writes always show a diff and are refused if the underlying file changes after preparation. Approved commands use Microsoft's process container: read-only granted input, private writable scratch, no network and a minimal environment. The optional isolation-session command backend has a different, explicitly disclosed networking policy; there is no unrestricted shell fallback.
 
 Python runtime installation and runtime usability are separate. Strict native memory/process/network/write limits and the closed 5,343-file analysis namespace were qualified in Task7. Stock CPython 3.13.17 with the required pandas dependency cannot load `_ctypes`/OLE under that policy. The complete pandas/NumPy/Matplotlib/SciPy/openpyxl/python-docx execution gate **failed**. Analysis imports all six before user code, remains unavailable, and schedules cannot reenable it based on installation alone. No security policy was relaxed to make it appear to work.

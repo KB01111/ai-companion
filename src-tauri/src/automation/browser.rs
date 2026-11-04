@@ -11,6 +11,23 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+#[cfg(test)]
+#[path = "browser_policy_tests.rs"]
+mod policy_tests;
+#[derive(Clone)]
+struct BrowserSnapshot {
+    frame: Value,
+    dom: Value,
+    accessibility: Value,
+    epoch: u64,
+    location: String,
+    elements: Vec<Element>,
+}
+impl BrowserSnapshot {
+    fn revision(&self) -> String {
+        hash_params(&json!({"frame":self.frame,"dom":self.dom,"accessibility":self.accessibility,"epoch":self.epoch}))
+    }
+}
 pub struct Browser {
     ws: Socket,
     next: u64,
@@ -20,6 +37,11 @@ pub struct Browser {
     origin: String,
     child: Option<Box<dyn ChildWrapper>>,
     directory: PathBuf,
+    last_snapshot: Option<BrowserSnapshot>,
+    creating_context: String,
+    pending_attachment: Option<Value>,
+    guarded: bool,
+    startup: bool,
 }
 fn extract(raw: &Value) -> AppResult<Vec<Element>> {
     fn walk(v: &Value, out: &mut Vec<Element>) -> AppResult<()> {
@@ -170,6 +192,11 @@ impl Browser {
             origin,
             child: Some(child),
             directory,
+            last_snapshot: None,
+            creating_context: String::new(),
+            pending_attachment: None,
+            guarded: false,
+            startup: true,
         };
         let setup = async {
             let context = b
@@ -185,28 +212,7 @@ impl Browser {
                 token,
             )
             .await?;
-            b.target = b
-                .command("Target.createTarget", json!({"url":"about:blank","browserContextId":context}), false, token)
-                .await?["targetId"]
-                .as_str()
-                .ok_or_else(failed)?
-                .to_string();
-            b.session = b
-                .command("Target.attachToTarget", json!({"targetId":b.target,"flatten":true}), false, token)
-                .await?["sessionId"]
-                .as_str()
-                .ok_or_else(failed)?
-                .to_string();
-            b.command("Page.enable", json!({}), true, token).await?;
-            b.command("DOM.enable", json!({}), true, token).await?;
-            b.command("Accessibility.enable", json!({}), true, token).await?;
-            b.command(
-                "Fetch.enable",
-                json!({"handleAuthRequests":true,"patterns":[{"resourceType":"Document","requestStage":"Request"}]}),
-                true,
-                token,
-            )
-            .await?;
+            b.create_guarded_target(&context, token).await?;
             b.command("Page.navigate", json!({"url":url}), true, token).await?;
             for _ in 0..100 {
                 let frame = b.command("Page.getFrameTree", json!({}), true, token).await?;
@@ -223,6 +229,89 @@ impl Browser {
             return Err(e);
         }
         Ok(b)
+    }
+    async fn send_event_reply(&mut self, method: &str, params: Value, session: Option<&str>) -> AppResult<()> {
+        self.next += 1;
+        let mut message = json!({"id":self.next,"method":method,"params":params});
+        if let Some(session) = session {
+            message["sessionId"] = json!(session)
+        }
+        self.ws.send(Message::Text(message.to_string().into())).await.map_err(|_| failed())
+    }
+    async fn attachment(&mut self, params: &Value) -> AppResult<()> {
+        let info = &params["targetInfo"];
+        let target = info["targetId"].as_str().filter(|s| !s.is_empty()).ok_or_else(denied)?;
+        let session = params["sessionId"].as_str().filter(|s| !s.is_empty()).ok_or_else(denied)?;
+        let expected = !self.guarded
+            && info["type"] == "page"
+            && info["url"] == "about:blank"
+            && info["browserContextId"] == self.creating_context
+            && params["waitingForDebugger"] == true;
+        if expected && self.target.is_empty() && self.pending_attachment.is_none() {
+            self.pending_attachment = Some(params.clone());
+            return Ok(());
+        }
+        if expected && info["targetId"] == self.target && self.session.is_empty() {
+            self.session = session.into();
+            return Ok(());
+        }
+        // The fresh process may already own its inert startup page. Close it without adoption.
+        let startup_blank = self.startup
+            && self.target.is_empty()
+            && info["type"] == "page"
+            && info["url"] == "about:blank"
+            && params["waitingForDebugger"] == false
+            && info["openerId"].is_null()
+            && info["browserContextId"] != self.creating_context;
+        self.send_event_reply("Target.closeTarget", json!({"targetId":target}), None).await?;
+        if startup_blank {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+    async fn create_guarded_target(&mut self, context: &str, token: &CancellationToken) -> AppResult<()> {
+        self.creating_context = context.into();
+        let policy = json!({"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"browser","exclude":true},{"type":"tab","exclude":true},{}]});
+        // Root ACK precedes creation: pinned Chromium holds popup main requests at this boundary.
+        self.command("Target.setAutoAttach", policy.clone(), false, token).await?;
+        self.target = self
+            .command("Target.createTarget", json!({"url":"about:blank","browserContextId":context}), false, token)
+            .await?["targetId"]
+            .as_str()
+            .ok_or_else(denied)?
+            .into();
+        if let Some(attached) = self.pending_attachment.take() {
+            if attached["targetInfo"]["targetId"] != self.target
+                || attached["targetInfo"]["browserContextId"] != context
+                || attached["waitingForDebugger"] != true
+            {
+                return Err(denied());
+            }
+            self.session = attached["sessionId"].as_str().ok_or_else(denied)?.into();
+        }
+        if self.session.is_empty() {
+            self.command("Target.getTargets", json!({}), false, token).await?;
+        }
+        if self.session.is_empty() {
+            return Err(denied());
+        }
+        self.command("Target.setAutoAttach", policy, true, token).await?;
+        self.command("Page.enable", json!({}), true, token).await?;
+        self.command("DOM.enable", json!({}), true, token).await?;
+        self.command("Accessibility.enable", json!({}), true, token).await?;
+        self.command(
+            "Fetch.enable",
+            json!({"handleAuthRequests":true,"patterns":[{"resourceType":"Document","requestStage":"Request"}]}),
+            true,
+            token,
+        )
+        .await?;
+        self.guarded = true;
+        self.startup = false;
+        // Only this exact response-bound paused target is resumed, after every guard ACK.
+        self.command("Runtime.runIfWaitingForDebugger", json!({}), true, token).await?;
+        Ok(())
     }
     async fn command(
         &mut self,
@@ -248,41 +337,40 @@ impl Browser {
                     continue;
                 };
                 let v: Value = serde_json::from_str(&text).map_err(|_| failed())?;
+                if v["method"] == "Target.attachedToTarget" {
+                    self.attachment(&v["params"]).await?;
+                    continue;
+                }
                 if ["DOM.documentUpdated", "Page.frameNavigated", "Page.frameStartedLoading"]
                     .iter()
                     .any(|m| v["method"] == *m)
                 {
                     self.epoch = self.epoch.wrapping_add(1);
                 }
-                if [
-                    "Page.javascriptDialogOpening",
-                    "Fetch.authRequired",
-                    "Inspector.detached",
-                    "Target.detachedFromTarget",
-                ]
-                .iter()
-                .any(|m| v["method"] == *m)
+                if ["Page.javascriptDialogOpening", "Fetch.authRequired", "Inspector.detached"]
+                    .iter()
+                    .any(|m| v["method"] == *m)
                 {
+                    return Err(denied());
+                }
+                if v["method"] == "Target.detachedFromTarget" && v["params"]["sessionId"] == self.session {
                     return Err(denied());
                 }
                 if v["method"] == "Fetch.requestPaused" {
                     let raw = v["params"]["request"]["url"].as_str().unwrap_or_default();
-                    let allowed = allowed_url(raw)
-                        .ok()
-                        .and_then(|u| url::Url::parse(&u).ok())
-                        .is_some_and(|u| u.origin().ascii_serialization() == self.origin);
-                    self.next += 1;
+                    let source = v["sessionId"].as_str().filter(|s| !s.is_empty()).ok_or_else(denied)?;
+                    let allowed = source == self.session
+                        && self.guarded
+                        && allowed_url(raw)
+                            .ok()
+                            .and_then(|u| url::Url::parse(&u).ok())
+                            .is_some_and(|u| u.origin().ascii_serialization() == self.origin);
                     let cmd = if allowed { "Fetch.continueRequest" } else { "Fetch.failRequest" };
                     let mut p = json!({"requestId":v["params"]["requestId"]});
                     if !allowed {
                         p["errorReason"] = json!("BlockedByClient");
                     }
-                    self.ws
-                        .send(Message::Text(
-                            json!({"id":self.next,"sessionId":self.session,"method":cmd,"params":p}).to_string().into(),
-                        ))
-                        .await
-                        .map_err(|_| failed())?;
+                    self.send_event_reply(cmd, p, Some(source)).await?;
                     if !allowed {
                         return Err(denied());
                     }
@@ -300,13 +388,10 @@ impl Browser {
         };
         tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(10),operation)=>r.map_err(|_|failed())?}
     }
-}
-#[async_trait::async_trait]
-impl Driver for Browser {
-    fn browser(&self) -> bool {
-        true
-    }
-    async fn observe(&mut self, token: &CancellationToken) -> AppResult<Observation> {
+    async fn snapshot(&mut self, token: &CancellationToken) -> AppResult<BrowserSnapshot> {
+        if !self.guarded {
+            return Err(denied());
+        }
         let frame = self.command("Page.getFrameTree", json!({}), true, token).await?;
         let raw = frame["frameTree"]["frame"]["url"].as_str().ok_or_else(failed)?;
         let location = allowed_url(raw)?;
@@ -316,23 +401,41 @@ impl Driver for Browser {
         let dom = self.command("DOM.getDocument", json!({"depth":-1,"pierce":false}), true, token).await?;
         let epoch = self.epoch;
         let elements = extract(&dom["root"])?;
-        // Current input values are properties, not necessarily reflected in DOM attributes.
-        // This snapshot is hashed locally; values are never returned to the model or audit.
         let accessibility = self.command("Accessibility.getFullAXTree", json!({}), true, token).await?;
+        if epoch != self.epoch {
+            return Err(denied());
+        }
+        Ok(BrowserSnapshot { frame, dom, accessibility, epoch, location, elements })
+    }
+}
+#[async_trait::async_trait]
+impl Driver for Browser {
+    fn browser(&self) -> bool {
+        true
+    }
+    async fn observe(&mut self, token: &CancellationToken) -> AppResult<Observation> {
+        let snapshot = self.snapshot(token).await?;
         let screenshot = self
             .command("Page.captureScreenshot", json!({"format":"png","captureBeyondViewport":false}), true, token)
             .await?["data"]
             .as_str()
             .filter(|s| s.len() <= 2 * 1024 * 1024)
             .map(str::to_string);
-        if self.epoch != epoch {
+        if self.epoch != snapshot.epoch {
             return Err(denied());
         }
-        let revision = hash_params(&json!({"frame":frame,"dom":dom,"accessibility":accessibility,"epoch":epoch}));
-        Ok(Observation { revision, location, elements, screenshot })
+        let revision = snapshot.revision();
+        let o = Observation {
+            revision,
+            location: snapshot.location.clone(),
+            elements: snapshot.elements.clone(),
+            screenshot,
+        };
+        self.last_snapshot = Some(snapshot);
+        Ok(o)
     }
-    async fn act(&mut self, action: &Action, _observation: &Observation, token: &CancellationToken) -> AppResult<()> {
-        if token.is_cancelled() {
+    async fn act(&mut self, action: &Action, observation: &Observation, token: &CancellationToken) -> AppResult<()> {
+        if token.is_cancelled() || !self.guarded {
             return Err(failed());
         }
         match action {
@@ -372,7 +475,63 @@ impl Driver for Browser {
             }
             Action::Fill { element, text } => {
                 let node = element.parse::<u64>().map_err(|_| denied())?;
+                let before = self
+                    .last_snapshot
+                    .as_ref()
+                    .filter(|s| s.revision() == observation.revision)
+                    .cloned()
+                    .ok_or_else(denied)?;
+                if !before.elements.iter().any(|e| e.id == *element && e.editable) {
+                    return Err(denied());
+                }
+                fn backend(v: &Value, node: u64) -> Option<u64> {
+                    if v["nodeId"] == node {
+                        return v["backendNodeId"].as_u64();
+                    }
+                    v["children"].as_array()?.iter().find_map(|v| backend(v, node))
+                }
+                let backend = backend(&before.dom["root"], node).ok_or_else(denied)?;
                 self.command("DOM.focus", json!({"nodeId":node}), true, token).await?;
+                let after = self.snapshot(token).await?;
+                fn without_focus(ax: &Value) -> Value {
+                    let mut copy = ax.clone();
+                    if let Some(nodes) = copy["nodes"].as_array_mut() {
+                        for node in nodes {
+                            if let Some(p) = node["properties"].as_array_mut() {
+                                p.retain(|p| p["name"] != "focused")
+                            }
+                        }
+                    }
+                    copy
+                }
+                if before.epoch != after.epoch
+                    || before.frame != after.frame
+                    || before.dom != after.dom
+                    || without_focus(&before.accessibility) != without_focus(&after.accessibility)
+                {
+                    return Err(denied());
+                }
+                let nodes = after.accessibility["nodes"].as_array().ok_or_else(denied)?;
+                let focused = nodes
+                    .iter()
+                    .filter(|n| {
+                        n["properties"]
+                            .as_array()
+                            .is_some_and(|p| p.iter().any(|p| p["name"] == "focused" && p["value"]["value"] == true))
+                    })
+                    .collect::<Vec<_>>();
+                if focused.len() != 1
+                    || focused[0]["backendDOMNodeId"] != backend
+                    || focused[0]["ignored"] == true
+                    || focused[0]["properties"]
+                        .as_array()
+                        .is_some_and(|p| p.iter().any(|p| p["name"] == "readonly" && p["value"]["value"] == true))
+                {
+                    return Err(denied());
+                }
+                if token.is_cancelled() {
+                    return Err(failed());
+                }
                 self.command("Input.insertText", json!({"text":text}), true, token).await?;
             }
             _ => return Err(denied()),
@@ -380,11 +539,13 @@ impl Driver for Browser {
         Ok(())
     }
     async fn close(&mut self) {
-        let _ = tokio::time::timeout(Duration::from_millis(100), self.ws.close(None)).await;
+        self.last_snapshot = None;
+        // Disconnecting first can release auto-attach pauses. Kill/drain the owned process first.
         if let Some(mut c) = self.child.take() {
             let _ = Box::into_pin(c.kill()).await;
             let _ = c.wait().await;
         }
+        let _ = tokio::time::timeout(Duration::from_millis(100), self.ws.close(None)).await;
         let _ = std::fs::remove_dir_all(&self.directory);
     }
 }
@@ -403,23 +564,50 @@ mod tests {
             let mut ws = tokio_tungstenite::accept_async(socket).await.unwrap();
             let mut methods = vec![];
             let mut field_value = "original";
+            let mut focus_attack = "";
+            let mut focused = 0u64;
             while let Some(Ok(Message::Text(raw))) = ws.next().await {
                 let v: Value = serde_json::from_str(&raw).unwrap();
                 let method = v["method"].as_str().unwrap().to_string();
                 methods.push(method.clone());
                 let result = match method.as_str() {
+                    "Fixture.focusOther" => {
+                        focus_attack = "other";
+                        json!({})
+                    }
+                    "Fixture.focusPassword" => {
+                        focus_attack = "password";
+                        json!({})
+                    }
+                    "Fixture.retype" => {
+                        focus_attack = "retype";
+                        json!({})
+                    }
+                    "DOM.focus" => {
+                        focused = if ["other", "password"].contains(&focus_attack) { 8 } else { 7 };
+                        json!({})
+                    }
+                    "Fixture.popup" => {
+                        let kind = v["params"]["kind"].as_str().unwrap_or("page");
+                        let mut event = json!({"method":"Target.attachedToTarget","params":{"sessionId":"unselected","waitingForDebugger":true,"targetInfo":{"targetId":"popup","type":kind,"url":"https://other.example/login","browserContextId":"other-context"}}});
+                        if kind != "page" {
+                            event["sessionId"] = json!("session")
+                        }
+                        ws.send(Message::Text(event.to_string().into())).await.unwrap();
+                        json!({})
+                    }
                     "Fixture.changeValue" => {
                         field_value = "changed";
                         json!({})
                     }
                     "Accessibility.getFullAXTree" => {
-                        json!({"nodes":[{"nodeId":"7","value":{"type":"string","value":field_value}}]})
+                        json!({"nodes":[{"nodeId":"7","backendDOMNodeId":107,"role":{"value":"textbox"},"value":{"type":"string","value":field_value},"properties":[{"name":"focused","value":{"value":focused==7}}]},{"nodeId":"8","backendDOMNodeId":108,"role":{"value":"textbox"},"value":{"value":if focus_attack=="password"&&focused==8{"PRIVATE_PASSWORD"}else{"other original"}},"properties":[{"name":"focused","value":{"value":focused==8}}]}]})
                     }
                     "Page.getFrameTree" => {
                         json!({"frameTree":{"frame":{"url":"https://example.com/docs","loaderId":"loader-1"}}})
                     }
                     "DOM.getDocument" => {
-                        json!({"root":{"nodeId":1,"nodeName":"HTML","children":[{"nodeId":7,"nodeName":"INPUT","attributes":["type",if protected_page{"password"}else{"text"},"aria-label","Document title"]}]}})
+                        json!({"root":{"nodeId":1,"nodeName":"HTML","children":[{"nodeId":7,"backendNodeId":107,"nodeName":"INPUT","attributes":["type",if protected_page ||(focused==7&&focus_attack=="retype"){"password"}else{"text"},"aria-label","Document title"]},{"nodeId":8,"backendNodeId":108,"nodeName":"INPUT","attributes":["type",if focus_attack=="password"&&focused==8{"password"}else{"text"},"aria-label","Other field"]}]}})
                     }
                     "Page.captureScreenshot" => {
                         if changed {
@@ -435,7 +623,9 @@ mod tests {
                     }
                     _ => json!({}),
                 };
-                assert_eq!(v["sessionId"], "session");
+                if method != "Target.closeTarget" {
+                    assert_eq!(v["sessionId"], "session");
+                }
                 ws.send(Message::Text(json!({"id":v["id"],"result":result}).to_string().into())).await.unwrap();
             }
             methods
@@ -451,6 +641,11 @@ mod tests {
             origin: "https://example.com".into(),
             child: None,
             directory: dir.path().join("owned"),
+            last_snapshot: None,
+            creating_context: String::new(),
+            pending_attachment: None,
+            guarded: true,
+            startup: false,
         };
         (b, server, dir)
     }
@@ -481,6 +676,44 @@ mod tests {
         b.close().await;
         server.await.unwrap();
         assert_ne!(before.revision, after.revision, "DOM attributes alone miss current form values");
+    }
+    #[tokio::test]
+    async fn focus_side_changes_never_receive_insert_text() {
+        for attack in ["Fixture.focusOther", "Fixture.focusPassword", "Fixture.retype"] {
+            let (mut b, server, _dir) = fixture(false, false).await;
+            let token = CancellationToken::new();
+            let before = b.observe(&token).await.unwrap();
+            b.command(attack, json!({}), true, &token).await.unwrap();
+            let result =
+                b.act(&Action::Fill { element: "7".into(), text: "public title".into() }, &before, &token).await;
+            b.close().await;
+            let methods = server.await.unwrap();
+            assert!(result.is_err(), "accepted {attack}");
+            assert!(!methods.iter().any(|m| m == "Input.insertText"));
+            assert!(!serde_json::to_string(&before).unwrap().contains("PRIVATE_PASSWORD"));
+        }
+    }
+    #[tokio::test]
+    async fn unchanged_focused_editable_control_accepts_typed_fill() {
+        let (mut b, server, _dir) = fixture(false, false).await;
+        let token = CancellationToken::new();
+        let before = b.observe(&token).await.unwrap();
+        b.act(&Action::Fill { element: "7".into(), text: "public title".into() }, &before, &token).await.unwrap();
+        b.close().await;
+        assert_eq!(server.await.unwrap().iter().filter(|m| m.as_str() == "Input.insertText").count(), 1);
+    }
+    #[tokio::test]
+    async fn unexpected_attached_targets_fail_closed_without_resume() {
+        for kind in ["page", "worker", "iframe"] {
+            let (mut b, server, _dir) = fixture(false, false).await;
+            let result = b.command("Fixture.popup", json!({"kind":kind}), true, &CancellationToken::new()).await;
+            b.close().await;
+            let methods = server.await.unwrap();
+            assert!(result.is_err(), "accepted {kind} target");
+            assert!(!methods.iter().any(|m| m == "Runtime.runIfWaitingForDebugger"
+                || m == "Target.detachFromTarget"
+                || m == "Fetch.continueRequest"));
+        }
     }
     #[tokio::test]
     async fn protected_browser_page_never_captures_screenshot() {
