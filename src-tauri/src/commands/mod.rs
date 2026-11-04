@@ -6,6 +6,7 @@ pub mod chat;
 pub mod context;
 pub mod conversations;
 pub mod data;
+pub mod integrations;
 pub mod media;
 pub mod providers;
 pub mod research;

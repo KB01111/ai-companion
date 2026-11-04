@@ -52,6 +52,18 @@ pub(super) struct JobControl {
 }
 
 impl JobContext {
+    /// Keep native connector cleanup owned by job admission even if its caller is cancelled.
+    pub(crate) async fn owned<T: Send + 'static>(
+        &self,
+        task: impl std::future::Future<Output = AppResult<T>> + Send + 'static,
+    ) -> AppResult<T> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let _ = tx.send(task.await);
+        });
+        self.work.lock().unwrap().push(handle);
+        rx.await.map_err(|_| AppError::Internal("Native connector work stopped unexpectedly.".into()))?
+    }
     /// Stop and gate release linearize on the same private registry lock.
     pub(crate) fn analysis_gate(&self) -> crate::agent::tools::sandbox::GateRelease {
         let ctx = self.clone();
@@ -401,6 +413,7 @@ impl AgentRuntime {
         if self.unsaved_capabilities() {
             return Err(AppError::InvalidInput("Save or discard the pending capability result first.".into()));
         }
+        self.inner.mcp.drain(None, None).await?;
         Ok(())
     }
     pub async fn resolve_capability_save(&self, id: &str, discard: bool) -> AppResult<()> {

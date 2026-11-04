@@ -39,6 +39,9 @@ use wiremock::{
     matchers::{method, path},
     Mock, MockServer, ResponseTemplate,
 };
+mod mcp_fixture {
+    include!("fixtures/python.rs");
+}
 
 struct PausedWrite {
     spec: ToolSpec,
@@ -415,6 +418,159 @@ async fn harness_with_tools(db: Db, cfg: RuntimeConfig, tools: ToolRegistry) -> 
 
 async fn harness() -> Harness {
     harness_with(Db::open_in_memory().unwrap(), config()).await
+}
+
+#[tokio::test]
+async fn scheduled_native_turn_waits_for_exact_approval_and_completes_without_webview() {
+    use helios_ai_lib::schedules::{self, Schedule};
+    let h = harness().await;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(move |_: &wiremock::Request| {
+            if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                sse(tool_reply(
+                    "scheduled-call",
+                    "write_text_file",
+                    &json!({"path":"scheduled.txt","content":"owned output"}),
+                ))
+            } else {
+                sse(text_reply(&["Scheduled native completion"]))
+            }
+        })
+        .mount(&h.server)
+        .await;
+    let s:Schedule=serde_json::from_value(json!({"id":uuid::Uuid::new_v4().to_string(),"conversationId":"conv1","title":"Owned schedule","prompt":"Write an owned fixture","intervalMinutes":1,"nextAt":0,"paused":false,"catchUp":false,"ownerWindow":"main"})).unwrap();
+    schedules::save(&h.db, s.clone()).unwrap();
+    let job = schedules::executor::start(h.db.clone(), h.rt.clone(), s.id.clone(), false, None).await.unwrap();
+    let approval = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(snapshot) = h.rt.active_run_snapshot("conv1") {
+                if let Some(p) = snapshot.approvals.first() {
+                    break p.clone();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!h.workspace.path().join("scheduled.txt").exists());
+    assert_eq!(schedules::history(&h.db).unwrap()[0].status, "awaitingApproval");
+    assert!(
+        schedules::executor::start(h.db.clone(), h.rt.clone(), s.id.clone(), false, None).await.is_err(),
+        "same-chat admission rejects duplicate work"
+    );
+    let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval else {
+        panic!("exact approval")
+    };
+    assert!(h.rt.resolve_approval(&approval_id, &tool_call_id, "wrong-hash", Decision::Approve).await.is_err());
+    h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if h.rt
+                .capability_jobs()
+                .await
+                .unwrap()
+                .iter()
+                .any(|j| j.id == job && j.status == helios_ai_lib::agent::runtime::jobs::JobStatus::Completed)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(h.workspace.path().join("scheduled.txt")).unwrap(), "owned output");
+    assert_eq!(schedules::history(&h.db).unwrap()[0].status, "completed");
+    assert!(schedules::claim(&h.db, &s.id, helios_ai_lib::storage::now_ms(), false).unwrap().is_none());
+    assert!(h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.is_err());
+    let stored = h.db.with(|c| messages::list_for_conversation(c, "conv1")).unwrap();
+    assert!(stored.iter().any(|m| m
+        .parts
+        .iter()
+        .any(|p| matches!(p,MessagePart::Text{text} if text.contains("Scheduled native completion")))));
+    for request in bodies(&h).await {
+        assert!(!request["tools"].to_string().contains("app_set_theme"));
+    }
+}
+
+#[tokio::test]
+async fn scheduled_cancellation_and_restart_pause_uncertain_claim_without_replay() {
+    use helios_ai_lib::schedules::{self, Schedule};
+    let h = harness().await;
+    Mock::given(method("POST"))
+        .respond_with(sse(tool_reply(
+            "pending-scheduled-call",
+            "write_text_file",
+            &json!({"path":"not-written.txt","content":"owned"}),
+        )))
+        .mount(&h.server)
+        .await;
+    let s:Schedule=serde_json::from_value(json!({"id":uuid::Uuid::new_v4().to_string(),"conversationId":"conv1","title":"Cancel fixture","prompt":"write","intervalMinutes":1,"nextAt":0,"paused":false,"catchUp":false,"ownerWindow":"companion"})).unwrap();
+    schedules::save(&h.db, s.clone()).unwrap();
+    let id = schedules::executor::start(h.db.clone(), h.rt.clone(), s.id.clone(), false, None).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if h.rt.active_run_snapshot("conv1").is_some_and(|s| !s.approvals.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    h.rt.cancel_capability_job(&id);
+    h.rt.prepare_exit().await.unwrap();
+    assert!(!h.workspace.path().join("not-written.txt").exists());
+    assert!(schedules::list(&h.db).unwrap()[0].paused);
+    assert!(schedules::claim(&h.db, &s.id, i64::MAX / 2, false).unwrap().is_none());
+    schedules::recover(&h.db, helios_ai_lib::storage::now_ms() + 120000).unwrap();
+    assert!(schedules::claim(&h.db, &s.id, i64::MAX / 2, true).unwrap().is_none());
+    assert!(schedules::history(&h.db).unwrap()[0].status.ends_with("Inspect"));
+}
+
+#[tokio::test]
+async fn configured_mcp_is_a_real_named_rig_tool_with_exact_approval_and_owned_result() {
+    use helios_ai_lib::integrations::{self, Connector, Transport};
+    let h = harness().await;
+    let python = mcp_fixture::fixture_python();
+    let c = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Rig fixture MCP".into(),
+        transport: Transport::Stdio {
+            program: python.into(),
+            args: vec![format!("{}/tests/fixtures/mcp_server.py", env!("CARGO_MANIFEST_DIR"))],
+            secret_env: None,
+        },
+        oauth: None,
+        enabled: true,
+        revision: 1,
+        tools: vec![],
+    };
+    let registry = h.rt.integrations();
+    let secrets = MemoryStore::default();
+    registry.configure(&h.db, &secrets, c.clone(), None).unwrap();
+    registry.discover(&h.db, &secrets, &c.id, &CancellationToken::new()).await.unwrap();
+    let remote = integrations::get(&h.db, &c.id).unwrap().tools.remove(0);
+    registry.permission(&h.db, &c.id, &remote.native_name, true).unwrap();
+    let sink = tool_run(&h, json!({}), &remote.native_name).await;
+    let approval =
+        wait_for(&sink, "MCP approval", |e| matches!(e.payload, AgentEventPayload::ToolApprovalRequired { .. })).await;
+    assert!(!sink.events().iter().any(|e| matches!(e.payload, AgentEventPayload::ToolStarted { .. })));
+    let AgentEventPayload::ToolApprovalRequired { approval_id, tool_call_id, params_hash, .. } = approval.payload
+    else {
+        panic!("approval")
+    };
+    h.rt.resolve_approval(&approval_id, &tool_call_id, &params_hash, Decision::Approve).await.unwrap();
+    assert!(matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }));
+    assert!(sink.events().iter().any(
+        |e| matches!(&e.payload,AgentEventPayload::ToolCompleted{result,..} if result.to_string().contains("counter"))
+    ));
+    assert!(bodies(&h).await[0]["tools"].to_string().contains(&remote.native_name));
+    h.rt.prepare_exit().await.unwrap();
 }
 
 #[tokio::test]

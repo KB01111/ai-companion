@@ -89,15 +89,19 @@ export function CapabilityJobs() {
             Retry from{" "}
             {job.capability === "web-research"
               ? "Research"
-              : job.capability === "vision"
-                ? "Describe attachment"
-                : job.capability === "attachment-import"
-                  ? "Attach file"
-                  : job.capability === "voice"
-                    ? "Voice and dictation"
-                    : job.capability === "image"
-                      ? "Images"
-                      : "the capability service setup"}
+              : job.capability === "scheduled-work"
+                ? "Scheduled work in Settings > Commands after inspecting external state"
+                : job.capability === "mcp-setup"
+                  ? "MCP integrations in Settings > Commands"
+                  : job.capability === "vision"
+                    ? "Describe attachment"
+                    : job.capability === "attachment-import"
+                      ? "Attach file"
+                      : job.capability === "voice"
+                        ? "Voice and dictation"
+                        : job.capability === "image"
+                          ? "Images"
+                          : "the capability service setup"}
             .
           </p>
           <Button

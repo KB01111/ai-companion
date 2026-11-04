@@ -404,5 +404,18 @@
         "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512"
       }
     ]
+  },
+  "Rust/rmcp/1.4.0": {
+    "repository": "https://github.com/modelcontextprotocol/rust-sdk",
+    "revision": "4628720f89d27a01d4a126ea9f82f0775df9ed52",
+    "revisionAuthority": "Published rmcp 1.4.0 .cargo_vcs_info.json; exact workspace Cargo.toml declares version 1.4.0 and Apache-2.0. Complete upstream licensing-transition notice is retained.",
+    "files": [
+      {
+        "file": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/4628720f89d27a01d4a126ea9f82f0775df9ed52/LICENSE",
+        "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+      }
+    ]
   }
 }

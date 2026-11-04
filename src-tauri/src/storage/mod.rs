@@ -53,6 +53,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0008_workspace_context.sql"),
     },
     Migration { version: 9, name: "artifacts", sql: include_str!("../../migrations/0009_artifacts.sql") },
+    Migration {
+        version: 10,
+        name: "integrations_schedules",
+        sql: include_str!("../../migrations/0010_integrations_schedules.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {

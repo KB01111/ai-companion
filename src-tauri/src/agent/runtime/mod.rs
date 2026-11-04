@@ -613,6 +613,7 @@ struct Inner {
     pending: Mutex<HashMap<String, PendingSave>>,
     jobs: Mutex<HashMap<String, jobs::JobControl>>,
     voice: Arc<crate::voice::Registry>,
+    mcp: Arc<crate::integrations::client::Registry>,
     #[cfg(test)]
     media_endpoint: Mutex<Option<String>>,
     #[cfg(test)]
@@ -721,6 +722,7 @@ impl AgentRuntime {
             .unwrap()
             .retain(|_, j| !j.snapshot.conversation_id.as_ref().is_some_and(|id| ids.contains(id)));
         for id in &ids {
+            self.inner.mcp.drain(Some(id), None).await?;
             self.inner.db.discard_temporary(id)?;
             self.inner.workspace_access.lock().unwrap().remove(id);
         }
@@ -748,6 +750,7 @@ impl AgentRuntime {
                 pending: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(HashMap::new()),
                 voice: Arc::new(crate::voice::Registry::default()),
+                mcp: Arc::new(crate::integrations::client::Registry::default()),
                 #[cfg(test)]
                 media_endpoint: Mutex::new(None),
                 #[cfg(test)]
@@ -786,6 +789,12 @@ impl AgentRuntime {
 
     pub fn tools(&self) -> &ToolRegistry {
         &self.inner.tools
+    }
+    pub fn integrations(&self) -> Arc<crate::integrations::client::Registry> {
+        self.inner.mcp.clone()
+    }
+    pub fn integration_tools(&self) -> Vec<Arc<dyn Tool>> {
+        self.inner.mcp.tools(&self.inner.db, self.inner.secrets.clone(), "catalog")
     }
     pub fn voice_registry(&self) -> Arc<crate::voice::Registry> {
         self.inner.voice.clone()
@@ -907,6 +916,7 @@ impl AgentRuntime {
                 "Stop the assistant and save or discard its answer before deleting this conversation.".into(),
             ));
         }
+        self.inner.mcp.drain(Some(id), None).await?;
         let id = id.to_string();
         self.inner
             .db
@@ -1236,7 +1246,8 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
-        let mut native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
+        let mcp_tools = self.integration_tools();
+        let mut native: Vec<&str> = inner.tools.all().iter().chain(mcp_tools.iter()).map(|t| t.name()).collect();
         native.push("propose_memory");
         native.extend(["generate_image", "edit_image", "run_python_analysis"]);
         frontend::validate_tools(&req.frontend_tools, &native)?;
@@ -2336,7 +2347,7 @@ impl RunTask {
             .map(|tool| {
                 let spec = tool.spec();
                 context_budget::static_tokens(
-                    &json!({"name": spec.name, "description": spec.description, "parameters": spec.input_schema})
+                    &json!({"name": tool.name(), "description": tool.description(), "parameters": spec.input_schema})
                         .to_string(),
                 ) + 16
             })
@@ -2429,6 +2440,11 @@ impl RunTask {
 
     fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools = self.shared.inner.tools.all().to_vec();
+        tools.extend(self.shared.inner.mcp.tools(
+            &self.shared.inner.db,
+            self.shared.inner.secrets.clone(),
+            &self.shared.conversation_id,
+        ));
         if let Ok(Some(profile)) = self.shared.db.profile_path() {
             if let Ok(Some(runtime_profile)) = self.shared.inner.db.profile_path() {
                 if crate::analysis::usable(&runtime_profile) {
@@ -2483,8 +2499,7 @@ impl RunTask {
             )));
         }
         tools.retain(|tool| {
-            tool.available()
-                && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.spec().name))
+            tool.available() && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.name()))
         });
         tools
     }
@@ -2492,9 +2507,10 @@ impl RunTask {
         let available = self.native_tools();
         let native = available.iter().filter_map(|tool| {
             let spec = tool.spec();
-            let name = ToolName::new(spec.name).ok()?;
-            let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), spec.name.to_string());
-            Some(DynamicTool::new_with_context(name, spec.description, spec.input_schema.clone(), move |_ctx, args| {
+            let name = ToolName::new(tool.name().to_string()).ok()?;
+            let description = tool.description().to_string();
+            let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), tool.name().to_string());
+            Some(DynamicTool::new_with_context(name, description, spec.input_schema.clone(), move |_ctx, args| {
                 let (shared, tool, tool_name) = (shared.clone(), tool.clone(), tool_name.clone());
                 let result = shared.start_native_tool(tool, tool_name, args);
                 Box::pin(async move {

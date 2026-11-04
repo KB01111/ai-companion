@@ -4,6 +4,10 @@
 //
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
+    "integration_state",
+    "integration_action",
+    "schedule_state",
+    "schedule_action",
     "analysis_runtime_status",
     "install_analysis_runtime",
     "analysis_action",

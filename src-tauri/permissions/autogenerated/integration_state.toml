@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-integration-state"
+description = "Enables the integration_state command without any pre-configured scope."
+commands.allow = ["integration_state"]
+
+[[permission]]
+identifier = "deny-integration-state"
+description = "Denies the integration_state command without any pre-configured scope."
+commands.deny = ["integration_state"]

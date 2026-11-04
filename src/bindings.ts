@@ -9,6 +9,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	integrationState: () => typedError<ConnectorView[], CommandError>(__TAURI_INVOKE("integration_state")),
+	integrationAction: (action: IntegrationAction) => typedError<string, CommandError>(__TAURI_INVOKE("integration_action", { action })),
+	scheduleState: () => typedError<ScheduleState, CommandError>(__TAURI_INVOKE("schedule_state")),
+	scheduleAction: (action: ScheduleAction) => typedError<null, CommandError>(__TAURI_INVOKE("schedule_action", { action })),
 	analysisRuntimeStatus: () => typedError<AnalysisRuntimeStatus, CommandError>(__TAURI_INVOKE("analysis_runtime_status")),
 	installAnalysisRuntime: () => typedError<string, CommandError>(__TAURI_INVOKE("install_analysis_runtime")),
 	analysisAction: (conversationId: string, request: AnalysisRequest) => typedError<string, CommandError>(__TAURI_INVOKE("analysis_action", { conversationId, request })),
@@ -326,6 +330,22 @@ export type CommandError = {
 	message: string,
 };
 
+export type Connector = {
+	id: string,
+	title: string,
+	transport: Transport,
+	oauth: OAuthConfig | null,
+	enabled: boolean,
+	revision: number,
+	tools: RemoteTool[],
+};
+
+export type ConnectorView = {
+	config: Connector,
+	keySet: boolean,
+	state: string,
+};
+
 export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number };
 
 export type ContextItem = {
@@ -403,6 +423,8 @@ export type ImageRequest = {
 	previousArtifactId: string | null,
 };
 
+export type IntegrationAction = { type: "save"; config: Connector; key: string | null } | { type: "discover"; id: string } | { type: "authorize"; id: string } | { type: "revoke"; id: string; remove: boolean } | { type: "tool"; id: string; name: string; enabled: boolean };
+
 export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 
 export type Knowledge = {
@@ -468,6 +490,12 @@ export type ModelSettings = {
 
 export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
 
+export type OAuthConfig = {
+	issuer: string,
+	clientId: string,
+	scope: string,
+};
+
 export type OutputSelection = {
 	filename: string,
 	artifactId: string | null,
@@ -519,6 +547,14 @@ export type ProviderStatus = {
 	customEndpoint: boolean,
 };
 
+export type RemoteTool = {
+	name: string,
+	nativeName: string,
+	description: string,
+	schema: Value,
+	enabled: boolean,
+};
+
 export type Revision = { type: "text"; value: string } | { type: "restore"; value: number };
 
 /**  Which Microsoft Execution Container backend runs sandboxed commands. */
@@ -541,6 +577,34 @@ export type SandboxStatus = {
 	isolationSessionAvailable: boolean,
 	/**  Whether the assistant is offered the tool right now. */
 	active: boolean,
+};
+
+export type Schedule = {
+	id: string,
+	conversationId: string,
+	title: string,
+	prompt: string,
+	intervalMinutes: number,
+	nextAt: number,
+	paused: boolean,
+	catchUp: boolean,
+	ownerWindow: string,
+};
+
+export type ScheduleAction = { type: "save"; schedule: Schedule } | { type: "pause"; id: string; paused: boolean } | { type: "delete"; id: string } | { type: "catchUp"; id: string } | { type: "skip"; id: string } | { type: "cancel"; id: string } | { type: "decide"; id: string; approvalId: string; toolCallId: string; paramsHash: string; decision: Decision };
+
+export type ScheduleRun = {
+	id: string,
+	scheduleId: string,
+	conversationId: string,
+	status: string,
+	createdAt: number,
+};
+
+export type ScheduleState = {
+	schedules: Schedule[],
+	runs: ScheduleRun[],
+	active: ActiveRunSnapshot[],
 };
 
 /**  A partial update. Absent fields are left alone; `lastConversationId: ""` clears it. */
@@ -631,6 +695,8 @@ export type ToolInfo = {
 	description: string,
 	permission: PermissionLevel,
 };
+
+export type Transport = { type: "stdio"; program: string; args: string[]; secretEnv: string | null } | { type: "https"; endpoint: string; header: string | null };
 
 export type UnsavedRun = {
 	runId: string,

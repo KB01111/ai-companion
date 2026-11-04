@@ -66,11 +66,15 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        analysis::*, app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, media::*,
-        providers::*, research::*,
+        analysis::*, app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
+        integrations::*, media::*, providers::*, research::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            integration_state,
+            integration_action,
+            schedule_state,
+            schedule_action,
             analysis_runtime_status,
             install_analysis_runtime,
             analysis_action,
@@ -183,9 +187,17 @@ fn typescript_exporter() -> specta_typescript::Typescript {
 }
 
 fn init_tracing() {
+    use tracing_subscriber::{filter::filter_fn, prelude::*};
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,helios_ai_lib=info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).try_init();
+    // SDK wire diagnostics can contain peer payloads or authorization data, even at debug.
+    let safe = filter_fn(|m| {
+        !["rmcp", "reqwest", "hyper", "sse_stream", "process_wrap"].iter().any(|p| m.target().starts_with(p))
+    });
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_ansi(false).with_filter(safe))
+        .try_init();
 }
 
 /// Gracefully stop: cancel running agents, remember the window position, then exit.
@@ -359,6 +371,9 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(state::Http);
     app.manage(SandboxHandle(sandbox_backend));
     app.manage(runtime);
+    let background_runtime = app.state::<AgentRuntime>().inner().clone();
+    schedules::recover(app.state::<Db>().inner(), storage::now_ms())?;
+    schedules::executor::spawn(app.state::<Db>().inner().clone(), background_runtime, handle.clone());
     app.manage(controller.clone());
     if app.state::<LaunchActivation>().0.load(Ordering::SeqCst) {
         companion::show_main(&handle, None);
@@ -707,3 +722,5 @@ mod data_dir_tests {
         }
     }
 }
+pub mod integrations;
+pub mod schedules;

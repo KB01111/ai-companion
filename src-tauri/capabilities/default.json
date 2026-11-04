@@ -7,6 +7,10 @@
     "companion"
   ],
   "permissions": [
+    "allow-integration-state",
+    "allow-integration-action",
+    "allow-schedule-state",
+    "allow-schedule-action",
     "allow-analysis-runtime-status",
     "allow-install-analysis-runtime",
     "allow-analysis-action",

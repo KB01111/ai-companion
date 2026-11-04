@@ -167,6 +167,7 @@ pub async fn restore_data(
 #[specta::specta]
 pub async fn reset_data(
     app: AppHandle,
+    db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     secrets: State<'_, Secrets>,
@@ -186,6 +187,7 @@ pub async fn reset_data(
     runtime.prepare_data_change().await?;
     let result = async {
         if delete_credentials {
+            crate::integrations::delete_credentials(&db, &*secrets.0)?;
             delete_provider_credentials(&*secrets.0)?;
         }
         let dir = profile.0.clone();

@@ -42,6 +42,12 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  integrationState: () => unwrap(commands.integrationState()),
+  integrationAction: (action: Parameters<typeof commands.integrationAction>[0]) =>
+    unwrap(commands.integrationAction(action)),
+  scheduleState: () => unwrap(commands.scheduleState()),
+  scheduleAction: (action: Parameters<typeof commands.scheduleAction>[0]) =>
+    unwrap(commands.scheduleAction(action)),
   analysisRuntimeStatus: () => unwrap(commands.analysisRuntimeStatus()),
   installAnalysisRuntime: () => unwrap(commands.installAnalysisRuntime()),
   analysisAction: (

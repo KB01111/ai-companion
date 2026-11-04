@@ -343,7 +343,13 @@ pub async fn clear_workspace(
 #[tauri::command]
 #[specta::specta]
 pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
-    runtime.tools().infos()
+    let mut tools = runtime.tools().infos();
+    tools.extend(runtime.integration_tools().into_iter().filter(|t| t.available()).map(|t| ToolInfo {
+        name: t.name().into(),
+        description: t.description().into(),
+        permission: t.spec().permission,
+    }));
+    tools
 }
 
 #[cfg(test)]
