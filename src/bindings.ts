@@ -9,6 +9,12 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	imageAction: (conversationId: string, request: ImageRequest) => typedError<string, CommandError>(__TAURI_INVOKE("image_action", { conversationId, request })),
+	imageGallery: (conversationId: string) => typedError<ArtifactVersion[], CommandError>(__TAURI_INVOKE("image_gallery", { conversationId })),
+	listAudioDevices: () => typedError<string[], CommandError>(__TAURI_INVOKE("list_audio_devices")),
+	listVoiceSessions: () => __TAURI_INVOKE<VoiceSnapshot[]>("list_voice_sessions"),
+	startVoice: (conversationId: string, options: VoiceOptions, onEvent: Channel<AgentEvent>) => typedError<string, CommandError>(__TAURI_INVOKE("start_voice", { conversationId, options, onEvent })),
+	voiceControl: (id: string, action: VoiceControl) => typedError<null, CommandError>(__TAURI_INVOKE("voice_control", { id, action })),
 	getContext: (conversationId: string) => typedError<ContextState, CommandError>(__TAURI_INVOKE("get_context", { conversationId })),
 	editContext: (conversationId: string, action: ContextAction) => typedError<ContextState, CommandError>(__TAURI_INVOKE("edit_context", { conversationId, action })),
 	createTemporaryChat: () => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_temporary_chat")),
@@ -115,6 +121,7 @@ export const events = {
 	sharedStateChanged: makeEvent<SharedStateChanged, SharedStateChanged>("shared-state-changed"),
 	shortcutStatusChanged: makeEvent<ShortcutStatusChanged, ShortcutStatusChanged>("shortcut-status-changed"),
 	visibilityChanged: makeEvent<VisibilityChanged, VisibilityChanged>("visibility-changed"),
+	voiceChanged: makeEvent<VoiceChanged, VoiceChanged>("voice-changed"),
 };
 
 /* Types */
@@ -266,7 +273,7 @@ export type CapabilityProfile = {
 	imageModel: string,
 };
 
-export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef };
+export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string };
 
 export type CapabilityService = "openai" | "tavily";
 
@@ -359,6 +366,14 @@ export type FrontendToolSpec = {
 };
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
+
+export type ImageRequest = {
+	prompt: string,
+	size: string,
+	quality: string,
+	referenceIds: string[],
+	previousArtifactId: string | null,
+};
 
 export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 
@@ -613,6 +628,36 @@ export type Value = null | boolean | number | string | Value[] | { [key in strin
 export type VisibilityChanged = {
 	visible: boolean,
 	focus_composer: boolean,
+};
+
+export type VoiceChanged = {
+	session: VoiceSnapshot,
+};
+
+export type VoiceControl = "finish" | "mute" | "unmute" | "interrupt" | "stop";
+
+export type VoiceMode = "dictation" | "conversation" | "readAloud";
+
+export type VoiceOptions = {
+	mode: VoiceMode,
+	device: string | null,
+	saveRecording: boolean,
+	stopOnHide: boolean,
+	messageId: string | null,
+	frontendTools: FrontendToolSpec[],
+	context: ContextItem[],
+};
+
+export type VoiceSnapshot = {
+	id: string,
+	conversationId: string,
+	ownerWindow: string,
+	mode: VoiceMode,
+	phase: string,
+	muted: boolean,
+	revision: number,
+	transcript: string | null,
+	stopOnHide: boolean,
 };
 
 /* Tauri Specta runtime */

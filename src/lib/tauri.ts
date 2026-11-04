@@ -6,7 +6,8 @@
  * All native calls go through this module, which keeps the rest of the UI free of IPC details and
  * gives tests a single seam to mock.
  */
-import { commands, type CommandError, type ErrorCode } from "@/bindings";
+import { commands, type CommandError, type ErrorCode, type AgentEvent } from "@/bindings";
+import { Channel } from "@tauri-apps/api/core";
 
 /** Whether the page is running inside the desktop app (Tauri injects its IPC bridge). */
 export function hasNativeBackend(): boolean {
@@ -41,6 +42,22 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  imageAction: (conversationId: string, request: Parameters<typeof commands.imageAction>[1]) =>
+    unwrap(commands.imageAction(conversationId, request)),
+  imageGallery: (conversationId: string) => unwrap(commands.imageGallery(conversationId)),
+  listAudioDevices: () => unwrap(commands.listAudioDevices()),
+  listVoiceSessions: () => commands.listVoiceSessions(),
+  voiceControl: (id: string, action: Parameters<typeof commands.voiceControl>[1]) =>
+    unwrap(commands.voiceControl(id, action)),
+  startVoice: (
+    conversationId: string,
+    options: Parameters<typeof commands.startVoice>[1],
+    onEvent: (event: AgentEvent) => void,
+  ) => {
+    const channel = new Channel<AgentEvent>();
+    channel.onmessage = onEvent;
+    return unwrap(commands.startVoice(conversationId, options, channel));
+  },
   getContext: (id: string) => unwrap(commands.getContext(id)),
   editContext: (id: string, action: Parameters<typeof commands.editContext>[1]) =>
     unwrap(commands.editContext(id, action)),

@@ -13,7 +13,8 @@ installer migration and the required installed upgrade checks.
 Prepared artifacts are not release approval. Review the exact artifact hashes and the
 [qualification checklist](release-qualification.md) before publication. Owned attachments, local document/OCR
 observations, native/fallback vision and explicit screenshot/Tavily research actions are implemented;
-see [capability setup and limits](attachments-and-research.md). Voice remains a later phase.
+see [capability setup and limits](attachments-and-research.md). Native dictation, selected-agent voice,
+Realtime read-aloud and immutable image generation/editing are implemented; see [voice and images](voice-and-images.md).
 No telemetry or analytics. Updates are user initiated.
 The source repository and draft artifacts may remain private; the stable updater endpoint
 works only when the owner deliberately publishes reachable release assets.

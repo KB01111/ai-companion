@@ -187,6 +187,8 @@ Verified by running it on the development machine (Windows 11, AMD RDNA 3 GPU, W
 
 Owned attachments, local document observations, explicit primary-display screenshots, native/fallback vision and Tavily Search/Extract are available from the composer. See [setup, limits and privacy](docs/attachments-and-research.md). Capability services use separate credentials from chat providers.
 
+Native dictation, selected-agent voice conversations, Realtime read-aloud and versioned image generation/editing are available in both composers. See [voice and image setup, controls, limits and privacy](docs/voice-and-images.md).
+
 The shared **Context** control manages projects and scoped knowledge, assistant presets, approved memories and temporary chats in both windows. See [projects, privacy and long-context handling](docs/projects-and-context.md).
 
 ## Known limitations

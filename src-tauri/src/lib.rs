@@ -12,7 +12,11 @@ pub mod commands;
 pub mod documents;
 pub mod environment;
 pub mod error;
+pub mod media_audio;
+pub mod media_http;
+pub mod media_images;
 pub mod platform;
+pub mod realtime;
 pub mod research;
 pub mod screenshot;
 pub mod security;
@@ -21,6 +25,7 @@ pub mod shared_state;
 pub mod state;
 pub mod storage;
 pub mod vision;
+pub mod voice;
 pub mod windows;
 
 // Development tooling can drive the app and read its IPC traffic. It must never ship.
@@ -60,10 +65,17 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, providers::*, research::*,
+        app::*, assets::*, capabilities::*, chat::*, context::*, conversations::*, data::*, media::*, providers::*,
+        research::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            image_action,
+            image_gallery,
+            list_audio_devices,
+            list_voice_sessions,
+            start_voice,
+            voice_control,
             get_context,
             edit_context,
             create_temporary_chat,
@@ -138,6 +150,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             submit_frontend_tool_result,
         ])
         .events(tauri_specta::collect_events![
+            commands::media::VoiceChanged,
             VisibilityChanged,
             commands::capabilities::CapabilityJobChanged,
             PresentationChanged,

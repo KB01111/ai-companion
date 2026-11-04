@@ -8,6 +8,7 @@ import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
 import { AttachButton } from "./AttachButton";
 import { CapabilityActions } from "./CapabilityActions";
+import { MediaControls } from "@/features/media/MediaControls";
 
 function ComposerExtra() {
   return (
@@ -17,6 +18,7 @@ function ComposerExtra() {
       <WorkspaceButton />
       <AttachButton />
       <CapabilityActions />
+      <MediaControls />
     </>
   );
 }

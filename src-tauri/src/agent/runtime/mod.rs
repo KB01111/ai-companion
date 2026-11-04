@@ -243,6 +243,7 @@ mod cancellation_tests {
             persistence_error: Arc::new(Mutex::new(None)),
             tool_active: Arc::new(AtomicUsize::new(0)),
             native_work: Mutex::new(Vec::new()),
+            image_work: tokio::sync::Mutex::new(()),
             state: Mutex::new(RunState { current_call: Some("call_ui".into()), ..Default::default() }),
         };
         let mut action = Box::pin(shared.run_frontend_tool("app_set_theme", json!({"theme":"light"})));
@@ -611,6 +612,9 @@ struct Inner {
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
     jobs: Mutex<HashMap<String, jobs::JobControl>>,
+    voice: Arc<crate::voice::Registry>,
+    #[cfg(test)]
+    media_endpoint: Mutex<Option<String>>,
     closing_temporary: Mutex<HashSet<String>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
@@ -741,6 +745,9 @@ impl AgentRuntime {
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(HashMap::new()),
+                voice: Arc::new(crate::voice::Registry::default()),
+                #[cfg(test)]
+                media_endpoint: Mutex::new(None),
                 closing_temporary: Mutex::new(HashSet::new()),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
@@ -775,6 +782,23 @@ impl AgentRuntime {
 
     pub fn tools(&self) -> &ToolRegistry {
         &self.inner.tools
+    }
+    pub fn voice_registry(&self) -> Arc<crate::voice::Registry> {
+        self.inner.voice.clone()
+    }
+    #[cfg(test)]
+    pub(crate) fn media_fixture(&self, endpoint: String) {
+        *self.inner.media_endpoint.lock().unwrap() = Some(endpoint);
+    }
+    pub fn voice_window_hidden(&self, owner: &str) {
+        for id in self.inner.voice.hidden(owner) {
+            self.cancel_capability_job(&id);
+        }
+    }
+    pub(crate) async fn wait_run_finished(&self, id: &str) {
+        while self.inner.runs.lock().unwrap().contains_key(id) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 
     /// Data writers share lifecycle admission with chat and profile replacement.
@@ -1101,18 +1125,28 @@ impl AgentRuntime {
         }
     }
 
-    pub async fn start_run_owned(
+    pub async fn start_run_owned(&self, req: StartRunRequest, sink: Arc<dyn EventSink>, owner: &str) -> AppResult<()> {
+        self.start_run_admitted(req, sink, owner, None).await
+    }
+    async fn start_run_admitted(
         &self,
         mut req: StartRunRequest,
         sink: Arc<dyn EventSink>,
         owner: &str,
+        parent: Option<&jobs::JobContext>,
     ) -> AppResult<()> {
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
         if inner.closing_temporary.lock().unwrap().contains(&req.conversation_id) {
             return Err(AppError::NotFound("Temporary chat has closed.".into()));
         }
-        if self.is_running(&req.conversation_id) {
+        let owns = parent.is_some_and(|p| p.owns(self, &req.conversation_id));
+        if parent.is_some() && !owns {
+            return Err(AppError::Security("Voice session no longer owns this conversation.".into()));
+        }
+        if self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == req.conversation_id)
+            || (self.has_capability(&req.conversation_id) && !owns)
+        {
             return Err(AppError::InvalidInput("The assistant is already responding in this conversation. Stop it or wait before sending another message.".into()));
         }
         if inner.stopping.load(Ordering::SeqCst) {
@@ -1161,6 +1195,7 @@ impl AgentRuntime {
         }
         let mut native: Vec<&str> = inner.tools.all().iter().map(|t| t.spec().name).collect();
         native.push("propose_memory");
+        native.extend(["generate_image", "edit_image"]);
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
 
@@ -1222,6 +1257,9 @@ impl AgentRuntime {
                     persistence_error: persistence_error.clone(),
                 },
             );
+        }
+        if let Some(parent) = parent {
+            inner.jobs.lock().unwrap().get_mut(parent.id()).unwrap().children.push(req.run_id.clone());
         }
         if self.take_early_cancel(&req.run_id) {
             token.cancel();
@@ -1336,6 +1374,7 @@ impl AgentRuntime {
             persistence_error,
             tool_active: Arc::new(AtomicUsize::new(0)),
             native_work: Mutex::new(Vec::new()),
+            image_work: tokio::sync::Mutex::new(()),
             state: Mutex::new(RunState {
                 parts: assembly.citations.into_iter().map(|citation| MessagePart::Citation { citation }).collect(),
                 ..Default::default()
@@ -1402,6 +1441,7 @@ struct RunShared {
     /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
     tool_active: Arc<AtomicUsize>,
     native_work: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    image_work: tokio::sync::Mutex<()>,
     state: Mutex<RunState>,
 }
 
@@ -1609,6 +1649,9 @@ impl RunShared {
 
     /// The body of every tool Rig dispatches: validate, gate on approval, execute, record.
     async fn run_tool(&self, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
+        // Keep version allocation, publication and its checkpoint in one ordered image action.
+        let _image =
+            if matches!(name, "generate_image" | "edit_image") { Some(self.image_work.lock().await) } else { None };
         let id = self
             .state
             .lock()
@@ -1801,6 +1844,15 @@ impl RunShared {
 
         let outcome = match result {
             Ok(value) => {
+                if matches!(name, "generate_image" | "edit_image") {
+                    if let Some(artifact) = value
+                        .get("artifact")
+                        .cloned()
+                        .and_then(|v| serde_json::from_value::<crate::storage::models::ArtifactVersion>(v).ok())
+                    {
+                        self.state.lock().unwrap().parts.push(MessagePart::Artifact { artifact });
+                    }
+                }
                 self.set_tool_result(&id, value.clone(), false);
                 self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
                 Ok(ToolOutput::json(value))
@@ -2321,6 +2373,24 @@ impl RunTask {
 
     fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools = self.shared.inner.tools.all().to_vec();
+        if let Ok(Some(profile)) = self.shared.db.profile_path() {
+            for edit in [false, true] {
+                let tool = super::tools::images::ImageTool::new(
+                    edit,
+                    self.shared.db.clone(),
+                    self.shared.conversation_id.clone(),
+                    profile.clone(),
+                    self.shared.inner.secrets.clone(),
+                );
+                #[cfg(test)]
+                let tool = {
+                    let mut tool = tool;
+                    tool.endpoint = self.shared.inner.media_endpoint.lock().unwrap().clone();
+                    tool
+                };
+                tools.push(Arc::new(tool));
+            }
+        }
         if !self.shared.conversation_id.starts_with("temporary-") {
             tools.push(Arc::new(super::tools::memory::ProposeMemory::new(
                 self.shared.db.clone(),

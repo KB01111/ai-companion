@@ -49,6 +49,19 @@ export function CapabilityJobs() {
               {job.result?.type === "importedAsset" && (
                 <ContentData data={{ type: "asset", asset: job.result.asset }} />
               )}
+              {job.result?.type === "dictation" && (
+                <div className="w-full whitespace-pre-wrap">
+                  <p>{job.result.text}</p>
+                  {job.result.recording && (
+                    <ContentData
+                      data={{ type: "audio", asset: job.result.recording, transcript: null }}
+                    />
+                  )}
+                </div>
+              )}
+              {job.result?.type === "voice" && (
+                <p className="w-full whitespace-pre-wrap">{job.result.transcript}</p>
+              )}
               <Button size="sm" onClick={() => run(api.resolveCapabilitySave(job.id, false))}>
                 Retry save
               </Button>
@@ -80,7 +93,11 @@ export function CapabilityJobs() {
                 ? "Describe attachment"
                 : job.capability === "attachment-import"
                   ? "Attach file"
-                  : "the capability service setup"}
+                  : job.capability === "voice"
+                    ? "Voice and dictation"
+                    : job.capability === "image"
+                      ? "Images"
+                      : "the capability service setup"}
             .
           </p>
           <Button

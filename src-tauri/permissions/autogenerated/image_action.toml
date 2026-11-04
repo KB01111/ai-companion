@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-image-action"
+description = "Enables the image_action command without any pre-configured scope."
+commands.allow = ["image_action"]
+
+[[permission]]
+identifier = "deny-image-action"
+description = "Denies the image_action command without any pre-configured scope."
+commands.deny = ["image_action"]

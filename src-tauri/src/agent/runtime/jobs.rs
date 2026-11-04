@@ -31,6 +31,8 @@ pub enum CapabilityResult {
     Connection { models: Vec<String> },
     Content { parts: Vec<MessagePart> },
     ImportedAsset { asset: crate::storage::models::AssetRef },
+    Dictation { text: String, recording: Option<crate::storage::models::AssetRef> },
+    Voice { transcript: String },
 }
 pub type JobObserver = Arc<dyn Fn(CapabilityJob) + Send + Sync>;
 
@@ -46,9 +48,39 @@ pub(super) struct JobControl {
     pub(super) snapshot: CapabilityJob,
     observer: Option<JobObserver>,
     pub(super) finished: bool,
+    pub(super) children: Vec<String>,
 }
 
 impl JobContext {
+    pub(crate) fn track_device(&self, work: impl FnOnce() + Send + 'static) {
+        self.work.lock().unwrap().push(tokio::task::spawn_blocking(work));
+    }
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+    pub(super) fn owns(&self, runtime: &AgentRuntime, owner: &str) -> bool {
+        Arc::ptr_eq(&self.runtime.inner, &runtime.inner)
+            && !self.token.is_cancelled()
+            && runtime.inner.jobs.lock().unwrap().get(&self.id).is_some_and(|j| {
+                !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner)
+            })
+    }
+    pub(crate) async fn agent_turn(
+        &self,
+        request: StartRunRequest,
+        sink: Arc<dyn crate::agent::events::EventSink>,
+        owner: &str,
+    ) -> AppResult<()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let ctx = self.clone();
+        let owner = owner.to_string();
+        let handle = tokio::spawn(async move {
+            let result = ctx.runtime.start_run_admitted(request, sink, &owner, Some(&ctx)).await;
+            let _ = tx.send(result);
+        });
+        self.work.lock().unwrap().push(handle);
+        rx.await.map_err(|_| AppError::Internal("Voice turn admission stopped unexpectedly.".into()))?
+    }
     /// Capability executors must use this seam for blocking imports/processing. Cancelling the
     /// async request does not release lifecycle admission until the real blocking work returns.
     pub async fn blocking<T: Send + 'static>(
@@ -209,6 +241,7 @@ impl AgentRuntime {
                 snapshot: snapshot.clone(),
                 observer: observer.clone(),
                 finished: false,
+                children: Vec::new(),
             },
         );
         if let Some(observer) = &observer {
@@ -220,9 +253,20 @@ impl AgentRuntime {
             let work = Arc::new(Mutex::new(Vec::new()));
             let ctx = JobContext { token: token.clone(), runtime: rt.clone(), id: job_id.clone(), work: work.clone() };
             let outcome = tokio::select! { biased; _=token.cancelled()=>None, value=task(ctx)=>Some(value) };
+            // Dropping the voice future cannot detach its selected-agent turn. Keep the parent
+            // reservation until canonical final-save/approval cleanup and actual device work end.
             let blocking = std::mem::take(&mut *work.lock().unwrap());
             for handle in blocking {
                 let _ = handle.await;
+            }
+            let children = rt.inner.jobs.lock().unwrap().get(&job_id).map(|j| j.children.clone()).unwrap_or_default();
+            for child in &children {
+                if rt.inner.runs.lock().unwrap().contains_key(child) {
+                    rt.cancel_run(child);
+                }
+            }
+            while children.iter().any(|id| rt.inner.runs.lock().unwrap().contains_key(id)) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let _guard = rt.inner.lifecycle.lock().await;
             let mut job = rt.inner.jobs.lock().unwrap().get(&job_id).unwrap().snapshot.clone();
@@ -268,8 +312,14 @@ impl AgentRuntime {
         Ok(id)
     }
     pub fn cancel_capability_job(&self, id: &str) {
-        if let Some(job) = self.inner.jobs.lock().unwrap().get(id) {
+        let children = if let Some(job) = self.inner.jobs.lock().unwrap().get(id) {
             job.token.cancel();
+            job.children.clone()
+        } else {
+            Vec::new()
+        };
+        for child in children {
+            self.cancel_run(&child);
         }
     }
     pub async fn capability_jobs(&self) -> AppResult<Vec<CapabilityJob>> {

@@ -7,6 +7,12 @@
     "companion"
   ],
   "permissions": [
+    "allow-image-action",
+    "allow-image-gallery",
+    "allow-list-audio-devices",
+    "allow-list-voice-sessions",
+    "allow-start-voice",
+    "allow-voice-control",
     "allow-get-context",
     "allow-edit-context",
     "allow-create-temporary-chat",
