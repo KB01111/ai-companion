@@ -52,7 +52,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
   const [tools, setTools] = useState<string[]>([]);
   const [memory, setMemory] = useState("");
   const [scope, setScope] = useState("chat");
-  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [edits, setEdits] = useState<Record<string, { body: string; revision: number }>>({});
   const revision = useStoreSelector(historyRevision, (n) => n);
   useEffect(
     () =>
@@ -521,8 +521,16 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                           <label className="grid gap-1">
                             Memory text
                             <Textarea
-                              value={edits[m.id] ?? m.body}
-                              onChange={(e) => setEdits({ ...edits, [m.id]: e.target.value })}
+                              value={edits[m.id]?.body ?? m.body}
+                              onChange={(e) =>
+                                setEdits({
+                                  ...edits,
+                                  [m.id]: {
+                                    body: e.target.value,
+                                    revision: edits[m.id]?.revision ?? m.revision,
+                                  },
+                                })
+                              }
                             />
                           </label>
                           <p className="text-xs text-muted-foreground">
@@ -531,21 +539,72 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                               ? ` · message ${m.sourceMessageId}`
                               : " · user proposal"}
                           </p>
+                          {edits[m.id] && (
+                            <div className="text-xs text-muted-foreground">
+                              Save edits before approving. If this memory changed elsewhere, discard
+                              edits to review its current text.
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  setEdits((previous) => {
+                                    const { [m.id]: _discarded, ...rest } = previous;
+                                    return rest;
+                                  })
+                                }
+                              >
+                                Discard edits
+                              </Button>
+                            </div>
+                          )}
                           <div className="flex flex-wrap gap-1">
                             {["approved", "rejected", "edited", "deleted"].map((status) => (
                               <Button
                                 variant="outline"
                                 size="sm"
                                 key={status}
-                                disabled={busy}
-                                onClick={() =>
+                                disabled={
+                                  busy ||
+                                  (status === "approved" &&
+                                    ((edits[m.id]?.body ?? m.body) !== m.body ||
+                                      (edits[m.id]?.revision ?? m.revision) !== m.revision))
+                                }
+                                onClick={() => {
+                                  const submitted = edits[m.id];
                                   void act({
                                     type: "reviewMemory",
                                     id: m.id,
                                     status,
-                                    body: status === "edited" ? (edits[m.id] ?? m.body) : null,
-                                  })
-                                }
+                                    expectedRevision: submitted?.revision ?? m.revision,
+                                    body: status === "edited" ? (submitted?.body ?? m.body) : null,
+                                  }).then((next) => {
+                                    if (next)
+                                      setEdits((previous) => {
+                                        if (previous[m.id] !== submitted) {
+                                          const pending = previous[m.id];
+                                          const saved = next.memories.find(
+                                            (memory) => memory.id === m.id,
+                                          );
+                                          if (
+                                            status === "edited" &&
+                                            submitted &&
+                                            pending?.revision === submitted.revision &&
+                                            saved?.revision === submitted.revision + 1 &&
+                                            saved.body === submitted.body
+                                          ) {
+                                            return {
+                                              ...previous,
+                                              [m.id]: { ...pending, revision: saved.revision },
+                                            };
+                                          }
+                                          return previous;
+                                        }
+                                        const { [m.id]: _reviewed, ...rest } = previous;
+                                        return rest;
+                                      });
+                                  });
+                                }}
                               >
                                 {
                                   {

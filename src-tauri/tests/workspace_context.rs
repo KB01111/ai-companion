@@ -41,16 +41,52 @@ fn project_retrieval_and_approved_memory_are_scoped_and_immediately_invalidated(
         set_config(c, "a", ChatConfig { project_id: Some(project.id.clone()), ..Default::default() })?;
         let memory = propose_memory(c, "a", "project", "Remember the cobalt protocol", None)?;
         assert!(assemble(c, "a", "cobalt")?.memory_ids.is_empty());
-        review_memory(c, &memory.id, "approved", None)?;
+        review_memory(c, &memory.id, "approved", None, 1)?;
         assert_eq!(assemble(c, "a", "cobalt")?.memory_ids, vec![memory.id.clone()]);
         assert!(assemble(c, "b", "cobalt")?.memory_ids.is_empty());
-        review_memory(c, &memory.id, "edited", Some("Use azure instead"))?;
+        review_memory(c, &memory.id, "edited", Some("Use azure instead"), 2)?;
         assert!(assemble(c, "a", "azure")?.memory_ids.is_empty());
-        review_memory(c, &memory.id, "approved", None)?;
+        review_memory(c, &memory.id, "approved", None, 3)?;
         assert!(assemble(c, "a", "azure")?.instructions.contains("azure"));
-        review_memory(c, &memory.id, "deleted", None)?;
+        review_memory(c, &memory.id, "deleted", None, 4)?;
         assert!(assemble(c, "a", "azure")?.memory_ids.is_empty());
         assert!(assemble(c, "a", "cobalt OR * NOT \"")?.citations.is_empty());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn stale_memory_review_cannot_approve_or_replace_another_windows_edit() {
+    use helios_ai_lib::storage::context::*;
+    let db = Db::open_in_memory().unwrap();
+    db.with(|c| {
+        conversations::create(c, "review", None, None, None)?;
+        let original = propose_memory(c, "review", "chat", "Stored A", None)?;
+        review_memory(c, &original.id, "edited", Some("Other window B"), original.revision)?;
+        for (status, body) in
+            [("approved", None), ("edited", Some("Stale replacement")), ("rejected", None), ("deleted", None)]
+        {
+            let error = review_memory(c, &original.id, status, body, original.revision)
+                .expect_err("stale review must not mutate the new revision");
+            assert!(error.to_string().contains("changed"));
+        }
+        let updated = state(c, "review")?.memories.remove(0);
+        assert_eq!(updated.body, "Other window B");
+        assert_eq!(updated.status, "edited");
+        assert!(assemble(c, "review", "B")?.memory_ids.is_empty());
+        review_memory(c, &updated.id, "approved", None, updated.revision)?;
+        assert!(assemble(c, "review", "B")?.instructions.contains("Other window B"));
+        let approved = state(c, "review")?.memories.remove(0);
+        review_memory(c, &approved.id, "rejected", None, approved.revision)?;
+        assert!(assemble(c, "review", "B")?.memory_ids.is_empty());
+        let rejected = state(c, "review")?.memories.remove(0);
+        assert_eq!(rejected.status, "rejected");
+        assert_eq!(rejected.body, "Other window B");
+        review_memory(c, &rejected.id, "approved", None, rejected.revision)?;
+        let reviewed = state(c, "review")?.memories.remove(0);
+        review_memory(c, &reviewed.id, "deleted", None, reviewed.revision)?;
+        assert!(assemble(c, "review", "B")?.memory_ids.is_empty());
         Ok(())
     })
     .unwrap();
@@ -255,13 +291,13 @@ async fn actual_rig_request_layers_scoped_context_filters_preset_tools_and_exclu
                 },
             )?;
             let approved = propose_memory(c, "chat", "project", "approved-unique-memory", None)?;
-            review_memory(c, &approved.id, "approved", None)?;
+            review_memory(c, &approved.id, "approved", None, approved.revision)?;
             propose_memory(c, "chat", "global", "unapproved-unique-memory", None)?;
             let deleted = propose_memory(c, "chat", "global", "deleted-unique-memory", None)?;
-            review_memory(c, &deleted.id, "approved", None)?;
-            review_memory(c, &deleted.id, "deleted", None)?;
+            review_memory(c, &deleted.id, "approved", None, deleted.revision)?;
+            review_memory(c, &deleted.id, "deleted", None, deleted.revision + 1)?;
             let foreign = propose_memory(c, "other", "chat", "foreign-unique-memory", None)?;
-            review_memory(c, &foreign.id, "approved", None)?;
+            review_memory(c, &foreign.id, "approved", None, foreign.revision)?;
             let a = assets::import(
                 c,
                 dir.path(),
@@ -350,7 +386,7 @@ async fn assistant_proposal_cannot_self_approve_and_only_subsequent_approved_run
             Ok(m.id.clone())
         })
         .unwrap();
-    db.with(|c| review_memory(c, &proposal, "approved", None)).unwrap();
+    db.with(|c| review_memory(c, &proposal, "approved", None, 1)).unwrap();
     run_fixture(
         db.clone(),
         "chat",

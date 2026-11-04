@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi, it, expect } from "vitest";
 const h = vi.hoisted(() => ({ edit: vi.fn(), get: vi.fn(), temporary: vi.fn(), switch: vi.fn() }));
@@ -20,6 +20,7 @@ vi.mock("@/lib/tauri", () => ({
   errorMessage: String,
 }));
 import { ContextPanel } from "./ContextPanel";
+import { historyRevision } from "@/runtime/shared-state";
 const state = {
   config: { projectId: null, presetId: null, instructions: "", reasoning: null },
   projects: [],
@@ -67,4 +68,157 @@ it("starts a temporary chat through the backend", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Chat context" }));
   await userEvent.click(await screen.findByRole("button", { name: "New temporary chat" }));
   await waitFor(() => expect(h.switch).toHaveBeenCalledWith("temporary-owned"));
+});
+
+it("requires saving dirty memory text inactive before approving the displayed revision", async () => {
+  let memory = {
+    id: "m",
+    scope: "chat",
+    scopeId: "c",
+    body: "Stored A",
+    status: "proposed",
+    revision: 1,
+    sourceConversationId: "c",
+    sourceMessageId: null,
+  };
+  h.get.mockResolvedValue({ ...state, memories: [memory] });
+  h.edit.mockReset().mockImplementation(async (_id, action) => {
+    if (action.type === "reviewMemory")
+      memory = {
+        ...memory,
+        body: action.body ?? memory.body,
+        status: action.status,
+        revision: memory.revision + 1,
+      };
+    return { ...state, memories: [memory] };
+  });
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  const text = await screen.findByLabelText("Memory text");
+  await user.clear(text);
+  await user.type(text, "Displayed B");
+  const approve = screen.getByRole("button", { name: "Approve" });
+  expect(approve).toBeDisabled();
+  await user.click(approve);
+  expect(h.edit).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Save edit" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "reviewMemory",
+      id: "m",
+      status: "edited",
+      body: "Displayed B",
+      expectedRevision: 1,
+    }),
+  );
+  await waitFor(() => expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled());
+  expect(screen.getByLabelText("Memory text")).toHaveValue("Displayed B");
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "reviewMemory",
+      id: "m",
+      status: "approved",
+      body: null,
+      expectedRevision: 2,
+    }),
+  );
+});
+
+it("keeps an edit bound to its original revision after another window refreshes the memory", async () => {
+  const original = {
+    id: "stale",
+    scope: "chat",
+    scopeId: "c",
+    body: "Original A",
+    status: "proposed",
+    revision: 1,
+    sourceConversationId: "c",
+    sourceMessageId: null,
+  };
+  h.get.mockResolvedValue({ ...state, memories: [original] });
+  h.edit.mockReset().mockRejectedValue(new Error("Memory changed. Review current text."));
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  const text = await screen.findByLabelText("Memory text");
+  await user.clear(text);
+  await user.type(text, "Local B");
+  h.get.mockResolvedValue({
+    ...state,
+    memories: [{ ...original, body: "Other window C", status: "edited", revision: 2 }],
+  });
+  act(() => historyRevision.update((n) => n + 1));
+  await screen.findByText(/revision 2/);
+  expect(text).toHaveValue("Local B");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save edit" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "reviewMemory",
+      id: "stale",
+      status: "edited",
+      body: "Local B",
+      expectedRevision: 1,
+    }),
+  );
+  await screen.findByRole("alert");
+  await user.click(screen.getByRole("button", { name: "Discard edits" }));
+  expect(text).toHaveValue("Other window C");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+});
+
+it("preserves later typing during a successful save and reviews it against the saved revision", async () => {
+  const original = {
+    id: "inflight",
+    scope: "chat",
+    scopeId: "c",
+    body: "Original A",
+    status: "proposed",
+    revision: 1,
+    sourceConversationId: "c",
+    sourceMessageId: null,
+  };
+  let finish!: (value: unknown) => void;
+  h.get.mockResolvedValue({ ...state, memories: [original] });
+  h.edit
+    .mockReset()
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValue({
+      ...state,
+      memories: [{ ...original, body: "Later C", status: "edited", revision: 3 }],
+    });
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  const text = await screen.findByLabelText("Memory text");
+  await user.clear(text);
+  await user.type(text, "Saved B");
+  await user.click(screen.getByRole("button", { name: "Save edit" }));
+  await user.clear(text);
+  await user.type(text, "Later C");
+  await act(async () =>
+    finish({
+      ...state,
+      memories: [{ ...original, body: "Saved B", status: "edited", revision: 2 }],
+    }),
+  );
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save edit" })).toBeEnabled());
+  expect(text).toHaveValue("Later C");
+  expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save edit" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenLastCalledWith("c", {
+      type: "reviewMemory",
+      id: "inflight",
+      status: "edited",
+      body: "Later C",
+      expectedRevision: 2,
+    }),
+  );
 });

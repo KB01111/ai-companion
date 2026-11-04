@@ -414,7 +414,13 @@ pub fn propose_memory(
     c.query_row("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision FROM memories WHERE id=?1",[id],memory_from).map_err(Into::into)
 }
 /// Only this explicit user command reviews proposals. Model tools can never call it.
-pub fn review_memory(c: &Connection, id: &str, status: &str, body: Option<&str>) -> AppResult<()> {
+pub fn review_memory(
+    c: &Connection,
+    id: &str,
+    status: &str,
+    body: Option<&str>,
+    expected_revision: i64,
+) -> AppResult<()> {
     if !["approved", "rejected", "edited", "deleted"].contains(&status) {
         return Err(AppError::InvalidInput("Invalid memory decision.".into()));
     }
@@ -427,9 +433,11 @@ pub fn review_memory(c: &Connection, id: &str, status: &str, body: Option<&str>)
     if let Some(body) = body {
         bounded(body, 2000, "Memory")?;
     }
-    let changed=c.execute("UPDATE memories SET status=?2,body=CASE WHEN ?2='deleted' THEN '' ELSE coalesce(?3,body) END,revision=revision+1,updated_at=?4 WHERE id=?1 AND status!='deleted'",params![id,status,body,now_ms()])?;
+    let changed=c.execute("UPDATE memories SET status=?2,body=CASE WHEN ?2='deleted' THEN '' ELSE coalesce(?3,body) END,revision=revision+1,updated_at=?4 WHERE id=?1 AND status!='deleted' AND revision=?5",params![id,status,body,now_ms(),expected_revision])?;
     if changed == 0 {
-        return Err(AppError::NotFound("Memory no longer exists.".into()));
+        return Err(AppError::InvalidInput(
+            "Memory changed or was deleted. Refresh it and review the current text before trying again.".into(),
+        ));
     }
     Ok(())
 }

@@ -21,7 +21,7 @@ pub enum ContextAction {
     AddKnowledge { asset_id: String },
     RemoveKnowledge { id: String },
     ProposeMemory { scope: String, body: String, source_message_id: Option<String> },
-    ReviewMemory { id: String, status: String, body: Option<String> },
+    ReviewMemory { id: String, status: String, body: Option<String>, expected_revision: i64 },
 }
 #[tauri::command]
 #[specta::specta]
@@ -73,11 +73,11 @@ pub async fn edit_context(
                 ContextAction::ProposeMemory { scope, body, source_message_id } => {
                     propose_memory(c, &conversation_id, &scope, &body, source_message_id.as_deref())?;
                 }
-                ContextAction::ReviewMemory { id, status, body } => {
+                ContextAction::ReviewMemory { id, status, body, expected_revision } => {
                     if !state(c, &conversation_id)?.memories.iter().any(|m| m.id == id) {
                         return Err(AppError::Security("Memory is outside this chat's authorized scope.".into()));
                     }
-                    review_memory(c, &id, &status, body.as_deref())?;
+                    review_memory(c, &id, &status, body.as_deref(), expected_revision)?;
                 }
             }
             state(c, &conversation_id)
