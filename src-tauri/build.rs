@@ -97,6 +97,11 @@ const COMMANDS: &[&str] = &[
     "cancel_run",
     "resolve_approval",
     "submit_frontend_tool_result",
+    "start_harness_run",
+    "harness_run_info",
+    "harness_turn",
+    "harness_tool",
+    "harness_finish",
 ];
 
 fn main() {

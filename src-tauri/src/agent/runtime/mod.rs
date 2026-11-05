@@ -14,6 +14,7 @@
 //! A run keeps going, and persists its result, when the window is hidden or reloaded.
 
 pub mod context_budget;
+mod external;
 pub mod frontend;
 pub mod history;
 pub mod jobs;
@@ -53,6 +54,10 @@ use specta::Type;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+pub use self::external::{
+    HarnessOutcome, HarnessOutcomeKind, HarnessRunInfo, HarnessToolCall, HarnessToolResult, HarnessToolSpec,
+    HarnessTurn,
+};
 use self::frontend::{ContextItem, FrontendToolOutcome, FrontendToolSpec};
 use super::{
     events::{AgentEvent, AgentEventPayload, EventSink, ToolFailureKind, PROTOCOL_VERSION},
@@ -627,6 +632,8 @@ struct Inner {
     early_cancels: Mutex<VecDeque<(String, Instant)>>,
     /// Frontend tool calls waiting for the webview to report a result.
     frontend_waiters: Mutex<HashMap<FrontendKey, oneshot::Sender<FrontendToolOutcome>>>,
+    /// Runs whose agent loop an external harness drives (see [`external`]).
+    external: Mutex<HashMap<String, Arc<external::ExternalRun>>>,
     observations: Arc<Mutex<HashMap<String, observation::ActiveRunSnapshot>>>,
     #[cfg(test)]
     exit_observed: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -778,6 +785,7 @@ impl AgentRuntime {
                 stopping: AtomicBool::new(false),
                 early_cancels: Mutex::new(VecDeque::new()),
                 frontend_waiters: Mutex::new(HashMap::new()),
+                external: Mutex::new(HashMap::new()),
                 observations: Arc::new(Mutex::new(HashMap::new())),
                 #[cfg(test)]
                 exit_observed: Mutex::new(None),
@@ -1252,10 +1260,22 @@ impl AgentRuntime {
     }
     async fn start_run_admitted(
         &self,
+        req: StartRunRequest,
+        sink: Arc<dyn EventSink>,
+        owner: &str,
+        parent: Option<&jobs::JobContext>,
+    ) -> AppResult<()> {
+        self.start_run_inner(req, sink, owner, parent, None).await
+    }
+
+    /// `external` is `Some(seed parts)` when a harness drives the loop instead of Rig.
+    async fn start_run_inner(
+        &self,
         mut req: StartRunRequest,
         sink: Arc<dyn EventSink>,
         owner: &str,
         parent: Option<&jobs::JobContext>,
+        external: Option<Vec<MessagePart>>,
     ) -> AppResult<()> {
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
@@ -1545,7 +1565,16 @@ impl AgentRuntime {
             cached_capacity,
             native_audio,
         };
-        tokio::spawn(task.execute());
+        match external {
+            None => {
+                tokio::spawn(task.execute());
+            }
+            Some(seed) => {
+                let run = external::ExternalRun::new();
+                inner.external.lock().unwrap().insert(task.shared.run_id.clone(), run.clone());
+                tokio::spawn(task.execute_external(run, seed, "piDurable"));
+            }
+        }
         Ok(())
     }
 }
@@ -2778,7 +2807,7 @@ impl RunTask {
         )
     }
 
-    async fn finish(self, outcome: Outcome) {
+    async fn finish(&self, outcome: Outcome) {
         let s = &self.shared;
         s.token.cancel();
         s.inner.approvals.cancel_run(&s.run_id);
@@ -2857,5 +2886,6 @@ impl RunTask {
         s.inner.approvals.forget_run(&s.run_id);
         s.inner.frontend_waiters.lock().unwrap().retain(|(run, _), _| run != &s.run_id);
         s.inner.runs.lock().unwrap().remove(&s.run_id);
+        s.inner.external.lock().unwrap().remove(&s.run_id);
     }
 }

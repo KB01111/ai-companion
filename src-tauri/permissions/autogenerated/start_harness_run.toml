@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-start-harness-run"
+description = "Enables the start_harness_run command without any pre-configured scope."
+commands.allow = ["start_harness_run"]
+
+[[permission]]
+identifier = "deny-start-harness-run"
+description = "Denies the start_harness_run command without any pre-configured scope."
+commands.deny = ["start_harness_run"]

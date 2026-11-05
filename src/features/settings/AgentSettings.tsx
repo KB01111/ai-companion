@@ -21,13 +21,13 @@ const HARNESSES: readonly HarnessOption[] = [
     label: "Pi Durable",
     badge: "Default",
     summary:
-      "The planned main runtime: a durable harness that checkpoints each step so an interrupted turn can resume. Not connected in this build yet, so runs use Rig for now.",
+      "A durable harness that runs the agent loop and checkpoints every step, so a run cut off by a crash or restart continues where it stopped. Your keys, tools, approvals and history stay with the Rust runtime. Experimental: if another window already runs Pi, this one uses Rig for that run.",
   },
   {
     value: "rig",
     label: "Rig (Rust)",
     summary:
-      "The built-in Rust runtime. It owns your history, keys, tools and approvals, and every other harness is built on it.",
+      "The built-in Rust runtime runs the whole loop itself. It also owns your history, keys, tools and approvals for every other harness.",
   },
 ];
 
@@ -78,7 +78,7 @@ export function AgentSettings() {
         </div>
         <p role="status" className="text-xs text-muted-foreground">
           {active.fellBack
-            ? `${active.requested === "piDurable" ? "Pi Durable" : active.requested} is not connected to this build yet, so runs use ${active.transport.label}.`
+            ? `${active.requested === "piDurable" ? "Pi Durable" : active.requested} is not available in this window, so runs use ${active.transport.label}.`
             : `Runs use ${active.transport.label}.`}
         </p>
       </Field>

@@ -5,6 +5,9 @@ allowBuilds:
   geckodriver: false
   # Only a startup speed-up; esbuild works from its platform package without it.
   esbuild: false
+  # Pulled in by pi-ai's provider SDKs, which never load in the webview (Rust owns provider calls).
+  "@google/genai": false
+  protobufjs: false
 minimumReleaseAgeExclude:
   - eslint@10.14.0
 # Published rehype/micromark still request ^0.16; qualify their shared render API
