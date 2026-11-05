@@ -24,6 +24,7 @@
     "deny": "cargo deny --manifest-path src-tauri/Cargo.toml check",
     "e2e": "node e2e/run.mjs",
     "test:release": "node --test scripts/*.test.mjs",
+    "test:gateway": "npm --prefix services/update-gateway test",
     "prepare": "husky",
     "icons": "node scripts/make-icon.mjs && tauri icon src-tauri/app-icon.png",
     "notices": "node scripts/generate-notices.mjs",

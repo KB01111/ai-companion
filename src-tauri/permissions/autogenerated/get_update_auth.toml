@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-update-auth"
+description = "Enables the get_update_auth command without any pre-configured scope."
+commands.allow = ["get_update_auth"]
+
+[[permission]]
+identifier = "deny-get-update-auth"
+description = "Denies the get_update_auth command without any pre-configured scope."
+commands.deny = ["get_update_auth"]

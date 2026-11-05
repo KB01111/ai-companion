@@ -1,4 +1,12 @@
-# Helios AI 0.2.1 — private preview patch
+# Helios AI — unreleased integration update
+
+- Signed identity-enabled installers register Helios AI in Windows' Copilot-key picker. Windows retains control of the user's selected app.
+- Normal builds enable in-app checks and confirmed installation of signature-verified updates from Settings → About. Release files must be published separately before downloads are available.
+- Background FPS now identifies submitted frames and explains that GPU execution time is not measured. The existing low-power WebGPU renderer remains active.
+
+Local signing uses a self-signed development certificate for Kevin Bridgelal. This does not establish public certificate trust or installed Copilot-key/update acceptance. See [Copilot key and signed updates](copilot-key.md).
+
+## Helios AI 0.2.1 — private preview patch
 
 - Quality selections now apply on battery, including low battery. Ultra, High, Balanced and Eco retain their selected frame-rate target and render resolution instead of silently falling back to Balanced or Eco.
 - Appearance settings identify these as background quality controls and show measured background FPS, with paused and reduced-motion states. They do not change scrolling or typing frame rates. Display refresh and system performance still limit actual FPS.

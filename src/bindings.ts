@@ -70,6 +70,9 @@ export const commands = {
 	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
 	checkForUpdates: (install: boolean) => typedError<UpdateStatus, CommandError>(__TAURI_INVOKE("check_for_updates", { install })),
+	getUpdateAuth: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("get_update_auth")),
+	signInForUpdates: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("sign_in_for_updates")),
+	signOutForUpdates: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("sign_out_for_updates")),
 	listProviders: () => typedError<ProviderStatus[], CommandError>(__TAURI_INVOKE("list_providers")),
 	saveApiKey: (provider: ProviderId, key: string) => typedError<null, CommandError>(__TAURI_INVOKE("save_api_key", { provider, key })),
 	removeApiKey: (provider: ProviderId) => typedError<null, CommandError>(__TAURI_INVOKE("remove_api_key", { provider })),
@@ -844,6 +847,13 @@ export type UnsavedRun = {
 	runId: string,
 	message: StoredMessage,
 	error: string,
+};
+
+export type UpdateAuthStatus = {
+	configured: boolean,
+	signedIn: boolean,
+	email: string | null,
+	message: string,
 };
 
 export type UpdateStatus = {

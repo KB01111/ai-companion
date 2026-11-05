@@ -5,7 +5,7 @@ import { useGraphicsStatus } from "./status";
 /**
  * Development-only metrics, toggled with Ctrl+Shift+G. Compiled out of production builds.
  *
- * Numbers are CPU-side: "frame rate" is the measured frame-to-frame rate, "encode" is the time
+ * Numbers are CPU-side: "submitted" counts frame submissions, "encode" is the time
  * spent recording and submitting a frame on the CPU. GPU execution time is not measured (no
  * timestamp queries), and this overlay says so rather than guessing.
  */
@@ -34,7 +34,7 @@ function PerfOverlayDev() {
         `webgpu      ${g.webgpuAvailable ? "yes" : "no"}`,
         `adapter     ${g.adapter ?? "-"}`,
         `profile     ${g.effectiveProfile} (${g.targetFps} fps target)`,
-        `frame rate  ${g.fps.toFixed(1)} fps  (CPU-side)`,
+        `submitted   ${g.fps.toFixed(1)} fps`,
         `encode      ${g.frameMs.toFixed(2)} ms/frame (CPU-side)`,
         g.failure ? `failure     ${g.failure}` : "gpu time    not measured",
       ].join("\n")}

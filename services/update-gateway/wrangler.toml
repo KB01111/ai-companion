@@ -1,0 +1,10 @@
+name = "helios-private-updates"
+main = "src/worker.js"
+compatibility_date = "2026-11-05"
+
+[vars]
+ALLOWED_EMAILS = "kevinjbridgelal@gmail.com"
+RELEASE_CHANNEL = "preview"
+
+[observability]
+enabled = false

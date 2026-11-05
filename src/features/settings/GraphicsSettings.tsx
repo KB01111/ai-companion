@@ -105,7 +105,7 @@ export function GraphicsSettings() {
                 ? "Paused"
                 : g.targetFps === 1
                   ? "Static (reduced motion)"
-                  : `${g.fps.toFixed(1)} FPS (CPU-side)`
+                  : `${g.fps.toFixed(1)} FPS (submitted)`
               : "Not rendering with WebGPU"}
           </dd>
           {g.failure && (
@@ -115,6 +115,10 @@ export function GraphicsSettings() {
             </>
           )}
         </dl>
+        <p className="pt-1 text-muted-foreground">
+          WebGPU renders the background on the selected adapter. FPS counts submitted frames; GPU
+          execution time and displayed frames are not measured.
+        </p>
       </div>
     </div>
   );

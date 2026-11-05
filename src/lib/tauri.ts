@@ -42,6 +42,9 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  getUpdateAuth: () => unwrap(commands.getUpdateAuth()),
+  signInForUpdates: () => unwrap(commands.signInForUpdates()),
+  signOutForUpdates: () => unwrap(commands.signOutForUpdates()),
   automationState: (conversationId: string) => unwrap(commands.automationState(conversationId)),
   automationWindows: (conversationId: string) => unwrap(commands.automationWindows(conversationId)),
   automationControl: (

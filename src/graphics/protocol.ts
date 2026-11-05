@@ -24,7 +24,7 @@ export interface RendererConfig {
 }
 
 export interface Metrics {
-  /** Presented frames per second, measured on the CPU side from frame-to-frame time. */
+  /** Frames submitted per second; does not measure presentation or GPU execution time. */
   fps: number;
   /** Average CPU time spent encoding and submitting one frame. GPU time is not measured. */
   frameMs: number;

@@ -33,10 +33,10 @@ describe("AuroraBackground", () => {
       targetFps: 120,
     });
     render(<GraphicsSettings />);
-    expect(screen.getByText("120.0 FPS (CPU-side)")).toBeInTheDocument();
+    expect(screen.getByText("120.0 FPS (submitted)")).toBeInTheDocument();
     act(() => graphicsStatusStore.update((s) => ({ ...s, targetFps: 1 })));
     expect(screen.getByText("Static (reduced motion)")).toBeInTheDocument();
-    expect(screen.queryByText("120.0 FPS (CPU-side)")).not.toBeInTheDocument();
+    expect(screen.queryByText("120.0 FPS (submitted)")).not.toBeInTheDocument();
   });
 
   it("applies each quality button immediately even when the battery is not charging", async () => {

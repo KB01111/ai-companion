@@ -31,3 +31,12 @@ These templates require real clean-account upgrade/uninstall testing, including 
 autostart and removed shortcuts. Compilation and generated-table inspection do not establish
 installed acceptance. NSIS remains a current-user installer; migration from an elevated
 machine-wide autostart registration requires the MSI installer or owner-managed cleanup.
+
+Copilot-key builds add a signed sparse identity resource bundle. NSIS registers/removes
+it per user with the shipped `CopilotKey/register.ps1` helper, preserving registration
+in updater mode. MSI uses `copilot-key/installer.wxs`, linked only by the identity
+configuration, to stage/provision and remove identity machine-wide. Compensating
+rollback actions remove a new registration before new files roll back, and restore
+the previous package after the previous product/files are restored. Registration
+errors surface to the installer. These paths still require installed upgrade,
+failure-injection and uninstall acceptance on a trusted Windows test machine.

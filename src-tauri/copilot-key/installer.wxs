@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- Referencing the group links this entire fragment only in identity-enabled builds. -->
+  <Fragment>
+    <ComponentGroup Id="CopilotKeyRegistration" />
+    <!-- Use the previous MSI's machine-owned ARP location, not the editable incoming path. -->
+    <Property Id="PREVIOUS_COPILOT_INSTALLDIR" Secure="yes">
+      <RegistrySearch Id="RepairCopilotInstallDir" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]" Name="InstallLocation" Type="raw" Win64="yes" />
+      <RegistrySearch Id="PreviousCopilotInstallDir" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[WIX_UPGRADE_DETECTED]" Name="InstallLocation" Type="raw" Win64="yes" />
+    </Property>
+    <CustomAction Id="RegisterCopilotIdentity" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]CopilotKey\register.ps1&quot; -Action Register -InstallDir &quot;[INSTALLDIR].&quot; -Scope Machine" />
+    <CustomAction Id="RemoveCopilotIdentity" Directory="INSTALLDIR" Execute="deferred" Impersonate="no" Return="check"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]CopilotKey\register.ps1&quot; -Action Remove -InstallDir &quot;[INSTALLDIR].&quot; -Scope Machine" />
+    <!-- Rollback runs in reverse order: remove new identity before files roll back,
+         then register the previous package after its files have been restored. -->
+    <CustomAction Id="RollbackRemoveCopilotIdentity" Directory="INSTALLDIR" Execute="rollback" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]CopilotKey\register.ps1&quot; -Action Remove -InstallDir &quot;[INSTALLDIR].&quot; -Scope Machine" />
+    <CustomAction Id="RollbackRestorePreviousCopilotIdentity" Directory="TARGETDIR" Execute="rollback" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[PREVIOUS_COPILOT_INSTALLDIR]\CopilotKey\register.ps1&quot; -Action Register -InstallDir &quot;[PREVIOUS_COPILOT_INSTALLDIR]\.&quot; -Scope Machine" />
+    <CustomAction Id="RollbackRestoreRemovedCopilotIdentity" Directory="INSTALLDIR" Execute="rollback" Impersonate="no" Return="ignore"
+      ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]CopilotKey\register.ps1&quot; -Action Register -InstallDir &quot;[INSTALLDIR].&quot; -Scope Machine" />
+    <InstallExecuteSequence>
+      <Custom Action="RollbackRestorePreviousCopilotIdentity" Before="RemoveExistingProducts">NOT REMOVE AND PREVIOUS_COPILOT_INSTALLDIR AND (Installed OR WIX_UPGRADE_DETECTED)</Custom>
+      <Custom Action="RollbackRemoveCopilotIdentity" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="RegisterCopilotIdentity" After="RollbackRemoveCopilotIdentity">NOT REMOVE</Custom>
+      <Custom Action="RollbackRestoreRemovedCopilotIdentity" Before="RemoveCopilotIdentity">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RemoveCopilotIdentity" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>
