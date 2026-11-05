@@ -54,6 +54,8 @@ pnpm test:notices
 pnpm audit --prod
 ```
 
+`pnpm build` regenerates the full third-party notice bundle before building. The bundle is generated output; the lockfiles and verified notice sources are tracked in Git.
+
 From `src-tauri`:
 
 ```sh

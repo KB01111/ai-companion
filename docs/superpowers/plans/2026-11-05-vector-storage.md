@@ -35,3 +35,7 @@
 - Rust formatting, changed Markdown/JSON/YAML formatting, and diff whitespace checks passed.
 - The first native test build took about 76 minutes with two build jobs; CI concurrency and timeouts account for Lance/DataFusion compilation.
 - Live Qdrant Cloud, the interactive credential vault, and installer/release qualification were not exercised.
+
+## PR size cleanup
+
+The generated notice bundle is no longer tracked. Builds regenerate the complete file from the unchanged lockfiles and checksum-verified license sources before packaging. CI runs generation/cache validation instead of comparing a generated file to Git; signed release provenance gates remain required.
