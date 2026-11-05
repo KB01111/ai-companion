@@ -136,10 +136,12 @@ describe("AuroraBackground", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
-  it("clears a stale auto-tuning level when effects are switched off", () => {
-    graphicsStatusStore.set({ ...initialGraphicsStatus, mode: "webgpu-worker", quality: 2 });
-    settingsStore.set({ ...DEFAULT_SETTINGS, graphicsEnabled: false });
+  it("clears a stale auto-tuning level when effects are switched off", async () => {
+    // Mount with effects on, let tuning raise the level, then switch effects off.
     render(<AuroraBackground />);
+    await waitFor(() => expect(graphicsStatusStore.get().mode).toBe("css-fallback"));
+    act(() => graphicsStatusStore.update((s) => ({ ...s, quality: 2 })));
+    act(() => settingsStore.set({ ...DEFAULT_SETTINGS, graphicsEnabled: false }));
     expect(graphicsStatusStore.get()).toMatchObject({ mode: "off", quality: 0 });
   });
 

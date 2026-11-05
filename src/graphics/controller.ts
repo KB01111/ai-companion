@@ -99,6 +99,9 @@ export class GraphicsController {
       );
 
       worker.onmessage = (event: MessageEvent<FromWorker>) => {
+        // After destroy() or a fallback the worker lingers briefly; its queued metrics must not
+        // overwrite the status the host has already reset.
+        if (this.destroyed || this.worker !== worker) return;
         const msg = event.data;
         if (msg.t === "ready") settle({ adapter: msg.adapter });
         else if (msg.t === "failed") {

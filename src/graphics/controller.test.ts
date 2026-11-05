@@ -115,3 +115,51 @@ describe("GraphicsController fallback", () => {
     controller.destroy();
   });
 });
+
+describe("GraphicsController worker messages", () => {
+  class FakeWorker {
+    static last: FakeWorker | undefined;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    constructor() {
+      FakeWorker.last = this;
+    }
+    postMessage(msg: { t: string }) {
+      if (msg.t === "init") queueMicrotask(() => this.emit({ t: "ready", adapter: "fake" }));
+    }
+    emit(data: unknown) {
+      this.onmessage?.({ data } as MessageEvent);
+    }
+    terminate() {}
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen");
+  });
+
+  it("forwards worker metrics, including the auto-tuning level, while running", async () => {
+    setGpu({});
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("OffscreenCanvas", class {});
+    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    const { controller, last } = harness();
+    await controller.start();
+    FakeWorker.last?.emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 2 } });
+    expect(last()).toMatchObject({ mode: "webgpu-worker", fps: 90, quality: 2 });
+    controller.destroy();
+  });
+
+  it("ignores metrics still queued from the worker after destroy", async () => {
+    setGpu({});
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("OffscreenCanvas", class {});
+    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    const { controller, statuses } = harness();
+    await controller.start();
+    controller.destroy();
+    const before = statuses.length;
+    FakeWorker.last?.emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 3 } });
+    expect(statuses).toHaveLength(before);
+  });
+});
