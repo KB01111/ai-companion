@@ -14,8 +14,10 @@ import { ApprovalCard } from "@/features/approvals/ApprovalCard";
 import { useToolLive } from "@/runtime/approvals-store";
 import { cn } from "@/lib/utils";
 
-import { str, summarize, toolLabel } from "./tool-labels";
+import { isWebTool, str, summarize, toolLabel } from "./tool-labels";
 import { SourcePanel } from "./SourcePanel";
+import { WebSearchAnimation } from "./WebSearchAnimation";
+import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
 import type { Citation } from "@/bindings";
 
 function pretty(value: unknown): string {
@@ -103,7 +105,16 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   let status: ReactNode;
   if (!finished) {
     status = (
-      <Row icon={<Wrench className="animate-pulse" />} tone="text-muted-foreground">
+      <Row
+        icon={
+          isWebTool(toolName) ? (
+            <Globe className="animate-pulse" />
+          ) : (
+            <Wrench className="animate-pulse" />
+          )
+        }
+        tone="text-muted-foreground"
+      >
         <ShimmerLabel>{`${toolLabel(toolName)}…`}</ShimmerLabel>
       </Row>
     );
@@ -132,7 +143,15 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   } else {
     status = (
       <Row
-        icon={toolName === "list_directory" ? <FolderOpen /> : <Check />}
+        icon={
+          toolName === "list_directory" ? (
+            <FolderOpen />
+          ) : isWebTool(toolName) ? (
+            <Globe />
+          ) : (
+            <Check />
+          )
+        }
         tone="text-muted-foreground"
       >
         {summarize(toolName, args, result)}
@@ -156,8 +175,11 @@ export const ToolCard: ToolCallMessagePartComponent = ({
         />
         <div className="min-w-0 flex-1">{status}</div>
       </button>
+      {!finished && isWebTool(toolName) && (
+        <WebSearchAnimation toolName={toolName} args={args as unknown} />
+      )}
       {researchSources.length > 0 && (
-        <div className="px-3">
+        <div className="search-found px-3">
           <SourcePanel sources={researchSources} />
         </div>
       )}

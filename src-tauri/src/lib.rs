@@ -354,14 +354,24 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         sandbox_dir,
     );
 
+    // The web search toggle is read on every call, like the sandbox preferences above.
+    let web_search_gate: Arc<dyn Fn() -> bool + Send + Sync> = {
+        let settings = settings.clone();
+        Arc::new(move || settings.get().web_search_enabled)
+    };
+
     let runtime = AgentRuntime::new(
         db.clone(),
         secrets.clone(),
         Arc::new(
             ToolRegistry::builtin()
                 .with(Arc::new(sandbox_tool))
-                .with(Arc::new(agent::tools::research::ResearchTool::new(false, secrets.clone())))
-                .with(Arc::new(agent::tools::research::ResearchTool::new(true, secrets.clone()))),
+                .with(Arc::new(
+                    agent::tools::research::ResearchTool::new(false, secrets.clone()).gated(web_search_gate.clone()),
+                ))
+                .with(Arc::new(
+                    agent::tools::research::ResearchTool::new(true, secrets.clone()).gated(web_search_gate),
+                )),
         ),
         Some(make_observer(handle.clone(), settings.clone())),
         RuntimeConfig::default(),

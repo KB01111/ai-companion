@@ -21,6 +21,7 @@ export interface SettingsDialogState {
 }
 const SETTINGS_SECTIONS = [
   "general",
+  "agent",
   "providers",
   "commands",
   "graphics",

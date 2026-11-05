@@ -50,6 +50,7 @@ pub enum Navigate {
 #[serde(rename_all = "lowercase")]
 pub enum SettingsSection {
     General,
+    Agent,
     Providers,
     Commands,
     Graphics,

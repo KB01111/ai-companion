@@ -1,5 +1,5 @@
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
-import { SparkleIcon as Sparkles } from "@phosphor-icons/react/dist/csr/Sparkle";
+import { Logo } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import {
   refreshProviders,
@@ -22,7 +22,7 @@ export function Welcome() {
             "radial-gradient(circle at 25% 20%, color-mix(in oklch, var(--aurora-1) 20%, transparent), transparent 65%),radial-gradient(circle at 80% 85%, color-mix(in oklch, var(--aurora-2) 22%, transparent), transparent 65%)",
         }}
       >
-        <Sparkles className="size-6 text-foreground/90" />
+        <Logo className="size-8" />
       </div>
       <div>
         <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
