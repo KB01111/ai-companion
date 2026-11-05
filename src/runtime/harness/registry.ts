@@ -18,9 +18,11 @@ const transports = new Store<ReadonlyMap<AgentHarness, HarnessTransport>>(
 
 /** Add or replace a harness. A new agent runtime only needs to call this once at startup. */
 export function registerHarness(transport: HarnessTransport): () => void {
+  // The rig runtime is the fallback for every other harness, so nothing may replace it.
+  if (transport.id === rigTransport.id)
+    throw new Error("The rig harness is built in and cannot be replaced.");
   transports.update((all) => new Map(all).set(transport.id, transport));
   return () => {
-    if (transport.id === rigTransport.id) return;
     transports.update((all) => {
       if (all.get(transport.id) !== transport) return all;
       const next = new Map(all);

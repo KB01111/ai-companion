@@ -30,6 +30,14 @@ pub struct ResearchTool {
     spec: ToolSpec,
 }
 impl ResearchTool {
+    /// Runs are handed a snapshot of the tools, so the toggle is also rechecked at the point of use.
+    fn ensure_enabled(&self) -> Result<(), ToolError> {
+        if (self.enabled)() {
+            Ok(())
+        } else {
+            Err(ToolError::Denied("Web search is turned off in Agent settings.".into()))
+        }
+    }
     /// Offer the tool to the model only while `enabled` returns true.
     pub fn gated(mut self, enabled: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
         self.enabled = enabled;
@@ -63,6 +71,7 @@ impl Tool for ResearchTool {
         (self.enabled)() && self.secrets.has(CapabilityService::Tavily.account()).unwrap_or(false)
     }
     async fn prepare(&self, args: &Value, _ctx: &ToolContext) -> Result<Prepared, ToolError> {
+        self.ensure_enabled()?;
         let input = if self.extract {
             serde_json::from_value::<ExtractArgs>(args.clone())
                 .map_err(|_| ToolError::InvalidArgs("Expected a public URL.".into()))?
@@ -92,6 +101,8 @@ impl Tool for ResearchTool {
         _ctx: &ToolContext,
         cancel: &CancellationToken,
     ) -> Result<Value, ToolError> {
+        // The toggle may have been turned off while the approval was pending.
+        self.ensure_enabled()?;
         let key = capabilities::credential(&*self.secrets, CapabilityService::Tavily)?;
         let sources = crate::research::research(
             &key,
@@ -117,7 +128,17 @@ mod tests {
         let prepared = search.prepare(&serde_json::json!({"query":"public topic"}), &context).await.unwrap();
         assert!(matches!(prepared.gate, Gate::RequireApproval(_)));
         assert!(!prepared.audit_summary.contains("public topic"));
-        assert!(!ResearchTool::new(false, store.clone()).gated(Arc::new(|| false)).available());
+        let off = ResearchTool::new(false, store.clone()).gated(Arc::new(|| false));
+        assert!(!off.available());
+        // A tool already handed to a running agent must refuse once the toggle is off.
+        assert!(matches!(
+            off.prepare(&serde_json::json!({"query":"public topic"}), &context).await,
+            Err(ToolError::Denied(_))
+        ));
+        assert!(matches!(
+            off.execute(&serde_json::json!({"input":"x"}), &context, &CancellationToken::new()).await,
+            Err(ToolError::Denied(_))
+        ));
         assert!(ResearchTool::new(true, store)
             .prepare(&serde_json::json!({"url":"http://127.0.0.1/secret"}), &context)
             .await

@@ -34,7 +34,7 @@ describe("harness registry", () => {
   });
 
   it("never lets the rig runtime be unregistered", () => {
-    registerHarness(rigTransport)();
-    expect(resolveHarness("rig").transport).toBe(rigTransport);
+    expect(() => registerHarness({ ...rigTransport, label: "Impostor" })).toThrow(/built in/);
+    expect(resolveHarness("rig")).toMatchObject({ transport: rigTransport, fellBack: false });
   });
 });
