@@ -37,6 +37,23 @@ function installDisplay(hz: number) {
 }
 
 beforeEach(() => vi.restoreAllMocks());
+
+describe("FrameLoop tick feedback", () => {
+  it("reports the display cadence on every tick, including frames skipped by the cap", () => {
+    const display = installDisplay(120);
+    const onTick = vi.fn();
+    const loop = new FrameLoop(
+      () => {},
+      () => 30,
+      onTick,
+    );
+    loop.start();
+    display.frames(10);
+    loop.stop();
+    expect(onTick).toHaveBeenCalledTimes(9);
+    for (const [ms] of onTick.mock.calls) expect(ms).toBeCloseTo(1000 / 120, 1);
+  });
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

@@ -10,7 +10,7 @@
  *   a = (resolution.x, resolution.y, phase, intensity)
  *   b = (flow, pulse, particles, tintAmount)
  *   c = (tint.r, tint.g, tint.b, light)
- *   d = reserved
+ *   d = (octaves, reserved, reserved, reserved)
  */
 export const AURORA_WGSL = /* wgsl */ `
 struct Params {
@@ -59,16 +59,20 @@ fn vnoise(p: vec2f) -> f32 {
   return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
 }
 
-fn fbm(p0: vec2f) -> f32 {
+// Octave count is a uniform so auto-tuning can trade detail for frame time without recompiling.
+// The normaliser keeps overall brightness roughly constant across octave counts.
+fn fbm(p0: vec2f, octaves: i32) -> f32 {
   var p = p0;
   var amp = 0.5;
   var sum = 0.0;
-  for (var i = 0; i < 4; i++) {
+  var norm = 0.0;
+  for (var i = 0; i < octaves; i++) {
+    norm += amp;
     sum += amp * vnoise(p);
     p = p * 2.03 + vec2f(17.1, 9.2);
     amp *= 0.5;
   }
-  return sum;
+  return sum / norm * 0.9375; // 0.9375 = the 4-octave total, so full quality is unchanged
 }
 
 fn particles(uv: vec2f, aspect: f32, t: f32) -> f32 {
@@ -100,20 +104,21 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let tintAmount = u.b.w;
   let tint = u.c.xyz;
   let light = u.c.w;
+  let oct = i32(u.d.x);
 
   let aspect = res.x / res.y;
   let p = (in.uv - vec2f(0.5)) * vec2f(aspect, 1.0);
 
   // Domain-warped flow field.
   let q = vec2f(
-    fbm(p * 1.4 + vec2f(0.0, phase * 0.10)),
-    fbm(p * 1.4 + vec2f(5.2, 1.3 - phase * 0.08))
+    fbm(p * 1.4 + vec2f(0.0, phase * 0.10), oct),
+    fbm(p * 1.4 + vec2f(5.2, 1.3 - phase * 0.08), oct)
   );
   let w = p + (q - vec2f(0.5)) * 0.85 * flow;
 
   // Curtains: bright ridges that fade toward the bottom, where the composer sits.
-  let ridge = 0.5 + 0.5 * sin(w.x * 2.2 + fbm(w * 1.8 + vec2f(phase * 0.15, 0.0)) * 4.0 + phase * 0.2);
-  let sway = (fbm(vec2f(w.x * 1.5, phase * 0.05)) - 0.5) * 0.5;
+  let ridge = 0.5 + 0.5 * sin(w.x * 2.2 + fbm(w * 1.8 + vec2f(phase * 0.15, 0.0), oct) * 4.0 + phase * 0.2);
+  let sway = (fbm(vec2f(w.x * 1.5, phase * 0.05), oct) - 0.5) * 0.5;
   let height = smoothstep(0.95, -0.1, in.uv.y + sway);
   let curtain = pow(ridge, 2.2) * height;
 

@@ -67,6 +67,12 @@ describe("normalizeSettings", () => {
     });
   });
 
+  it("defaults the max frame rate to Auto and carries a stored choice through", () => {
+    expect(DEFAULT_SETTINGS.maxFps).toBe(0);
+    expect(normalizeSettings({}).maxFps).toBe(0);
+    expect(normalizeSettings({ maxFps: 144 }).maxFps).toBe(144);
+  });
+
   it("defaults the sandbox to on, in the container that enforces a policy", () => {
     expect(DEFAULT_SETTINGS.sandboxEnabled).toBe(true);
     expect(DEFAULT_SETTINGS.sandboxBackend).toBe("processContainer");

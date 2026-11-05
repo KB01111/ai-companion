@@ -251,6 +251,8 @@ export type AppSettings = {
 	sidebarCollapsed?: boolean,
 	graphicsEnabled?: boolean,
 	graphicsProfile?: GraphicsProfile,
+	/**  Frame-rate ceiling for the animated background. 0 means "auto": follow the quality profile and the display's refresh rate. The webview cannot render faster than the display, so values above its refresh rate simply render at the display rate. */
+	maxFps?: number,
 	/**  0.0 to 1.0 */
 	auroraIntensity?: number | null,
 	alwaysOnTop?: boolean,
@@ -758,6 +760,7 @@ export type SettingsPatch = {
 	sidebarCollapsed?: boolean | null,
 	graphicsEnabled?: boolean | null,
 	graphicsProfile?: GraphicsProfile | null,
+	maxFps?: number | null,
 	auroraIntensity?: number | null,
 	alwaysOnTop?: boolean | null,
 	hideOnBlur?: boolean | null,

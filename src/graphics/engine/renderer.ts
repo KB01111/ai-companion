@@ -12,6 +12,8 @@ export interface DrawParams {
   tint: readonly [number, number, number];
   tintAmount: number;
   light: boolean;
+  /** Noise octaves per fbm call (2 to 4): the main per-pixel cost, lowered by auto-tuning. */
+  octaves: number;
 }
 
 const UNIFORM_FLOATS = 16;
@@ -106,6 +108,7 @@ export class AuroraRenderer {
     u[9] = p.tint[1];
     u[10] = p.tint[2];
     u[11] = p.light ? 1 : 0;
+    u[12] = Math.min(4, Math.max(2, Math.round(p.octaves)));
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
     const encoder = this.device.createCommandEncoder();

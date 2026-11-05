@@ -104,7 +104,7 @@ export class GraphicsController {
         else if (msg.t === "failed") {
           if (!settled) settle({ error: msg.message });
           else this.fallback(msg.message, true); // lost after startup, beyond recovery
-        } else this.onStatus({ fps: msg.metrics.fps, frameMs: msg.metrics.frameMs });
+        } else this.onStatus(msg.metrics);
       };
       worker.onerror = (event) => {
         const message = event.message || "The graphics worker crashed.";
@@ -134,7 +134,7 @@ export class GraphicsController {
   private async startOnMainThread(): Promise<void> {
     const canvas = this.newCanvas();
     const engine = new GraphicsEngine({
-      metrics: (m) => this.onStatus({ fps: m.fps, frameMs: m.frameMs }),
+      metrics: (m) => this.onStatus(m),
       failed: (message) => this.fallback(message, true),
     });
     this.engine = engine;
@@ -259,6 +259,7 @@ export class GraphicsController {
       failure: reason,
       fps: 0,
       frameMs: 0,
+      quality: 0,
     });
   }
 }

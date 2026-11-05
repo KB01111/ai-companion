@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PROFILES, rendererConfig } from "./profile";
+import { effectiveFps, IDLE_FPS, PROFILES, rendererConfig } from "./profile";
 
 describe("graphics profiles", () => {
   it("scales frame rate and resolution down from Ultra to Eco", () => {
@@ -59,6 +59,27 @@ describe("rendererConfig", () => {
       });
     },
   );
+
+  it("lets an explicit max frame rate override the profile's cap", () => {
+    expect(rendererConfig({ ...base, profile: "balanced", maxFps: 144 }).targetFps).toBe(144);
+    expect(rendererConfig({ ...base, profile: "ultra", maxFps: 30 }).targetFps).toBe(30);
+    // Resolution still follows the quality profile.
+    expect(rendererConfig({ ...base, profile: "eco", maxFps: 120 }).resolutionScale).toBe(0.4);
+  });
+
+  it("follows the profile when the max frame rate is Auto (0)", () => {
+    expect(rendererConfig({ ...base, maxFps: 0 }).targetFps).toBe(120);
+  });
+
+  it("drops to a low idle rate, but never raises a lower cap", () => {
+    expect(rendererConfig({ ...base, idle: true }).targetFps).toBe(IDLE_FPS);
+    expect(rendererConfig({ ...base, maxFps: 10, idle: true }).targetFps).toBe(10);
+    expect(effectiveFps(60, 0, true)).toBe(IDLE_FPS);
+  });
+
+  it("keeps reduced motion static whatever the frame-rate choice", () => {
+    expect(rendererConfig({ ...base, maxFps: 240, reducedMotion: true }).targetFps).toBe(1);
+  });
 
   it("passes the light theme through", () => {
     expect(rendererConfig({ ...base, light: true }).light).toBe(true);

@@ -6,10 +6,13 @@ import { cn } from "@/lib/utils";
 
 import { useAgentVisual } from "./agent-state";
 import { GraphicsController } from "./controller";
-import { usePrefersReducedMotion, useResolvedTheme, useForcedColors } from "./hooks";
+import { useForcedColors, useIdle, usePrefersReducedMotion, useResolvedTheme } from "./hooks";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
 import { graphicsStatusStore, useGraphicsStatus, type GraphicsStatus } from "./status";
+
+/** No input for this long (while the agent is idle) drops the background to a low frame rate. */
+const IDLE_AFTER_MS = 30_000;
 
 const patchStatus = (patch: Partial<GraphicsStatus>) =>
   graphicsStatusStore.update((s) => ({ ...s, ...patch }));
@@ -63,16 +66,28 @@ export function AuroraBackground() {
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
   const theme = useResolvedTheme(settings.theme);
+  const inactive = useIdle(IDLE_AFTER_MS);
+  // Agent activity (streaming, tools, approvals) keeps the full rate even without user input.
+  const idle = inactive && visual === "idle";
 
   const config = useMemo(
     () =>
       rendererConfig({
         profile: settings.graphicsProfile,
+        maxFps: settings.maxFps,
+        idle,
         intensity: settings.auroraIntensity,
         reducedMotion,
         light: theme === "light",
       }),
-    [settings.graphicsProfile, settings.auroraIntensity, reducedMotion, theme],
+    [
+      settings.graphicsProfile,
+      settings.maxFps,
+      settings.auroraIntensity,
+      idle,
+      reducedMotion,
+      theme,
+    ],
   );
 
   // Latest values for the (re)start effect without making it depend on them.
