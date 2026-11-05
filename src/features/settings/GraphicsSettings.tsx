@@ -1,7 +1,9 @@
 import type { GraphicsProfile } from "@/bindings";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { UNLIMITED_FPS } from "@/graphics/performance/profile";
 import { useGraphicsStatus } from "@/graphics/status";
 import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
@@ -15,6 +17,29 @@ const PROFILES: readonly { value: GraphicsProfile; label: string; hint: string }
   { value: "balanced", label: "Balanced", hint: "Up to 60 FPS" },
   { value: "eco", label: "Eco", hint: "30 FPS or lower" },
 ];
+
+/**
+ * "Overclock" here means matching high-refresh displays. The webview paints at most once per
+ * display refresh, so a ceiling above the display's rate (e.g. 240 on a 120 Hz panel) renders at
+ * the display rate.
+ */
+const FPS_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 0, label: "Auto (follow quality)" },
+  { value: 30, label: "30 FPS" },
+  { value: 60, label: "60 FPS" },
+  { value: 90, label: "90 FPS" },
+  { value: 120, label: "120 FPS" },
+  { value: 144, label: "144 FPS" },
+  { value: 240, label: "240 FPS" },
+  { value: UNLIMITED_FPS, label: "Unlimited (every refresh)" },
+];
+
+const QUALITY_NOTE = [
+  "",
+  "Resolution slightly reduced to hold the frame rate.",
+  "Resolution and detail reduced to hold the frame rate.",
+  "Resolution and detail strongly reduced; the frame rate could not be held.",
+] as const;
 
 const MODE_LABEL = {
   "webgpu-worker": "WebGPU (worker thread)",
@@ -66,6 +91,31 @@ export function GraphicsSettings() {
             </Button>
           ))}
         </div>
+        <div className="flex items-center justify-between gap-4 pt-2">
+          <div className="min-w-0">
+            <Label htmlFor="gfx-max-fps" className="text-xs font-medium">
+              Max frame rate
+            </Label>
+            <p className="text-[11px] text-muted-foreground">
+              Auto uses the quality level&apos;s rate. A chosen rate applies to every level but
+              cannot exceed your display&apos;s refresh rate.
+            </p>
+          </div>
+          <select
+            id="gfx-max-fps"
+            aria-label="Max frame rate"
+            className="bg-background shrink-0 rounded border px-2 py-1 text-xs"
+            disabled={!s.graphicsEnabled}
+            value={s.maxFps}
+            onChange={(e) => apply({ maxFps: Number(e.target.value) })}
+          >
+            {FPS_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </Field>
 
       <Field id="gfx-intensity" label="Intensity">
@@ -108,6 +158,12 @@ export function GraphicsSettings() {
                   : `${g.fps.toFixed(1)} FPS (submitted)`
               : "Not rendering with WebGPU"}
           </dd>
+          {g.quality > 0 && (
+            <>
+              <dt>Auto-tuning</dt>
+              <dd>{QUALITY_NOTE[Math.min(g.quality, 3)]}</dd>
+            </>
+          )}
           {g.failure && (
             <>
               <dt>Fallback reason</dt>

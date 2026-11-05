@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Theme } from "@/bindings";
 
@@ -20,6 +20,31 @@ export function usePrefersReducedMotion(): boolean {
 
 export function useForcedColors(): boolean {
   return useMediaQuery("(forced-colors: active)");
+}
+
+const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"] as const;
+
+/** True after `afterMs` with no pointer, keyboard or wheel input; any input makes it false again. */
+export function useIdle(afterMs: number): boolean {
+  const [idle, setIdle] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const arm = () => {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setIdle(true), afterMs);
+    };
+    const onActivity = () => {
+      setIdle(false);
+      arm();
+    };
+    arm();
+    for (const e of ACTIVITY_EVENTS) window.addEventListener(e, onActivity, { passive: true });
+    return () => {
+      clearTimeout(timer.current);
+      for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, onActivity);
+    };
+  }, [afterMs]);
+  return idle;
 }
 
 /** The theme actually on screen: "system" resolves to whatever Windows is set to. */

@@ -20,6 +20,8 @@ export type Settings = {
   sidebarCollapsed: boolean;
   graphicsEnabled: boolean;
   graphicsProfile: GraphicsProfile;
+  /** Background frame-rate ceiling; 0 = auto (follow the quality profile / display). */
+  maxFps: number;
   auroraIntensity: number;
   alwaysOnTop: boolean;
   hideOnBlur: boolean;
@@ -46,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarCollapsed: false,
   graphicsEnabled: true,
   graphicsProfile: "balanced",
+  maxFps: 0,
   auroraIntensity: 0.6,
   alwaysOnTop: false,
   hideOnBlur: false,
@@ -74,6 +77,7 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sidebarCollapsed: raw.sidebarCollapsed ?? d.sidebarCollapsed,
     graphicsEnabled: raw.graphicsEnabled ?? d.graphicsEnabled,
     graphicsProfile: raw.graphicsProfile ?? d.graphicsProfile,
+    maxFps: raw.maxFps ?? d.maxFps,
     auroraIntensity: raw.auroraIntensity ?? d.auroraIntensity,
     alwaysOnTop: raw.alwaysOnTop ?? d.alwaysOnTop,
     hideOnBlur: raw.hideOnBlur ?? d.hideOnBlur,

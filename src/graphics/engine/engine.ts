@@ -1,6 +1,7 @@
 import type { AgentVisualState, CanvasLike, Metrics, RendererConfig } from "../protocol";
 
 import { FrameLoop } from "./frame-loop";
+import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
 import { StateSmoother } from "./state-params";
 
@@ -24,6 +25,7 @@ export class GraphicsEngine {
   private config: RendererConfig | null = null;
   private size = { width: 1, height: 1 };
   private readonly smoother = new StateSmoother();
+  private readonly tuner = new QualityTuner();
   private readonly loop: FrameLoop;
   private suspended = false;
   private destroyed = false;
@@ -32,11 +34,13 @@ export class GraphicsEngine {
   private frames = 0;
   private cpuMsTotal = 0;
   private lastReport = 0;
+  private lastMetrics = { fps: 0, frameMs: 0 };
 
   constructor(private readonly host: EngineHost) {
     this.loop = new FrameLoop(
       (dt) => this.frame(dt, true),
       () => this.config?.targetFps ?? 60,
+      (tickMs) => this.onTick(tickMs),
     );
   }
 
@@ -77,6 +81,9 @@ export class GraphicsEngine {
   resize(width: number, height: number): void {
     this.size = { width, height };
     this.applySize();
+    // A resize also covers the window moving to a monitor with another refresh rate or scale, so
+    // measure the cadence afresh instead of comparing against the previous display's baseline.
+    this.tuner.reset();
     if (!this.loop.isRunning) this.frame(0, false);
   }
 
@@ -109,6 +116,7 @@ export class GraphicsEngine {
       this.renderer !== null && !this.suspended && !this.destroyed && !this.isStatic();
     if (shouldRun) {
       this.lastReport = performance.now();
+      this.tuner.reset();
       this.loop.start();
     } else {
       this.loop.stop();
@@ -117,7 +125,11 @@ export class GraphicsEngine {
 
   private applySize(): void {
     if (!this.canvas || !this.config) return;
-    const scale = Math.min(1, Math.max(0.1, this.config.resolutionScale));
+    // The profile's scale, further reduced when the tuner finds the frame rate cannot be sustained.
+    const scale = Math.min(
+      1,
+      Math.max(0.1, this.config.resolutionScale * this.tuner.current.scale),
+    );
     const width = Math.max(1, Math.round(this.size.width * scale));
     const height = Math.max(1, Math.round(this.size.height * scale));
     // Assigning an unchanged size would needlessly reallocate the swap chain.
@@ -145,6 +157,7 @@ export class GraphicsEngine {
         tint: p.tint,
         tintAmount: p.tintAmount,
         light: config.light,
+        octaves: this.tuner.current.octaves,
       });
     } catch (error) {
       // A thrown draw means the device is gone or the canvas became invalid; recovery runs from the
@@ -162,14 +175,22 @@ export class GraphicsEngine {
     this.cpuMsTotal += now - started;
     const elapsed = now - this.lastReport;
     if (elapsed >= REPORT_EVERY_MS) {
-      this.host.metrics({
+      this.lastMetrics = {
         fps: (this.frames * 1000) / elapsed,
         frameMs: this.cpuMsTotal / this.frames,
-      });
+      };
+      this.host.metrics({ ...this.lastMetrics, quality: this.tuner.level });
       this.frames = 0;
       this.cpuMsTotal = 0;
       this.lastReport = now;
     }
+  }
+
+  /** Frame pacing feedback: lower resolution and shader detail when the display cadence slips. */
+  private onTick(tickMs: number): void {
+    if (!this.tuner.record(tickMs)) return;
+    this.applySize();
+    this.host.metrics({ ...this.lastMetrics, quality: this.tuner.level });
   }
 
   private watchForLoss(renderer: AuroraRenderer): void {

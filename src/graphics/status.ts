@@ -20,6 +20,8 @@ export interface GraphicsStatus {
   /** Measured on the CPU side (frame-to-frame time), not GPU time. */
   fps: number;
   frameMs: number;
+  /** Automatic quality step: 0 = full quality, higher = resolution/detail reduced to hold pacing. */
+  quality: number;
   suspended: boolean;
 }
 
@@ -30,6 +32,7 @@ export const initialGraphicsStatus: GraphicsStatus = {
   targetFps: 60,
   fps: 0,
   frameMs: 0,
+  quality: 0,
   suspended: false,
 };
 

@@ -71,6 +71,45 @@ describe("AuroraBackground", () => {
     }
   });
 
+  it("applies the max frame rate chosen in the quality settings, and persists it", async () => {
+    const update = vi
+      .spyOn(api, "updateSettings")
+      .mockImplementation(async (patch) => ({ ...settingsStore.get(), ...patch }) as never);
+    render(
+      <>
+        <AuroraBackground />
+        <GraphicsSettings />
+      </>,
+    );
+    await waitFor(() => expect(graphicsStatusStore.get().targetFps).toBe(60)); // Auto = balanced
+    fireEvent.change(screen.getByRole("combobox", { name: "Max frame rate" }), {
+      target: { value: "144" },
+    });
+    await waitFor(() => expect(graphicsStatusStore.get().targetFps).toBe(144));
+    expect(update).toHaveBeenCalledWith({ maxFps: 144 });
+    expect(settingsStore.get().maxFps).toBe(144);
+    // Back to Auto returns to the quality profile's own rate.
+    fireEvent.change(screen.getByRole("combobox", { name: "Max frame rate" }), {
+      target: { value: "0" },
+    });
+    await waitFor(() => expect(graphicsStatusStore.get().targetFps).toBe(60));
+  });
+
+  it("drops to a low frame rate after inactivity and recovers on input", async () => {
+    vi.useFakeTimers();
+    try {
+      settingsStore.set({ ...DEFAULT_SETTINGS, maxFps: 120 });
+      render(<AuroraBackground />);
+      expect(graphicsStatusStore.get().targetFps).toBe(120);
+      act(() => void vi.advanceTimersByTime(31_000));
+      expect(graphicsStatusStore.get().targetFps).toBe(15);
+      act(() => void window.dispatchEvent(new Event("pointermove")));
+      expect(graphicsStatusStore.get().targetFps).toBe(120);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the CSS gradient, animated, when WebGPU is unavailable", async () => {
     const { container } = render(<AuroraBackground />);
     await waitFor(() => expect(graphicsStatusStore.get().mode).toBe("css-fallback"));
@@ -95,6 +134,15 @@ describe("AuroraBackground", () => {
     expect(blobs(container)).toHaveLength(2);
     expect(container.innerHTML).not.toContain("animate-[drift_");
     expect(container.querySelector("canvas")).toBeNull();
+  });
+
+  it("clears a stale auto-tuning level when effects are switched off", async () => {
+    // Mount with effects on, let tuning raise the level, then switch effects off.
+    render(<AuroraBackground />);
+    await waitFor(() => expect(graphicsStatusStore.get().mode).toBe("css-fallback"));
+    act(() => graphicsStatusStore.update((s) => ({ ...s, quality: 2 })));
+    act(() => settingsStore.set({ ...DEFAULT_SETTINGS, graphicsEnabled: false }));
+    expect(graphicsStatusStore.get()).toMatchObject({ mode: "off", quality: 0 });
   });
 
   it("is hidden from assistive technology and never takes pointer input", () => {

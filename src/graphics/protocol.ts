@@ -26,6 +26,8 @@ export interface RendererConfig {
 export interface Metrics {
   /** Frames submitted per second; does not measure presentation or GPU execution time. */
   fps: number;
+  /** Automatic quality step in effect: 0 = full quality, higher = cheaper rendering. */
+  quality: number;
   /** Average CPU time spent encoding and submitting one frame. GPU time is not measured. */
   frameMs: number;
 }

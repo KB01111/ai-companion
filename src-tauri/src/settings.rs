@@ -26,6 +26,11 @@ pub enum Theme {
     Light,
 }
 
+/// Bounds for `AppSettings::max_fps` (besides 0 = auto). 1000 is the UI's "unlimited": render on
+/// every display refresh.
+const MIN_MAX_FPS: u16 = 15;
+const MAX_MAX_FPS: u16 = 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum GraphicsProfile {
@@ -74,6 +79,10 @@ pub struct AppSettings {
     pub sidebar_collapsed: bool,
     pub graphics_enabled: bool,
     pub graphics_profile: GraphicsProfile,
+    /// Frame-rate ceiling for the animated background. 0 means "auto": follow the quality profile
+    /// and the display's refresh rate. The webview cannot render faster than the display, so
+    /// values above its refresh rate simply render at the display rate.
+    pub max_fps: u16,
     /// 0.0 to 1.0
     pub aurora_intensity: f32,
     pub always_on_top: bool,
@@ -106,6 +115,7 @@ impl Default for AppSettings {
             sidebar_collapsed: false,
             graphics_enabled: true,
             graphics_profile: GraphicsProfile::Balanced,
+            max_fps: 0,
             aurora_intensity: 0.6,
             always_on_top: false,
             hide_on_blur: false,
@@ -138,6 +148,7 @@ pub struct SettingsPatch {
     pub sidebar_collapsed: Option<bool>,
     pub graphics_enabled: Option<bool>,
     pub graphics_profile: Option<GraphicsProfile>,
+    pub max_fps: Option<u16>,
     pub aurora_intensity: Option<f32>,
     pub always_on_top: Option<bool>,
     pub hide_on_blur: Option<bool>,
@@ -175,6 +186,14 @@ impl AppSettings {
         }
         if let Some(v) = patch.graphics_profile {
             self.graphics_profile = v;
+        }
+        if let Some(v) = patch.max_fps {
+            if v != 0 && !(MIN_MAX_FPS..=MAX_MAX_FPS).contains(&v) {
+                return Err(AppError::InvalidInput(format!(
+                    "max frame rate must be auto (0) or between {MIN_MAX_FPS} and {MAX_MAX_FPS}"
+                )));
+            }
+            self.max_fps = v;
         }
         if let Some(v) = patch.aurora_intensity {
             if !v.is_finite() {
@@ -459,6 +478,20 @@ mod tests {
         assert!(serde_json::to_value(settings).unwrap().get("copilotkitLicenseKey").is_none());
         let patch: SettingsPatch = serde_json::from_str(r#"{"copilotkitLicenseKey":"has spaces"}"#).unwrap();
         assert!(AppSettings::default().apply(patch).is_ok());
+    }
+
+    #[test]
+    fn max_fps_defaults_to_auto_and_is_validated() {
+        let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(old.max_fps, 0);
+        let mut s = AppSettings::default();
+        s.apply(SettingsPatch { max_fps: Some(144), ..Default::default() }).unwrap();
+        assert_eq!(s.max_fps, 144);
+        s.apply(SettingsPatch { max_fps: Some(0), ..Default::default() }).unwrap();
+        assert_eq!(s.max_fps, 0);
+        assert!(s.apply(SettingsPatch { max_fps: Some(5), ..Default::default() }).is_err());
+        assert!(s.apply(SettingsPatch { max_fps: Some(5000), ..Default::default() }).is_err());
+        assert_eq!(s.max_fps, 0);
     }
 
     #[test]
