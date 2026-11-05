@@ -277,14 +277,16 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
     if scratch.exists() {
         fs::remove_dir_all(scratch)?;
     }
-    let assets = profile.join("assets");
-    if assets.exists() {
-        if fs::symlink_metadata(&assets)?.file_type().is_symlink()
-            || !dunce::canonicalize(&assets)?.starts_with(dunce::canonicalize(profile)?)
-        {
-            return Err(AppError::Security("Asset folder leaves the data profile.".into()));
+    for name in ["assets", "vectors"] {
+        let folder = profile.join(name);
+        if folder.exists() {
+            if fs::symlink_metadata(&folder)?.file_type().is_symlink()
+                || !dunce::canonicalize(&folder)?.starts_with(dunce::canonicalize(profile)?)
+            {
+                return Err(AppError::Security(format!("{name} folder leaves the data profile.")));
+            }
+            fs::remove_dir_all(folder)?;
         }
-        fs::remove_dir_all(assets)?;
     }
     for entry in fs::read_dir(profile)? {
         let entry = entry?;
@@ -433,6 +435,7 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
         ("mcp_connectors","UPDATE mcp_connectors SET config_json=json_set(config_json,'$.enabled',json('false'))"),
         ("local_schedules","UPDATE local_schedules SET config_json=json_set(config_json,'$.paused',json('true'),'$.catchUp',json('false'))"),
         ("schedule_runs","UPDATE schedule_runs SET status=CASE WHEN status IN ('claimed','running','awaitingApproval') THEN 'interruptedInspect' ELSE status END,job_id=NULL"),
+        ("vector_sync_state","INSERT INTO vector_sync_state(key,value) VALUES('remote_paused','1') ON CONFLICT(key) DO UPDATE SET value='1'"),
     ] {
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0))?;
         if exists{tx.execute(sql,[])?;}
@@ -444,6 +447,18 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restore_pauses_vector_upload_until_credentials_are_reconfirmed() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            clear_restored_permissions(c)?;
+            let paused: String =
+                c.query_row("SELECT value FROM vector_sync_state WHERE key='remote_paused'", [], |r| r.get(0))?;
+            assert_eq!(paused, "1");
+            Ok(())
+        })
+        .unwrap();
+    }
     #[test]
     fn restore_disables_connectors_pauses_schedules_and_rolls_back_all_permissions() {
         let db = Db::open_in_memory().unwrap();
@@ -614,6 +629,8 @@ mod tests {
             fs::write(dir.path().join(name), b"private recovery data").unwrap();
         }
         fs::write(dir.path().join("window-state.json"), "position").unwrap();
+        fs::create_dir(dir.path().join("vectors")).unwrap();
+        fs::write(dir.path().join("vectors/private.lance"), "owned vector cache").unwrap();
         let db = Db::open(&dir.path().join("companion.db")).unwrap();
         db.with(|c| {
             conversations::create(c, "gone", None, None, None)?;
@@ -625,6 +642,7 @@ mod tests {
         drop(db);
         apply_staged_reset(dir.path()).unwrap();
         assert!(!dir.path().join("window-state.json").exists());
+        assert!(!dir.path().join("vectors").exists());
         let reset = Db::open(&dir.path().join("companion.db")).unwrap();
         assert!(reset.with(|c| conversations::get(c, "gone")).is_err());
         assert!(!dir.path().join("reset-pending.sqlite").exists());

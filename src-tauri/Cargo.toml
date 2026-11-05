@@ -3,7 +3,7 @@ name = "helios-ai"
 version = "0.2.1"
 description = "High-performance Windows 11 AI companion"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.95"
 publish = false
 license = "MIT"
 
@@ -72,6 +72,13 @@ async-trait = "0.1"
 regex = "1"
 dunce = "1"
 
+# Embedded-only LanceDB: no hosted adapters, model downloads, metrics or telemetry.
+lancedb = { version = "=0.41.0", default-features = false }
+arrow-array = "58"
+arrow-schema = "58"
+qdrant-client = { version = "=1.20.0", default-features = false, features = ["serde"] }
+semver = "1"
+
 [target.'cfg(windows)'.dependencies]
 # Shared Windows APIs for window lifecycle, owned capture/OCR and the scoped UI Automation helper.
 windows = { version = "0.62", features = ["Win32_Storage_Xps", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_Storage_FileSystem", "Data_Pdf", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Win32_Graphics_Gdi", "Win32_System_WinRT", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
@@ -95,6 +102,7 @@ minisign-verify = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 wiremock = "0.6"
+prost = "0.14"
 
 [profile.release]
 codegen-units = 1

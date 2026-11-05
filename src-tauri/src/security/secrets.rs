@@ -120,7 +120,7 @@ pub fn provider_account(provider: &str) -> String {
 }
 
 pub fn delete_provider_credentials(store: &dyn SecretStore) -> AppResult<()> {
-    for account in ["capability:openai:api-key", "capability:tavily:api-key"] {
+    for account in ["capability:openai:api-key", "capability:tavily:api-key", crate::vector::remote::KEY_ACCOUNT] {
         store.delete(account)?;
     }
     for provider in crate::agent::providers::ProviderId::ALL {
@@ -154,10 +154,12 @@ mod tests {
         let s = MemoryStore::default();
         s.set("capability:openai:api-key", "capability-secret").unwrap();
         s.set("capability:tavily:api-key", "tavily-secret").unwrap();
+        s.set(crate::vector::remote::KEY_ACCOUNT, "qdrant-secret").unwrap();
         s.set("unrelated", "keep").unwrap();
         delete_provider_credentials(&s).unwrap();
         assert!(!s.has("capability:openai:api-key").unwrap());
         assert!(!s.has("capability:tavily:api-key").unwrap());
+        assert!(!s.has(crate::vector::remote::KEY_ACCOUNT).unwrap());
         assert!(s.has("unrelated").unwrap());
     }
 

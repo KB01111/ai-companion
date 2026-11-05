@@ -58,6 +58,7 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "integrations_schedules",
         sql: include_str!("../../migrations/0010_integrations_schedules.sql"),
     },
+    Migration { version: 11, name: "vectors", sql: include_str!("../../migrations/0011_vectors.sql") },
 ];
 
 pub fn now_ms() -> i64 {
@@ -152,6 +153,34 @@ pub fn migrate(conn: &mut Connection, migrations: &[Migration]) -> AppResult<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_migration_upgrades_v10_and_enforces_atomic_outbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vectors.db");
+        let old = Db::open_with_migrations(&path, &MIGRATIONS[..10]).unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 11);
+        db.with(|c| {
+            assert!(c
+                .execute("INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('bad','{}',1,0)", [])
+                .is_err());
+            {
+                let tx = c.transaction()?;
+                tx.execute("INSERT INTO vector_records(id,payload,updated_at_ms,dirty) VALUES('id','{}',1,1)", [])?;
+                tx.execute("INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('upsert','{}',1,0)", [])?;
+                // Dropping the transaction rolls back both halves of a local write.
+            }
+            for table in ["vector_records", "vector_outbox", "vector_sync_state"] {
+                assert_eq!(c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0))?, 0);
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().schema_version().unwrap(), 11);
+    }
 
     #[test]
     fn fresh_database_reaches_latest_version() {
