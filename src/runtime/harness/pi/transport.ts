@@ -12,25 +12,28 @@ const PI_LOCK_NAME = "helios-pi-durable";
 const PI_DATABASE = "helios-pi-durable";
 
 export interface PiTransportDeps {
-  /** Resolve true if this page now owns Pi's database for as long as it lives. */
-  acquireLock: () => Promise<boolean>;
+  /** Resolve a release function if this page now owns Pi's database, or null if another window does. */
+  acquireLock: () => Promise<(() => void) | null>;
   openStorage: () => Promise<PiRuntimeOptions["storage"]>;
   api: PiRuntimeOptions["api"];
   headlessChannel: PiRuntimeOptions["headlessChannel"];
 }
 
 /** Hold the Web Lock for the lifetime of the page, or report that another window has it. */
-function acquireWebLock(): Promise<boolean> {
+function acquireWebLock(): Promise<(() => void) | null> {
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (!locks) return Promise.resolve(false);
-  return new Promise<boolean>((resolve) => {
+  if (!locks) return Promise.resolve(null);
+  return new Promise<(() => void) | null>((resolve) => {
     locks
       .request(PI_LOCK_NAME, { ifAvailable: true }, (lock) => {
-        resolve(lock !== null);
-        // Never settles: the lock is released when the page goes away.
-        return lock ? new Promise<void>(() => undefined) : undefined;
+        if (!lock) {
+          resolve(null);
+          return undefined;
+        }
+        // Held until released, or until the page goes away.
+        return new Promise<void>((release) => resolve(() => release()));
       })
-      .catch(() => resolve(false));
+      .catch(() => resolve(null));
   });
 }
 
@@ -65,8 +68,10 @@ export function createPiHarness(deps: PiTransportDeps = productionDeps): PiHarne
   let runtime: Promise<PiRuntime | null> | undefined;
   const open = (): Promise<PiRuntime | null> =>
     (runtime ??= (async () => {
+      let release: (() => void) | null = null;
       try {
-        if (!(await deps.acquireLock())) return null;
+        release = await deps.acquireLock();
+        if (!release) return null;
         // Loaded on first use: Pi is a sizeable dependency that most startups never need.
         const { PiRuntime: Runtime } = await import("./pi-runtime");
         return await Runtime.open({
@@ -75,6 +80,8 @@ export function createPiHarness(deps: PiTransportDeps = productionDeps): PiHarne
           headlessChannel: deps.headlessChannel,
         });
       } catch (error) {
+        // Never keep other windows from using Pi because this one could not start it.
+        release?.();
         console.warn("Pi Durable is unavailable; runs use the Rust runtime", error);
         return null;
       }

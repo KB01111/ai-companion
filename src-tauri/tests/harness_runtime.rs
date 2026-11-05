@@ -231,6 +231,12 @@ async fn a_denied_tool_never_runs_and_the_model_sees_the_refusal() {
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .respond_with(tool_reply("call_no", "write_text_file", &json!({ "path": "no.txt", "content": "x" })))
+        .up_to_n_times(1)
+        .mount(&h.server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(text_reply(&["Understood."]))
         .mount(&h.server)
         .await;
     let sink = start(&h, "run2", vec![]).await;
@@ -248,6 +254,14 @@ async fn a_denied_tool_never_runs_and_the_model_sees_the_refusal() {
     let result = tool.await.unwrap().unwrap();
     assert!(result.is_error);
     assert!(!h.workspace.path().join("no.txt").exists());
+    // The refusal is part of the context of the next model turn.
+    assert_eq!(h.rt.harness_turn("run2").await.unwrap().text, "Understood.");
+    let second = &bodies(&h).await[1];
+    assert!(
+        second["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool"
+            && m["content"].to_string().contains(&serde_json::to_string(&result.content).unwrap()[1..8])),
+        "{second}"
+    );
     h.rt.harness_finish("run2", completed()).await.unwrap();
 }
 
@@ -374,4 +388,25 @@ async fn interface_tools_run_in_the_webview_through_the_same_command() {
     h.rt.harness_finish("run7", completed()).await.unwrap();
     let end = wait_for(&sink, "terminal", |e| e.payload.is_terminal()).await;
     assert!(matches!(end.payload, AgentEventPayload::RunCompleted { .. }));
+}
+
+#[tokio::test]
+async fn a_harness_cannot_run_a_tool_the_model_never_requested() {
+    let h = harness().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(tool_reply("call_real", "list_directory", &json!({})))
+        .mount(&h.server)
+        .await;
+    let _sink = start(&h, "run8", vec![]).await;
+    // Nothing was proposed yet.
+    assert!(h.rt.harness_tool("run8", "call_x", "list_directory", json!({})).await.is_err());
+    let turn = h.rt.harness_turn("run8").await.unwrap();
+    // Wrong id, or a different tool under the real id, is refused as well.
+    assert!(h.rt.harness_tool("run8", "call_x", "list_directory", json!({})).await.is_err());
+    assert!(h.rt.harness_tool("run8", &turn.tool_calls[0].id, "read_text_file", json!({})).await.is_err());
+    // The recorded call runs, with the recorded arguments rather than the caller's.
+    let result = h.rt.harness_tool("run8", &turn.tool_calls[0].id, "list_directory", json!({ "path": "/etc" })).await;
+    assert!(result.is_ok());
+    h.rt.harness_finish("run8", completed()).await.unwrap();
 }

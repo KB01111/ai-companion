@@ -194,7 +194,8 @@ impl AgentRuntime {
         task.harness_turn(&run).await
     }
 
-    /// Run ONE tool call through the approval gate, sandbox and audit trail. A tool that is
+    /// Run ONE tool call through the approval gate, sandbox and audit trail. The call must be one the
+    /// model made in this run; its recorded arguments are used (`_args` is only kept for the wire shape). A tool that is
     /// denied, rejected, expired, cancelled or fails is reported as an error result for the model;
     /// only an unknown run is an error of this call.
     pub async fn harness_tool(
@@ -202,12 +203,12 @@ impl AgentRuntime {
         run_id: &str,
         call_id: &str,
         name: &str,
-        args: Value,
+        _args: Value,
     ) -> AppResult<HarnessToolResult> {
         let run = self.external_run(run_id)?;
         let task = run.task().await?;
         let _slot = run.tool_slot.lock().await;
-        task.harness_tool(call_id, name, args).await
+        task.harness_tool(call_id, name).await
     }
 
     /// End the run: persist the finished turn into history and emit the terminal event.
@@ -258,9 +259,12 @@ impl RunTask {
         run.ready.send_replace(Some(task.clone()));
         match prepared {
             Ok(()) => {}
-            Err(_) if s.token.is_cancelled() => task.finish(Outcome::Cancelled).await,
             Err(error) => {
-                task.finish(Outcome::Failed(error)).await;
+                // Claim the ending first: the harness may already be calling `harness_finish`.
+                if !run.ending.swap(true, Ordering::SeqCst) {
+                    let outcome = if s.token.is_cancelled() { Outcome::Cancelled } else { Outcome::Failed(error) };
+                    task.finish(outcome).await;
+                }
                 return;
             }
         }
@@ -489,11 +493,25 @@ impl RunTask {
         })
     }
 
-    async fn harness_tool(&self, call_id: &str, name: &str, args: Value) -> AppResult<HarnessToolResult> {
+    async fn harness_tool(&self, call_id: &str, name: &str) -> AppResult<HarnessToolResult> {
         let s = &self.shared;
         if call_id.is_empty() || call_id.len() > 200 {
             return Err(AppError::InvalidInput("invalid tool call id".into()));
         }
+        // Only a call the model actually made in this run, and that has no result yet, may run.
+        // The arguments are the ones Rust recorded from the provider, never the caller's.
+        let args = s
+            .parts()
+            .into_iter()
+            .find_map(|part| match part {
+                MessagePart::ToolCall { tool_call_id, tool_name, args, result: None, .. }
+                    if tool_call_id == call_id && tool_name == name =>
+                {
+                    Some(args)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| AppError::Security("That tool call was not requested by the model in this run.".into()))?;
         s.state.lock().unwrap().current_call = Some(call_id.to_string());
         let outcome = if let Some(tool) = self.registered_tools.iter().find(|t| t.name() == name).cloned() {
             let rx = s.start_native_tool(tool, name.to_string(), args);

@@ -51,7 +51,7 @@ function deps(overrides: Partial<PiTransportDeps> = {}) {
     cancelRun: vi.fn(() => Promise.resolve()),
   };
   const all: PiTransportDeps = {
-    acquireLock: () => Promise.resolve(true),
+    acquireLock: () => Promise.resolve(() => undefined),
     openStorage: () => Promise.resolve(new MemoryStorage()),
     api,
     headlessChannel: () => ({ onmessage: () => undefined }),
@@ -89,7 +89,7 @@ describe("Pi transport", () => {
   });
 
   it("runs on the Rust rig runtime when another window owns Pi's database", async () => {
-    const { all, api } = deps({ acquireLock: () => Promise.resolve(false) });
+    const { all, api } = deps({ acquireLock: () => Promise.resolve(null) });
     api.startRun.mockImplementation((_r, channel) => {
       setTimeout(() => (channel as { onmessage: (e: unknown) => void }).onmessage(terminal()), 0);
       return Promise.resolve();
@@ -103,7 +103,9 @@ describe("Pi transport", () => {
 
   it("falls back to Rust rather than losing the run when Pi's storage cannot be opened", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const release = vi.fn();
     const { all, api } = deps({
+      acquireLock: () => Promise.resolve(release),
       openStorage: () => Promise.reject(new Error("IndexedDB blocked")),
     });
     api.startRun.mockImplementation((_r, channel) => {
@@ -114,6 +116,7 @@ describe("Pi transport", () => {
     for await (const e of pi.transport.run(request)) expect(e.payload.type).toBe("run.completed");
     expect(api.startRun).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
     warn.mockRestore();
   });
 });

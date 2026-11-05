@@ -79,7 +79,9 @@ export function AgentSettings() {
         <p role="status" className="text-xs text-muted-foreground">
           {active.fellBack
             ? `${active.requested === "piDurable" ? "Pi Durable" : active.requested} is not available in this window, so runs use ${active.transport.label}.`
-            : `Runs use ${active.transport.label}.`}
+            : active.transport.id === "piDurable"
+              ? "Runs use Pi Durable, or Rig when another window already runs Pi."
+              : `Runs use ${active.transport.label}.`}
         </p>
       </Field>
       <Field

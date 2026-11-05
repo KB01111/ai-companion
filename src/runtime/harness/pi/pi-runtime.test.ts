@@ -118,7 +118,8 @@ class FakeRust implements RustHarnessApi {
   async harnessTurn(runId: string): Promise<HarnessTurn> {
     this.#record("harnessTurn", runId);
     const run = this.runs.get(runId);
-    if (!run) throw Object.assign(new Error("This run is no longer active."), { code: "notFound" });
+    if (!run)
+      throw Object.assign(new Error("This run is no longer active."), { code: "not_found" });
     this.#turns += 1;
     if (this.holdOnTurn === this.#turns) await new Promise<never>(() => undefined);
     const messages = [
@@ -231,7 +232,8 @@ class FakeRust implements RustHarnessApi {
   ): Promise<HarnessToolResult> {
     this.#record("harnessTool", runId, toolCallId, toolName, args);
     const run = this.runs.get(runId);
-    if (!run) throw Object.assign(new Error("This run is no longer active."), { code: "notFound" });
+    if (!run)
+      throw Object.assign(new Error("This run is no longer active."), { code: "not_found" });
     const finish = (result: HarnessToolResult) => {
       const part = run.parts.find((p) => p.type === "tool-call" && p.toolCallId === toolCallId);
       if (part?.type === "tool-call") {

@@ -77,6 +77,7 @@ export interface ChannelLike {
 }
 
 /** Entry kind holding what is needed to revive a run in a new process. */
+const REVISION_ENTRY_KIND = "helios.revision";
 const RUN_ENTRY_KIND = "helios.run";
 
 /** Same number the Rust loop uses for `max_steps`, so a runaway tool loop ends the same way. */
@@ -119,7 +120,8 @@ function describeError(error: unknown): string {
 
 function isUnknownRun(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code;
-  return code === "notFound";
+  // `ErrorCode` is serialised in snake_case by the backend.
+  return code === "not_found";
 }
 
 function textOf(content: unknown): string {
@@ -219,6 +221,12 @@ export class PiRuntime {
     const seed = seedPartsFromMessages(context.messages);
     run.revision += 1;
     run.runId = `${run.baseRunId}-r${run.revision}`;
+    // Rust refuses a reused run id, so the revision must survive another crash before the new
+    // run starts: it is recorded durably first.
+    await run.conversation.submit(
+      { type: "write", entry: { kind: REVISION_ENTRY_KIND, data: { revision: run.revision } } },
+      CTX,
+    );
     // Interface tools need a window that is attached to the run; a revived run has none.
     const request: StartRunRequest = { ...run.request, runId: run.runId, frontendTools: [] };
     await this.#api.startHarnessRun(
@@ -322,7 +330,8 @@ export class PiRuntime {
     };
     this.#bySession.set(sessionId, run);
     this.#byConversation.set(conversation.id, run);
-    signal?.addEventListener("abort", () => void this.#abort(run), { once: true });
+    if (signal?.aborted) void this.#abort(run);
+    else signal?.addEventListener("abort", () => void this.#abort(run), { once: true });
     return run;
   }
 
@@ -426,7 +435,15 @@ export class PiRuntime {
   async #readRunEntry(conversation: Conversation): Promise<RunEntryData | undefined> {
     const view = await conversation.context(CTX);
     const entry = view.entries.find((e: EntryRecord) => e.kind === RUN_ENTRY_KIND);
-    return entry?.data as RunEntryData | undefined;
+    if (!entry) return undefined;
+    const data = entry.data as unknown as RunEntryData;
+    const revision = Math.max(
+      data.revision,
+      ...view.entries
+        .filter((e: EntryRecord) => e.kind === REVISION_ENTRY_KIND)
+        .map((e: EntryRecord) => (e.data as { revision: number }).revision),
+    );
+    return { ...data, revision };
   }
 
   /** The text of the answer Pi settled on, for tests and diagnostics. */
