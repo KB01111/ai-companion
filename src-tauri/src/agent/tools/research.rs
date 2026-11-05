@@ -25,13 +25,21 @@ struct ResearchOutput {
 pub struct ResearchTool {
     extract: bool,
     secrets: Arc<dyn SecretStore>,
+    /// Consulted on every call so the user's web search toggle takes effect immediately.
+    enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     spec: ToolSpec,
 }
 impl ResearchTool {
+    /// Offer the tool to the model only while `enabled` returns true.
+    pub fn gated(mut self, enabled: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.enabled = enabled;
+        self
+    }
     pub fn new(extract: bool, secrets: Arc<dyn SecretStore>) -> Self {
         Self {
             extract,
             secrets,
+            enabled: Arc::new(|| true),
             spec: ToolSpec {
                 name: if extract { "tavily_extract" } else { "tavily_search" },
                 description: if extract {
@@ -52,7 +60,7 @@ impl Tool for ResearchTool {
         &self.spec
     }
     fn available(&self) -> bool {
-        self.secrets.has(CapabilityService::Tavily.account()).unwrap_or(false)
+        (self.enabled)() && self.secrets.has(CapabilityService::Tavily.account()).unwrap_or(false)
     }
     async fn prepare(&self, args: &Value, _ctx: &ToolContext) -> Result<Prepared, ToolError> {
         let input = if self.extract {
@@ -109,6 +117,7 @@ mod tests {
         let prepared = search.prepare(&serde_json::json!({"query":"public topic"}), &context).await.unwrap();
         assert!(matches!(prepared.gate, Gate::RequireApproval(_)));
         assert!(!prepared.audit_summary.contains("public topic"));
+        assert!(!ResearchTool::new(false, store.clone()).gated(Arc::new(|| false)).available());
         assert!(ResearchTool::new(true, store)
             .prepare(&serde_json::json!({"url":"http://127.0.0.1/secret"}), &context)
             .await

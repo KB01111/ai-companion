@@ -185,6 +185,16 @@ paramsHash: string; preview: ApprovalPreview; expiresAt: number } |
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
 { type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
 
+/**  The agent harness that drives a run: how turns, tool calls and recovery are orchestrated. */
+export type AgentHarness = 
+/**
+ *  Pi Durable: the default runtime. Runs are checkpointed so an interrupted turn can be
+ *  recovered instead of lost.
+ */
+"piDurable" | 
+/**  The Rust "rig" agent runtime: the in-process loop that owns history, tools and approvals. */
+"rig";
+
 export type AgentObservation = {
 	ownerWindow: string,
 	event: AgentEvent,
@@ -231,6 +241,9 @@ export type AppSettings = {
 	/**  Whether the assistant may propose sandboxed commands (each one still needs approval). */
 	sandboxEnabled?: boolean,
 	sandboxBackend?: SandboxBackendChoice,
+	/**  Whether the assistant may offer the web search and extract tools to the model. */
+	webSearchEnabled?: boolean,
+	agentHarness?: AgentHarness,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -674,6 +687,8 @@ export type SettingsPatch = {
 	customInstructions?: string | null,
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
+	webSearchEnabled?: boolean | null,
+	agentHarness?: AgentHarness | null,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -683,7 +698,7 @@ export type SettingsPatch = {
 	expandedHeight?: number | null,
 };
 
-export type SettingsSection = "general" | "providers" | "commands" | "graphics" | "data" | "about";
+export type SettingsSection = "general" | "agent" | "providers" | "commands" | "graphics" | "data" | "about";
 
 export type SharedStateChanged = { kind: "settings"; revision: number; settings: AppSettings } | { kind: "providers" } | { kind: "history"; conversationId: string; deleted: boolean } | { kind: "unsaved" };
 

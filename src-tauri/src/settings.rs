@@ -55,6 +55,17 @@ pub enum SandboxBackendChoice {
     IsolationSession,
 }
 
+/// The agent harness that drives a run: how turns, tool calls and recovery are orchestrated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentHarness {
+    /// Pi Durable: the default runtime. Runs are checkpointed so an interrupted turn can be
+    /// recovered instead of lost.
+    PiDurable,
+    /// The Rust "rig" agent runtime: the in-process loop that owns history, tools and approvals.
+    Rig,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
@@ -72,6 +83,9 @@ pub struct AppSettings {
     /// Whether the assistant may propose sandboxed commands (each one still needs approval).
     pub sandbox_enabled: bool,
     pub sandbox_backend: SandboxBackendChoice,
+    /// Whether the assistant may offer the web search and extract tools to the model.
+    pub web_search_enabled: bool,
+    pub agent_harness: AgentHarness,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -98,6 +112,8 @@ impl Default for AppSettings {
             custom_instructions: String::new(),
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
+            web_search_enabled: true,
+            agent_harness: AgentHarness::PiDurable,
             last_conversation_id: None,
             last_main_conversation_id: None,
             last_companion_conversation_id: None,
@@ -126,6 +142,8 @@ pub struct SettingsPatch {
     pub custom_instructions: Option<String>,
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
+    pub web_search_enabled: Option<bool>,
+    pub agent_harness: Option<AgentHarness>,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -178,6 +196,12 @@ impl AppSettings {
         }
         if let Some(v) = patch.sandbox_backend {
             self.sandbox_backend = v;
+        }
+        if let Some(v) = patch.web_search_enabled {
+            self.web_search_enabled = v;
+        }
+        if let Some(v) = patch.agent_harness {
+            self.agent_harness = v;
         }
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
@@ -235,6 +259,25 @@ fn text_size_is_validated_and_survives_restart() {
         Ok(())
     })
     .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn harness_defaults_to_pi_durable_and_web_search_is_on() {
+    let mut s = AppSettings::default();
+    assert_eq!(s.agent_harness, AgentHarness::PiDurable);
+    assert!(s.web_search_enabled);
+    s.apply(SettingsPatch {
+        agent_harness: Some(AgentHarness::Rig),
+        web_search_enabled: Some(false),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(s.agent_harness, AgentHarness::Rig);
+    assert!(!s.web_search_enabled);
+    // Settings saved before these fields existed load with the new defaults.
+    let old: AppSettings = serde_json::from_value(serde_json::json!({"theme":"light"})).unwrap();
+    assert_eq!(old.agent_harness, AgentHarness::PiDurable);
 }
 
 type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;

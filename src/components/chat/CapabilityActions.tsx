@@ -1,6 +1,6 @@
 import { useAui } from "@assistant-ui/react";
 import { useState } from "react";
-import { GlobeIcon } from "@phosphor-icons/react/dist/csr/Globe";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { CameraIcon } from "@phosphor-icons/react/dist/csr/Camera";
 import { Button } from "@/components/ui/button";
 import {
@@ -42,23 +42,23 @@ export function CapabilityActions() {
         type="button"
         variant="ghost"
         size="sm"
-        className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+        className="size-7 rounded-full p-0 text-muted-foreground"
         disabled={busy}
         aria-label="Research"
+        title="Research the web: search a query or read a public URL"
         onClick={() => {
           setInput(aui.composer().getState().text);
           setError(undefined);
           setOpen(true);
         }}
       >
-        <GlobeIcon className="size-4" />
-        <span>Research</span>
+        <MagnifyingGlassIcon className="size-4" />
       </Button>
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+        className="size-7 rounded-full p-0 text-muted-foreground"
         disabled={busy}
         aria-label="Attach screenshot of primary display"
         title="Capture the primary display, including visible windows. Review the attachment before sending."

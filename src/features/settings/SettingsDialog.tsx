@@ -5,6 +5,7 @@ import { DatabaseIcon as Database } from "@phosphor-icons/react/dist/csr/Databas
 import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
+import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
 import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -16,6 +17,7 @@ import {
   settingsDialogStore,
   type SettingsSection,
 } from "@/features/window-controls/window-state";
+import { AgentSettings } from "./AgentSettings";
 import { AboutSettings } from "./AboutSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { DataSettings } from "./DataSettings";
@@ -32,6 +34,12 @@ const sections = [
     label: "General",
     icon: Settings,
     description: "Make the app work the way you do.",
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    icon: Cpu,
+    description: "Choose the runtime that drives your assistant and what it may use.",
   },
   {
     id: "providers",
@@ -133,6 +141,9 @@ export function SettingsDialog() {
             </div>
             <TabsContent value="general">
               <GeneralSettings />
+            </TabsContent>
+            <TabsContent value="agent">
+              <AgentSettings />
             </TabsContent>
             <TabsContent value="providers">
               <ProviderSettings />

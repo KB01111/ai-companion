@@ -286,3 +286,68 @@ html:not([data-window-visible="true"]) *::after {
   color: var(--foreground);
   box-shadow: none;
 }
+
+/* Helios mark: the spark and ring slowly orbit while the assistant is working. */
+@keyframes logo-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.logo-orbit {
+  animation: logo-orbit 2.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* Web search: a lens sweeps across a field of result lines, with a pulse that radiates out. */
+@keyframes search-pulse {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+@keyframes search-sweep {
+  0%,
+  100% {
+    transform: translate(-7px, -2px);
+  }
+  50% {
+    transform: translate(7px, 3px);
+  }
+}
+@keyframes search-line {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scaleX(0.55);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scaleX(1);
+  }
+}
+@keyframes search-found {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.search-pulse {
+  animation: search-pulse 1.8s var(--ease-out, ease-out) infinite;
+}
+.search-sweep {
+  animation: search-sweep 2.4s ease-in-out infinite;
+}
+.search-line {
+  transform-origin: left center;
+  animation: search-line 1.6s ease-in-out infinite;
+}
+.search-found {
+  animation: search-found 320ms var(--ease-out, ease-out) both;
+}
