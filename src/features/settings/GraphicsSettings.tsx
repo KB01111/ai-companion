@@ -46,8 +46,8 @@ export function GraphicsSettings() {
 
       <Field
         id="gfx-profile"
-        label="Quality"
-        hint="A frame-rate target, not a guarantee. It is capped by your display and lowered on battery."
+        label="Background quality"
+        hint="Controls the animated background, not scrolling or typing. Your selection also applies on battery. Frame rate is limited by your display and system performance; reduced motion keeps the background still."
       >
         <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Graphics quality">
           {PROFILES.map((p) => (
@@ -97,6 +97,16 @@ export function GraphicsSettings() {
           <dt>Applied profile</dt>
           <dd>
             {g.effectiveProfile} ({g.targetFps} FPS target)
+          </dd>
+          <dt>Background frame rate</dt>
+          <dd>
+            {g.mode === "webgpu-worker" || g.mode === "webgpu-main"
+              ? g.suspended
+                ? "Paused"
+                : g.targetFps === 1
+                  ? "Static (reduced motion)"
+                  : `${g.fps.toFixed(1)} FPS (CPU-side)`
+              : "Not rendering with WebGPU"}
           </dd>
           {g.failure && (
             <>

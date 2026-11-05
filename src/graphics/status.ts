@@ -14,7 +14,7 @@ export interface GraphicsStatus {
   /** Why WebGPU is not in use, when it is not. */
   failure?: string | undefined;
   adapter?: string | undefined;
-  /** The profile actually applied after battery / reduced-motion adjustments. */
+  /** The selected background quality profile. Reduced motion can lower its frame target. */
   effectiveProfile: string;
   targetFps: number;
   /** Measured on the CPU side (frame-to-frame time), not GPU time. */
