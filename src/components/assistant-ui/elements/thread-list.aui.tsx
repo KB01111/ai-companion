@@ -53,12 +53,19 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
   const [search, setSearch] = useState("");
   const [newTooltipOpen, setNewTooltipOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const pendingSearchFocus = useRef(false);
   const [archived, setArchived] = useState(false);
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
   const loading = useAuiState((s) => s.threads.isLoading);
   const error = useAuiState((s) => s.threads.loadError);
   const switchError = useAuiState((s) => s.threads.switchError);
   const aui = useAui();
+
+  useEffect(() => {
+    if (collapsed || !pendingSearchFocus.current) return;
+    pendingSearchFocus.current = false;
+    searchRef.current?.focus();
+  }, [collapsed]);
 
   return (
     <CollapsedContext value={collapsed}>
@@ -84,8 +91,8 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
               side="right"
               className="h-8 w-full px-2.5 motion-reduce:transition-none"
               onClick={() => {
+                pendingSearchFocus.current = true;
                 onExpand?.();
-                requestAnimationFrame(() => searchRef.current?.focus());
               }}
             >
               <SearchIcon className="size-4" />

@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
+import {
+  DEFAULT_SETTINGS,
+  settingsStore,
+  updateSettings,
+} from "@/features/settings/settings-store";
 import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { settingsDialogStore } from "@/features/window-controls/window-state";
 import { api } from "@/lib/tauri";
@@ -112,6 +116,46 @@ it("restores the collapsed preference on mount and saves header and titlebar tog
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(settingsDialogStore.get().open).toBe(true);
 });
+it.each(["the search icon", "Ctrl+K"])(
+  "waits for a queued expansion before focusing search from %s",
+  async (trigger) => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    settingsStore.set({ ...DEFAULT_SETTINGS, sidebarCollapsed: true });
+    let finishSave!: () => void;
+    vi.mocked(api.updateSettings).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSave = () => resolve(settingsStore.get());
+        }),
+    );
+    // Use the real settings queue; only the native save is held open.
+    const saving = updateSettings({ theme: "light" });
+    const { container } = render(<Harness />);
+    const sidebar = container.querySelector("[data-sidebar-collapsed]")!;
+    const search = sidebar.querySelector<HTMLInputElement>(
+      '[data-slot="aui_thread-list-search"] input',
+    )!;
+    const focus = vi.spyOn(search, "focus");
+    if (trigger === "the search icon") {
+      fireEvent.click(screen.getByRole("button", { name: "Search conversations" }));
+    } else {
+      fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    }
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    const earlyFocusAttempts = focus.mock.calls.length;
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "true");
+    await act(async () => {
+      finishSave();
+      await saving;
+    });
+    await waitFor(() => expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false"));
+    expect(earlyFocusAttempts).toBe(0);
+    await waitFor(() => expect(search).toHaveFocus());
+    expect(screen.getByLabelText("draft")).toHaveValue("keep me");
+  },
+);
 it.each(["main", "companion"] as const)(
   "keeps Ctrl+B opening the drawer in a narrow %s window",
   async (role) => {

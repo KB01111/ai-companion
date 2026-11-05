@@ -27,8 +27,19 @@ export function Shell() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState(false);
   const sidebar = useRef<HTMLDivElement>(null);
+  const pendingSidebarSearchFocus = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const { textSize, sidebarCollapsed } = useSettings();
+  const focusSidebarSearch = useCallback(() => {
+    sidebar.current
+      ?.querySelector<HTMLInputElement>('[data-slot="aui_thread-list-search"] input')
+      ?.focus();
+  }, []);
+  useEffect(() => {
+    if (sidebarCollapsed || !pendingSidebarSearchFocus.current) return;
+    pendingSidebarSearchFocus.current = false;
+    if (window.matchMedia("(min-width: 960px)").matches) focusSidebarSearch();
+  }, [sidebarCollapsed, focusSidebarSearch]);
   const setSidebarCollapsed = useCallback((collapsed: boolean) => {
     void updateSettings({ sidebarCollapsed: collapsed }).catch((error: unknown) =>
       notify("error", errorMessage(error)),
@@ -61,12 +72,10 @@ export function Shell() {
         },
         search: () => {
           if (!companion && window.matchMedia("(min-width: 960px)").matches) {
-            setSidebarCollapsed(false);
-            requestAnimationFrame(() =>
-              sidebar.current
-                ?.querySelector<HTMLInputElement>('[data-slot="aui_thread-list-search"] input')
-                ?.focus(),
-            );
+            if (sidebarCollapsed) {
+              pendingSidebarSearchFocus.current = true;
+              setSidebarCollapsed(false);
+            } else focusSidebarSearch();
           } else {
             setHistorySearch(true);
             setHistoryOpen(true);
@@ -76,7 +85,14 @@ export function Shell() {
       });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [companion, newConversation, setSidebarCollapsed, toggleHistory]);
+  }, [
+    companion,
+    focusSidebarSearch,
+    newConversation,
+    setSidebarCollapsed,
+    sidebarCollapsed,
+    toggleHistory,
+  ]);
   return (
     <div
       data-window-role={companion ? "companion" : "main"}
