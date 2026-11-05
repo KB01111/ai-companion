@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{SandboxBackend, SandboxJob, SandboxRun};
 use crate::{agent::tools::ToolError, security::redact::redact, settings::SandboxBackendChoice};
+mod limits;
 
 /// How often the wait loop looks at the process, the cancel token and the clock.
 const POLL: Duration = Duration::from_millis(20);
@@ -113,6 +114,15 @@ pub(super) fn build_request(job: &SandboxJob) -> mxc::ContainerRequest {
     match job.backend {
         SandboxBackendChoice::ProcessContainer => {
             req.containment = mxc::Containment::Process;
+            if let Some(limits) = &job.limits {
+                // PSEC1.1 enumeration is list-only. Unsupported hosts reject this request;
+                // the SDK explicitly forbids falling back to broad AppContainer DACL grants.
+                let mut filesystem = mxc::configs::ProcessContainerFilesystem::default();
+                filesystem.enumerate_paths = limits.enumerate_paths.iter().map(|p| lossy(p)).collect();
+                let mut config = mxc::configs::ProcessContainerConfig::default();
+                config.filesystem = Some(filesystem);
+                req.containment = mxc::Containment::ProcessContainer(config);
+            }
             req.ui = Some(mxc::UiPolicy {
                 disable: true,
                 clipboard: mxc::ClipboardPolicy::None,
@@ -120,7 +130,12 @@ pub(super) fn build_request(job: &SandboxJob) -> mxc::ContainerRequest {
             });
             req.network = Some(network(mxc::NetworkAction::Deny));
             req.filesystem = Some(mxc::FilesystemPolicy {
-                readonly_paths: job.workspace_root.iter().map(|p| lossy(p)).collect(),
+                readonly_paths: job
+                    .workspace_root
+                    .iter()
+                    .chain(job.limits.iter().flat_map(|l| l.readonly_paths.iter()))
+                    .map(|p| lossy(p))
+                    .collect(),
                 readwrite_paths: vec![lossy(&job.scratch_dir)],
                 denied_paths: Vec::new(),
                 clear_policy_on_exit: Some(true),
@@ -212,6 +227,46 @@ fn wait_until(deadline: Instant, mut condition: impl FnMut() -> bool) -> bool {
 fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRun, ToolError> {
     let started = Instant::now();
     let mut process = mxc::spawn(build_request(&job), mxc::SpawnOptions::default()).map_err(|e| map_error(&e))?;
+    if job.limits.is_some() && started.elapsed() >= job.timeout {
+        let _ = process.kill();
+        let _ = process.wait();
+        return Ok(SandboxRun { timed_out: true, duration: started.elapsed(), ..Default::default() });
+    }
+
+    let _limits = if let Some(limits) = &job.limits {
+        let attach = (|| {
+            if job.backend != SandboxBackendChoice::ProcessContainer
+                || limits.startup_gate != job.scratch_dir.join(".limits-ready")
+            {
+                return Err(ToolError::Denied("Analysis requires a bounded process container.".into()));
+            }
+            let lease = limits::ProcessLimits::attach(process.id(), limits.memory_bytes)?;
+            if cancel.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
+            if let Some(release) = &limits.release_gate {
+                release(&limits.startup_gate)?;
+            } else {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&limits.startup_gate)
+                    .map_err(|_| ToolError::Failed("Could not release the analysis startup gate.".into()))?;
+            }
+            // Cancellation after gate creation is still linked to the same process lease/wait loop.
+            Ok(lease)
+        })();
+        match attach {
+            Ok(lease) => Some(lease),
+            Err(error) => {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
 
     // Closing stdin up front means a command that reads it sees end-of-file instead of waiting.
     drop(process.take_stdin());
@@ -225,6 +280,10 @@ fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRu
     let exit_code = loop {
         if cancel.is_cancelled() {
             let _ = process.kill();
+            if job.limits.is_some() {
+                let _ = process.wait();
+                return Err(ToolError::Cancelled);
+            }
             wait_until(Instant::now() + KILL_GRACE, || matches!(process.try_wait(), Ok(Some(_)) | Err(_)));
             return Err(ToolError::Cancelled);
         }
@@ -233,12 +292,26 @@ fn run_blocking(job: SandboxJob, cancel: &CancellationToken) -> Result<SandboxRu
             Ok(None) => {}
             Err(e) => {
                 let _ = process.kill();
+                if job.limits.is_some() {
+                    let _ = process.wait();
+                }
                 return Err(ToolError::Failed(redact(&format!("could not wait for the command: {e}"))));
+            }
+        }
+        if let Some(limits) = &job.limits {
+            if let Err(error) = limits::scratch_usage(&job.scratch_dir, limits.scratch_bytes, limits.scratch_files) {
+                let _ = process.kill();
+                let _ = process.wait();
+                return Err(error);
             }
         }
         if Instant::now() >= deadline {
             timed_out = true;
             let _ = process.kill();
+            if job.limits.is_some() {
+                let _ = process.wait();
+                break None;
+            }
             wait_until(Instant::now() + KILL_GRACE, || matches!(process.try_wait(), Ok(Some(_)) | Err(_)));
             break None;
         }
@@ -278,9 +351,34 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    #[test]
+    fn analysis_request_grants_exact_files_and_enumerates_without_broad_directory_reads() {
+        let mut job = job(SandboxBackendChoice::ProcessContainer);
+        job.limits = Some(crate::agent::tools::sandbox::SandboxLimits {
+            readonly_paths: vec![PathBuf::from(r"C:\runtime\python.exe")],
+            enumerate_paths: vec![PathBuf::from(r"C:\runtime")],
+            memory_bytes: 2 * 1024 * 1024 * 1024,
+            scratch_bytes: 128 * 1024 * 1024,
+            scratch_files: 512,
+            startup_gate: job.scratch_dir.join(".limits-ready"),
+            release_gate: None,
+        });
+        let request = build_request(&job);
+        assert_eq!(request.filesystem.unwrap().readonly_paths, vec![r"C:\ws", r"C:\runtime\python.exe"]);
+        let mxc::Containment::ProcessContainer(config) = request.containment else {
+            panic!("advanced policy must never fall back to generic process containment")
+        };
+        assert_eq!(config.filesystem.unwrap().enumerate_paths, vec![r"C:\runtime"]);
+        assert!(!config.learning_mode);
+        assert!(config.capture_denials.is_none());
+        assert!(config.capabilities.is_empty());
+        assert!(request.ui.unwrap().disable);
+        assert_eq!(request.network.unwrap().egress.unwrap().default, Some(mxc::NetworkAction::Deny));
+    }
 
     fn job(backend: SandboxBackendChoice) -> SandboxJob {
         SandboxJob {
+            limits: None,
             command: "cmd /c dir".into(),
             backend,
             workspace_root: Some(PathBuf::from(r"C:\ws")),

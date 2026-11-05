@@ -7,3 +7,7 @@ allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
   - eslint@10.14.0
+# Published rehype/micromark still request ^0.16; qualify their shared render API
+# against the patched renderer until their manifests accept it (GHSA-238p-pmpm-9mq7).
+overrides:
+  katex: 0.18.2

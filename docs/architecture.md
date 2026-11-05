@@ -1,6 +1,6 @@
 # Architecture
 
-AI Companion is a Tauri 2 desktop app. **Rust owns everything that matters** (credentials, files, persistence, the agent
+Helios AI is a Tauri 2 desktop app. **Rust owns everything that matters** (credentials, files, persistence, the agent
 loop, approvals, the sandbox); the React frontend is a thin, typed view that cannot reach the network or the file system
 on its own.
 

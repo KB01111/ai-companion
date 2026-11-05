@@ -5,7 +5,14 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ConversationSearch } from "@/features/conversations/ConversationSearch";
-import { errorMessage } from "@/lib/tauri";
+import { api, errorMessage } from "@/lib/tauri";
+import { notify } from "@/features/notices/notice-store";
+import {
+  conversationStore,
+  useConversation,
+  putConversation,
+} from "@/features/conversations/conversation-store";
+import { useStore } from "@/lib/store";
 import {
   AuiIf,
   ThreadListItemMorePrimitive,
@@ -34,6 +41,7 @@ import {
 
 export const ThreadList: FC = () => {
   const [search, setSearch] = useState("");
+  const [archived, setArchived] = useState(false);
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
   const loading = useAuiState((s) => s.threads.isLoading);
   const error = useAuiState((s) => s.threads.loadError);
@@ -43,21 +51,90 @@ export const ThreadList: FC = () => {
   return (
     <ThreadListRoot>
       <ThreadListNew />
-      <ThreadListSearch value={search} onValueChange={setSearch} />
-      {!search.trim() && error != null && <div className="space-y-2 px-2.5 py-3"><p role="alert" className="text-xs text-destructive">{errorMessage(error)}</p><Button size="sm" variant="outline" onClick={() => void Promise.resolve().then(() => aui.threads().reload()).catch(() => undefined)}>Try again</Button></div>}
-      {switchError && <div className="space-y-2 px-2.5 py-3"><p role="alert" className="text-xs text-destructive">{errorMessage(switchError.error)}</p><Button size="sm" variant="outline" onClick={() => void aui.threads().switchToThread(switchError.threadId)}>Try opening again</Button></div>}
-      <ThreadListItems searchQuery={search} />
-      {!search.trim() && !hasThreads && !loading && error == null && <p className="px-2.5 py-5 text-xs leading-5 text-muted-foreground">Your conversations will appear here.</p>}
-      {!search.trim() && <LoadMoreThreads />}
+      <ThreadListSearch
+        value={search}
+        onValueChange={(value) => {
+          setSearch(value);
+          setArchived(false);
+        }}
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        className="justify-start text-xs"
+        aria-pressed={archived}
+        onClick={() => {
+          setArchived((v) => !v);
+          setSearch("");
+        }}
+      >
+        {archived ? "Back to conversations" : "Archived conversations"}
+      </Button>
+      {!archived && !search.trim() && error != null && (
+        <div className="space-y-2 px-2.5 py-3">
+          <p role="alert" className="text-xs text-destructive">
+            {errorMessage(error)}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void Promise.resolve()
+                .then(() => aui.threads().reload())
+                .catch(() => undefined)
+            }
+          >
+            Try again
+          </Button>
+        </div>
+      )}
+      {switchError && (
+        <div className="space-y-2 px-2.5 py-3">
+          <p role="alert" className="text-xs text-destructive">
+            {errorMessage(switchError.error)}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void aui.threads().switchToThread(switchError.threadId)}
+          >
+            Try opening again
+          </Button>
+        </div>
+      )}
+      {archived ? (
+        <ConversationSearch query="" archived />
+      ) : (
+        <ThreadListItems searchQuery={search} />
+      )}
+      {!archived && !search.trim() && !hasThreads && !loading && error == null && (
+        <p className="px-2.5 py-5 text-xs leading-5 text-muted-foreground">
+          Your conversations will appear here.
+        </p>
+      )}
+      {!archived && !search.trim() && <LoadMoreThreads />}
     </ThreadListRoot>
   );
 };
 
 function LoadMoreThreads() {
-  const aui=useAui();
-  const more=useAuiState(s=>s.threads.hasMore);
-  const loading=useAuiState(s=>s.threads.isLoadingMore);
-  return more ? <Button variant="outline" disabled={loading} onClick={()=>void aui.threads().loadMore().catch(() => undefined)}>{loading ? "Loading…" : "Load older conversations"}</Button> : null;
+  const aui = useAui();
+  const more = useAuiState((s) => s.threads.hasMore);
+  const loading = useAuiState((s) => s.threads.isLoadingMore);
+  return more ? (
+    <Button
+      variant="outline"
+      disabled={loading}
+      onClick={() =>
+        void aui
+          .threads()
+          .loadMore()
+          .catch(() => undefined)
+      }
+    >
+      {loading ? "Loading…" : "Load older conversations"}
+    </Button>
+  ) : null;
 }
 
 export const ThreadListSearch = forwardRef<
@@ -89,9 +166,10 @@ export const ThreadListSearch = forwardRef<
 
 ThreadListSearch.displayName = "ThreadListSearch";
 
-export const ThreadListRoot: FC<
-  ComponentPropsWithoutRef<typeof ThreadListPrimitive.Root>
-> = ({ className, ...props }) => {
+export const ThreadListRoot: FC<ComponentPropsWithoutRef<typeof ThreadListPrimitive.Root>> = ({
+  className,
+  ...props
+}) => {
   return (
     <ThreadListPrimitive.Root
       data-slot="aui_thread-list-root"
@@ -101,9 +179,11 @@ export const ThreadListRoot: FC<
   );
 };
 
-export const ThreadListItems: FC<
-  ComponentPropsWithoutRef<"div"> & { searchQuery?: string }
-> = ({ className, searchQuery = "", ...props }) => {
+export const ThreadListItems: FC<ComponentPropsWithoutRef<"div"> & { searchQuery?: string }> = ({
+  className,
+  searchQuery = "",
+  ...props
+}) => {
   return (
     <div
       data-slot="aui_thread-list-items"
@@ -114,7 +194,11 @@ export const ThreadListItems: FC<
         <ThreadListSkeleton />
       </AuiIf>
       <AuiIf condition={(s) => !s.threads.isLoading}>
-        {searchQuery.trim() ? <ConversationSearch query={searchQuery.trim()} /> : <ThreadListItemGroups />}
+        {searchQuery.trim() ? (
+          <ConversationSearch query={searchQuery.trim()} />
+        ) : (
+          <ThreadListItemGroups />
+        )}
       </AuiIf>
     </div>
   );
@@ -175,6 +259,7 @@ export type ThreadListGroup = { label: string; indices: number[] };
 export const useThreadListGroups = (searchQuery = "") => {
   const threadIds = useAuiState((s) => s.threads.threadIds);
   const threadItems = useAuiState((s) => s.threads.threadItems);
+  const conversations = useStore(conversationStore);
 
   const query = searchQuery.trim().toLowerCase();
   const startOfToday = useStartOfToday();
@@ -191,27 +276,25 @@ export const useThreadListGroups = (searchQuery = "") => {
         return titleMatch;
       })
       .map(({ index }) => index);
-    if (
-      startOfToday === undefined ||
-      !filteredIndices.some((index) => dates[index])
-    ) {
+    if (startOfToday === undefined || !filteredIndices.some((index) => dates[index])) {
       return { threadIds, filteredIndices, groups: null };
     }
 
     const yesterday = new Date(startOfToday);
     yesterday.setDate(yesterday.getDate() - 1);
     const startOfYesterday = yesterday.getTime();
-    const time = (index: number) =>
-      dates[index]?.getTime() ?? Number.MAX_SAFE_INTEGER;
-    const sorted = [...filteredIndices].sort((a, b) => time(b) - time(a));
+    const time = (index: number) => dates[index]?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    const pinned = (index: number) =>
+      !!conversations[itemsById.get(threadIds[index]!)?.remoteId ?? ""]?.pinned;
+    const sorted = [...filteredIndices].sort(
+      (a, b) => Number(pinned(b)) - Number(pinned(a)) || time(b) - time(a),
+    );
 
     const result: ThreadListGroup[] = [];
     for (const index of sorted) {
-      const label = dateGroupLabel(
-        dates[index],
-        startOfToday,
-        startOfYesterday,
-      );
+      const label = pinned(index)
+        ? "Pinned"
+        : dateGroupLabel(dates[index], startOfToday, startOfYesterday);
       const lastGroup = result[result.length - 1];
       if (lastGroup?.label === label) {
         lastGroup.indices.push(index);
@@ -220,22 +303,16 @@ export const useThreadListGroups = (searchQuery = "") => {
       }
     }
     return { threadIds, filteredIndices, groups: result };
-  }, [threadIds, threadItems, query, startOfToday]);
+  }, [threadIds, threadItems, conversations, query, startOfToday]);
 };
 
-const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({
-  searchQuery = "",
-}) => {
-  const { threadIds, filteredIndices, groups } =
-    useThreadListGroups(searchQuery);
+const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }) => {
+  const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery);
   const query = searchQuery.trim();
 
   if (query && filteredIndices.length === 0) {
     return (
-      <div
-        data-slot="aui_thread-list-empty"
-        className="text-muted-foreground px-2.5 py-4 text-sm"
-      >
+      <div data-slot="aui_thread-list-empty" className="text-muted-foreground px-2.5 py-4 text-sm">
         No threads found
       </div>
     );
@@ -288,10 +365,7 @@ export const ThreadListNew = forwardRef<
       >
         {children ?? (
           <>
-            <PlusIcon
-              data-slot="aui_thread-list-new-icon"
-              className="size-4 shrink-0"
-            />
+            <PlusIcon data-slot="aui_thread-list-new-icon" className="size-4 shrink-0" />
             <span
               data-slot="aui_thread-list-new-label"
               className={cn("whitespace-nowrap", labelClassName)}
@@ -309,11 +383,7 @@ ThreadListNew.displayName = "ThreadListNew";
 
 const ThreadListSkeleton: FC = () => {
   return (
-    <div
-      role="status"
-      aria-label="Loading threads"
-      className="flex flex-col gap-0.5"
-    >
+    <div role="status" aria-label="Loading threads" className="flex flex-col gap-0.5">
       {Array.from({ length: 5 }, (_, i) => (
         <div
           key={i}
@@ -321,10 +391,7 @@ const ThreadListSkeleton: FC = () => {
           data-slot="aui_thread-list-skeleton-wrapper"
           className="flex h-8 items-center px-2.5"
         >
-          <Skeleton
-            data-slot="aui_thread-list-skeleton"
-            className="h-3.5 w-full"
-          />
+          <Skeleton data-slot="aui_thread-list-skeleton" className="h-3.5 w-full" />
         </div>
       ))}
     </div>
@@ -359,7 +426,7 @@ export const ThreadListItem: FC = () => {
         <ThreadListItemPrimitive.Trigger
           ref={triggerRef}
           data-slot="aui_thread-list-item-trigger"
-          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-1"
+          className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-1"
         >
           {isRunning && (
             <Loader2Icon
@@ -368,10 +435,7 @@ export const ThreadListItem: FC = () => {
               className="text-muted-foreground me-1.5 size-3.5 shrink-0 animate-spin"
             />
           )}
-          <span
-            data-slot="aui_thread-list-item-title"
-            className="min-w-0 flex-1 truncate"
-          >
+          <span data-slot="aui_thread-list-item-title" className="min-w-0 flex-1 truncate">
             <ThreadListItemPrimitive.Title fallback="New Chat" />
           </span>
           {isRunning && <span className="sr-only">Running</span>}
@@ -434,8 +498,7 @@ const ThreadListItemRename: FC<{
       onChange={(event) => setValue(event.target.value)}
       onBlur={() => commit(false)}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
-          return;
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Enter") {
           event.preventDefault();
           commit(true);
@@ -449,6 +512,9 @@ const ThreadListItemRename: FC<{
 };
 
 const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
+  const aui = useAui();
+  const id = useAuiState((s) => s.threadListItem.remoteId);
+  const conversation = useConversation(id);
   return (
     <ThreadListItemMorePrimitive.Root sharedFocusGroup>
       <ThreadListItemMorePrimitive.Trigger asChild>
@@ -477,7 +543,26 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           <PencilIcon className="size-4" />
           Rename
         </ThreadListItemMorePrimitive.Item>
-        {/* Archiving is intentionally not offered: conversations are renamed or deleted. */}
+        <ThreadListItemMorePrimitive.Item
+          className="flex cursor-pointer rounded-lg px-2.5 py-1.5 text-sm hover:bg-accent focus:bg-accent"
+          onSelect={() => {
+            if (!id || !conversation) return;
+            void api
+              .setConversationPinned(id, !conversation.pinned)
+              .then(() => {
+                putConversation({ ...conversation, pinned: !conversation.pinned });
+                return aui.threads().reload();
+              })
+              .catch((e: unknown) => notify("error", errorMessage(e)));
+          }}
+        >
+          {conversation?.pinned ? "Unpin" : "Pin"}
+        </ThreadListItemMorePrimitive.Item>
+        <ThreadListItemPrimitive.Archive asChild>
+          <ThreadListItemMorePrimitive.Item className="flex cursor-pointer rounded-lg px-2.5 py-1.5 text-sm hover:bg-accent focus:bg-accent">
+            Archive
+          </ThreadListItemMorePrimitive.Item>
+        </ThreadListItemPrimitive.Archive>
         <ThreadListItemPrimitive.Delete asChild>
           <ThreadListItemMorePrimitive.Item
             data-slot="aui_thread-list-item-more-item"

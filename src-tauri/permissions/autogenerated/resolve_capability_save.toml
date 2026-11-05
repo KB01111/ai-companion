@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-resolve-capability-save"
+description = "Enables the resolve_capability_save command without any pre-configured scope."
+commands.allow = ["resolve_capability_save"]
+
+[[permission]]
+identifier = "deny-resolve-capability-save"
+description = "Denies the resolve_capability_save command without any pre-configured scope."
+commands.deny = ["resolve_capability_save"]

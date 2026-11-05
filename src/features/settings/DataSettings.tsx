@@ -27,7 +27,8 @@ export function DataSettings() {
       <h3 className="font-medium">Data and recovery</h3>
       <p className="text-xs text-muted-foreground">
         Conversations stay until you delete them. Operational records expire after 90 days. Exports
-        and backups are unencrypted; backups include settings and never include saved API keys.
+        and backups are unencrypted. Complete ZIP backups include settings and attachments, never
+        saved API keys. Legacy SQLite backups can still be restored.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-capability-service"
+description = "Enables the test_capability_service command without any pre-configured scope."
+commands.allow = ["test_capability_service"]
+
+[[permission]]
+identifier = "deny-test-capability-service"
+description = "Denies the test_capability_service command without any pre-configured scope."
+commands.deny = ["test_capability_service"]

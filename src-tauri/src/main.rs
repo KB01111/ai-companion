@@ -2,5 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    ai_companion_lib::run();
+    if helios_ai_lib::automation::native::helper_entry() {
+        return;
+    }
+    helios_ai_lib::run();
 }

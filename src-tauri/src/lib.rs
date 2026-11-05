@@ -1,4 +1,4 @@
-//! AI Companion: a Windows 11 floating AI assistant.
+//! Helios AI: a Windows 11 floating AI assistant.
 //!
 //! * `agent`: provider layer (Rig), tool registry, approvals and the run loop. UI-independent.
 //! * `storage`: SQLite persistence owned by Rust; the frontend only calls typed commands.
@@ -7,14 +7,28 @@
 //! * `commands`: the IPC surface, exported to TypeScript by tauri-specta.
 
 pub mod agent;
+pub mod analysis;
+pub mod audio_input;
+pub mod automation;
+pub mod capabilities;
 pub mod commands;
+pub mod documents;
+pub mod environment;
 pub mod error;
+pub mod media_audio;
+pub mod media_http;
+pub mod media_images;
 pub mod platform;
+pub mod realtime;
+pub mod research;
+pub mod screenshot;
 pub mod security;
 pub mod settings;
 pub mod shared_state;
 pub mod state;
 pub mod storage;
+pub mod vision;
+pub mod voice;
 pub mod windows;
 
 // Development tooling can drive the app and read its IPC traffic. It must never ship.
@@ -53,10 +67,54 @@ use crate::{
 
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    use commands::{app::*, chat::*, conversations::*, data::*, providers::*};
+    use commands::{
+        analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
+        integrations::*, media::*, providers::*, research::*,
+    };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            automation_state,
+            automation_windows,
+            automation_control,
+            automation_preview,
+            integration_state,
+            integration_action,
+            schedule_state,
+            schedule_action,
+            analysis_runtime_status,
+            install_analysis_runtime,
+            analysis_action,
+            artifact_page,
+            artifact_versions,
+            revise_artifact,
+            image_action,
+            image_gallery,
+            list_audio_devices,
+            list_voice_sessions,
+            start_voice,
+            voice_control,
+            get_context,
+            edit_context,
+            create_temporary_chat,
+            close_temporary_chats,
             app_ready,
+            capture_screenshot,
+            research_action,
+            describe_attachment,
+            get_capability_profile,
+            test_capability_service,
+            save_capability_service,
+            remove_capability_key,
+            list_capability_jobs,
+            cancel_capability_job,
+            resolve_capability_save,
+            import_asset_bytes,
+            pick_asset,
+            read_asset,
+            read_asset_preview,
+            read_asset_context,
+            transcribe_attachment,
+            export_asset,
             set_navigation_ready,
             get_app_info,
             get_settings,
@@ -80,6 +138,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_provider_endpoint,
             list_conversations,
             conversation_page,
+            archived_conversation_page,
+            set_conversation_archived,
+            set_conversation_pinned,
+            select_branch,
+            fork_conversation,
+            load_branch_page,
             get_conversation,
             export_conversation,
             backup_data,
@@ -104,7 +168,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             submit_frontend_tool_result,
         ])
         .events(tauri_specta::collect_events![
+            commands::media::VoiceChanged,
             VisibilityChanged,
+            commands::capabilities::CapabilityJobChanged,
             PresentationChanged,
             Navigate,
             ShortcutStatusChanged,
@@ -128,9 +194,17 @@ fn typescript_exporter() -> specta_typescript::Typescript {
 }
 
 fn init_tracing() {
+    use tracing_subscriber::{filter::filter_fn, prelude::*};
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,ai_companion_lib=info"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).try_init();
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,helios_ai_lib=info"));
+    // SDK wire diagnostics can contain peer payloads or authorization data, even at debug.
+    let safe = filter_fn(|m| {
+        !["rmcp", "reqwest", "hyper", "sse_stream", "process_wrap"].iter().any(|p| m.target().starts_with(p))
+    });
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_ansi(false).with_filter(safe))
+        .try_init();
 }
 
 /// Gracefully stop: cancel running agents, remember the window position, then exit.
@@ -178,14 +252,14 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
         if in_front || platform::windows::user_is_busy() {
             return;
         }
-        let _ = app.notification().builder().title(title).body(body).show();
+        let _ = app.notification().builder().title(format!("Helios AI — {title}")).body(body).show();
     })
 }
 
 /// Environment variable that moves everything the app stores (database, sandbox scratch space)
 /// to another folder: a portable install, or an isolated profile for automated tests. Credentials
 /// stay in Windows Credential Manager either way.
-pub const DATA_DIR_ENV: &str = "AI_COMPANION_DATA_DIR";
+pub const DATA_DIR_ENV: &str = "HELIOS_AI_DATA_DIR";
 struct LaunchActivation(AtomicBool);
 
 impl LaunchActivation {
@@ -230,11 +304,12 @@ fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Opt
 
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    let data_dir = resolve_data_dir(app.path().app_data_dir()?, std::env::var_os(DATA_DIR_ENV))?;
+    let data_dir = resolve_data_dir(app.path().app_data_dir()?, environment::read("DATA_DIR")?)?;
     std::fs::create_dir_all(&data_dir)?;
     let open = (|| {
         storage::recovery::apply_staged_reset(&data_dir)?;
         storage::recovery::apply_staged_restore(&data_dir)?;
+        storage::backup::cleanup_staging(&data_dir)?;
         Db::open(&data_dir.join("companion.db"))
     })();
     let db = match open {
@@ -244,11 +319,13 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
             return Ok(());
         }
     };
+    db.cleanup_stale_temporary()?;
     let interrupted = db.with(|c| messages::mark_interrupted(c))?;
     if interrupted > 0 {
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
     }
     db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
+    db.with(|c| storage::assets::cleanup(c, &data_dir))?;
     tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
@@ -256,12 +333,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     settings.on_commit(Arc::new(move |revision, settings| {
         shared_state::SharedStateChanged::Settings { revision, settings }.broadcast(&settings_app);
     }));
-    let credential_namespace = std::env::var_os("AI_COMPANION_CREDENTIAL_NAMESPACE")
-        .map(|v| {
-            v.into_string()
-                .map_err(|_| error::AppError::InvalidInput("Credential namespace must be valid ASCII.".into()))
-        })
-        .transpose()?;
+    let credential_namespace = environment::read_string("CREDENTIAL_NAMESPACE")?;
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::from_namespace(credential_namespace.as_deref())?);
 
     // Sandboxed commands: the tool reads the user's preferences on every call and is only offered
@@ -269,6 +341,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let sandbox_backend = sandbox::default_backend();
     let sandbox_dir = data_dir.join("sandbox");
     sandbox::purge_stale_scratch(&sandbox_dir);
+    sandbox::purge_stale_scratch(&data_dir.join("analysis-scratch"));
     let sandbox_tool = SandboxTool::new(
         sandbox_backend.clone(),
         {
@@ -284,7 +357,12 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let runtime = AgentRuntime::new(
         db.clone(),
         secrets.clone(),
-        Arc::new(ToolRegistry::builtin().with(Arc::new(sandbox_tool))),
+        Arc::new(
+            ToolRegistry::builtin()
+                .with(Arc::new(sandbox_tool))
+                .with(Arc::new(agent::tools::research::ResearchTool::new(false, secrets.clone())))
+                .with(Arc::new(agent::tools::research::ResearchTool::new(true, secrets.clone()))),
+        ),
         Some(make_observer(handle.clone(), settings.clone())),
         RuntimeConfig::default(),
     );
@@ -300,6 +378,9 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(state::Http);
     app.manage(SandboxHandle(sandbox_backend));
     app.manage(runtime);
+    let background_runtime = app.state::<AgentRuntime>().inner().clone();
+    schedules::recover(app.state::<Db>().inner(), storage::now_ms())?;
+    schedules::executor::spawn(app.state::<Db>().inner().clone(), background_runtime, handle.clone());
     app.manage(controller.clone());
     if app.state::<LaunchActivation>().0.load(Ordering::SeqCst) {
         companion::show_main(&handle, None);
@@ -330,15 +411,15 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
 /// Setup returns to the event loop before showing recovery dialogs: no blocking on the UI thread.
 fn startup_recovery(app: AppHandle, profile: std::path::PathBuf, error: error::AppError) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
-    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a valid SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
+    let message=format!("Your data could not be opened and has been preserved. {}\n\nData folder: {}\n\nChoose OK to select a complete ZIP or legacy SQLite backup for recovery, or Cancel to quit. Newer databases require a newer app.",security::redact::redact(&error.to_string()),profile.display());
     let handle = app.clone();
-    app.dialog().message(message).title("AI Companion recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
+    app.dialog().message(message).title("Helios AI recovery").buttons(MessageDialogButtons::OkCancel).show(move |accepted| {
         if !accepted {handle.exit(1);return;}
         let app=handle.clone();
-        handle.dialog().file().set_title("Choose a SQLite backup to restore").pick_file(move |picked| {
+        handle.dialog().file().set_title("Choose a backup to restore").add_filter("Helios backup",&["zip","sqlite","db"]).pick_file(move |picked| {
             let Some(path)=picked.and_then(|p|p.into_path().ok()) else {app.exit(1);return;};
             tauri::async_runtime::spawn(async move {
-                match tokio::task::spawn_blocking(move ||storage::recovery::stage_restore(&profile,&path)).await {
+                match tokio::task::spawn_blocking(move ||storage::backup::stage_complete(&profile,&path)).await {
                     Ok(Ok(()))=>app.restart(),
                     _=> {let handle=app.clone();app.dialog().message("The backup could not be validated. Your original data is unchanged. Restart to try another backup.").title("Recovery failed").show(move |_|handle.exit(1));}
                 }
@@ -359,6 +440,20 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 app.try_state::<Arc<WindowController>>().is_some(),
                 || {
                     api.prevent_close();
+                    let handle = app.clone();
+                    let owner = window.label().to_string();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(runtime) = handle.try_state::<AgentRuntime>() {
+                            match runtime.close_temporary_chats(Some(&owner)).await {
+                                Ok(ids) => {
+                                    for id in ids {
+                                        crate::shared_state::SharedStateChanged::history(&handle, &id, true);
+                                    }
+                                }
+                                Err(error) => tracing::warn!("Temporary close pending: {error}"),
+                            }
+                        }
+                    });
                     companion::hide_for(app, window.label());
                 },
                 || app.exit(1),
@@ -425,7 +520,8 @@ pub fn run() {
     let autostart_launch = std::env::args().any(|a| a == "--autostart");
     let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
     if let Some(filename) =
-        window_state_filename(std::env::var_os(DATA_DIR_ENV)).expect("invalid explicit data profile")
+        window_state_filename(environment::read("DATA_DIR").expect("conflicting data profile aliases"))
+            .expect("invalid explicit data profile")
     {
         window_state = window_state.with_filename(filename);
     }
@@ -457,10 +553,8 @@ pub fn run() {
                 })
                 .build(),
         )
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart"]),
-        ))
+        // Preserve the existing Run/StartupApproved entry, including Task Manager's disabled state.
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("AI Companion").arg("--autostart").build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
 
@@ -503,11 +597,11 @@ mod tests {
     #[test]
     fn secondary_autostart_stays_quiet_without_losing_an_ordinary_reopen() {
         let activation = LaunchActivation(AtomicBool::new(false));
-        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
         assert!(!activation.0.load(Ordering::SeqCst));
-        assert!(activation.request(&["ai-companion.exe".into()]));
+        assert!(activation.request(&["helios-ai.exe".into()]));
         assert!(activation.0.load(Ordering::SeqCst), "ordinary reopen is retained during setup");
-        assert!(!activation.request(&["ai-companion.exe".into(), "--autostart".into()]));
+        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
         assert!(activation.0.load(Ordering::SeqCst), "background startup cannot erase a pending reopen");
     }
 
@@ -635,3 +729,5 @@ mod data_dir_tests {
         }
     }
 }
+pub mod integrations;
+pub mod schedules;

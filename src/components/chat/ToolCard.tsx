@@ -15,6 +15,8 @@ import { useToolLive } from "@/runtime/approvals-store";
 import { cn } from "@/lib/utils";
 
 import { str, summarize, toolLabel } from "./tool-labels";
+import { SourcePanel } from "./SourcePanel";
+import type { Citation } from "@/bindings";
 
 function pretty(value: unknown): string {
   try {
@@ -62,6 +64,42 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   }
 
   const finished = result !== undefined;
+  const researchResult: unknown = result;
+  const sourceValues: unknown =
+    researchResult && typeof researchResult === "object" && "sources" in researchResult
+      ? researchResult.sources
+      : undefined;
+  const researchSources =
+    finished &&
+    !isError &&
+    (toolName === "tavily_search" || toolName === "tavily_extract") &&
+    Array.isArray(sourceValues)
+      ? sourceValues.slice(0, 5).flatMap((source: unknown, i: number): Citation[] => {
+          if (
+            !source ||
+            typeof source !== "object" ||
+            !("url" in source) ||
+            !("title" in source) ||
+            !("excerpt" in source) ||
+            typeof source.url !== "string" ||
+            typeof source.title !== "string" ||
+            typeof source.excerpt !== "string"
+          )
+            return [];
+          return [
+            {
+              id: `${toolCallId}-${i}`,
+              url: source.url,
+              title: source.title,
+              excerpt: source.excerpt,
+              retrievedAt:
+                "retrievedAt" in source && typeof source.retrievedAt === "number"
+                  ? source.retrievedAt
+                  : null,
+            },
+          ];
+        })
+      : [];
   let status: ReactNode;
   if (!finished) {
     status = (
@@ -118,6 +156,11 @@ export const ToolCard: ToolCallMessagePartComponent = ({
         />
         <div className="min-w-0 flex-1">{status}</div>
       </button>
+      {researchSources.length > 0 && (
+        <div className="px-3">
+          <SourcePanel sources={researchSources} />
+        </div>
+      )}
       {open && (
         <div data-selectable className="space-y-2 border-t px-3 py-2 font-mono text-[12px]">
           <div>

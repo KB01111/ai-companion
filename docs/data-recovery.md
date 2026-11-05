@@ -51,11 +51,11 @@ exports/backups are not reset.
 
 ## Isolated test and portable profiles
 
-`AI_COMPANION_DATA_DIR` must be an absolute folder. SQLite, recovery files, scratch data,
+`HELIOS_AI_DATA_DIR` must be an absolute folder. SQLite, recovery files, scratch data,
 App Info, and diagnostics all use that resolved folder. This variable alone does **not**
 isolate Windows credentials.
 
-For tests that save or delete keys, also set `AI_COMPANION_CREDENTIAL_NAMESPACE` **before app
+For tests that save or delete keys, also set `HELIOS_AI_CREDENTIAL_NAMESPACE` **before app
 launch** to a unique 1–80 character ASCII letter/digit/hyphen/underscore value. The service is
 `ai-companion:profile:<namespace>` and accounts are `provider:openai:api-key`,
 `provider:anthropic:api-key`, and `provider:openrouter:api-key`. Missing isolated keys never fall

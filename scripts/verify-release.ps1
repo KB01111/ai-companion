@@ -2,7 +2,7 @@ param([Parameter(Mandatory)][string]$TargetDir, [Parameter(Mandatory)][string]$P
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 if (Test-Path -LiteralPath $OutputDir) { throw 'Output directory must be new' }
-$exe = Join-Path $TargetDir 'release/ai-companion.exe'
+$exe = Join-Path $TargetDir 'release/helios-ai.exe'
 $installers = @((Get-ChildItem -LiteralPath (Join-Path $TargetDir 'release/bundle/msi') -Filter '*.msi'), (Get-ChildItem -LiteralPath (Join-Path $TargetDir 'release/bundle/nsis') -Filter '*.exe')) | ForEach-Object { $_ }
 if ($installers.Count -ne 2) { throw 'Expected exactly one MSI and one NSIS installer' }
 foreach ($file in @($exe) + @($installers.FullName)) {

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AI Companion",
-  "version": "0.1.0",
+  "productName": "Helios AI",
+  "version": "0.2.0",
   "identifier": "dev.aicompanion.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AI Companion",
+        "title": "Helios AI",
         "width": 1180,
         "height": 800,
         "minWidth": 760,
@@ -33,7 +33,7 @@
       },
       {
         "label": "companion",
-        "title": "AI Companion \u2014 companion",
+        "title": "Helios AI \u2014 companion",
         "width": 420,
         "height": 600,
         "minWidth": 320,
@@ -52,8 +52,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'"
     }
   },
   "bundle": {
@@ -63,7 +63,7 @@
       "nsis"
     ],
     "category": "Productivity",
-    "shortDescription": "High-performance AI companion for Windows 11",
+    "shortDescription": "Helios AI desktop assistant for Windows 11",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -78,11 +78,16 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "template": "installers/installer.nsi"
       },
       "wix": {
-        "language": "en-US"
+        "language": "en-US",
+        "upgradeCode": "6906263a-1465-5ece-9ee2-904b8e8e12c4",
+        "template": "installers/main.wxs"
       }
-    }
-  }
+    },
+    "publisher": "aicompanion"
+  },
+  "mainBinaryName": "helios-ai"
 }

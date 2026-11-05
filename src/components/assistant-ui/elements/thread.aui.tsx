@@ -1,11 +1,15 @@
 "use client";
 
+import type { MessagePart } from "@/bindings";
+
+import { BranchNavigation } from "@/features/conversations/BranchNavigation";
 import { ContextNotice } from "@/runtime/ContextNotice";
 import { ConversationRunProvider, PassiveMessages } from "@/runtime/PassiveMessages";
 import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 
-import { UserMessageAttachments } from "@/components/assistant-ui/elements/attachment.aui";
+import { ComposerAttachments } from "@/components/assistant-ui/elements/attachment.aui";
+import { ContentData, OwnedUserAttachments } from "@/components/chat/ContentData";
 import { File, getFileHref } from "@/components/file";
 import { ThreadFollowupSuggestions } from "@/components/assistant-ui/elements/follow-up-suggestions.aui";
 import { Image } from "@/components/image";
@@ -32,7 +36,6 @@ import {
   ActionBarPrimitive,
   AuiIf,
   type AssistantState,
-  BranchPickerPrimitive,
   ComposerPrimitive,
   ErrorPrimitive,
   groupPartByType,
@@ -49,8 +52,6 @@ import { ArrowDownIcon } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ArrowUpIcon } from "@phosphor-icons/react/dist/csr/ArrowUp";
 import { WaveformIcon as AudioLinesIcon } from "@phosphor-icons/react/dist/csr/Waveform";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
-import { CaretLeftIcon as ChevronLeftIcon } from "@phosphor-icons/react/dist/csr/CaretLeft";
-import { CaretRightIcon as ChevronRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { CopyIcon } from "@phosphor-icons/react/dist/csr/Copy";
 import { DownloadSimpleIcon as DownloadIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import { MicrophoneIcon as MicIcon } from "@phosphor-icons/react/dist/csr/Microphone";
@@ -65,8 +66,6 @@ import { ThumbsUpIcon } from "@phosphor-icons/react/dist/csr/ThumbsUp";
 import {
   createContext,
   useContext,
-  useLayoutEffect,
-  useRef,
   useState,
   type ComponentType,
   type FC,
@@ -87,10 +86,7 @@ const DefaultToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
       open={open || group.counts.requiresAction > 0}
       onOpenChange={setOpen}
     >
-      <ToolGroupTrigger
-        count={group.indices.length}
-        active={group.status.type === "running"}
-      />
+      <ToolGroupTrigger count={group.indices.length} active={group.status.type === "running"} />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
   );
@@ -119,12 +115,8 @@ export type ThreadComponents = {
   AssistantMessage?: ComponentType | undefined;
   Welcome?: ComponentType | undefined;
   ToolFallback?: ToolCallMessagePartComponent | undefined;
-  ToolGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
-  ReasoningGroup?:
-    | ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>>
-    | undefined;
+  ToolGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
+  ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
   ComposerExtra?: ComponentType | undefined;
 };
@@ -135,16 +127,9 @@ const messageGroupBy = groupPartByType({
   "standalone-tool-call": [],
 });
 
-type ThreadGroupKey =
-  | "group-chainOfThought"
-  | "group-reasoning"
-  | "group-tool"
-  | "group-task";
+type ThreadGroupKey = "group-chainOfThought" | "group-reasoning" | "group-tool" | "group-task";
 
-const TASK_GROUP_PATH: readonly ThreadGroupKey[] = [
-  "group-chainOfThought",
-  "group-task",
-];
+const TASK_GROUP_PATH: readonly ThreadGroupKey[] = ["group-chainOfThought", "group-task"];
 
 const taskAwareGroupBy = (
   part: Parameters<typeof messageGroupBy>[0],
@@ -166,14 +151,12 @@ export type ThreadProps = {
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
-const ThreadComponentsContext =
-  createContext<ThreadComponents>(EMPTY_COMPONENTS);
+const ThreadComponentsContext = createContext<ThreadComponents>(EMPTY_COMPONENTS);
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
 const isNewChatView = (s: AssistantState) =>
-  s.thread.messages.length === 0 &&
-  (!s.thread.isLoading || s.threads.isLoading);
+  s.thread.messages.length === 0 && (!s.thread.isLoading || s.threads.isLoading);
 
 // A switched thread that is still fetching its history: skeleton, not welcome.
 const isHistoryLoadingView = (s: AssistantState) =>
@@ -203,23 +186,19 @@ const ThreadHistorySkeleton: FC = () => (
   </div>
 );
 
-export const Thread: FC<ThreadProps> = ({
-  components = EMPTY_COMPONENTS,
-  autoFocus = true,
-}) => {
+export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFocus = true }) => {
   const isEmpty = useAuiState(isNewChatView);
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ConversationRunProvider><ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} /></ConversationRunProvider>
+      <ConversationRunProvider>
+        <ThreadRoot isEmpty={isEmpty} autoFocus={autoFocus} />
+      </ConversationRunProvider>
     </ThreadComponentsContext.Provider>
   );
 };
 
-const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
-  isEmpty,
-  autoFocus,
-}) => {
+const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
   const visible = useWindowVisible();
 
@@ -228,8 +207,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
       className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: "var(--workspace-thread-width, 44rem)",
-        ["--composer-bg" as string]:
-          "color-mix(in oklab, var(--color-muted) 30%, transparent)",
+        ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
         ["--composer-radius" as string]: "1rem",
         ["--composer-padding" as string]: "8px",
       }}
@@ -257,15 +235,12 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
           </AuiIf>
 
           <ContextNotice />
-          <ThreadLoadEarlier />
+          <BranchNavigation />
 
-          <div
-            data-slot="aui_message-group"
-            className="mb-14 flex flex-col gap-y-6 empty:hidden"
-          >
-            <PassiveMessages><ThreadPrimitive.Messages>
-              {() => <ThreadMessage />}
-            </ThreadPrimitive.Messages></PassiveMessages>
+          <div data-slot="aui_message-group" className="mb-14 flex flex-col gap-y-6 empty:hidden">
+            <PassiveMessages>
+              <ThreadPrimitive.Messages>{() => <ThreadMessage />}</ThreadPrimitive.Messages>
+            </PassiveMessages>
           </div>
 
           <ThreadPrimitive.ViewportFooter
@@ -307,10 +282,8 @@ type VoiceRunPosition = "single" | "start" | "middle" | "end";
 
 const useVoiceRunPosition = (): VoiceRunPosition =>
   useAuiState((s) => {
-    const before =
-      s.thread.messages[s.message.index - 1]?.metadata.modality === "voice";
-    const after =
-      s.thread.messages[s.message.index + 1]?.metadata.modality === "voice";
+    const before = s.thread.messages[s.message.index - 1]?.metadata.modality === "voice";
+    const after = s.thread.messages[s.message.index + 1]?.metadata.modality === "voice";
     if (before) return after ? "middle" : "end";
     return after ? "start" : "single";
   });
@@ -323,8 +296,7 @@ const SpokenMessage: FC = () => {
   const role = useAuiState((s) => s.message.role);
   const position = useVoiceRunPosition();
   const isSpeaking = useAuiState(
-    (s) =>
-      s.message.role === "assistant" && s.message.status?.type === "running",
+    (s) => s.message.role === "assistant" && s.message.status?.type === "running",
   );
   const opensExchange = position === "start" || position === "single";
 
@@ -361,9 +333,7 @@ const SpokenMessage: FC = () => {
             <AudioLinesIcon className="size-3.5" />
           )}
         </span>
-        <span className="sr-only">
-          {role === "user" ? "You said" : "Assistant said"}
-        </span>
+        <span className="sr-only">{role === "user" ? "You said" : "Assistant said"}</span>
         <div className="min-w-0 flex-1 wrap-break-word">
           <MessagePrimitive.Parts components={{ Text: SpokenText }} />
           {isSpeaking && (
@@ -404,74 +374,6 @@ const SpokenActionBar: FC = () => {
   );
 };
 
-const FOCUSABLE_SELECTOR =
-  "a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1']):not([disabled])";
-
-const nextFocusable = (start: Element) => {
-  for (
-    let element = start.nextElementSibling;
-    element;
-    element = element.nextElementSibling
-  ) {
-    const target = element.matches(FOCUSABLE_SELECTOR)
-      ? element
-      : element.querySelector(FOCUSABLE_SELECTOR);
-    if (target instanceof HTMLElement) return target;
-  }
-  return null;
-};
-
-const ThreadLoadEarlier: FC = () => {
-  const visible = useAuiState(
-    (s) => s.thread.hasEarlier || s.thread.isLoadingEarlier,
-  );
-  const loading = useAuiState((s) => s.thread.isLoadingEarlier);
-  const slotRef = useRef<HTMLDivElement>(null);
-  const focusedRef = useRef<Element | null>(null);
-
-  // The last page removes the button; a keyboard user on it continues from the
-  // next control in tab order rather than from the document body.
-  useLayoutEffect(() => {
-    const focused = focusedRef.current;
-    const slot = slotRef.current;
-    if (visible || !focused || focused.isConnected || !slot) return;
-    focusedRef.current = null;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    nextFocusable(slot)?.focus();
-  }, [visible]);
-
-  return (
-    <div
-      ref={slotRef}
-      className="contents"
-      onFocus={(event) => {
-        focusedRef.current = event.target;
-      }}
-    >
-      <span role="status" className="sr-only">
-        {loading ? "Loading earlier messages" : ""}
-      </span>
-      {visible && (
-        <ThreadPrimitive.LoadEarlier asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            data-slot="aui_thread-load-earlier"
-            className="aui-thread-load-earlier text-muted-foreground mb-6 self-center rounded-full"
-          >
-            <span
-              className={cn(loading && "shimmer motion-reduce:animate-none")}
-            >
-              {loading ? "Loading earlier messages" : "Load earlier messages"}
-            </span>
-          </Button>
-        </ThreadPrimitive.LoadEarlier>
-      )}
-    </div>
-  );
-};
-
 const ThreadScrollToBottom: FC = () => {
   return (
     <ThreadPrimitive.ScrollToBottom asChild>
@@ -499,9 +401,7 @@ const ThreadWelcome: FC = () => {
 const ThreadSuggestions: FC = () => {
   return (
     <div className="aui-thread-welcome-suggestions flex w-full flex-col">
-      <ThreadPrimitive.Suggestions>
-        {() => <ThreadSuggestionItem />}
-      </ThreadPrimitive.Suggestions>
+      <ThreadPrimitive.Suggestions>{() => <ThreadSuggestionItem />}</ThreadPrimitive.Suggestions>
     </div>
   );
 };
@@ -512,7 +412,7 @@ const ThreadSuggestionItem: FC = () => {
       <SuggestionPrimitive.Trigger send asChild>
         <button
           type="button"
-          className="aui-thread-welcome-suggestion group hover:bg-foreground/[0.03] focus-visible:ring-ring/50 flex w-full items-baseline gap-2.5 rounded-md px-2 py-2 text-start text-sm transition-colors outline-none focus-visible:ring-1 motion-reduce:transition-none"
+          className="aui-thread-welcome-suggestion group hover:bg-foreground/[0.03] focus-visible:ring-ring flex w-full items-baseline gap-2.5 rounded-md px-2 py-2 text-start text-sm transition-colors outline-none focus-visible:ring-1 motion-reduce:transition-none"
         >
           <span
             aria-hidden
@@ -543,26 +443,27 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
         }
       }}
     >
-        <div
-          data-slot="aui_composer-shell"
-          className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
-        >
-          <ComposerPrimitive.Input
-            onKeyDownCapture={(e) => {
-              if (blocked && e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                e.stopPropagation();
-              }
-            }}
-            placeholder="Send a message..."
-            className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
-            rows={1}
-            autoFocus={autoFocus}
-            enterKeyHint="send"
-            aria-label="Message input"
-          />
-          <ComposerAction />
-        </div>
+      <div
+        data-slot="aui_composer-shell"
+        className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
+      >
+        <ComposerAttachments />
+        <ComposerPrimitive.Input
+          onKeyDownCapture={(e) => {
+            if (blocked && e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
+          placeholder="Send a message..."
+          className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
+          rows={1}
+          autoFocus={autoFocus}
+          enterKeyHint="send"
+          aria-label="Message input"
+        />
+        <ComposerAction />
+      </div>
     </ComposerPrimitive.Root>
   );
 };
@@ -574,8 +475,7 @@ const ComposerAction: FC = () => {
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
     (s) =>
-      s.composer.submission !== undefined &&
-      !(s.thread.isRunning && s.thread.capabilities.cancel),
+      s.composer.submission !== undefined && !(s.thread.isRunning && s.thread.capabilities.cancel),
   );
 
   return (
@@ -621,8 +521,7 @@ const ComposerAction: FC = () => {
         <AuiIf
           condition={(s) =>
             (!s.composer.canCancel ||
-              (s.thread.voice !== undefined &&
-                s.composer.submission === undefined)) &&
+              (s.thread.voice !== undefined && s.composer.submission === undefined)) &&
             !shouldShowComposerResume(s)
           }
         >
@@ -641,7 +540,16 @@ const ComposerAction: FC = () => {
             </TooltipIconButton>
           </ComposerPrimitive.Send>
         </AuiIf>
-        {blocked && <Button type="button" size="icon" aria-label="Stop responding" onClick={() => void run.stop()}><SquareIcon className="size-4" /></Button>}
+        {blocked && (
+          <Button
+            type="button"
+            size="icon"
+            aria-label="Stop responding"
+            onClick={() => void run.stop()}
+          >
+            <SquareIcon className="size-4" />
+          </Button>
+        )}
         <AuiIf condition={shouldShowComposerResume}>
           <ComposerPrimitive.Resume asChild>
             <TooltipIconButton
@@ -660,8 +568,7 @@ const ComposerAction: FC = () => {
         <AuiIf
           condition={(s) =>
             s.composer.canCancel &&
-            (s.thread.voice === undefined ||
-              s.composer.submission !== undefined)
+            (s.thread.voice === undefined || s.composer.submission !== undefined)
           }
         >
           <ComposerPrimitive.Cancel asChild>
@@ -720,29 +627,20 @@ const AssistantMessage: FC = () => {
               case "group-chainOfThought":
                 return <div data-slot="aui_chain-of-thought">{children}</div>;
               case "group-task":
-                return TaskGroupComponent ? (
-                  <TaskGroupComponent group={part} />
-                ) : null;
+                return TaskGroupComponent ? <TaskGroupComponent group={part} /> : null;
               case "group-tool":
                 if (ToolGroup) {
                   return <ToolGroup group={part}>{children}</ToolGroup>;
                 }
-                return (
-                  <DefaultToolGroup group={part}>{children}</DefaultToolGroup>
-                );
+                return <DefaultToolGroup group={part}>{children}</DefaultToolGroup>;
               case "group-reasoning": {
                 if (ReasoningGroup) {
-                  return (
-                    <ReasoningGroup group={part}>{children}</ReasoningGroup>
-                  );
+                  return <ReasoningGroup group={part}>{children}</ReasoningGroup>;
                 }
                 const running = part.status.type === "running";
                 return (
                   <ReasoningRoot streaming={running}>
-                    <ReasoningTrigger
-                      active={running}
-                      duration={reasoningDuration(part.timing)}
-                    />
+                    <ReasoningTrigger active={running} duration={reasoningDuration(part.timing)} />
                     <ReasoningContent aria-busy={running}>
                       <ReasoningText>{children}</ReasoningText>
                     </ReasoningContent>
@@ -756,7 +654,11 @@ const AssistantMessage: FC = () => {
               case "tool-call":
                 return part.toolUI ?? <ToolFallbackComponent {...part} />;
               case "data":
-                return part.dataRendererUI;
+                return part.name === "helios-content" ? (
+                  <ContentData data={part.data as MessagePart} />
+                ) : (
+                  part.dataRendererUI
+                );
               case "file":
                 return (
                   <div data-slot="aui_assistant-message-file" className="py-1">
@@ -791,7 +693,6 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-footer"
         className={cn("ms-2 flex items-center", ACTION_BAR_HEIGHT)}
       >
-        <BranchPicker />
         <AssistantActionBar />
       </div>
     </MessagePrimitive.Root>
@@ -834,16 +735,13 @@ const AssistantActionBar: FC = () => {
         </ActionBarPrimitive.FeedbackNegative>
       </AuiIf>
       <ActionBarPrimitive.Reload asChild>
-        <TooltipIconButton tooltip="Refresh">
+        <TooltipIconButton tooltip="Regenerate">
           <RefreshCwIcon />
         </TooltipIconButton>
       </ActionBarPrimitive.Reload>
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger asChild>
-          <TooltipIconButton
-            tooltip="More"
-            className="data-[state=open]:bg-accent"
-          >
+          <TooltipIconButton tooltip="More" className="data-[state=open]:bg-accent">
             <MoreHorizontalIcon />
           </TooltipIconButton>
         </ActionBarMorePrimitive.Trigger>
@@ -899,23 +797,16 @@ const UserMessage: FC = () => {
       className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
       data-role="user"
     >
-      <UserMessageAttachments />
+      <OwnedUserAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         <div className="aui-user-message-content peer bg-muted text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
-          <MessagePrimitive.Parts
-            components={{ File: UserFilePart, Image: UserImagePart }}
-          />
+          <MessagePrimitive.Parts components={{ File: UserFilePart, Image: UserImagePart }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
           <UserActionBar />
         </div>
       </div>
-
-      <BranchPicker
-        data-slot="aui_user-branch-picker"
-        className="col-span-full col-start-1 -me-1 justify-end"
-      />
     </MessagePrimitive.Root>
   );
 };
@@ -961,35 +852,5 @@ const EditComposer: FC = () => {
         </div>
       </ComposerPrimitive.Root>
     </MessagePrimitive.Root>
-  );
-};
-
-const BranchPicker: FC<BranchPickerPrimitive.Root.Props> = ({
-  className,
-  ...rest
-}) => {
-  return (
-    <BranchPickerPrimitive.Root
-      hideWhenSingleBranch
-      className={cn(
-        "aui-branch-picker-root text-muted-foreground -ms-2 me-2 inline-flex items-center text-xs",
-        className,
-      )}
-      {...rest}
-    >
-      <BranchPickerPrimitive.Previous asChild>
-        <TooltipIconButton tooltip="Previous">
-          <ChevronLeftIcon />
-        </TooltipIconButton>
-      </BranchPickerPrimitive.Previous>
-      <span className="aui-branch-picker-state font-medium">
-        <BranchPickerPrimitive.Number /> / <BranchPickerPrimitive.Count />
-      </span>
-      <BranchPickerPrimitive.Next asChild>
-        <TooltipIconButton tooltip="Next">
-          <ChevronRightIcon />
-        </TooltipIconButton>
-      </BranchPickerPrimitive.Next>
-    </BranchPickerPrimitive.Root>
   );
 };

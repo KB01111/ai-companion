@@ -31,8 +31,9 @@ interface TitlebarProps {
   conversationId?: string | undefined;
   onToggleHistory: () => void;
   onNewConversation: () => void;
+  navigationOpen?: boolean;
 }
-const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-foreground";
+const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-accent-foreground";
 const safe = (action: Promise<unknown>) =>
   void action.catch((e: unknown) => notify("error", errorMessage(e)));
 
@@ -41,6 +42,7 @@ export function Titlebar({
   conversationId,
   onToggleHistory,
   onNewConversation,
+  navigationOpen,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
   const { alwaysOnTop } = useSettings();
@@ -82,6 +84,7 @@ export function Titlebar({
         <div className="no-drag flex items-center gap-1">
           <TooltipIconButton
             tooltip="Conversations"
+            aria-expanded={navigationOpen}
             className={iconButton}
             onClick={onToggleHistory}
           >
@@ -104,11 +107,12 @@ export function Titlebar({
             className="pointer-events-none size-7 rounded-lg"
           />
           <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
-            AI Companion
+            Helios AI
           </span>
           <TooltipIconButton
             tooltip="Conversations"
-            className={cn(iconButton, "ml-auto min-[960px]:hidden")}
+            aria-expanded={navigationOpen}
+            className={cn(iconButton, "ml-auto")}
             onClick={onToggleHistory}
           >
             <History />
@@ -139,7 +143,7 @@ export function Titlebar({
             </TooltipIconButton>
             <TooltipIconButton
               tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
-              className={cn(iconButton, alwaysOnTop && "bg-accent text-foreground")}
+              className={cn(iconButton, alwaysOnTop && "bg-accent text-accent-foreground")}
               aria-pressed={alwaysOnTop}
               onClick={() => safe(toggleAlwaysOnTop())}
             >

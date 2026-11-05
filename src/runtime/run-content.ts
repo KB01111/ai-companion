@@ -19,7 +19,12 @@ export type ToolPart = {
   result?: unknown;
   isError?: boolean;
 };
-export type ContentPart = TextPart | ToolPart;
+type DurablePart = {
+  type: "data";
+  name: "helios-content";
+  data: Exclude<MessagePart, { type: "text" | "tool-call" }>;
+};
+export type ContentPart = TextPart | ToolPart | DurablePart;
 
 interface Loose {
   type: string;
@@ -42,6 +47,7 @@ export interface RunSideEffects {
 export function fromBackendParts(parts: readonly MessagePart[]): ContentPart[] {
   return parts.map((part): ContentPart => {
     if (part.type === "text") return { type: "text", text: part.text };
+    if (part.type !== "tool-call") return { type: "data", name: "helios-content", data: part };
     return {
       type: "tool-call",
       toolCallId: part.toolCallId,

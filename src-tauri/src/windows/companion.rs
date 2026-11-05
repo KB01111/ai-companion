@@ -229,6 +229,9 @@ pub fn navigation_ready(app: &AppHandle, label: &str, ready: bool) {
 }
 
 fn set_visible(app: &AppHandle, label: &str, visible: bool, focus_composer: bool) {
+    if let Some(runtime) = app.try_state::<crate::agent::runtime::AgentRuntime>() {
+        runtime.voice_window_visibility(label, visible);
+    }
     let Some(ctl) = controller_for(app, label) else { return };
     ctl.visible.store(visible, Ordering::SeqCst);
     let _ = VisibilityChanged { visible, focus_composer }.emit_to(app, label);

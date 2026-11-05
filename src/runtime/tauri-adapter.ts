@@ -22,6 +22,8 @@ import { copilotBridge } from "@/copilot/bridge";
 import { awaitApproval, forgetTools, markFailed, markRunning } from "./approvals-store";
 import { RunContent } from "./run-content";
 import { resolveConversationId } from "./thread-adapters";
+import { closedTemporaryChats } from "./temporary-lifecycle";
+import { canonicalParent } from "./paged-history";
 
 /** Minimum time between content snapshots while text streams (about two frames). */
 const FRAME_MS = 32;
@@ -78,10 +80,18 @@ export const tauriChatModel: ChatModelAdapter = {
     if (!conversationId) throw new Error("The conversation has not been created yet.");
     if (last?.role !== "user") throw new Error("There is no user message to answer.");
 
-    const parentId = messages.length >= 2 ? (messages[messages.length - 2]?.id ?? null) : null;
+    const parentId = canonicalParent(
+      conversationId,
+      messages.length >= 2 ? (messages[messages.length - 2]?.id ?? null) : null,
+    );
     const extras = copilotBridge.runExtras();
     const conversation = getConversation(conversationId);
     const assistantMessageId = unstable_assistantMessageId ?? newId();
+    const assets = [...last.content, ...last.attachments.flatMap((a) => a.content)].flatMap((p) => {
+      if (p.type !== "data" || p.name !== "helios-content") return [];
+      const data = p.data as { type?: string; asset?: { id?: unknown } } | null;
+      return data?.type === "asset" && typeof data.asset?.id === "string" ? [data.asset.id] : [];
+    });
     const input: RunAgentInput = {
       threadId: conversationId,
       runId: newId(),
@@ -94,6 +104,14 @@ export const tauriChatModel: ChatModelAdapter = {
         userMessageId: last.id,
         parentId,
         assistantMessageId,
+        ...(assets.length
+          ? {
+              parts: [
+                ...(textOf(last).trim() ? [{ type: "text", text: textOf(last) }] : []),
+                ...Array.from(new Set(assets)).map((assetId) => ({ type: "asset", assetId })),
+              ],
+            }
+          : {}),
       },
     };
 
@@ -104,7 +122,9 @@ export const tauriChatModel: ChatModelAdapter = {
       onToolFailed: (failure) => markFailed(failure, assistantMessageId),
     });
     const snapshot = (): ChatModelRunResult => ({
-      content: content.snapshot() as ChatModelRunResult["content"],
+      content: (closedTemporaryChats.get().has(conversationId)
+        ? []
+        : content.snapshot()) as ChatModelRunResult["content"],
       metadata: { custom: { ...custom, usage: content.usage ?? null } },
     });
 
@@ -114,6 +134,7 @@ export const tauriChatModel: ChatModelAdapter = {
       let lastYield = 0;
       let next = events.next();
       for (;;) {
+        if (closedTemporaryChats.get().has(conversationId)) return;
         const wait = dirty ? Math.max(0, FRAME_MS - (performance.now() - lastYield)) : null;
         const settled = await (wait === null ? next : Promise.race([next, sleep(wait)]));
         if (settled === "tick") {
@@ -134,6 +155,7 @@ export const tauriChatModel: ChatModelAdapter = {
         }
       }
     } catch (error) {
+      if (closedTemporaryChats.get().has(conversationId)) return;
       // A run that could not start (no key, no model) or a broken connection: keep whatever
       // arrived and show the reason on the message instead of throwing it away.
       setAgentVisual(

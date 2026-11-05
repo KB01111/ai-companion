@@ -18,17 +18,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, OPEN, "Open AI Companion", true, None::<&str>)?,
+            &MenuItem::with_id(app, OPEN, "Open Helios AI", true, None::<&str>)?,
             &MenuItem::with_id(app, COMPANION, "Open companion window", true, None::<&str>)?,
             &MenuItem::with_id(app, NEW_CHAT, "New conversation", true, None::<&str>)?,
             &MenuItem::with_id(app, SETTINGS, "Settings", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, QUIT, "Quit AI Companion", true, None::<&str>)?,
+            &MenuItem::with_id(app, QUIT, "Quit Helios AI", true, None::<&str>)?,
         ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("AI Companion")
+        .tooltip("Helios AI")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {

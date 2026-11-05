@@ -1,16 +1,24 @@
 import { Thread, type ThreadComponents } from "@/components/assistant-ui/elements/thread.aui";
 import { ModelSelector } from "@/features/model-selector/ModelSelector";
+import { ContextPanel } from "@/features/conversations/ContextPanel";
 
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
 import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
+import { AttachButton } from "./AttachButton";
+import { CapabilityActions } from "./CapabilityActions";
+import { MediaControls } from "@/features/media/MediaControls";
 
 function ComposerExtra() {
   return (
     <>
       <ModelSelector />
+      <ContextPanel />
       <WorkspaceButton />
+      <AttachButton />
+      <CapabilityActions />
+      <MediaControls />
     </>
   );
 }

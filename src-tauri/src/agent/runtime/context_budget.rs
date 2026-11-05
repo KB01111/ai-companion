@@ -62,8 +62,67 @@ pub fn app_section_tokens(section: &str) -> u64 {
     }
 }
 
-fn message_tokens(message: &Message) -> u64 {
-    estimate(&serde_json::to_string(message).expect("Rig messages serialize")) + 12
+fn mini_image_tokens(image: &rig_core::message::Image) -> u64 {
+    use base64::Engine;
+    use rig_core::message::DocumentSourceKind;
+    let DocumentSourceKind::Base64(encoded) = &image.data else {
+        return 100_000;
+    };
+    // Header-only inspection: bounded allocation, no pixel decoding. Unrecognized/oversized
+    // inputs keep the prior blanket reserve. The materializer still enforces all media bounds.
+    let end = encoded.len().min(64 * 1024) / 4 * 4;
+    let Some((width, height)) = base64::engine::general_purpose::STANDARD
+        .decode(&encoded[..end])
+        .ok()
+        .and_then(|bytes| image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok())
+        .and_then(|reader| reader.into_dimensions().ok())
+    else {
+        return 100_000;
+    };
+    if width == 0 || height == 0 || width > 2048 || height > 2048 {
+        return 100_000;
+    }
+    let (mut width, mut height) = (u64::from(width), u64::from(height));
+    let shortest = width.min(height);
+    if shortest > 768 {
+        width = (width * 768).div_ceil(shortest);
+        height = (height * 768).div_ceil(shortest);
+    }
+    // Official gpt-4o-mini high/auto tariff:2833 base +5667 per512px tile. Round dimensions
+    // upward conservatively; the common25% margin, framing and output reserve remain separate.
+    2833 + 5667 * width.div_ceil(512) * height.div_ceil(512)
+}
+
+fn message_tokens(message: &Message, model: &str) -> Result<u64, String> {
+    // Media is provider input, not base64 prose. Images are bounded/resized by the history
+    // materializer to at most 2048px/side; reserve 8192 tokens per image in addition to
+    // framing and the 25% margin. gpt-4o-mini uses a separate, much larger image tariff.
+    // Keep serialized byte bounds for all text and tool results (including tool JSON).
+    // Typed audio reaches this estimator only after the runtime verifies its native route contract.
+    Ok(match message {
+        Message::User { content } => {
+            content
+                .iter()
+                .map(|part| {
+                    Ok(match part {
+                        UserContent::Image(image) => {
+                            if model.contains("gpt-4o-mini") {
+                                mini_image_tokens(image)
+                            } else {
+                                8192
+                            }
+                        }
+                        UserContent::Audio(audio) => crate::audio_input::tokens(audio).map_err(|e| e.to_string())?,
+                        _ => estimate(&serde_json::to_string(part).expect("Rig content serializes")) + 12,
+                    })
+                })
+                .collect::<Result<Vec<u64>, String>>()?
+                .iter()
+                .sum::<u64>()
+                + 12
+        }
+        _ => estimate(&serde_json::to_string(message).expect("Rig messages serialize")) + 12,
+    })
 }
 
 pub fn capacity(explicit: Option<u32>, metadata: Option<u32>) -> (u64, bool) {
@@ -79,6 +138,18 @@ pub fn bounded(
     capacity: u64,
     output: u64,
 ) -> Result<(Vec<Message>, usize, u64), String> {
+    bounded_for_model(history, prompt, original, fixed, capacity, output, "")
+}
+
+pub fn bounded_for_model(
+    history: &[Message],
+    prompt: &Message,
+    original: usize,
+    fixed: u64,
+    capacity: u64,
+    output: u64,
+    model: &str,
+) -> Result<(Vec<Message>, usize, u64), String> {
     // The original history length is fixed at run start. Later User(ToolResult) messages
     // belong to the current request and can never become removable old turns.
     let original = original.min(history.len());
@@ -87,10 +158,11 @@ pub fn bounded(
     if original > 0 {
         starts.push(original);
     }
-    let mut input = fixed + message_tokens(prompt) + history.iter().map(message_tokens).sum::<u64>();
+    let history_tokens = history.iter().map(|m| message_tokens(m, model)).collect::<Result<Vec<_>, _>>()?;
+    let mut input = fixed + message_tokens(prompt, model)? + history_tokens.iter().sum::<u64>();
     let mut previous = 0;
     for start in starts {
-        input -= history[previous..start].iter().map(message_tokens).sum::<u64>();
+        input -= history_tokens[previous..start].iter().sum::<u64>();
         previous = start;
         let total = input.saturating_add(input.div_ceil(4)).saturating_add(128).saturating_add(output);
         if total <= capacity {
@@ -103,6 +175,41 @@ pub fn bounded(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn valid_ten_second_imported_audio_uses_calibrated_media_tokens_with_text_bounds() {
+        use base64::Engine;
+        use rig_core::message::{Audio, AudioMediaType, DocumentSourceKind};
+        let wav = crate::media_audio::wav(&vec![0; 240_000]);
+        assert_eq!(wav.len(), 480_044);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&wav);
+        assert_eq!(encoded.len(), 640_060);
+        let mut content = vec![UserContent::Audio(Audio {
+            data: DocumentSourceKind::Base64(encoded),
+            media_type: Some(AudioMediaType::WAV),
+        })];
+        let prompt = Message::User { content: content.clone() };
+        let (_, _, tokens) = bounded_for_model(&[], &prompt, 0, 100, 128_000, 1024, "gpt-audio-1.5").unwrap();
+        assert!(tokens < 2_000, "10s audio is100 input tokens plus normal overhead/output, got {tokens}");
+        assert_eq!(capacity(None, None), (4096, true));
+        content.push(UserContent::text("aZ9_Q2x7".repeat(20_000)));
+        assert!(bounded_for_model(&[], &Message::User { content }, 0, 100, 128_000, 1024, "gpt-audio-1.5").is_err());
+    }
+    #[test]
+    fn ordinary_typed_image_is_budgeted_as_media_instead_of_base64_text() {
+        use rig_core::message::{DocumentSourceKind, Image, ImageMediaType};
+        let prompt = Message::User {
+            content: vec![UserContent::Image(Image {
+                data: DocumentSourceKind::Base64("A".repeat(400_000)),
+                media_type: Some(ImageMediaType::PNG),
+                ..Default::default()
+            })],
+        };
+        assert!(bounded(&[], &prompt, 0, 100, 16_384, 1024).is_ok());
+        // Text/tool byte bounds remain intact even in a mixed media request.
+        let Message::User { mut content } = prompt else { unreachable!() };
+        content.push(UserContent::text("x".repeat(20_000)));
+        assert!(bounded(&[], &Message::User { content }, 0, 100, 16_384, 1024).is_err());
+    }
     #[test]
     fn variable_text_is_bounded_by_utf8_bytes_even_near_capacity() {
         for text in
@@ -203,14 +310,20 @@ mod tests {
             ToolRegistry,
         };
         use std::sync::Arc;
-        let tools = ToolRegistry::builtin().with(Arc::new(SandboxTool::new(
-            Arc::new(UnavailableBackend),
-            Arc::new(|| SandboxPrefs {
-                enabled: true,
-                backend: crate::settings::SandboxBackendChoice::ProcessContainer,
-            }),
-            std::env::temp_dir(),
-        )));
+        let tools = ToolRegistry::builtin()
+            .with(Arc::new(crate::agent::tools::memory::ProposeMemory::new(
+                crate::storage::Db::open_in_memory().unwrap(),
+                "c".into(),
+                "u".into(),
+            )))
+            .with(Arc::new(SandboxTool::new(
+                Arc::new(UnavailableBackend),
+                Arc::new(|| SandboxPrefs {
+                    enabled: true,
+                    backend: crate::settings::SandboxBackendChoice::ProcessContainer,
+                }),
+                std::env::temp_dir(),
+            )));
         let definitions = tools
             .all()
             .iter()

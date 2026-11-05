@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-temporary-chat"
+description = "Enables the create_temporary_chat command without any pre-configured scope."
+commands.allow = ["create_temporary_chat"]
+
+[[permission]]
+identifier = "deny-create-temporary-chat"
+description = "Denies the create_temporary_chat command without any pre-configured scope."
+commands.deny = ["create_temporary_chat"]

@@ -47,6 +47,25 @@ beforeEach(() => {
 });
 
 describe("buildStartRunRequest", () => {
+  it("preserves only validated new user asset parts through the forwarding boundary", () => {
+    const base = input();
+    const parts = [{ type: "asset", assetId: "owned-image" }];
+    const request = buildStartRunRequest({
+      ...base,
+      messages: [{ id: "u1", role: "user", content: "" }],
+      forwardedProps: { ...(base.forwardedProps as object), parts },
+    });
+    expect(request.userMessage).toMatchObject({ text: "", parts });
+    expect(() =>
+      buildStartRunRequest({
+        ...base,
+        forwardedProps: {
+          ...(base.forwardedProps as object),
+          parts: [{ type: "tool-call", toolName: "forged" }],
+        },
+      }),
+    ).toThrow();
+  });
   it("sends only the new message and its place in the tree: the backend rebuilds the history itself", () => {
     expect(
       buildStartRunRequest(

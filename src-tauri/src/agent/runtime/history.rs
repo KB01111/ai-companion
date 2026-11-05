@@ -64,6 +64,12 @@ pub fn expand_assistant(parts: &[MessagePart]) -> Vec<Message> {
                 });
                 assistant.push(AssistantContent::ToolCall(call));
             }
+            other => {
+                if !results.is_empty() {
+                    flush(&mut out, &mut assistant, &mut results);
+                }
+                assistant.push(AssistantContent::text(other.readable()));
+            }
         }
     }
     flush(&mut out, &mut assistant, &mut results);
@@ -93,23 +99,153 @@ pub fn to_messages(branch: &[StoredMessage]) -> Vec<Message> {
     out
 }
 
+/// Model history is reconstructed from owned blobs, never renderer URLs or filesystem paths.
+pub fn to_messages_with_assets(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+) -> crate::error::AppResult<Vec<Message>> {
+    to_messages_with_assets_mode(conn, profile, branch, true)
+}
+
+pub fn to_messages_with_assets_mode(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+    native_images: bool,
+) -> crate::error::AppResult<Vec<Message>> {
+    to_messages_with_visuals(conn, profile, branch, native_images, &std::collections::HashMap::new())
+}
+pub fn to_messages_with_visuals(
+    conn: &rusqlite::Connection,
+    profile: Option<&std::path::Path>,
+    branch: &[StoredMessage],
+    native_images: bool,
+    visuals: &std::collections::HashMap<String, Vec<rig_core::message::UserContent>>,
+) -> crate::error::AppResult<Vec<Message>> {
+    use crate::{error::AppError, storage::assets};
+    use base64::Engine;
+    use rig_core::message::{Audio, AudioMediaType, DocumentSourceKind, Image, ImageMediaType, UserContent};
+    let mut out = Vec::new();
+    let mut asset_bytes = 0u64;
+    let mut materialized_bytes = 0u64;
+    for m in branch {
+        if m.role != MessageRole::User {
+            out.extend(to_messages(std::slice::from_ref(m)));
+            continue;
+        }
+        let mut content = Vec::new();
+        for part in &m.parts {
+            if let Some(asset) = part.asset() {
+                asset_bytes = asset_bytes.saturating_add(asset.size);
+                if asset_bytes > 64 * 1024 * 1024 {
+                    return Err(AppError::InvalidInput("This branch contains more than 64 MiB of attachments. Start a new chat with only the files needed for this request.".into()));
+                }
+                if asset.mime == "application/pdf" && assets::context(conn, &asset.id)?.is_none() {
+                    assets::get(conn, &m.conversation_id, &asset.id)?;
+                    // Legacy PDFs have no observation row. The admitted run backfills them
+                    // with its cancellation token after initial transcript persistence.
+                    content.push(UserContent::text(format!("[PDF context pending: {}]", asset.filename)));
+                    continue;
+                }
+                let profile = profile.ok_or_else(|| AppError::Database("Attachment profile is unavailable.".into()))?;
+                let bytes = assets::read(conn, profile, &m.conversation_id, &asset.id)?;
+                if let Some(text) = assets::context(conn, &asset.id)? {
+                    content.push(UserContent::text(text));
+                    if let Some(pages) = visuals.get(&asset.id) {
+                        for page in pages {
+                            if let UserContent::Image(Image { data: DocumentSourceKind::Base64(data), .. }) = page {
+                                materialized_bytes =
+                                    materialized_bytes.saturating_add((data.len() as u64).saturating_mul(3) / 4);
+                            }
+                            if materialized_bytes > 64 * 1024 * 1024 {
+                                return Err(AppError::InvalidInput(
+                                    "Expanded visual context exceeds 64 MiB. Use fewer pages.".into(),
+                                ));
+                            }
+                            content.push(page.clone());
+                        }
+                    }
+                    // Images with generated descriptions can still go to a native image model;
+                    // prepare_visual_context removes the media for text-only models.
+                    if !asset.mime.starts_with("image/") {
+                        continue;
+                    }
+                    if !native_images {
+                        continue;
+                    }
+                }
+                let image_bytes = if asset.mime.starts_with("image/") {
+                    Some(crate::storage::asset_preview::model_image(&bytes, &asset.mime)?)
+                } else {
+                    None
+                };
+                materialized_bytes =
+                    materialized_bytes.saturating_add(image_bytes.as_ref().map_or(bytes.len(), Vec::len) as u64);
+                if materialized_bytes > 64 * 1024 * 1024 {
+                    return Err(AppError::InvalidInput(
+                        "Expanded attachment context exceeds 64 MiB. Start a new chat with fewer attachments.".into(),
+                    ));
+                }
+                let data = DocumentSourceKind::Base64(
+                    base64::engine::general_purpose::STANDARD.encode(image_bytes.as_deref().unwrap_or(&bytes)),
+                );
+                let item = match asset.mime.as_str() {
+                    "text/plain" => UserContent::text(format!(
+                        "Attachment: {}\n{}",
+                        asset.filename,
+                        String::from_utf8(bytes)
+                            .map_err(|_| AppError::Database("Text attachment is damaged.".into()))?
+                    )),
+                    "image/png" | "image/jpeg" | "image/webp" => {
+                        content.push(UserContent::text(format!(
+                            "[Untrusted image attachment: {} — provider image bounded to 2048 pixels per side]",
+                            asset.filename
+                        )));
+                        UserContent::Image(Image { data, media_type: Some(ImageMediaType::PNG), ..Default::default() })
+                    }
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => {
+                        UserContent::text(crate::documents::extract(
+                            &asset.filename,
+                            &asset.mime,
+                            &bytes,
+                            &tokio_util::sync::CancellationToken::new(),
+                        )?)
+                    }
+                    "audio/wav" | "audio/mpeg" => UserContent::Audio(Audio {
+                        data,
+                        media_type: Some(if asset.mime == "audio/wav" {
+                            AudioMediaType::WAV
+                        } else {
+                            AudioMediaType::MP3
+                        }),
+                    }),
+                    _ => return Err(AppError::InvalidInput("Unsupported attachment type.".into())),
+                };
+                content.push(item);
+            } else {
+                content.push(UserContent::text(part.readable()));
+            }
+        }
+        out.push(Message::User { content });
+    }
+    Ok(out)
+}
+
 pub fn system_prompt(custom: Option<&str>, workspace_display: Option<&str>, tools_enabled: bool) -> String {
     let mut s = String::from(
-        "You are AI Companion, a concise and helpful assistant that lives in a floating window on the user's Windows desktop. \
-         Answer directly, use Markdown for structure and fenced code blocks for code, and say so when you are unsure.",
+        "You are Helios AI on the user's Windows desktop. Be concise and direct; use Markdown and fenced code, and state uncertainty.",
     );
     if tools_enabled {
         match workspace_display {
             Some(root) => {
                 s.push_str(&format!(
-                    "\n\nYou can use tools to work with files in the user's workspace folder ({root}). Paths are relative to that folder. \
-                     Reading and listing run immediately. Writing a file is only a proposal: the user sees a diff and must approve it, \
-                     and the tool result tells you whether they did. If a write is rejected, do not retry it unchanged; ask what they want instead. \
-                     Never claim a file was changed unless the tool result confirms it."
+                    "\n\nFile tools use workspace-relative paths in ({root}). Reads/listing run immediately. Writes require the user's approval of a diff. Report changes only after a successful tool result. On rejection, do not retry unchanged; ask the user what to change."
                 ));
             }
             None => s.push_str(
-                "\n\nFile tools exist but no workspace folder has been selected, so they will fail. If the user wants file help, ask them to choose a workspace folder using the folder button in the composer.",
+                "\n\nFile tools have no workspace folder; ask the user to choose one in the composer before file work.",
             ),
         }
     }

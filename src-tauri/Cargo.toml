@@ -1,6 +1,6 @@
 [package]
-name = "ai-companion"
-version = "0.1.0"
+name = "helios-ai"
+version = "0.2.0"
 description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.88"
@@ -8,7 +8,7 @@ publish = false
 license = "MIT"
 
 [lib]
-name = "ai_companion_lib"
+name = "helios_ai_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
@@ -49,11 +49,21 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
 tokio-util = "0.7"
 futures-util = "0.3"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 keyring = "4.2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
 hex = "0.4"
+base64 = "0.22"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "multipart", "form"] }
+rmcp = { version = "=1.4.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+process-wrap = { version = "=9.1.1", default-features = false, features = ["tokio1", "job-object", "creation-flags", "kill-on-drop"] }
+sse-stream = "=0.2.6"
+cpal = "=0.17.3"
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+roxmltree = "=0.21.2"
 similar = "3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -63,8 +73,8 @@ regex = "1"
 dunce = "1"
 
 [target.'cfg(windows)'.dependencies]
-# Already part of Tauri's dependency tree; used for one narrow query (is a fullscreen app active?).
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_Storage_FileSystem"] }
+# Shared Windows APIs for window lifecycle, owned capture/OCR and the scoped UI Automation helper.
+windows = { version = "0.62", features = ["Win32_Storage_Xps", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Globalization", "Win32_Storage_FileSystem", "Data_Pdf", "Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Win32_Graphics_Gdi", "Win32_System_WinRT", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
 # Microsoft Execution Containers: in-process sandboxes for running commands the assistant proposes.
 mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
 
@@ -80,7 +90,6 @@ devtools = ["dep:tauri-plugin-devtools"]
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
 
 [dev-dependencies]
-base64 = "0.22"
 minisign-verify = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"

@@ -199,7 +199,7 @@ describe("App when startup fails", () => {
     render(<App />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(/could not start/i);
-    expect(alert).toHaveTextContent(/only works inside the AI Companion app/i);
+    expect(alert).toHaveTextContent(/only works inside the Helios AI app/i);
     expect(api.getSettings).not.toHaveBeenCalled();
     await waitFor(() => expect(api.appReady).toHaveBeenCalled());
   });

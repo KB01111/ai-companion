@@ -103,13 +103,13 @@ export function ModelSelector() {
       type="button"
       variant="ghost"
       size="sm"
-      className="no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+      className="group/model-trigger no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-accent-foreground"
       aria-label={`Model: ${label}. Change model`}
     >
       <Cpu className="size-3.5 shrink-0" />
       <span className="truncate">{label}</span>
       {provider && (
-        <span className="hidden text-muted-foreground/70 sm:inline">
+        <span className="hidden text-muted-foreground/70 group-hover/model-trigger:text-accent-foreground sm:inline">
           · {providerLabel(provider)}
         </span>
       )}
@@ -173,6 +173,11 @@ function PickerBody({
               conversation?.provider === nextProvider && conversation?.model === nextModel
                 ? (modelSettings?.contextWindow ?? null)
                 : null,
+            ...(conversation?.provider === nextProvider &&
+            conversation?.model === nextModel &&
+            modelSettings?.nativeAudio
+              ? { nativeAudio: modelSettings.nativeAudio }
+              : {}),
           });
           putConversation(updated);
           await loadSettings(); // the backend remembers the choice for new conversations
@@ -253,7 +258,7 @@ function PickerBody({
                 <CommandItem key={m.id} value={m.id} onSelect={() => void choose(browsing, m.id)}>
                   <span className="truncate">{m.name ?? m.id}</span>
                   {m.name && (
-                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">
+                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
                       {m.id}
                     </span>
                   )}
@@ -315,6 +320,8 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
   const temperature = conversation?.modelSettings.temperature ?? null;
   const maxTokens = conversation?.modelSettings.maxOutputTokens ?? null;
   const contextWindow = conversation?.modelSettings.contextWindow ?? null;
+  const nativeAudio = conversation?.modelSettings.nativeAudio;
+  const providerInfo = useProviders().find((p) => p.id === provider);
   const [error, setError] = useState<string>();
 
   const save = useCallback(
@@ -326,6 +333,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
             temperature,
             maxOutputTokens: maxTokens,
             contextWindow,
+            ...(nativeAudio ? { nativeAudio } : {}),
             ...next,
           }),
         );
@@ -334,7 +342,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
         setError(errorMessage(e));
       }
     },
-    [conversationId, provider, model, temperature, maxTokens, contextWindow],
+    [conversationId, provider, model, temperature, maxTokens, contextWindow, nativeAudio],
   );
 
   if (!provider || !model) return null;
@@ -426,6 +434,44 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
             <p role="alert" className="text-destructive">
               {error}
             </p>
+          )}
+          {provider === "openai" && providerInfo?.customEndpoint && (
+            <div className="space-y-1.5">
+              <p className="text-muted-foreground">
+                Declare only if this exact endpoint and model support OpenAI Chat Completions
+                WAV/MP3 input at no more than 10 input audio tokens per second. The declaration is
+                bound to this endpoint and model; changes require a new declaration. Otherwise use
+                Transcribe with OpenAI on the attachment.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void api
+                    .editContext(conversationId, { type: "declareNativeAudio", enabled: true })
+                    .then(() => api.getConversation(conversationId))
+                    .then(putConversation)
+                    .catch((e) => setError(errorMessage(e)));
+                }}
+              >
+                Declare compatible native audio
+              </Button>
+              {nativeAudio && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    void api
+                      .editContext(conversationId, { type: "declareNativeAudio", enabled: false })
+                      .then(() => api.getConversation(conversationId))
+                      .then(putConversation)
+                      .catch((e) => setError(errorMessage(e)));
+                  }}
+                >
+                  Remove audio declaration
+                </Button>
+              )}
+            </div>
           )}
         </div>
       )}

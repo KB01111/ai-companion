@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { descendants, desktopBusy } from "./owned-processes.mjs";
 test("desktop launch refuses any existing app or desktop driver", () => {
-  for (const name of ["ai-companion.exe", "tauri-driver.exe", "msedgedriver.exe"]) {
+  for (const name of [
+    "helios-ai.exe",
+    "ai-companion.exe",
+    "tauri-driver.exe",
+    "msedgedriver.exe",
+  ]) {
     assert.equal(desktopBusy([{ name }]), true);
   }
   assert.equal(desktopBusy([{ name: "notepad.exe" }]), false);

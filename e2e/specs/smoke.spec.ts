@@ -9,10 +9,7 @@ const handles = new Map<string, string>();
 const input = () => $("textarea[aria-label='Message input']");
 const reply = () => $("[data-role='assistant']");
 const settings = () => $("section[aria-label='Settings']");
-const binary = resolve(
-  process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
-  "release/ai-companion.exe",
-);
+const binary = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe");
 const images = resolve("docs/images/desktop-workspace-2026-11-02");
 
 async function select(role: "main" | "companion") {
@@ -84,7 +81,7 @@ async function stop() {
   else await $("button[aria-label='Stop generating']").click();
 }
 
-describe("AI Companion (two persistent native windows)", () => {
+describe("Helios AI (two persistent native windows)", () => {
   let fixture: Awaited<ReturnType<typeof mockProvider>>;
   before(async () => {
     fixture = await mockProvider();
@@ -121,7 +118,7 @@ describe("AI Companion (two persistent native windows)", () => {
     await select("main");
     await visible(true);
     await input().waitForDisplayed();
-    await expect(browser).toHaveTitle("AI Companion");
+    await expect(browser).toHaveTitle("Helios AI");
     await expect($("button[aria-label='Add Attachment']")).not.toExist();
     await expect($("input[type='file']")).not.toExist();
     await capture("main-empty");
@@ -362,10 +359,7 @@ describe("AI Companion (two persistent native windows)", () => {
       expect(approvalFixture.state().denied).toBe(true);
       expect(approvalFixture.state().leaked).toBe(false);
       expect(
-        await readFile(
-          resolve(process.env.AI_COMPANION_DATA_DIR!, "approval-workspace/.env"),
-          "utf8",
-        ),
+        await readFile(resolve(process.env.HELIOS_AI_DATA_DIR!, "approval-workspace/.env"), "utf8"),
       ).toBe("SYNTHETIC_SECRET_MUST_NOT_LEAVE_TEST");
     } finally {
       await approvalFixture.close();
@@ -395,12 +389,12 @@ describe("AI Companion (two persistent native windows)", () => {
   });
 
   it("retains the owned session for optional native tray/hotkey acceptance", async function () {
-    if (process.env.AI_COMPANION_NATIVE_ACCEPTANCE !== "1") return;
+    if (process.env.HELIOS_AI_NATIVE_ACCEPTANCE !== "1") return;
     this.timeout(1_200_000);
     await select("main");
     await openSettings();
     await settings().$("[role='tab']=General").click();
-    const profile = process.env.AI_COMPANION_E2E_DIR!;
+    const profile = process.env.HELIOS_AI_E2E_DIR!;
     await writeFile(
       join(profile, "native-ready.json"),
       JSON.stringify({ profile, binary, handles: Object.fromEntries(handles) }),

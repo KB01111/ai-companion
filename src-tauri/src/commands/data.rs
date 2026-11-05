@@ -29,7 +29,7 @@ async fn pick(
             let _ = tx.send(v);
         });
     } else {
-        dialog.add_filter("SQLite backup", &["sqlite", "db"]).pick_file(move |v| {
+        dialog.add_filter("Helios backup", &["zip", "sqlite", "db"]).pick_file(move |v| {
             let _ = tx.send(v);
         });
     }
@@ -39,21 +39,20 @@ async fn pick(
 async fn confirm(app: &AppHandle, window: &Arc<WindowState>, caller: &WebviewWindow, message: &str) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let _dialog_guard = window.native_dialog();
-    app.dialog()
-        .message(message)
-        .parent(caller)
-        .title("AI Companion data")
-        .buttons(MessageDialogButtons::OkCancel)
-        .show(move |v| {
+    app.dialog().message(message).parent(caller).title("Helios AI data").buttons(MessageDialogButtons::OkCancel).show(
+        move |v| {
             let _ = tx.send(v);
-        });
+        },
+    );
     rx.await.unwrap_or(false)
 }
 
-fn external_target(profile: &DataProfile, path: &std::path::Path) -> Result<(), AppError> {
+pub(super) fn external_target(profile: &DataProfile, path: &std::path::Path) -> Result<(), AppError> {
     // Never overwrite live database, journal, staged restore or internal recovery artifacts.
     let parent = path.parent().ok_or_else(|| AppError::InvalidInput("Choose a file location.".into()))?;
-    if dunce::canonicalize(parent)? == dunce::canonicalize(&profile.0)? {
+    if dunce::canonicalize(parent)?.starts_with(dunce::canonicalize(&profile.0)?)
+        || (path.exists() && dunce::canonicalize(path)?.starts_with(dunce::canonicalize(&profile.0)?))
+    {
         return Err(AppError::InvalidInput("Save exports outside the app data folder.".into()));
     }
     Ok(())
@@ -69,6 +68,12 @@ pub async fn export_conversation(
     caller: WebviewWindow,
     id: String,
 ) -> CmdResult<bool> {
+    if db.is_temporary(&id) {
+        return Err(AppError::InvalidInput(
+            "Temporary transcripts cannot be exported. Copy any text you want to keep before closing.".into(),
+        )
+        .into());
+    }
     let window = window.state(caller.label());
     if !confirm(
         &app,
@@ -98,6 +103,10 @@ pub async fn export_conversation(
                     crate::storage::models::MessagePart::ToolCall { tool_name, result, .. } => {
                         text.push_str(&format!("Tool: {tool_name}\n\n{}\n\n", result.unwrap_or_default()))
                     }
+                    other => {
+                        text.push_str(&other.readable());
+                        text.push_str("\n\n");
+                    }
                 }
             }
         }
@@ -118,11 +127,12 @@ pub async fn backup_data(
 ) -> CmdResult<bool> {
     let window = window.state(caller.label());
     if !confirm(&app,&window,&caller,"Backups contain unencrypted conversations and settings. API keys remain in Credential Manager and are not included.").await{return Ok(false);}
-    let Some(path) = pick(&app, &window, &caller, Some("companion-backup.sqlite")).await else {
+    let Some(path) = pick(&app, &window, &caller, Some("helios-backup.zip")).await else {
         return Ok(false);
     };
     external_target(&profile, &path)?;
-    db.call(move |c| recovery::backup_to(c, &path)).await?;
+    let directory = profile.0.clone();
+    db.call(move |c| crate::storage::backup::write_complete(c, &directory, &path)).await?;
     Ok(true)
 }
 
@@ -142,7 +152,7 @@ pub async fn restore_data(
     if !confirm(&app,&window,&caller,"Restore this backup and restart? Current data will be kept as pre-restore.sqlite. Restored workspace permissions will be cleared. API keys are unchanged.").await{return Ok(false);}
     runtime.prepare_data_change().await?;
     let dir = profile.0.clone();
-    let result = tokio::task::spawn_blocking(move || recovery::stage_restore(&dir, &path))
+    let result = tokio::task::spawn_blocking(move || crate::storage::backup::stage_complete(&dir, &path))
         .await
         .map_err(|e| AppError::Internal(e.to_string()))
         .and_then(|v| v);
@@ -155,8 +165,10 @@ pub async fn restore_data(
 
 #[tauri::command]
 #[specta::specta]
+#[allow(clippy::too_many_arguments)] // Seven arguments are injected native context; only delete_credentials is IPC data.
 pub async fn reset_data(
     app: AppHandle,
+    db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     secrets: State<'_, Secrets>,
@@ -176,6 +188,7 @@ pub async fn reset_data(
     runtime.prepare_data_change().await?;
     let result = async {
         if delete_credentials {
+            crate::integrations::delete_credentials(&db, &*secrets.0)?;
             delete_provider_credentials(&*secrets.0)?;
         }
         let dir = profile.0.clone();
@@ -214,4 +227,20 @@ pub async fn export_diagnostics(
     );
     recovery::atomic_write(&path, &serde_json::to_vec_pretty(&report).map_err(AppError::from)?)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transfer_targets_reject_the_entire_profile_subtree() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("assets")).unwrap();
+        let profile = DataProfile(root.path().to_path_buf());
+        assert!(external_target(&profile, &root.path().join("companion.db")).is_err());
+        assert!(external_target(&profile, &root.path().join("assets").join("blob")).is_err());
+        assert!(external_target(&profile, &root.path().join("assets").join("..").join("file")).is_err());
+        assert!(external_target(&profile, &outside.path().join("safe.zip")).is_ok());
+    }
 }

@@ -55,7 +55,7 @@ export function Companion() {
   // Remember which conversation is open so the next launch continues it.
   useEffect(() => {
     const key = conversationSelectionKey();
-    if (remoteId && remoteId !== settingsStore.get()[key]) {
+    if (remoteId && !remoteId.startsWith("temporary-") && remoteId !== settingsStore.get()[key]) {
       void updateSettings({ [key]: remoteId }).catch(() => undefined);
     }
   }, [remoteId]);

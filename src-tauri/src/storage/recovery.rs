@@ -62,6 +62,9 @@ fn resume_restore(profile: &Path) -> AppResult<bool> {
     let transaction: RestoreTransaction = serde_json::from_slice(&fs::read(journal)?)?;
     let primary = profile.join("companion.db");
     if primary.exists() && file_hash(&primary)? == transaction.primary_sha256 {
+        let installed = Connection::open_with_flags(&primary, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        super::backup::verify_assets(&installed, profile)?;
+        drop(installed);
         finish_restore(profile)?;
         return Ok(true);
     }
@@ -76,6 +79,7 @@ fn resume_restore(profile: &Path) -> AppResult<bool> {
     }
     let prepared = Connection::open_with_flags(&ready, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     validate(&prepared)?;
+    super::backup::verify_assets(&prepared, profile)?;
     drop(prepared);
     for suffix in ["-wal", "-shm"] {
         let sidecar = profile.join(format!("companion.db{suffix}"));
@@ -126,7 +130,7 @@ pub fn atomic_write(target: &Path, content: &[u8]) -> AppResult<()> {
     result
 }
 
-fn atomic_copy(source: &Path, target: &Path) -> AppResult<()> {
+pub(super) fn atomic_copy(source: &Path, target: &Path) -> AppResult<()> {
     let temp = temporary(target);
     let result = (|| {
         let mut dest = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
@@ -216,6 +220,7 @@ pub fn stage_restore(profile: &Path, source: &Path) -> AppResult<()> {
     }
     let source = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     validate(&source)?;
+    super::backup::verify_assets(&source, profile)?;
     backup_to(&source, &profile.join("restore-pending.sqlite"))?;
     drop(source);
     // Explicit recovery replaces an earlier pending reset, including a damaged reset stage.
@@ -236,6 +241,7 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
     if !staged.exists() {
         return Ok(());
     }
+    super::backup::cleanup_staging(profile)?;
     let conn = Connection::open_with_flags(&staged, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     validate(&conn)?;
     drop(conn);
@@ -271,6 +277,15 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
     if scratch.exists() {
         fs::remove_dir_all(scratch)?;
     }
+    let assets = profile.join("assets");
+    if assets.exists() {
+        if fs::symlink_metadata(&assets)?.file_type().is_symlink()
+            || !dunce::canonicalize(&assets)?.starts_with(dunce::canonicalize(profile)?)
+        {
+            return Err(AppError::Security("Asset folder leaves the data profile.".into()));
+        }
+        fs::remove_dir_all(assets)?;
+    }
     for entry in fs::read_dir(profile)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -293,6 +308,14 @@ pub fn retain_operational(conn: &Connection, now: i64) -> AppResult<()> {
     tx.execute("DELETE FROM approvals WHERE (requested_at < ?1 OR run_id IN (SELECT id FROM runs WHERE started_at < ?1)) AND run_id NOT IN (SELECT id FROM runs WHERE status='running')",[before])?;
     tx.execute("DELETE FROM tool_executions WHERE (started_at < ?1 OR run_id IN (SELECT id FROM runs WHERE started_at < ?1)) AND run_id NOT IN (SELECT id FROM runs WHERE status='running')",[before])?;
     tx.execute("DELETE FROM runs WHERE started_at < ?1 AND status != 'running'", [before])?;
+    tx.execute(
+        "DELETE FROM schedule_runs WHERE created_at < ?1 AND status NOT IN ('claimed','running','awaitingApproval')",
+        [before],
+    )?;
+    tx.execute(
+        "DELETE FROM capability_jobs WHERE updated_at < ?1 AND json_extract(state_json,'$.status') != 'running'",
+        [before],
+    )?;
     tx.commit()?;
     Ok(())
 }
@@ -316,7 +339,10 @@ pub fn apply_staged_restore(profile: &Path) -> AppResult<()> {
     apply_staged_restore_with(profile, || Ok(()))
 }
 
-fn apply_staged_restore_with(profile: &Path, after_install: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
+pub(super) fn apply_staged_restore_with(
+    profile: &Path,
+    after_install: impl FnOnce() -> AppResult<()>,
+) -> AppResult<()> {
     if resume_restore(profile)? {
         return Ok(());
     }
@@ -346,11 +372,8 @@ fn apply_restore_copy(
     let db = Db::open(working)?;
     db.with(|c| {
         validate(c)?;
-        let tx = c.transaction()?;
-        tx.execute("UPDATE conversations SET workspace_path=NULL", [])?;
-        tx.execute("DELETE FROM approvals", [])?;
-        tx.execute("DELETE FROM tool_executions", [])?;
-        tx.commit()?;
+        super::backup::verify_assets(c, profile)?;
+        clear_restored_permissions(c)?;
         Ok(())
     })?;
     let primary = profile.join("companion.db");
@@ -401,9 +424,38 @@ fn apply_restore_copy(
     finish_restore(profile)
 }
 
+fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
+    let tx = c.transaction()?;
+    tx.execute("UPDATE conversations SET workspace_path=NULL", [])?;
+    tx.execute("DELETE FROM approvals", [])?;
+    tx.execute("DELETE FROM tool_executions", [])?;
+    for (table,sql) in [
+        ("mcp_connectors","UPDATE mcp_connectors SET config_json=json_set(config_json,'$.enabled',json('false'))"),
+        ("local_schedules","UPDATE local_schedules SET config_json=json_set(config_json,'$.paused',json('true'),'$.catchUp',json('false'))"),
+        ("schedule_runs","UPDATE schedule_runs SET status=CASE WHEN status IN ('claimed','running','awaitingApproval') THEN 'interruptedInspect' ELSE status END,job_id=NULL"),
+    ] {
+        let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0))?;
+        if exists{tx.execute(sql,[])?;}
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restore_disables_connectors_pauses_schedules_and_rolls_back_all_permissions() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c|{super::super::conversations::create(c,"restore-owner",None,None,Some("owned-workspace"))?;c.execute("INSERT INTO mcp_connectors VALUES('connector','{\"enabled\":true,\"tools\":[]}')",[])?;c.execute("INSERT INTO local_schedules VALUES('schedule','restore-owner','{\"paused\":false,\"catchUp\":true}')",[])?;c.execute("INSERT INTO schedule_runs VALUES('run','schedule','restore-owner',0,'awaitingApproval',0,'old-job')",[])?;c.execute_batch("CREATE TRIGGER reject_restore_schedule BEFORE UPDATE ON local_schedules BEGIN SELECT RAISE(FAIL,'owned restore failure'); END;")?;assert!(clear_restored_permissions(c).is_err());assert_eq!(c.query_row("SELECT workspace_path FROM conversations WHERE id='restore-owner'",[],|r|r.get::<_,String>(0))?,"owned-workspace");assert!(c.query_row("SELECT json_extract(config_json,'$.enabled') FROM mcp_connectors",[],|r|r.get::<_,bool>(0))?);c.execute_batch("DROP TRIGGER reject_restore_schedule")?;clear_restored_permissions(c)?;assert!(!c.query_row("SELECT json_extract(config_json,'$.enabled') FROM mcp_connectors",[],|r|r.get::<_,bool>(0))?);let state:(bool,bool)=c.query_row("SELECT json_extract(config_json,'$.paused'),json_extract(config_json,'$.catchUp') FROM local_schedules",[],|r|Ok((r.get(0)?,r.get(1)?)))?;assert_eq!(state,(true,false));let run:(String,Option<String>)=c.query_row("SELECT status,job_id FROM schedule_runs",[],|r|Ok((r.get(0)?,r.get(1)?)))?;assert_eq!(run,("interruptedInspect".into(),None));Ok(())}).unwrap();
+    }
+    #[test]
+    fn restore_permission_clear_accepts_legacy_schema_without_integration_tables() {
+        let mut c = Connection::open_in_memory().unwrap();
+        super::super::migrate(&mut c, &MIGRATIONS[..9]).unwrap();
+        assert_eq!(c.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0)).unwrap(), 9);
+        clear_restored_permissions(&mut c).unwrap();
+    }
     use crate::storage::{conversations, Db};
 
     #[test]
@@ -700,7 +752,7 @@ mod tests {
         let primary = dir.path().join("companion.db");
         let db = Db::open_with_migrations(&primary, &crate::storage::MIGRATIONS[..1]).unwrap();
         db.with(|c| {
-            conversations::create(c, "kept", None, None, None)?;
+            c.execute("INSERT INTO conversations(id,created_at,updated_at) VALUES('kept',1,1)", [])?;
             Ok(())
         })
         .unwrap();

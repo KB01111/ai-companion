@@ -24,9 +24,16 @@ import {
 import { api } from "@/lib/tauri";
 
 import { fromBackendParts } from "./run-content";
+import { storedAttachments } from "./asset-attachments";
+import { loadPagedHistory, rememberDisplayedBoundary } from "./paged-history";
+import { closedTemporaryChats } from "./temporary-lifecycle";
 
 /** assistant-ui hands out a local id until a thread is initialised; map it to the conversation. */
 const localToRemote = new Map<string, string>();
+closedTemporaryChats.subscribe(() => {
+  for (const [local, remote] of localToRemote)
+    if (closedTemporaryChats.get().has(remote)) localToRemote.delete(local);
+});
 
 export function resolveConversationId(threadId: string | undefined): string | undefined {
   return threadId === undefined ? undefined : (localToRemote.get(threadId) ?? threadId);
@@ -72,15 +79,20 @@ export function statusOf(
 }
 
 export function toRepository(snapshot: ThreadSnapshot): ExportedMessageRepository {
+  rememberDisplayedBoundary(snapshot);
+  const included = new Set(snapshot.messages.map((m) => m.id));
   const items = snapshot.messages.map((m) => ({
-    parentId: m.parentId,
+    parentId: m.parentId && included.has(m.parentId) ? m.parentId : null,
     message:
       m.role === "user"
         ? ({
             id: m.id,
             role: "user",
             createdAt: new Date(m.createdAt),
-            content: fromBackendParts(m.parts).filter((p) => p.type === "text"),
+            content: fromBackendParts(m.parts.filter((p) => p.type !== "asset")).filter(
+              (p) => p.type !== "tool-call",
+            ),
+            attachments: storedAttachments(m.parts),
           } as const)
         : ({
             id: m.id,
@@ -99,7 +111,7 @@ export function createHistoryAdapter(getRemoteId: () => string | undefined): Thr
     async load() {
       const id = getRemoteId();
       if (!id) return { messages: [] };
-      const snapshot = await api.loadThread(id);
+      const snapshot = await loadPagedHistory(id);
       putConversation(snapshot.conversation);
       return toRepository(snapshot);
     },
@@ -133,6 +145,7 @@ export const threadListAdapter: RemoteThreadListAdapter = {
         status: "regular" as const,
         remoteId: c.id,
         title: c.title,
+        lastMessageAt: new Date(c.lastMessageAt ?? c.createdAt),
       })),
     };
   },
@@ -151,10 +164,15 @@ export const threadListAdapter: RemoteThreadListAdapter = {
     if (known) putConversation({ ...known, title });
   },
 
-  archive() {
-    return Promise.reject(
-      new Error("Archiving is not supported. Delete the conversation instead."),
-    );
+  async archive(remoteId) {
+    await api.setConversationArchived(remoteId, true);
+    const known = getConversation(remoteId);
+    if (known) putConversation({ ...known, archived: true });
+  },
+  async unarchive(remoteId) {
+    await api.setConversationArchived(remoteId, false);
+    const known = getConversation(remoteId);
+    if (known) putConversation({ ...known, archived: false });
   },
 
   async delete(remoteId) {
@@ -163,9 +181,15 @@ export const threadListAdapter: RemoteThreadListAdapter = {
   },
 
   async fetch(threadId) {
+    if (closedTemporaryChats.get().has(threadId)) throw new Error("Temporary chat has closed.");
     const conversation = await api.getConversation(threadId);
     putConversation(conversation);
-    return { status: "regular" as const, remoteId: conversation.id, title: conversation.title };
+    return {
+      status: conversation.archived ? ("archived" as const) : ("regular" as const),
+      remoteId: conversation.id,
+      title: conversation.title,
+      lastMessageAt: new Date(conversation.lastMessageAt ?? conversation.createdAt),
+    };
   },
 
   // Titles are derived by the backend when the first run ends; this just reports that title.

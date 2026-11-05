@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-research-action"
+description = "Enables the research_action command without any pre-configured scope."
+commands.allow = ["research_action"]
+
+[[permission]]
+identifier = "deny-research-action"
+description = "Denies the research_action command without any pre-configured scope."
+commands.deny = ["research_action"]

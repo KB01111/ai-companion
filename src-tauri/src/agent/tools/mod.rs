@@ -5,7 +5,12 @@
 //! (`Gate`), and `execute` performs the effect from the *prepared* parameters only, re-checking
 //! every precondition because the world may have changed while the user was deciding.
 
+pub mod analysis;
+pub mod automation;
 pub mod fs;
+pub mod images;
+pub mod memory;
+pub mod research;
 pub mod sandbox;
 
 use std::sync::Arc;
@@ -190,6 +195,16 @@ pub fn hash_params(params: &Value) -> String {
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
+    /// Remote definitions contain variable, untrusted metadata and keep the full byte bound.
+    fn definition_is_static(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        self.spec().name
+    }
+    fn description(&self) -> &str {
+        self.spec().description
+    }
 
     /// Whether the tool can run right now. Unavailable tools are not offered to the model;
     /// `prepare` still refuses them, in case settings changed mid-run.
@@ -225,7 +240,7 @@ impl ToolRegistry {
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools.iter().find(|t| t.spec().name == name).cloned()
+        self.tools.iter().find(|t| t.name() == name).cloned()
     }
 
     pub fn all(&self) -> &[Arc<dyn Tool>] {
@@ -238,7 +253,11 @@ impl ToolRegistry {
             .filter(|t| t.available())
             .map(|t| {
                 let s = t.spec();
-                ToolInfo { name: s.name.to_string(), description: s.description.to_string(), permission: s.permission }
+                ToolInfo {
+                    name: t.name().to_string(),
+                    description: t.description().to_string(),
+                    permission: s.permission,
+                }
             })
             .collect()
     }

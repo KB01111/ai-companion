@@ -31,6 +31,28 @@ function ToolMessage({ children }: { children: ReactNode }) {
   );
 }
 const render = (children: ReactNode) => renderTesting(<ToolMessage>{children}</ToolMessage>);
+it("shows readable persisted research sources without expanding raw JSON", () => {
+  render(
+    <ToolCard
+      {...props({
+        toolName: "tavily_search",
+        result: {
+          sources: [
+            {
+              url: "https://example.com/source",
+              title: "Evidence source",
+              excerpt: "Bounded evidence",
+              retrievedAt: 1762185000000,
+            },
+          ],
+        },
+      })}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Evidence source" })).toBeInTheDocument();
+  expect(screen.getByText("Bounded evidence")).toBeInTheDocument();
+  expect(document.querySelector("img")).toBeNull();
+});
 const props = (over: Partial<Props>): Props =>
   ({
     type: "tool-call",

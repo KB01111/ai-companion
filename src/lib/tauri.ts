@@ -6,7 +6,8 @@
  * All native calls go through this module, which keeps the rest of the UI free of IPC details and
  * gives tests a single seam to mock.
  */
-import { commands, type CommandError, type ErrorCode } from "@/bindings";
+import { commands, type CommandError, type ErrorCode, type AgentEvent } from "@/bindings";
+import { Channel } from "@tauri-apps/api/core";
 
 /** Whether the page is running inside the desktop app (Tauri injects its IPC bridge). */
 export function hasNativeBackend(): boolean {
@@ -41,6 +42,93 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  automationState: (conversationId: string) => unwrap(commands.automationState(conversationId)),
+  automationWindows: (conversationId: string) => unwrap(commands.automationWindows(conversationId)),
+  automationControl: (
+    conversationId: string,
+    action: Parameters<typeof commands.automationControl>[1],
+  ) => unwrap(commands.automationControl(conversationId, action)),
+  automationPreview: (
+    conversationId: string,
+    action: Parameters<typeof commands.automationPreview>[1],
+  ) => unwrap(commands.automationPreview(conversationId, action)),
+  integrationState: () => unwrap(commands.integrationState()),
+  integrationAction: (action: Parameters<typeof commands.integrationAction>[0]) =>
+    unwrap(commands.integrationAction(action)),
+  scheduleState: () => unwrap(commands.scheduleState()),
+  scheduleAction: (action: Parameters<typeof commands.scheduleAction>[0]) =>
+    unwrap(commands.scheduleAction(action)),
+  analysisRuntimeStatus: () => unwrap(commands.analysisRuntimeStatus()),
+  installAnalysisRuntime: () => unwrap(commands.installAnalysisRuntime()),
+  analysisAction: (
+    conversationId: string,
+    request: Parameters<typeof commands.analysisAction>[1],
+  ) => unwrap(commands.analysisAction(conversationId, request)),
+  artifactPage: (conversationId: string, after: string | null, images: boolean) =>
+    unwrap(commands.artifactPage(conversationId, after, images)),
+  artifactVersions: (conversationId: string, id: string, before: number | null) =>
+    unwrap(commands.artifactVersions(conversationId, id, before)),
+  reviseArtifact: (
+    conversationId: string,
+    id: string,
+    baseVersion: number,
+    revision: Parameters<typeof commands.reviseArtifact>[3],
+  ) => unwrap(commands.reviseArtifact(conversationId, id, baseVersion, revision)),
+  imageAction: (conversationId: string, request: Parameters<typeof commands.imageAction>[1]) =>
+    unwrap(commands.imageAction(conversationId, request)),
+  imageGallery: (conversationId: string) => unwrap(commands.imageGallery(conversationId)),
+  listAudioDevices: () => unwrap(commands.listAudioDevices()),
+  listVoiceSessions: () => commands.listVoiceSessions(),
+  voiceControl: (id: string, action: Parameters<typeof commands.voiceControl>[1]) =>
+    unwrap(commands.voiceControl(id, action)),
+  startVoice: (
+    conversationId: string,
+    options: Parameters<typeof commands.startVoice>[1],
+    onEvent: (event: AgentEvent) => void,
+  ) => {
+    const channel = new Channel<AgentEvent>();
+    channel.onmessage = onEvent;
+    return unwrap(commands.startVoice(conversationId, options, channel));
+  },
+  getContext: (id: string) => unwrap(commands.getContext(id)),
+  editContext: (id: string, action: Parameters<typeof commands.editContext>[1]) =>
+    unwrap(commands.editContext(id, action)),
+  createTemporaryChat: () => unwrap(commands.createTemporaryChat()),
+  closeTemporaryChats: () => unwrap(commands.closeTemporaryChats()),
+  researchAction: (conversationId: string, input: string, extract: boolean) =>
+    unwrap(commands.researchAction(conversationId, input, extract)),
+  describeAttachment: (conversationId: string, id: string) =>
+    unwrap(commands.describeAttachment(conversationId, id)),
+  captureScreenshot: (conversationId: string) => unwrap(commands.captureScreenshot(conversationId)),
+  getCapabilityProfile: () => unwrap(commands.getCapabilityProfile()),
+  testCapabilityService: (
+    service: Parameters<typeof commands.testCapabilityService>[0],
+    key: string | null,
+  ) => unwrap(commands.testCapabilityService(service, key)),
+  saveCapabilityService: (
+    service: Parameters<typeof commands.saveCapabilityService>[0],
+    key: string | null,
+    visionModel: string | null,
+  ) => unwrap(commands.saveCapabilityService(service, key, visionModel)),
+  removeCapabilityKey: (service: Parameters<typeof commands.removeCapabilityKey>[0]) =>
+    unwrap(commands.removeCapabilityKey(service)),
+  listCapabilityJobs: () => unwrap(commands.listCapabilityJobs()),
+  cancelCapabilityJob: (id: string) => unwrap(commands.cancelCapabilityJob(id)),
+  resolveCapabilitySave: (id: string, discard: boolean) =>
+    unwrap(commands.resolveCapabilitySave(id, discard)),
+  importAssetBytes: (conversationId: string, filename: string, bytes: number[]) =>
+    unwrap(commands.importAssetBytes(conversationId, filename, bytes)),
+  pickAsset: (conversationId: string) => unwrap(commands.pickAsset(conversationId)),
+  readAsset: (conversationId: string, id: string, offset: number) =>
+    unwrap(commands.readAsset(conversationId, id, offset)),
+  readAssetPreview: (conversationId: string, id: string) =>
+    unwrap(commands.readAssetPreview(conversationId, id)),
+  readAssetContext: (conversationId: string, id: string) =>
+    unwrap(commands.readAssetContext(conversationId, id)),
+  transcribeAttachment: (conversationId: string, id: string) =>
+    unwrap(commands.transcribeAttachment(conversationId, id)),
+  exportAsset: (conversationId: string, id: string) =>
+    unwrap(commands.exportAsset(conversationId, id)),
   appReady: () => commands.appReady(),
   setNavigationReady: (ready: boolean) => commands.setNavigationReady(ready),
   getAppInfo: () => unwrap(commands.getAppInfo()),
@@ -79,6 +167,20 @@ export const api = {
   listConversations: (query: string | null = null) => unwrap(commands.listConversations(query)),
   conversationPage: (query: string | null = null, after: string | null = null) =>
     unwrap(commands.conversationPage(query, after)),
+  archivedConversationPage: (after: string | null = null) =>
+    unwrap(commands.archivedConversationPage(after)),
+  setConversationArchived: (id: string, archived: boolean) =>
+    unwrap(commands.setConversationArchived(id, archived)),
+  setConversationPinned: (id: string, pinned: boolean) =>
+    unwrap(commands.setConversationPinned(id, pinned)),
+  selectBranch: (id: string, headId: string) => unwrap(commands.selectBranch(id, headId)),
+  forkConversation: (id: string, headId: string) => unwrap(commands.forkConversation(id, headId)),
+  loadBranchPage: (
+    id: string,
+    headId: string | null = null,
+    before: string | null = null,
+    limit: number | null = null,
+  ) => unwrap(commands.loadBranchPage(id, headId, before, limit)),
   getConversation: (id: string) => unwrap(commands.getConversation(id)),
   exportConversation: (id: string) => unwrap(commands.exportConversation(id)),
   backupData: () => unwrap(commands.backupData()),

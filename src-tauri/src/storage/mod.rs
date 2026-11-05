@@ -1,9 +1,15 @@
 //! SQLite persistence. The Rust core is the only code that touches the database; the frontend
 //! can only call narrow, typed commands.
 
+pub mod artifacts;
+pub mod asset_preview;
+pub mod assets;
 pub mod audit;
+pub mod backup;
+pub mod context;
 pub mod conversations;
 pub mod diagnostics;
+pub mod ephemeral;
 pub mod kv;
 pub mod messages;
 pub mod models;
@@ -32,6 +38,26 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "history_ownership",
         sql: include_str!("../../migrations/0002_history_ownership.sql"),
     },
+    Migration { version: 3, name: "chat_navigation", sql: include_str!("../../migrations/0003_chat_navigation.sql") },
+    Migration { version: 4, name: "content", sql: include_str!("../../migrations/0004_content.sql") },
+    Migration { version: 5, name: "capability_jobs", sql: include_str!("../../migrations/0005_capability_jobs.sql") },
+    Migration { version: 6, name: "asset_context", sql: include_str!("../../migrations/0006_asset_context.sql") },
+    Migration {
+        version: 7,
+        name: "pdf_context_state",
+        sql: include_str!("../../migrations/0007_pdf_context_state.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "workspace_context",
+        sql: include_str!("../../migrations/0008_workspace_context.sql"),
+    },
+    Migration { version: 9, name: "artifacts", sql: include_str!("../../migrations/0009_artifacts.sql") },
+    Migration {
+        version: 10,
+        name: "integrations_schedules",
+        sql: include_str!("../../migrations/0010_integrations_schedules.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {
@@ -41,6 +67,8 @@ pub fn now_ms() -> i64 {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    pub(crate) ephemeral: Arc<Mutex<std::collections::HashMap<String, ephemeral::Temporary>>>,
+    pub(crate) ephemeral_root: Option<std::path::PathBuf>,
 }
 
 impl Db {
@@ -75,7 +103,7 @@ impl Db {
              PRAGMA busy_timeout = 5000;",
         )?;
         migrate(&mut conn, migrations)?;
-        Ok(Self { conn: Arc::new(Mutex::new(conn)) })
+        Ok(Self { conn: Arc::new(Mutex::new(conn)), ephemeral: Default::default(), ephemeral_root: None })
     }
 
     /// Run a closure with the connection on the current thread.
@@ -200,7 +228,7 @@ mod tests {
         let path = dir.path().join("app.db");
         let db = Db::open_with_migrations(&path, &MIGRATIONS[..1]).unwrap();
         db.with(|c| {
-            conversations::create(c, "kept", None, None, None)?;
+            c.execute("INSERT INTO conversations(id,created_at,updated_at) VALUES('kept',1,1)", [])?;
             audit::tool_started(c, "orphan", "missing-run", "missing-chat", "call", "read", "path")?;
             audit::approval_requested(
                 c,

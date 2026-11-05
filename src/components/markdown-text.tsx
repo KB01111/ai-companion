@@ -10,6 +10,11 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { type FC, memo, useMemo, useRef } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon } from "@phosphor-icons/react/dist/csr/Check";
@@ -24,6 +29,22 @@ type MarkdownTextProps = Partial<TextMessagePartProps> & {
   components?: Parameters<typeof memoizeMarkdownComponents>[0];
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"];
 };
+
+const remarkPlugins: MarkdownTextPrimitiveProps["remarkPlugins"] = [remarkGfm, remarkMath];
+const rehypePlugins: MarkdownTextPrimitiveProps["rehypePlugins"] = [
+  [
+    rehypeSanitize,
+    {
+      ...defaultSchema,
+      attributes: {
+        ...defaultSchema.attributes,
+        code: [["className", /^language-./, "math-inline", "math-display"]],
+      },
+    },
+  ],
+  [rehypeHighlight, { detect: false, ignoreMissing: true }],
+  [rehypeKatex, { trust: false, strict: "ignore", maxSize: 20, maxExpand: 1000 }],
+];
 
 const useShallowStable = <T extends Record<string, unknown> | undefined>(value: T): T => {
   const ref = useRef(value);
@@ -52,7 +73,9 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
 
   return (
     <MarkdownTextPrimitive
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      skipHtml
       className="aui-md"
       components={markdownComponents}
       componentsByLanguage={stableComponentsByLanguage}
@@ -138,7 +161,7 @@ const defaultComponents = memoizeMarkdownComponents({
   a: ({ className, ...props }) => (
     <ExternalLink
       className={cn(
-        "aui-md-a text-primary hover:text-primary/80 underline underline-offset-2",
+        "aui-md-a text-link hover:text-link/80 underline underline-offset-2",
         className,
       )}
       {...props}

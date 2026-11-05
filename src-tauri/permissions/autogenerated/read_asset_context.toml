@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-asset-context"
+description = "Enables the read_asset_context command without any pre-configured scope."
+commands.allow = ["read_asset_context"]
+
+[[permission]]
+identifier = "deny-read-asset-context"
+description = "Denies the read_asset_context command without any pre-configured scope."
+commands.deny = ["read_asset_context"]

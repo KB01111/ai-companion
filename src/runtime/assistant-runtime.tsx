@@ -13,7 +13,8 @@ import {
 } from "@assistant-ui/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
-import { api } from "@/lib/tauri";
+import { loadPagedHistory } from "./paged-history";
+import { createAssetAdapter } from "./asset-attachments";
 
 import { tauriChatModel } from "./tauri-adapter";
 import {
@@ -24,6 +25,8 @@ import {
 } from "./thread-adapters";
 import { UnsavedAnswers } from "./UnsavedAnswers";
 import { SharedRuntimeSync } from "./SharedRuntimeSync";
+import { CapabilityJobs } from "./CapabilityJobs";
+import { ScheduledWork } from "./ScheduledWork";
 
 /** Per-thread adapters. The thread id is resolved lazily so it follows thread switches. */
 function useThreadAdapters() {
@@ -31,6 +34,11 @@ function useThreadAdapters() {
   return useMemo(
     () => ({
       history: createHistoryAdapter(() => aui.threadListItem().getState().remoteId),
+      attachments: createAssetAdapter(
+        async () =>
+          aui.threadListItem().getState().remoteId ??
+          (await aui.threadListItem().initialize()).remoteId,
+      ),
     }),
     [aui],
   );
@@ -67,12 +75,14 @@ export function AssistantRuntime({ children, threadId, onThreadIdChange }: Assis
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <SharedRuntimeSync runtime={runtime} />
+      <CapabilityJobs />
+      <ScheduledWork />
       {children}
       <UnsavedAnswers
         onResolved={async (answer) => {
           const id = answer.message.conversationId;
           if (resolveConversationId(currentThread.current) !== id) return;
-          const snapshot = await api.loadThread(id);
+          const snapshot = await loadPagedHistory(id);
           if (
             resolveConversationId(currentThread.current) === id &&
             !runtime.thread.getState().isRunning

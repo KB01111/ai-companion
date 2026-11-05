@@ -25,7 +25,7 @@ type Boot =
 async function bootstrap(): Promise<string | undefined> {
   if (!hasNativeBackend()) {
     throw new Error(
-      "This page only works inside the AI Companion app. Start the app instead of opening the page in a browser.",
+      "This page only works inside the Helios AI app. Start the app instead of opening the page in a browser.",
     );
   }
   const settings = await loadSettings();
@@ -76,7 +76,7 @@ function StartupFailure({ message, onRetry }: { message: string; onRetry: () => 
         role="alert"
         className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
       >
-        <p className="text-sm font-medium">AI Companion could not start</p>
+        <p className="text-sm font-medium">Helios AI could not start</p>
         <p className="max-w-md text-xs text-muted-foreground">{message}</p>
         <div className="no-drag flex gap-2">
           <Button size="sm" onClick={onRetry}>

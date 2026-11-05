@@ -33,6 +33,7 @@ vi.mock("@/lib/tauri", () => ({
 }));
 
 import { CANCEL_GRACE_MS, isTerminal, streamRun } from "./rust-run";
+import { forgetTemporaryChat } from "./temporary-lifecycle";
 
 const request: StartRunRequest = {
   runId: "run1",
@@ -58,6 +59,19 @@ const completed = (seq: number) =>
 
 const channel = () => h.channels[h.channels.length - 1]!;
 const tick = () => new Promise((r) => setTimeout(r, 0));
+it("drops queued temporary text and late events when the chat closes", async () => {
+  const temporary = { ...request, conversationId: "temporary-stream-close" };
+  const stream = streamRun(temporary);
+  const first = stream.next();
+  await tick();
+  channel().emit({ ...started(0), conversationId: temporary.conversationId });
+  await first;
+  channel().emit({ ...delta(1, "private queued text"), conversationId: temporary.conversationId });
+  forgetTemporaryChat(temporary.conversationId);
+  expect((await stream.next()).done).toBe(true);
+  channel().emit({ ...delta(2, "late private text"), conversationId: temporary.conversationId });
+  expect((await stream.next()).done).toBe(true);
+});
 
 beforeEach(() => {
   h.channels.length = 0;

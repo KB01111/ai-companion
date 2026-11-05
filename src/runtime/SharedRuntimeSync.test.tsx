@@ -27,7 +27,11 @@ const aui = {
 };
 vi.mock("@/lib/tauri", () => ({
   hasNativeBackend: () => true,
-  api: { loadThread: h.loadThread, getSettings: async () => ({}), listProviders: async () => [] },
+  api: {
+    loadBranchPage: h.loadThread,
+    getSettings: async () => ({}),
+    listProviders: async () => [],
+  },
 }));
 vi.mock("@/bindings", () => ({
   events: {
@@ -43,6 +47,7 @@ vi.mock("@/features/window-controls/window-role", () => ({ nativeEventWindow: ()
 import { SharedRuntimeSync } from "./SharedRuntimeSync";
 import { conversationRuns } from "./conversation-run";
 import { getConversation } from "@/features/conversations/conversation-store";
+import { acceptSharedState } from "./shared-state";
 
 const runtime = {
   threads: { reload: h.reload },
@@ -52,6 +57,8 @@ const snapshot = (title: string) => ({
   conversation: conversation({ title }),
   messages: [],
   headId: null,
+  nextCursor: null,
+  branches: [],
 });
 beforeEach(() => {
   conversationRuns.set({});
@@ -63,6 +70,35 @@ beforeEach(() => {
   h.importThread.mockReset();
   h.switchNew.mockReset().mockResolvedValue(undefined);
   h.off.mockReset();
+});
+it("purges cached temporary bodies and drafts in both mounted windows", async () => {
+  const reset = vi.fn().mockResolvedValue(undefined),
+    detach = vi.fn(),
+    clear = vi.fn();
+  const make = () =>
+    ({
+      ...runtime,
+      threads: {
+        ...runtime.threads,
+        getState: () => ({ threadIds: ["cached"], archivedThreadIds: [], mainThreadId: "cached" }),
+        getItemById: () => ({ getState: () => ({ remoteId: "temporary-both-windows" }), detach }),
+        getById: () => ({ import: clear, composer: { reset } }),
+      },
+    }) as unknown as AssistantRuntime;
+  render(
+    <>
+      <SharedRuntimeSync runtime={make()} />
+      <SharedRuntimeSync runtime={make()} />
+    </>,
+  );
+  await waitFor(() => expect(h.receive).toBeDefined());
+  act(() =>
+    acceptSharedState({ kind: "history", conversationId: "temporary-both-windows", deleted: true }),
+  );
+  await waitFor(() => expect(detach).toHaveBeenCalledTimes(2));
+  expect(clear).toHaveBeenCalledTimes(2);
+  expect(clear).toHaveBeenCalledWith({ messages: [] });
+  expect(reset).toHaveBeenCalledTimes(2);
 });
 it("releases an observed terminal result after authoritative history import so message actions recover", async () => {
   const completed: ActiveRunSnapshot = {

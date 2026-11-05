@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import { useRef, type MouseEvent } from "react";
 
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -7,10 +7,16 @@ import { closeSettings } from "@/features/window-controls/window-state";
 interface ConversationDrawerProps {
   open: boolean;
   onClose: () => void;
+  focusSearch?: boolean;
 }
 
 /** Conversation history as a slide-over, so the thread keeps the full width of a 620px window. */
-export function ConversationDrawer({ open, onClose }: ConversationDrawerProps) {
+export function ConversationDrawer({
+  open,
+  onClose,
+  focusSearch = false,
+}: ConversationDrawerProps) {
+  const content = useRef<HTMLDivElement>(null);
   // Picking (or creating) a conversation is the end of the task: close the drawer.
   const closeOnPick = (event: MouseEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
@@ -32,8 +38,19 @@ export function ConversationDrawer({ open, onClose }: ConversationDrawerProps) {
       }}
     >
       <DialogContent
+        ref={content}
         aria-describedby={undefined}
         className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 sm:max-w-[85%]"
+        onOpenAutoFocus={(event) => {
+          if (!focusSearch) return;
+          const search = content.current?.querySelector<HTMLInputElement>(
+            '[data-slot="aui_thread-list-search"] input',
+          );
+          if (search) {
+            event.preventDefault();
+            search.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           document.querySelector<HTMLButtonElement>('button[aria-label="Conversations"]')?.focus();

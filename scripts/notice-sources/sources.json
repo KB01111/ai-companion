@@ -359,5 +359,63 @@
         "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
       }
     ]
+  },
+  "JavaScript/remark-math/6.0.0": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
+    "revisionAuthority": "npm remark-math@6.0.0 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
+  },
+  "JavaScript/rehype-katex/7.0.1": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "88a9497e1ede93b958237c85edbf5651faeca7af",
+    "revisionAuthority": "npm rehype-katex@7.0.1 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
+  },
+  "Rust/dasp_sample/0.11.0": {
+    "repository": "https://github.com/RustAudio/dasp",
+    "revision": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+    "revisionAuthority": ".cargo_vcs_info.json from crates.io dasp_sample 0.11.0; exact revision dasp_sample/Cargo.toml confirms version and MIT OR Apache-2.0",
+    "files": [
+      {
+        "file": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0.txt",
+        "path": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT",
+        "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0"
+      },
+      {
+        "file": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512.txt",
+        "path": "LICENSE-APACHE",
+        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-APACHE",
+        "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512"
+      }
+    ]
+  },
+  "Rust/rmcp/1.4.0": {
+    "repository": "https://github.com/modelcontextprotocol/rust-sdk",
+    "revision": "4628720f89d27a01d4a126ea9f82f0775df9ed52",
+    "revisionAuthority": "Published rmcp 1.4.0 .cargo_vcs_info.json; exact workspace Cargo.toml declares version 1.4.0 and Apache-2.0. Complete upstream licensing-transition notice is retained.",
+    "files": [
+      {
+        "file": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/4628720f89d27a01d4a126ea9f82f0775df9ed52/LICENSE",
+        "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+      }
+    ]
   }
 }

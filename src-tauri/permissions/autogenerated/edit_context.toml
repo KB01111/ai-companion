@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-context"
+description = "Enables the edit_context command without any pre-configured scope."
+commands.allow = ["edit_context"]
+
+[[permission]]
+identifier = "deny-edit-context"
+description = "Denies the edit_context command without any pre-configured scope."
+commands.deny = ["edit_context"]

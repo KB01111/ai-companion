@@ -66,6 +66,22 @@ pub enum MessagePart {
     Text {
         text: String,
     },
+    Asset {
+        asset: AssetRef,
+    },
+    Citation {
+        citation: Citation,
+    },
+    Artifact {
+        artifact: ArtifactVersion,
+    },
+    Audio {
+        asset: AssetRef,
+        transcript: Option<String>,
+    },
+    ReasoningSummary {
+        text: String,
+    },
     ToolCall {
         tool_call_id: String,
         tool_name: String,
@@ -76,6 +92,74 @@ pub enum MessagePart {
         #[serde(default)]
         is_error: bool,
     },
+}
+
+/// Immutable backend metadata. IDs alone never grant access: every read also checks ownership.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetRef {
+    pub id: String,
+    pub conversation_id: String,
+    pub project_id: Option<String>,
+    pub sha256: String,
+    pub mime: String,
+    pub size: u64,
+    pub filename: String,
+    pub provenance: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Citation {
+    pub id: String,
+    pub url: String,
+    pub title: String,
+    pub excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieved_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactVersion {
+    pub id: String,
+    pub version: u32,
+    pub title: String,
+    pub asset: AssetRef,
+}
+
+impl MessagePart {
+    pub fn asset(&self) -> Option<&AssetRef> {
+        match self {
+            Self::Asset { asset } | Self::Audio { asset, .. } => Some(asset),
+            Self::Artifact { artifact } => Some(&artifact.asset),
+            _ => None,
+        }
+    }
+
+    /// Readable projection for search, plain export and non-media model context.
+    pub fn readable(&self) -> String {
+        match self {
+            Self::Text { text } | Self::ReasoningSummary { text } => text.clone(),
+            Self::Asset { asset } => format!("Attachment: {} ({}, {} bytes)", asset.filename, asset.mime, asset.size),
+            Self::Audio { asset, transcript } => {
+                format!("Audio: {}\n{}", asset.filename, transcript.as_deref().unwrap_or(""))
+            }
+            Self::Citation { citation } => format!(
+                "[Untrusted web source]\n{}\n{}\n{}{}",
+                citation.title,
+                citation.url,
+                citation.excerpt,
+                citation.retrieved_at.map(|t| format!("\nRetrieved at {t} (UTC milliseconds)")).unwrap_or_default()
+            ),
+            Self::Artifact { artifact } => {
+                format!("{} (version {})\n{}", artifact.title, artifact.version, artifact.asset.filename)
+            }
+            Self::ToolCall { tool_name, result, .. } => {
+                format!("Tool: {tool_name}\n{}", result.as_ref().unwrap_or(&JsonValue::Null))
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
@@ -121,10 +205,16 @@ pub struct ModelSettings {
     pub temperature: Option<f32>,
     pub max_output_tokens: Option<u32>,
     pub context_window: Option<u32>,
+    /// Hash of the exact custom provider/endpoint/model audio accounting declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_audio: Option<String>,
 }
 
 impl ModelSettings {
     pub fn validate(&self) -> Result<(), String> {
+        if self.native_audio.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err("Declare compatible native audio from model Parameters.".into());
+        }
         if let Some(t) = self.temperature {
             if !(0.0..=2.0).contains(&t) {
                 return Err("temperature must be between 0 and 2".into());
@@ -152,6 +242,9 @@ pub struct ConversationSummary {
     pub model_settings: ModelSettings,
     pub workspace_path: Option<String>,
     pub archived: bool,
+    pub pinned: bool,
+    pub last_message_at: Option<i64>,
+    pub matched_excerpt: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -165,6 +258,25 @@ pub struct ThreadSnapshot {
     pub head_id: Option<String>,
 }
 
+/// Branch controls never need alternate message bodies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchHead {
+    pub id: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchPage {
+    pub conversation: ConversationSummary,
+    pub messages: Vec<StoredMessage>,
+    pub head_id: Option<String>,
+    /// The first displayed message keeps its canonical parent; this cursor fetches that earlier turn.
+    pub next_cursor: Option<String>,
+    pub branches: Vec<BranchHead>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationPage {
@@ -176,11 +288,11 @@ pub struct ConversationPage {
 pub fn search_text(parts: &[MessagePart]) -> String {
     let mut out = String::new();
     for part in parts {
-        if let MessagePart::Text { text } = part {
+        if !matches!(part, MessagePart::ToolCall { .. }) {
             if !out.is_empty() {
                 out.push('\n');
             }
-            out.push_str(text);
+            out.push_str(&part.readable());
         }
     }
     out.chars().take(20_000).collect()

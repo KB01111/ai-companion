@@ -1,15 +1,20 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
 import { AssistantRuntimeProvider, useLocalRuntime } from "@assistant-ui/react";
 import { settingsDialogStore } from "@/features/window-controls/window-state";
 
 vi.mock("@/components/chat/CompanionThread", () => ({
-  CompanionThread: () => <textarea aria-label="draft" defaultValue="keep me" />,
+  CompanionThread: () => (
+    <textarea className="aui-composer-input" aria-label="draft" defaultValue="keep me" />
+  ),
 }));
 vi.mock("@/graphics/AuroraBackground", () => ({ AuroraBackground: () => null }));
-vi.mock("./Titlebar", () => ({ Titlebar: () => null }));
-vi.mock("@/features/conversations/ConversationDrawer", () => ({ ConversationDrawer: () => null }));
+vi.mock("./Titlebar", () => ({
+  Titlebar: ({ onToggleHistory }: { onToggleHistory: () => void }) => (
+    <button onClick={onToggleHistory}>Toggle navigation</button>
+  ),
+}));
 vi.mock("@/features/notices/NoticeHost", () => ({ NoticeHost: () => null }));
 vi.mock("@/features/settings/SettingsDialog", () => ({ SettingsDialog: () => null }));
 import { Shell } from "./Shell";
@@ -25,6 +30,54 @@ function Harness() {
 beforeEach(() => {
   settingsStore.set(DEFAULT_SETTINGS);
   settingsDialogStore.set({ open: false, section: "general" });
+});
+it("focuses the visible drawer search in a narrow main window with the sidebar still mounted", async () => {
+  const media = vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as MediaQueryList);
+  const { container } = render(<Harness />);
+  const sidebar = container.querySelector("[data-sidebar-open]")!;
+  const hiddenSearch = sidebar.querySelector("input")!;
+  // The real stylesheet hides this wrapper below 960 px; jsdom does not evaluate Tailwind media rules.
+  (sidebar as HTMLElement).style.display = "none";
+  const draft = screen.getByLabelText("draft");
+  draft.focus();
+  fireEvent.keyDown(draft, { key: "k", ctrlKey: true });
+  const drawer = await screen.findByRole("dialog");
+  const visibleSearch = within(drawer).getByRole("searchbox", { name: "Search threads" });
+  await waitFor(() => expect(visibleSearch).toHaveFocus());
+  expect(hiddenSearch).not.toHaveFocus();
+  expect(screen.getByLabelText("draft")).toBe(draft);
+  media.mockRestore();
+});
+it("collapses the main sidebar and focuses search or composer without replacing the draft", async () => {
+  const media = vi.spyOn(window, "matchMedia").mockReturnValue({
+    matches: true,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  } as unknown as MediaQueryList);
+  const { container } = render(<Harness />);
+  const draft = screen.getByLabelText("draft");
+  fireEvent.keyDown(document.body, { key: "b", ctrlKey: true });
+  expect(container.querySelector("[data-sidebar-open]")).toHaveAttribute(
+    "data-sidebar-open",
+    "false",
+  );
+  expect(screen.getByLabelText("draft")).toBe(draft);
+  expect(draft).toHaveValue("keep me");
+  fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+  expect(container.querySelector("[data-sidebar-open]")).toHaveAttribute(
+    "data-sidebar-open",
+    "true",
+  );
+  await waitFor(() =>
+    expect(container.querySelector('[data-slot="aui_thread-list-search"] input')).toHaveFocus(),
+  );
+  fireEvent.keyDown(document.body, { key: "l", ctrlKey: true });
+  await waitFor(() => expect(draft).toHaveFocus());
+  media.mockRestore();
 });
 it("opens directly into chat and preserves the composer node when expanding and returning", () => {
   render(<Harness />);

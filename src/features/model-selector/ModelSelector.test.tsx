@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
       getSettings: vi.fn(),
       listProviders: vi.fn(),
       setPresentation: vi.fn(),
+      editContext: vi.fn(),
+      getConversation: vi.fn(),
     },
   };
 });
@@ -88,6 +90,24 @@ async function openPicker() {
 }
 
 describe("ModelSelector", () => {
+  it("requires an explicit custom endpoint audio contract declaration", async () => {
+    providersStore.set([{ ...provider("openai", true), customEndpoint: true }]);
+    h.api.editContext.mockResolvedValue({});
+    h.api.getConversation.mockResolvedValue(
+      conversation({ id: "conv1", provider: "openai", model: "gpt-test" }),
+    );
+    render(<ModelSelector />);
+    await openPicker();
+    await userEvent.click(screen.getByRole("button", { name: /Parameters/ }));
+    expect(h.api.editContext).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Declare compatible native audio" }));
+    await waitFor(() =>
+      expect(h.api.editContext).toHaveBeenCalledWith("conv1", {
+        type: "declareNativeAudio",
+        enabled: true,
+      }),
+    );
+  });
   it("saves the conversation context window override", async () => {
     render(<ModelSelector />);
     await openPicker();

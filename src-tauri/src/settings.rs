@@ -59,6 +59,7 @@ pub enum SandboxBackendChoice {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme: Theme,
+    pub text_size: u8,
     pub graphics_enabled: bool,
     pub graphics_profile: GraphicsProfile,
     /// 0.0 to 1.0
@@ -86,6 +87,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            text_size: 0,
             graphics_enabled: true,
             graphics_profile: GraphicsProfile::Balanced,
             aurora_intensity: 0.6,
@@ -114,6 +116,7 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
+    pub text_size: Option<u8>,
     pub graphics_enabled: Option<bool>,
     pub graphics_profile: Option<GraphicsProfile>,
     pub aurora_intensity: Option<f32>,
@@ -134,6 +137,12 @@ pub struct SettingsPatch {
 
 impl AppSettings {
     pub fn apply(&mut self, patch: SettingsPatch) -> AppResult<()> {
+        if let Some(v) = patch.text_size {
+            if v != 0 && !(12..=20).contains(&v) {
+                return Err(AppError::InvalidInput("text size must be default or between 12 and 20".into()));
+            }
+            self.text_size = v;
+        }
         if let Some(v) = patch.theme {
             self.theme = v;
         }
@@ -171,13 +180,13 @@ impl AppSettings {
             self.sandbox_backend = v;
         }
         if let Some(v) = patch.last_conversation_id {
-            self.last_conversation_id = if v.is_empty() { None } else { Some(v) };
+            self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.last_main_conversation_id {
-            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty());
+            self.last_main_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.last_companion_conversation_id {
-            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty());
+            self.last_companion_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
         if let Some(v) = patch.default_provider {
             self.default_provider = Some(v).filter(|s| !s.is_empty());
@@ -211,6 +220,21 @@ pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
         settings.last_main_conversation_id = settings.last_conversation_id.clone();
     }
     Ok(settings)
+}
+
+#[cfg(test)]
+#[test]
+fn text_size_is_validated_and_survives_restart() {
+    let db = Db::open_in_memory().unwrap();
+    db.with(|c| {
+        let mut settings = AppSettings::default();
+        assert!(settings.apply(SettingsPatch { text_size: Some(99), ..Default::default() }).is_err());
+        settings.apply(SettingsPatch { text_size: Some(18), ..Default::default() })?;
+        kv::set(c, KEY, &settings)?;
+        assert_eq!(load(c)?.text_size, 18);
+        Ok(())
+    })
+    .unwrap();
 }
 
 type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;

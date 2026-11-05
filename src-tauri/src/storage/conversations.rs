@@ -7,7 +7,8 @@ use super::{
 use crate::error::{AppError, AppResult};
 
 const COLUMNS: &str =
-    "id, title, provider, model, model_settings_json, workspace_path, archived, created_at, updated_at";
+    "id, title, provider, model, model_settings_json, workspace_path, archived, created_at, updated_at, pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=conversations.id)";
+const PREFIXED_COLUMNS: &str = "c.id, c.title, c.provider, c.model, c.model_settings_json, c.workspace_path, c.archived, c.created_at, c.updated_at, c.pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=c.id)";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
     let settings_json: String = r.get(4)?;
@@ -21,6 +22,9 @@ fn from_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
         archived: r.get::<_, i64>(6)? != 0,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        pinned: r.get::<_, i64>(9)? != 0,
+        last_message_at: r.get(10)?,
+        matched_excerpt: None,
     })
 }
 
@@ -52,29 +56,70 @@ pub fn exists(conn: &Connection, id: &str) -> AppResult<bool> {
 
 /// Keyset pagination remains stable when another conversation moves to the top.
 pub fn page(conn: &Connection, query: Option<&str>, after: Option<&str>) -> AppResult<super::models::ConversationPage> {
-    let cursor: Option<(i64, String)> = after
+    navigation_page(conn, query, after, false)
+}
+
+pub fn archived_page(conn: &Connection, after: Option<&str>) -> AppResult<super::models::ConversationPage> {
+    navigation_page(conn, None, after, true)
+}
+
+fn navigation_page(
+    conn: &Connection,
+    query: Option<&str>,
+    after: Option<&str>,
+    archived: bool,
+) -> AppResult<super::models::ConversationPage> {
+    let cursor: Option<(bool, i64, String)> = after
         .map(|v| serde_json::from_str(v).map_err(|_| AppError::InvalidInput("invalid conversation cursor".into())))
         .transpose()?;
-    let (at, id) = cursor.unwrap_or((i64::MAX, String::new()));
+    let (pinned, at, id) = cursor.unwrap_or((true, i64::MAX, String::new()));
+    let query = query.map(str::trim).filter(|v| !v.is_empty());
     let pattern = query.map(str::trim).filter(|v| !v.is_empty()).map(|v| format!("%{}%", escape_like(v)));
     let sql = format!(
-        "SELECT {cols} FROM conversations c WHERE c.archived=0
-        AND (c.updated_at < ?1 OR (c.updated_at = ?1 AND c.id > ?2))
+        "SELECT {cols} FROM conversations c WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) AND c.archived=?5
+        AND (c.pinned < ?4 OR (c.pinned = ?4 AND (c.updated_at < ?1 OR (c.updated_at = ?1 AND c.id > ?2))))
         AND (?3 IS NULL OR c.title LIKE ?3 ESCAPE '\\' OR EXISTS
             (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.search_text LIKE ?3 ESCAPE '\\'))
-        ORDER BY c.updated_at DESC, c.id ASC LIMIT 51",
+        ORDER BY c.pinned DESC, c.updated_at DESC, c.id ASC LIMIT 51",
         cols = prefixed_columns()
     );
     let mut stmt = conn.prepare(&sql)?;
-    let mut conversations = stmt.query_map(params![at, id, pattern], from_row)?.collect::<Result<Vec<_>, _>>()?;
+    let mut conversations =
+        stmt.query_map(params![at, id, pattern, pinned, archived], from_row)?.collect::<Result<Vec<_>, _>>()?;
     let more = conversations.len() > 50;
     conversations.truncate(50);
+    if let Some(query) = query {
+        for conversation in &mut conversations {
+            let text: Option<String> = conn.query_row(
+                "SELECT search_text FROM messages WHERE conversation_id=?1 AND search_text LIKE ?2 ESCAPE '\\' ORDER BY created_at DESC LIMIT 1",
+                params![conversation.id,pattern],|r|r.get(0)).optional()?;
+            conversation.matched_excerpt = text.map(|text| excerpt(&text, query));
+        }
+    }
     let next_cursor = if more {
-        conversations.last().map(|c| serde_json::to_string(&(c.updated_at, &c.id))).transpose()?
+        conversations.last().map(|c| serde_json::to_string(&(c.pinned, c.updated_at, &c.id))).transpose()?
     } else {
         None
     };
     Ok(super::models::ConversationPage { conversations, next_cursor })
+}
+
+fn excerpt(text: &str, query: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    // SQLite LIKE is ASCII case-insensitive. Find on chars to keep Unicode boundaries intact.
+    let needle: Vec<char> = query.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let at = chars
+        .windows(needle.len().max(1))
+        .position(|w| w.iter().map(|c| c.to_ascii_lowercase()).eq(needle.iter().copied()))
+        .unwrap_or(0);
+    let start = at.saturating_sub(60);
+    let end = (start + 180).min(chars.len());
+    format!(
+        "{}{}{}",
+        if start > 0 { "…" } else { "" },
+        chars[start..end].iter().collect::<String>(),
+        if end < chars.len() { "…" } else { "" }
+    )
 }
 
 /// List conversations, newest activity first. A query matches titles and message text.
@@ -84,8 +129,8 @@ pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> A
     match query {
         None => {
             let sql = format!(
-                "SELECT {cols} FROM conversations c WHERE 1 = 1 {archived_filter}
-                 ORDER BY c.updated_at DESC LIMIT 500",
+                "SELECT {cols} FROM conversations c WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) {archived_filter}
+                 ORDER BY c.pinned DESC, c.updated_at DESC LIMIT 500",
                 cols = prefixed_columns()
             );
             let mut stmt = conn.prepare(&sql)?;
@@ -96,11 +141,11 @@ pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> A
             let pattern = format!("%{}%", escape_like(q));
             let sql = format!(
                 "SELECT {cols} FROM conversations c
-                 WHERE (c.title LIKE ?1 ESCAPE '\\'
+                 WHERE NOT EXISTS (SELECT 1 FROM projects WHERE library_id=c.id) AND (c.title LIKE ?1 ESCAPE '\\'
                         OR EXISTS (SELECT 1 FROM messages m
                                    WHERE m.conversation_id = c.id AND m.search_text LIKE ?1 ESCAPE '\\'))
                  {archived_filter}
-                 ORDER BY c.updated_at DESC LIMIT 100",
+                 ORDER BY c.pinned DESC, c.updated_at DESC LIMIT 100",
                 cols = prefixed_columns()
             );
             let mut stmt = conn.prepare(&sql)?;
@@ -111,7 +156,7 @@ pub fn list(conn: &Connection, query: Option<&str>, include_archived: bool) -> A
 }
 
 fn prefixed_columns() -> String {
-    COLUMNS.split(", ").map(|c| format!("c.{c}")).collect::<Vec<_>>().join(", ")
+    PREFIXED_COLUMNS.into()
 }
 
 fn escape_like(q: &str) -> String {
@@ -143,6 +188,7 @@ pub fn set_auto_title(conn: &Connection, id: &str, title: &str) -> AppResult<Str
 }
 
 pub fn set_archived(conn: &Connection, id: &str, archived: bool) -> AppResult<()> {
+    get(conn, id)?;
     conn.execute("UPDATE conversations SET archived = ?2 WHERE id = ?1", params![id, archived as i64])?;
     Ok(())
 }
@@ -154,6 +200,7 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
         [id],
     )?;
     for statement in [
+        "DELETE FROM memories WHERE scope='chat' AND scope_id=?1",
         "DELETE FROM approvals WHERE conversation_id=?1",
         "DELETE FROM tool_executions WHERE conversation_id=?1",
         "DELETE FROM runs WHERE conversation_id=?1",
@@ -168,9 +215,15 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
 
 pub fn set_model(conn: &Connection, id: &str, provider: &str, model: &str, settings: &ModelSettings) -> AppResult<()> {
     settings.validate().map_err(AppError::InvalidInput)?;
+    let old = get(conn, id)?;
+    let mut settings = settings.clone();
+    if old.provider.as_deref() != Some(provider) || old.model.as_deref() != Some(model) {
+        settings.native_audio = None;
+        conn.execute("UPDATE chat_context SET reasoning=NULL WHERE conversation_id=?1", [id])?;
+    }
     let n = conn.execute(
         "UPDATE conversations SET provider = ?2, model = ?3, model_settings_json = ?4, updated_at = ?5 WHERE id = ?1",
-        params![id, provider, model, serde_json::to_string(settings)?, now_ms()],
+        params![id, provider, model, serde_json::to_string(&settings)?, now_ms()],
     )?;
     if n == 0 {
         return Err(AppError::NotFound(format!("conversation {id} not found")));
@@ -197,6 +250,14 @@ pub fn head(conn: &Connection, id: &str) -> AppResult<Option<String>> {
 }
 
 pub fn set_head(conn: &Connection, id: &str, message_id: &str) -> AppResult<()> {
+    get(conn, id)?;
+    let owner: Option<String> =
+        conn.query_row("SELECT conversation_id FROM messages WHERE id=?1", [message_id], |r| r.get(0)).optional()?;
+    match owner {
+        Some(owner) if owner == id => {}
+        Some(_) => return Err(AppError::Security("branch belongs to a different conversation".into())),
+        None => return Err(AppError::NotFound("branch message not found".into())),
+    }
     conn.execute(
         "UPDATE conversations SET head_message_id = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, message_id, now_ms()],
@@ -204,10 +265,91 @@ pub fn set_head(conn: &Connection, id: &str, message_id: &str) -> AppResult<()> 
     Ok(())
 }
 
+pub fn set_pinned(conn: &Connection, id: &str, pinned: bool) -> AppResult<()> {
+    get(conn, id)?;
+    conn.execute("UPDATE conversations SET pinned=?2 WHERE id=?1", params![id, pinned])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::storage::Db;
+
+    #[test]
+    fn navigation_pins_archives_and_validates_selected_head() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            create(c, "a", None, None, None)?;
+            create(c, "b", None, None, None)?;
+            c.execute("UPDATE conversations SET updated_at=1 WHERE id='a'", [])?;
+            c.execute("INSERT INTO messages(id,conversation_id,role,search_text,created_at) VALUES('m','a','user','before matched needle after',10)", [])?;
+            assert!(set_head(c, "b", "m").is_err());
+            assert!(set_head(c, "a", "missing").is_err());
+            set_head(c, "a", "m")?;
+            assert_eq!(head(c,"a")?.as_deref(),Some("m"));
+            set_pinned(c, "a", true)?;
+            assert_eq!(page(c,None,None)?.conversations[0].id,"a");
+            assert_eq!(page(c,Some("needle"),None)?.conversations[0].matched_excerpt.as_deref(),Some("before matched needle after"));
+            assert_eq!(get(c,"a")?.last_message_at,Some(10));
+            set_archived(c,"a",true)?;
+            assert_eq!(page(c,None,None)?.conversations.len(),1);
+            assert_eq!(archived_page(c,None)?.conversations[0].id,"a");
+            set_archived(c,"a",false)?;
+            assert_eq!(page(c,None,None)?.conversations[0].id,"a");
+            assert!(set_archived(c,"missing",true).is_err());
+            Ok(())
+        }).unwrap();
+    }
+
+    #[test]
+    fn navigation_cursor_covers_pin_buckets_and_restores_branch_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let db = Db::open(&path).unwrap();
+        db.with(|c| {
+            for n in 0..137 {
+                let id = format!("c{n:03}");
+                create(c, &id, None, None, None)?;
+                if n < 73 {
+                    set_pinned(c, &id, true)?;
+                }
+            }
+            c.execute("UPDATE conversations SET updated_at=1", [])?;
+            c.execute(
+                "INSERT INTO messages(id,conversation_id,role,created_at) VALUES('selected','c000','user',1)",
+                [],
+            )?;
+            set_head(c, "c000", "selected")?;
+            let mut after = None;
+            let mut all = Vec::new();
+            loop {
+                let next = page(c, None, after.as_deref())?;
+                all.extend(next.conversations);
+                after = next.next_cursor;
+                if after.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(all.len(), 137);
+            assert!(all[..73].iter().all(|c| c.pinned));
+            let mut ids = all.into_iter().map(|c| c.id).collect::<Vec<_>>();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), 137);
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        let reopened = Db::open(&path).unwrap();
+        reopened
+            .with(|c| {
+                assert_eq!(head(c, "c000")?.as_deref(), Some("selected"));
+                assert!(get(c, "c000")?.pinned);
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn pages_cover_537_tied_chats_and_search_older_messages() {
@@ -318,13 +460,17 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {
             create(c, "c1", None, None, None)?;
-            let ok =
-                ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000), context_window: Some(8192) };
+            let ok = ModelSettings {
+                temperature: Some(0.5),
+                max_output_tokens: Some(1000),
+                context_window: Some(8192),
+                ..Default::default()
+            };
             set_model(c, "c1", "anthropic", "m", &ok)?;
             let conv = get(c, "c1")?;
             assert_eq!(conv.provider.as_deref(), Some("anthropic"));
             assert_eq!(conv.model_settings, ok);
-            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None, context_window: None };
+            let bad = ModelSettings { temperature: Some(9.0), ..Default::default() };
             assert!(set_model(c, "c1", "anthropic", "m", &bad).is_err());
             Ok(())
         })

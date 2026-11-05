@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-capability-job"
+description = "Enables the cancel_capability_job command without any pre-configured scope."
+commands.allow = ["cancel_capability_job"]
+
+[[permission]]
+identifier = "deny-cancel-capability-job"
+description = "Denies the cancel_capability_job command without any pre-configured scope."
+commands.deny = ["cancel_capability_job"]

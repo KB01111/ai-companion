@@ -4,6 +4,8 @@ const LABELS: Record<string, string> = {
   list_directory: "List folder",
   read_text_file: "Read file",
   write_text_file: "Write file",
+  tavily_search: "Search web",
+  tavily_extract: "Extract web source",
 };
 
 export function toolLabel(name: string): string {

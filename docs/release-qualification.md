@@ -1,7 +1,14 @@
 # Release preparation and qualification
 
-See [the 2026-11-01 verification record](verification-2026-11-01.md) for local test counts,
-the rebuilt artifact hash, actual panel screenshot, idle CPU/memory sample and remaining gates.
+See [the current Helios 0.2.0 verification record](verification-2026-11-04.md) for resulting features,
+local non-GUI evidence and precise remaining gates. Earlier screenshots and idle samples are
+historical artifact evidence, not current-branch acceptance. Task9 explicitly skipped browser,
+helper, driver, UIA and desktop launches; visual/startup/hotkey/idle/installed acceptance is unverified.
+
+Full six-package Python analysis is **KNOWN FAILED and disabled**: required pandas/_ctypes/OLE
+cannot import under the enforced MXC policy. Verified installation, strict native bounds and the
+closed5,343-file namespace do not qualify that failed stack. Schedules and restored profiles must
+not infer usability from installed files.
 
 Local and PR builds are unsigned development artifacts; their updater is off and About says
 updates are unconfigured. They must not be distributed as a production release. PR CI requires
@@ -46,7 +53,7 @@ provenance for react-remove-scroll-bar 2.3.8 and use-composed-ref 1.4.0; see
 
 ## Real providers and sandbox
 
-Development opts in with `AI_COMPANION_LIVE_PROVIDERS=1` and
+Development opts in with `HELIOS_AI_LIVE_PROVIDERS=1` and
 `cargo test --test live_providers -- --ignored` from src-tauri. It can incur provider charges.
 Provide `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `LOCAL_API_KEY` (may be empty
 for an unauthenticated local model), and `OPENAI_MODEL`, `ANTHROPIC_MODEL`, `OPENROUTER_MODEL`,
@@ -56,13 +63,13 @@ Chat Completions. No real keys are saved to Credential Manager by this matrix. T
 smoke matrix complements mocked protocol/tool/cancellation tests; it does not certify every
 model, provider outage, or tool behavior.
 
-Release preparation sets `AI_COMPANION_REQUIRE_SANDBOX=1`: unavailable process containers fail
+Release preparation sets `HELIOS_AI_REQUIRE_SANDBOX=1`: unavailable process containers fail
 the real policy tests instead of skipping. Isolation sessions remain optional and are explicitly
 less restrictive about networking in Settings. A supported machine is an owner prerequisite.
 
 ## Desktop tests and pending acceptance
 
-`pnpm e2e` requires PowerShell7 (`pwsh.exe`) for process ownership checks. It refuses any existing AI Companion or desktop test drivers, creates an absolute owned
+`pnpm e2e` requires PowerShell7 (`pwsh.exe`) for process ownership checks. It refuses any existing Helios AI or desktop test drivers, creates an absolute owned
 temporary profile and unique credential namespace, and never falls back to the user's vault.
 Cleanup tracks descendants of the owned WDIO process and checks PID plus creation time before
 stopping leftover app/driver processes. After they exit it deletes only provider accounts in
@@ -101,7 +108,7 @@ and real-provider matrix do not gain acceptance from those passes.
 An additional opt-in actual Windows Credential Manager test passed using only a new isolated
 `e2e-UUID` service and a public test value: write/read/delete and verified absence, with RAII
 cleanup. It never accessed the default service. Release preparation requires this safe test;
-development runs it with `AI_COMPANION_TEST_ISOLATED_VAULT=1 cargo test --test isolated_credentials
+development runs it with `HELIOS_AI_TEST_ISOLATED_VAULT=1 cargo test --test isolated_credentials
 -- --ignored --nocapture`. Native UI credential entry/restart persistence remains separate acceptance.
 
 ## Data, recovery and networking
@@ -121,4 +128,7 @@ and its asset hosts. WebView2 installation may contact Microsoft; code-signing t
 checks and OS notifications may involve Windows services. No analytics or telemetry are added.
 Updates are explicitly checked and confirmed in About. Installation blocks unsaved answers,
 quiesces active work, verifies the updater signature, and restarts; failed installation resumes
-runtime admission and can be retried. Attachment/image/voice input is outside this text release.
+runtime admission and can be retried. Attachments, images, dictation, agent voice and Realtime
+read-aloud now have explicit capability configuration and ownership controls; actual device/provider
+acceptance remains separate. Managed browser/UIA actions need explicit volatile target grants;
+current fixture passes do not establish actual platform behavior or signed helper acceptance.

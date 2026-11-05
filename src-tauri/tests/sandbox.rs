@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ai_companion_lib::{
+use helios_ai_lib::{
     agent::tools::{
         sandbox::{default_backend, SandboxJob, SandboxPrefs, SandboxTool},
         Gate, Tool, ToolContext, ToolError,
@@ -32,7 +32,7 @@ fn env(choice: SandboxBackendChoice) -> Option<Env> {
     let backend = default_backend();
     if !backend.available(choice) {
         assert!(
-            std::env::var_os("AI_COMPANION_REQUIRE_SANDBOX").is_none(),
+            helios_ai_lib::environment::read("REQUIRE_SANDBOX").unwrap().is_none(),
             "RELEASE GATE: {choice:?} unavailable on this machine"
         );
         eprintln!("SKIPPED: {choice:?} is not available on this machine");
@@ -271,6 +271,7 @@ async fn output_is_capped_while_it_is_produced() {
     let scratch = env.scratch_root.join("run-manual");
     std::fs::create_dir_all(&scratch).unwrap();
     let job = SandboxJob {
+        limits: None,
         command: format!("cmd /c \"for /l %i in (1,1,3000) do @echo {}\"", "a".repeat(60)),
         backend: SandboxBackendChoice::ProcessContainer,
         workspace_root: Some(env.ws.clone()),

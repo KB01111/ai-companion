@@ -1,5 +1,13 @@
+pub mod analysis;
 pub mod app;
+pub mod assets;
+pub mod automation;
+pub mod capabilities;
 pub mod chat;
+pub mod context;
 pub mod conversations;
 pub mod data;
+pub mod integrations;
+pub mod media;
 pub mod providers;
+pub mod research;

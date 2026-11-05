@@ -1,0 +1,15 @@
+# Projects and chat context
+
+Open **Context** beside the model picker in either window. Create a project, assign the chat, and save project or chat instructions. Project membership grants access to its knowledge only. Select a workspace separately to permit file tools.
+
+Use **Add knowledge file** for local text, source, Office or PDF documents. A project keeps its own attachment reference, so deleting the original chat does not remove that knowledge. For an image or a PDF needing visual interpretation, describe the attachment first, then use its **Add to project knowledge** action. Retrieval uses up to four matching passages and includes filenames, passage labels and source excerpts. Removing a file immediately removes it from retrieval.
+
+Create or edit an assistant preset in Context. Select its tools, optional preferred provider/model and optional project knowledge references, then choose it as the active preset. An empty tool selection permits no model tools. References are usable only within the chat's assigned project; they never grant another project's access or filesystem permissions.
+
+Memories begin as proposals, whether entered by you or proposed by the assistant. Review their chat/project/global scope before approving them. Editing makes a memory inactive until approved again; rejection or deletion removes it from later retrieval immediately. The context panel records which memory IDs, revisions and sources were included in each latest branch run. Past transcript content remains intact.
+
+**New temporary chat** uses a memory-only database and removable attachment storage. It excludes projects, saved presets and memories, and never appears in durable history, indexes or backups. Closing its window, pressing Escape to close the companion, choosing **Close temporary chats**, or quitting cancels its work and discards transcripts, results, retained answers and attachments. Merely minimizing or hiding on blur can leave work running. Temporary transcripts cannot be forked or exported as saved chats. You may explicitly save an individual attachment or copy text you choose to keep.
+
+Model capacity uses your manual Parameters override first, then provider metadata, then conservative built-in limits for supported model families. Unknown IDs retain a visible 4096-token fallback. The context panel shows the selected source, native vision support and available reasoning controls. Provider-exposed reasoning summaries may be retained; raw/private reasoning, encrypted blocks and signatures are not saved.
+
+When a branch exceeds capacity, Helios uses a bounded local extractive digest of older turns and shows the original source-message IDs in Context. The digest contains partial excerpts, so consult the retained originals for details. Summaries follow the backend's complete branch ancestry, including messages outside the current history page. Current requests and tool results retain their budgets; a request that cannot fit fails with actionable Parameters guidance.

@@ -9,6 +9,7 @@ vi.mock("@/lib/tauri", () => ({
 }));
 import { UnsavedAnswers } from "./UnsavedAnswers";
 import { unsavedRevision } from "./shared-state";
+import { forgetTemporaryChat } from "./temporary-lifecycle";
 
 beforeEach(() => {
   visibilityStore.set(false);
@@ -25,6 +26,25 @@ beforeEach(() => {
   ]);
   h.retry.mockReset().mockRejectedValue(new Error("still full"));
   h.discard.mockReset().mockResolvedValue(undefined);
+});
+it("purges retained temporary text in hidden windows and rejects late snapshots", async () => {
+  const retained = {
+    runId: "temporary-retained",
+    error: "save failed",
+    message: {
+      id: "a",
+      conversationId: "temporary-retained-close",
+      parts: [{ type: "text", text: "private temporary answer" }],
+    },
+  };
+  h.list.mockResolvedValue([retained]);
+  render(<UnsavedAnswers />);
+  expect(await screen.findByDisplayValue("private temporary answer")).toBeInTheDocument();
+  act(() => forgetTemporaryChat(retained.message.conversationId));
+  expect(screen.queryByDisplayValue("private temporary answer")).not.toBeInTheDocument();
+  act(() => unsavedRevision.update((n) => n + 1));
+  await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2));
+  expect(screen.queryByDisplayValue("private temporary answer")).not.toBeInTheDocument();
 });
 
 it("refreshes a hidden window immediately when another window resolves an unsaved answer", async () => {

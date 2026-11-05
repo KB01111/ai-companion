@@ -11,7 +11,7 @@ const themes: readonly { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
 ];
 export function AppearanceSettings() {
-  const { theme } = useSettings();
+  const { theme, textSize } = useSettings();
   return (
     <div>
       <Field id="theme" label="Theme">
@@ -37,6 +37,25 @@ export function AppearanceSettings() {
             </Button>
           ))}
         </div>
+      </Field>
+      <Field id="text-size" label="Chat text size">
+        <select
+          id="text-size"
+          className="rounded-lg border bg-background p-2 text-sm"
+          value={textSize}
+          onChange={(e) =>
+            void updateSettings({ textSize: Number(e.target.value) }).catch((e: unknown) =>
+              notify("error", errorMessage(e)),
+            )
+          }
+        >
+          <option value={0}>Default</option>
+          {[12, 14, 16, 18, 20].map((size) => (
+            <option key={size} value={size}>
+              {size}px
+            </option>
+          ))}
+        </select>
       </Field>
       <GraphicsSettings />
     </div>

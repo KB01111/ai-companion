@@ -9,8 +9,49 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	automationState: (conversationId: string) => typedError<AutomationState, CommandError>(__TAURI_INVOKE("automation_state", { conversationId })),
+	automationWindows: (conversationId: string) => typedError<NativeTarget[], CommandError>(__TAURI_INVOKE("automation_windows", { conversationId })),
+	automationControl: (conversationId: string, action: AutomationControl) => typedError<string, CommandError>(__TAURI_INVOKE("automation_control", { conversationId, action })),
+	automationPreview: (conversationId: string, action: Action) => typedError<ActionPreview, CommandError>(__TAURI_INVOKE("automation_preview", { conversationId, action })),
+	integrationState: () => typedError<ConnectorView[], CommandError>(__TAURI_INVOKE("integration_state")),
+	integrationAction: (action: IntegrationAction) => typedError<string, CommandError>(__TAURI_INVOKE("integration_action", { action })),
+	scheduleState: () => typedError<ScheduleState, CommandError>(__TAURI_INVOKE("schedule_state")),
+	scheduleAction: (action: ScheduleAction) => typedError<null, CommandError>(__TAURI_INVOKE("schedule_action", { action })),
+	analysisRuntimeStatus: () => typedError<AnalysisRuntimeStatus, CommandError>(__TAURI_INVOKE("analysis_runtime_status")),
+	installAnalysisRuntime: () => typedError<string, CommandError>(__TAURI_INVOKE("install_analysis_runtime")),
+	analysisAction: (conversationId: string, request: AnalysisRequest) => typedError<string, CommandError>(__TAURI_INVOKE("analysis_action", { conversationId, request })),
+	artifactPage: (conversationId: string, after: string | null, images: boolean) => typedError<ArtifactPage, CommandError>(__TAURI_INVOKE("artifact_page", { conversationId, after, images })),
+	artifactVersions: (conversationId: string, id: string, before: number | null) => typedError<ArtifactVersion[], CommandError>(__TAURI_INVOKE("artifact_versions", { conversationId, id, before })),
+	reviseArtifact: (conversationId: string, id: string, baseVersion: number, revision: Revision) => typedError<string, CommandError>(__TAURI_INVOKE("revise_artifact", { conversationId, id, baseVersion, revision })),
+	imageAction: (conversationId: string, request: ImageRequest) => typedError<string, CommandError>(__TAURI_INVOKE("image_action", { conversationId, request })),
+	imageGallery: (conversationId: string) => typedError<ArtifactVersion[], CommandError>(__TAURI_INVOKE("image_gallery", { conversationId })),
+	listAudioDevices: () => typedError<string[], CommandError>(__TAURI_INVOKE("list_audio_devices")),
+	listVoiceSessions: () => __TAURI_INVOKE<VoiceSnapshot[]>("list_voice_sessions"),
+	startVoice: (conversationId: string, options: VoiceOptions, onEvent: Channel<AgentEvent>) => typedError<string, CommandError>(__TAURI_INVOKE("start_voice", { conversationId, options, onEvent })),
+	voiceControl: (id: string, action: VoiceControl) => typedError<null, CommandError>(__TAURI_INVOKE("voice_control", { id, action })),
+	getContext: (conversationId: string) => typedError<ContextState, CommandError>(__TAURI_INVOKE("get_context", { conversationId })),
+	editContext: (conversationId: string, action: ContextAction) => typedError<ContextState, CommandError>(__TAURI_INVOKE("edit_context", { conversationId, action })),
+	createTemporaryChat: () => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_temporary_chat")),
+	closeTemporaryChats: () => typedError<null, CommandError>(__TAURI_INVOKE("close_temporary_chats")),
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
+	captureScreenshot: (conversationId: string) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("capture_screenshot", { conversationId })),
+	researchAction: (conversationId: string, input: string, extract: boolean) => typedError<string, CommandError>(__TAURI_INVOKE("research_action", { conversationId, input, extract })),
+	describeAttachment: (conversationId: string, id: string) => typedError<string, CommandError>(__TAURI_INVOKE("describe_attachment", { conversationId, id })),
+	getCapabilityProfile: () => typedError<CapabilityProfile, CommandError>(__TAURI_INVOKE("get_capability_profile")),
+	testCapabilityService: (service: CapabilityService, key: string | null) => typedError<string, CommandError>(__TAURI_INVOKE("test_capability_service", { service, key })),
+	saveCapabilityService: (service: CapabilityService, key: string | null, visionModel: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("save_capability_service", { service, key, visionModel })),
+	removeCapabilityKey: (service: CapabilityService) => typedError<null, CommandError>(__TAURI_INVOKE("remove_capability_key", { service })),
+	listCapabilityJobs: () => typedError<CapabilityJob[], CommandError>(__TAURI_INVOKE("list_capability_jobs")),
+	cancelCapabilityJob: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("cancel_capability_job", { id })),
+	resolveCapabilitySave: (id: string, discard: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("resolve_capability_save", { id, discard })),
+	importAssetBytes: (conversationId: string, filename: string, bytes: number[]) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("import_asset_bytes", { conversationId, filename, bytes })),
+	pickAsset: (conversationId: string) => typedError<AssetRef | null, CommandError>(__TAURI_INVOKE("pick_asset", { conversationId })),
+	readAsset: (conversationId: string, id: string, offset: number) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset", { conversationId, id, offset })),
+	readAssetPreview: (conversationId: string, id: string) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset_preview", { conversationId, id })),
+	readAssetContext: (conversationId: string, id: string) => typedError<string | null, CommandError>(__TAURI_INVOKE("read_asset_context", { conversationId, id })),
+	transcribeAttachment: (conversationId: string, id: string) => typedError<string, CommandError>(__TAURI_INVOKE("transcribe_attachment", { conversationId, id })),
+	exportAsset: (conversationId: string, id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_asset", { conversationId, id })),
 	/**  Functional navigation can begin only after this caller's event listeners are installed. */
 	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
@@ -42,6 +83,12 @@ export const commands = {
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
 	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
+	archivedConversationPage: (after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("archived_conversation_page", { after })),
+	setConversationArchived: (id: string, archived: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_conversation_archived", { id, archived })),
+	setConversationPinned: (id: string, pinned: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("set_conversation_pinned", { id, pinned })),
+	selectBranch: (id: string, headId: string) => typedError<null, CommandError>(__TAURI_INVOKE("select_branch", { id, headId })),
+	forkConversation: (id: string, headId: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("fork_conversation", { id, headId })),
+	loadBranchPage: (id: string, headId: string | null, before: string | null, limit: number | null) => typedError<BranchPage, CommandError>(__TAURI_INVOKE("load_branch_page", { id, headId, before, limit })),
 	getConversation: (id: string) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("get_conversation", { id })),
 	exportConversation: (id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_conversation", { id })),
 	backupData: () => typedError<boolean, CommandError>(__TAURI_INVOKE("backup_data")),
@@ -83,14 +130,24 @@ export const commands = {
 /** Events */
 export const events = {
 	agentObservation: makeEvent<AgentObservation, AgentObservation>("agent-observation"),
+	capabilityJobChanged: makeEvent<CapabilityJobChanged, CapabilityJobChanged>("capability-job-changed"),
 	navigate: makeEvent<Navigate, Navigate>("navigate"),
 	presentationChanged: makeEvent<PresentationChanged, PresentationChanged>("presentation-changed"),
 	sharedStateChanged: makeEvent<SharedStateChanged, SharedStateChanged>("shared-state-changed"),
 	shortcutStatusChanged: makeEvent<ShortcutStatusChanged, ShortcutStatusChanged>("shortcut-status-changed"),
 	visibilityChanged: makeEvent<VisibilityChanged, VisibilityChanged>("visibility-changed"),
+	voiceChanged: makeEvent<VoiceChanged, VoiceChanged>("voice-changed"),
 };
 
 /* Types */
+export type Action = { type: "navigate"; url: string } | { type: "click"; element: string } | { type: "fill"; element: string; text: string } | { type: "invoke"; element: string } | { type: "value"; element: string; text: string };
+
+export type ActionPreview = {
+	id: string,
+	hash: string,
+	preview: ApprovalPreview,
+};
+
 export type ActiveRunSnapshot = {
 	runId: string,
 	conversationId: string,
@@ -133,6 +190,23 @@ export type AgentObservation = {
 	event: AgentEvent,
 };
 
+export type AnalysisRequest = {
+	code: string,
+	inputIds: string[],
+	outputs: OutputSelection[],
+	timeoutSeconds: number,
+};
+
+export type AnalysisRuntimeStatus = {
+	id: string,
+	installed: boolean,
+	usable: boolean,
+	supported: boolean,
+	guidance: string | null,
+	downloadBytes: number,
+	packages: string[],
+};
+
 export type AppInfo = {
 	name: string,
 	version: string,
@@ -144,6 +218,7 @@ export type AppInfo = {
 
 export type AppSettings = {
 	theme?: Theme,
+	textSize?: number,
 	graphicsEnabled?: boolean,
 	graphicsProfile?: GraphicsProfile,
 	/**  0.0 to 1.0 */
@@ -180,15 +255,145 @@ export type ApprovalPreview = {
 	diff: DiffPreview | null,
 };
 
+export type ArtifactPage = {
+	items: ArtifactVersion[],
+	nextCursor: string | null,
+};
+
+export type ArtifactVersion = {
+	id: string,
+	version: number,
+	title: string,
+	asset: AssetRef,
+};
+
+/**  Immutable backend metadata. IDs alone never grant access: every read also checks ownership. */
+export type AssetRef = {
+	id: string,
+	conversationId: string,
+	projectId: string | null,
+	sha256: string,
+	mime: string,
+	size: number,
+	filename: string,
+	provenance: string,
+};
+
+export type AutomationControl = { type: "install" } | { type: "startBrowser"; url: string } | { type: "grantWindow"; target: NativeTarget } | { type: "observe" } | { type: "stop" } | { type: "decide"; id: string; hash: string; approve: boolean };
+
+export type AutomationState = {
+	target: AutomationView | null,
+	runtimeInstalled: boolean,
+	runtimeVersion: string,
+};
+
+export type AutomationView = {
+	target: string,
+	grant: string,
+	observation: Observation | null,
+	history: string[],
+	expiresInSeconds: number,
+};
+
+/**  Branch controls never need alternate message bodies. */
+export type BranchHead = {
+	id: string,
+	createdAt: number,
+};
+
+export type BranchPage = {
+	conversation: ConversationSummary,
+	messages: StoredMessage[],
+	headId: string | null,
+	/**  The first displayed message keeps its canonical parent; this cursor fetches that earlier turn. */
+	nextCursor: string | null,
+	branches: BranchHead[],
+};
+
+export type CapabilityJob = {
+	id: string,
+	conversationId: string | null,
+	capability: string,
+	status: JobStatus,
+	progress: number,
+	result: CapabilityResult | null,
+	error: string | null,
+	updatedAt: number,
+};
+
+export type CapabilityJobChanged = {
+	job: CapabilityJob,
+};
+
+export type CapabilityProfile = {
+	openaiKeySet: boolean,
+	tavilyKeySet: boolean,
+	visionModel: string | null,
+	transcriptionModel: string,
+	realtimeModel: string,
+	imageModel: string,
+};
+
+export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string } | { type: "transcription"; assetId: string; text: string };
+
+export type CapabilityService = "openai" | "tavily";
+
+export type ChatConfig = {
+	projectId: string | null,
+	presetId: string | null,
+	instructions: string,
+	reasoning: string | null,
+};
+
+export type Citation = {
+	id: string,
+	url: string,
+	title: string,
+	excerpt: string,
+	retrievedAt?: number | null,
+};
+
 /**  The error shape the frontend receives. */
 export type CommandError = {
 	code: ErrorCode,
 	message: string,
 };
 
+export type Connector = {
+	id: string,
+	title: string,
+	transport: Transport,
+	oauth: OAuthConfig | null,
+	enabled: boolean,
+	revision: number,
+	tools: RemoteTool[],
+};
+
+export type ConnectorView = {
+	config: Connector,
+	keySet: boolean,
+	state: string,
+};
+
+export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "declareNativeAudio"; enabled: boolean } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number };
+
 export type ContextItem = {
 	description: string,
 	value: string,
+};
+
+export type ContextState = {
+	config: ChatConfig,
+	projects: Project[],
+	presets: Preset[],
+	memories: Memory[],
+	knowledge: Knowledge[],
+	summaries: Summary[],
+	usedMemoryIds: string[],
+	usedMemories: MemoryUse[],
+	citations: Citation[],
+	temporary: boolean,
+	metadata: ModelMetadata,
 };
 
 export type ConversationPage = {
@@ -204,6 +409,9 @@ export type ConversationSummary = {
 	modelSettings: ModelSettings,
 	workspacePath: string | null,
 	archived: boolean,
+	pinned: boolean,
+	lastMessageAt: number | null,
+	matchedExcerpt: string | null,
 	createdAt: number,
 	updatedAt: number,
 };
@@ -216,6 +424,13 @@ export type DiffPreview = {
 	removed: number,
 	isNewFile: boolean,
 	truncated: boolean,
+};
+
+export type Element = {
+	id: string,
+	role: string,
+	label: string,
+	editable: boolean,
 };
 
 export type ErrorCode = "database" | "not_found" | "invalid_input" | "security" | "auth" | "rate_limited" | "network" | "timeout" | "provider" | "cancelled" | "not_configured" | "io" | "internal";
@@ -236,13 +451,51 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
+export type ImageRequest = {
+	prompt: string,
+	size: string,
+	quality: string,
+	referenceIds: string[],
+	previousArtifactId: string | null,
+};
+
+export type IntegrationAction = { type: "save"; config: Connector; key: string | null } | { type: "discover"; id: string } | { type: "authorize"; id: string } | { type: "revoke"; id: string; remove: boolean } | { type: "tool"; id: string; name: string; enabled: boolean };
+
+export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
+
+export type Knowledge = {
+	id: string,
+	projectId: string,
+	assetId: string,
+	filename: string,
+};
+
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+
+export type Memory = {
+	id: string,
+	scope: string,
+	scopeId: string | null,
+	body: string,
+	status: string,
+	sourceConversationId: string | null,
+	sourceMessageId: string | null,
+	revision: number,
+};
+
+export type MemoryUse = {
+	id: string,
+	revision: number,
+	scope: string,
+	sourceConversationId: string | null,
+	sourceMessageId: string | null,
+};
 
 /**
  *  One piece of message content. The shape mirrors assistant-ui's content parts so the frontend
  *  can use it directly.
  */
-export type MessagePart = { type: "text"; text: string } | { type: "tool-call"; toolCallId: string; toolName: string; args: Value; argsText: string; result?: Value | null; isError?: boolean };
+export type MessagePart = { type: "text"; text: string } | { type: "asset"; asset: AssetRef } | { type: "citation"; citation: Citation } | { type: "artifact"; artifact: ArtifactVersion } | { type: "audio"; asset: AssetRef; transcript: string | null } | { type: "reasoning-summary"; text: string } | { type: "tool-call"; toolCallId: string; toolName: string; args: Value; argsText: string; result?: Value | null; isError?: boolean };
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -254,6 +507,13 @@ export type ModelInfo = {
 	contextWindow: number | null,
 };
 
+export type ModelMetadata = {
+	contextWindow: number | null,
+	vision: boolean,
+	reasoningLevels: string[],
+	source: string,
+};
+
 /**
  *  Per-conversation model parameters. Unset temperature uses the provider default;
  *  output reserves 1024 tokens and context uses cached metadata or the visible 4096 fallback.
@@ -262,9 +522,39 @@ export type ModelSettings = {
 	temperature: number | null,
 	maxOutputTokens: number | null,
 	contextWindow: number | null,
+	/**  Hash of the exact custom provider/endpoint/model audio accounting declaration. */
+	nativeAudio?: string | null,
+};
+
+export type NativeTarget = {
+	window: string,
+	pid: number,
+	created: string,
+	executable: string,
+	title: string,
+	rootId: string,
 };
 
 export type Navigate = { target: "new-conversation" } | { target: "settings"; section: SettingsSection } | { target: "conversation"; id: string };
+
+export type OAuthConfig = {
+	issuer: string,
+	clientId: string,
+	scope: string,
+};
+
+export type Observation = {
+	revision: string,
+	location: string,
+	elements: Element[],
+	screenshot: string | null,
+};
+
+export type OutputSelection = {
+	filename: string,
+	artifactId: string | null,
+	baseVersion: number | null,
+};
 
 export type PermissionLevel = 
 /**  Reads inside the approved workspace; runs without asking. */
@@ -278,9 +568,26 @@ export type PresentationChanged = {
 	mode: Presentation,
 };
 
+export type Preset = {
+	id: string,
+	name: string,
+	instructions: string,
+	tools: string[],
+	provider: string | null,
+	model: string | null,
+	knowledgeIds: string[],
+};
+
 export type PreviewField = {
 	label: string,
 	value: string,
+};
+
+export type Project = {
+	id: string,
+	title: string,
+	instructions: string,
+	libraryId: string,
 };
 
 export type ProviderId = "openai" | "anthropic" | "openrouter";
@@ -293,6 +600,16 @@ export type ProviderStatus = {
 	defaultEndpoint: string,
 	customEndpoint: boolean,
 };
+
+export type RemoteTool = {
+	name: string,
+	nativeName: string,
+	description: string,
+	schema: Value,
+	enabled: boolean,
+};
+
+export type Revision = { type: "text"; value: string } | { type: "restore"; value: number };
 
 /**  Which Microsoft Execution Container backend runs sandboxed commands. */
 export type SandboxBackendChoice = 
@@ -316,9 +633,38 @@ export type SandboxStatus = {
 	active: boolean,
 };
 
+export type Schedule = {
+	id: string,
+	conversationId: string,
+	title: string,
+	prompt: string,
+	intervalMinutes: number,
+	nextAt: number,
+	paused: boolean,
+	catchUp: boolean,
+	ownerWindow: string,
+};
+
+export type ScheduleAction = { type: "save"; schedule: Schedule } | { type: "pause"; id: string; paused: boolean } | { type: "delete"; id: string } | { type: "catchUp"; id: string } | { type: "skip"; id: string } | { type: "cancel"; id: string } | { type: "decide"; id: string; approvalId: string; toolCallId: string; paramsHash: string; decision: Decision };
+
+export type ScheduleRun = {
+	id: string,
+	scheduleId: string,
+	conversationId: string,
+	status: string,
+	createdAt: number,
+};
+
+export type ScheduleState = {
+	schedules: Schedule[],
+	runs: ScheduleRun[],
+	active: ActiveRunSnapshot[],
+};
+
 /**  A partial update. Absent fields are left alone; `lastConversationId: ""` clears it. */
 export type SettingsPatch = {
 	theme?: Theme | null,
+	textSize?: number | null,
 	graphicsEnabled?: boolean | null,
 	graphicsProfile?: GraphicsProfile | null,
 	auroraIntensity?: number | null,
@@ -381,6 +727,12 @@ export type StoredMessage = {
 	createdAt: number,
 };
 
+export type Summary = {
+	headId: string,
+	messageIds: string[],
+	body: string,
+};
+
 export type Theme = "system" | "dark" | "light";
 
 /**  Everything the frontend needs to restore a conversation. */
@@ -397,6 +749,8 @@ export type ToolInfo = {
 	description: string,
 	permission: PermissionLevel,
 };
+
+export type Transport = { type: "stdio"; program: string; args: string[]; secretEnv: string | null } | { type: "https"; endpoint: string; header: string | null };
 
 export type UnsavedRun = {
 	runId: string,
@@ -420,13 +774,46 @@ export type UserMessageInput = {
 	id: string,
 	parentId: string | null,
 	text: string,
+	parts?: UserPartInput[] | null,
 };
+
+export type UserPartInput = { type: "text"; text: string } | { type: "asset"; assetId: string };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
 
 export type VisibilityChanged = {
 	visible: boolean,
 	focus_composer: boolean,
+};
+
+export type VoiceChanged = {
+	session: VoiceSnapshot,
+};
+
+export type VoiceControl = "finish" | "mute" | "unmute" | "interrupt" | "stop";
+
+export type VoiceMode = "dictation" | "conversation" | "readAloud";
+
+export type VoiceOptions = {
+	mode: VoiceMode,
+	device: string | null,
+	saveRecording: boolean,
+	stopOnHide: boolean,
+	messageId: string | null,
+	frontendTools: FrontendToolSpec[],
+	context: ContextItem[],
+};
+
+export type VoiceSnapshot = {
+	id: string,
+	conversationId: string,
+	ownerWindow: string,
+	mode: VoiceMode,
+	phase: string,
+	muted: boolean,
+	revision: number,
+	transcript: string | null,
+	stopOnHide: boolean,
 };
 
 /* Tauri Specta runtime */

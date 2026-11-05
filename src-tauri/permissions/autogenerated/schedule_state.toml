@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-schedule-state"
+description = "Enables the schedule_state command without any pre-configured scope."
+commands.allow = ["schedule_state"]
+
+[[permission]]
+identifier = "deny-schedule-state"
+description = "Denies the schedule_state command without any pre-configured scope."
+commands.deny = ["schedule_state"]

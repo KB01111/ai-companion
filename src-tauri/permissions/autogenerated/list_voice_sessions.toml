@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-voice-sessions"
+description = "Enables the list_voice_sessions command without any pre-configured scope."
+commands.allow = ["list_voice_sessions"]
+
+[[permission]]
+identifier = "deny-list-voice-sessions"
+description = "Denies the list_voice_sessions command without any pre-configured scope."
+commands.deny = ["list_voice_sessions"]

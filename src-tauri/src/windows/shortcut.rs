@@ -81,8 +81,8 @@ fn publish(app: &AppHandle, manager: &ShortcutManager, status: ShortcutStatus) -
         let label = status
             .active
             .as_ref()
-            .map(|key| format!("AI Companion — {key}"))
-            .unwrap_or_else(|| "AI Companion — no shortcut active; click to open".into());
+            .map(|key| format!("Helios AI — {key}"))
+            .unwrap_or_else(|| "Helios AI — no shortcut active; click to open".into());
         let _ = tray.set_tooltip(Some(label));
     }
     let _ = ShortcutStatusChanged { status: status.clone() }.emit(app);

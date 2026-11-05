@@ -1,17 +1,19 @@
 //! Owned-profile fixture only; never shipped as an app command.
-use ai_companion_lib::{
+use helios_ai_lib::{
     security::secrets::KeyringStore,
     storage::{conversations, Db},
 };
 fn main() {
-    let profile = std::path::PathBuf::from(std::env::var_os("AI_COMPANION_DATA_DIR").expect("owned profile"));
-    let namespace = std::env::var("AI_COMPANION_CREDENTIAL_NAMESPACE").expect("isolated namespace");
+    let profile =
+        std::path::PathBuf::from(helios_ai_lib::environment::read("DATA_DIR").unwrap().expect("owned profile"));
+    let namespace =
+        helios_ai_lib::environment::read_string("CREDENTIAL_NAMESPACE").unwrap().expect("isolated namespace");
     assert!(namespace.starts_with("e2e-"));
     KeyringStore::from_namespace(Some(&namespace)).expect("valid isolated namespace");
     assert!(profile.is_absolute());
     let profile = dunce::canonicalize(profile).unwrap();
     assert_eq!(profile.parent().unwrap(), dunce::canonicalize(std::env::temp_dir()).unwrap());
-    assert!(profile.file_name().unwrap().to_string_lossy().starts_with("ai-companion-e2e-"));
+    assert!(profile.file_name().unwrap().to_string_lossy().starts_with("helios-ai-e2e-"));
     let workspace = profile.join("approval-workspace");
     std::fs::create_dir(&workspace).unwrap();
     std::fs::write(workspace.join(".env"), "SYNTHETIC_SECRET_MUST_NOT_LEAVE_TEST").unwrap();
@@ -28,7 +30,7 @@ fn main() {
             Some(workspace.to_string_lossy().as_ref()),
         )?;
         conversations::rename(c, "e2e-approval", "E2E approval fixture")?;
-        conversations::set_model(c, "e2e-approval", "openai", "e2e-local-model", &ai_companion_lib::storage::models::ModelSettings { context_window: Some(32_768), ..Default::default() })?;
+        conversations::set_model(c, "e2e-approval", "openai", "e2e-local-model", &helios_ai_lib::storage::models::ModelSettings { context_window: Some(32_768), ..Default::default() })?;
         Ok(())
     })
     .unwrap();

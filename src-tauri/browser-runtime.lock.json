@@ -1,0 +1,1229 @@
+{
+  "version": "157.0.8103.38",
+  "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/win64/chrome-win64.zip",
+  "sha256": "ae0deef27d449e1d7529df7705d609bab102de48464da13567ed3dd2ee1a0586",
+  "size": 210600182,
+  "source": "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json",
+  "files": {
+    "chrome-win64/157.0.8103.38.manifest": {
+      "sha256": "99f91d988aecce438b1f82b95ca525e49921db5dad3ecdcd8467bd0fb00cde9a",
+      "size": 226
+    },
+    "chrome-win64/ABOUT": {
+      "sha256": "122b32f3ee3f1e8d65c774f5257fc6cc2127b666148ced0ce2efa3ea57e1d93c",
+      "size": 257
+    },
+    "chrome-win64/D3DCompiler_47.dll": {
+      "sha256": "f5c95e919b4ffa1ac71049cd45b9f986d2965e6888395ca2806337985334fa56",
+      "size": 4753864
+    },
+    "chrome-win64/First Run": {
+      "sha256": "839adbaaca1c43dd4575c502ada96ebb4651f1a69b6fc5e42679beb47584181e",
+      "size": 8
+    },
+    "chrome-win64/IwaKeyDistribution/iwa-key-distribution.pb": {
+      "sha256": "274f2cc20e5627c35d54cef0b5798f0a43bbc560fd52aa61a044a518c881a7d6",
+      "size": 3917
+    },
+    "chrome-win64/IwaKeyDistribution/manifest.json": {
+      "sha256": "313d7ea9fb517aea7819f0f70ad56a26a7410cae164433ce80f9e88c5be4379c",
+      "size": 115
+    },
+    "chrome-win64/MEIPreload/manifest.json": {
+      "sha256": "44844cf3dde6e80087ae0e6bf0d9326d7ef7d23326d24ac83af0850be26923d2",
+      "size": 238
+    },
+    "chrome-win64/MEIPreload/preloaded_data.pb": {
+      "sha256": "c6070a157b4e28d16fbccbd233e93846ddb070c85e1a1bc64469b7a5f1424fad",
+      "size": 8254
+    },
+    "chrome-win64/chrome.dll": {
+      "sha256": "ae889a659d24ad44e75b6b2fc1fdde1067badaf56b232f19968688db00efbd1c",
+      "size": 310820864
+    },
+    "chrome-win64/chrome.exe": {
+      "sha256": "b299662ff2155d34b7aa8475d287940aa9461fc538defecff6fdd566054541b1",
+      "size": 4134400
+    },
+    "chrome-win64/chrome_100_percent.pak": {
+      "sha256": "f0a01b903c5504394961b559abebfa9ae42eb664811ccc899dca42d8879b751e",
+      "size": 580534
+    },
+    "chrome-win64/chrome_200_percent.pak": {
+      "sha256": "dcfb9d865dc9e923644a152edd2968c560a0e80194e472fa24be285b908e6642",
+      "size": 934270
+    },
+    "chrome-win64/chrome_elf.dll": {
+      "sha256": "d230e6ab00b9251b02c47eeef303ed3604968f8cbb74c967bed893c97f3afc15",
+      "size": 2828800
+    },
+    "chrome-win64/chrome_proxy.exe": {
+      "sha256": "7e13319bb0744c0f880cca840905f2ffafb28db657c7b4d852842071f4d1fa00",
+      "size": 2586112
+    },
+    "chrome-win64/chrome_pwa_launcher.exe": {
+      "sha256": "fd62c4ee4afa784f713a4a6e7fd342c6a68326d19775ebbcc946c0166b8cb245",
+      "size": 2870784
+    },
+    "chrome-win64/chrome_wer.dll": {
+      "sha256": "71d2da47205348f1ff30afb8344afb034bb0be65e2ddf7446d5ccb344328f53d",
+      "size": 115200
+    },
+    "chrome-win64/dxcompiler.dll": {
+      "sha256": "bea288f4597c7ca0192f0576dfdc6ffe36408933258afb67831b468b2befd43f",
+      "size": 26002432
+    },
+    "chrome-win64/elevated_tracing_service.exe": {
+      "sha256": "f3e42fa7318a99c730f65996cf017bfa9561f665169d1a8fba6cc81733750043",
+      "size": 4564992
+    },
+    "chrome-win64/elevation_service.exe": {
+      "sha256": "d553d6d8666cbcc9905d398a134e3357b797aca2727b3384862d2c2d741951ae",
+      "size": 3917824
+    },
+    "chrome-win64/hyphen-data/hyph-af.hyb": {
+      "sha256": "5487ee44a4cd706d0086522e90c59c76cdf2ac68ce506fd3eae6054b9220c0cf",
+      "size": 72640
+    },
+    "chrome-win64/hyphen-data/hyph-as.hyb": {
+      "sha256": "c2784e33158a807135850f7125a7eaabe472b3cfc7afb82c74f02da69ea250fe",
+      "size": 703
+    },
+    "chrome-win64/hyphen-data/hyph-be.hyb": {
+      "sha256": "25b7cfa039f82ac92990e1789de40988d490db9b613852fb24036b38ff87893c",
+      "size": 6098
+    },
+    "chrome-win64/hyphen-data/hyph-bg.hyb": {
+      "sha256": "7593f0395081e3eeb2d8516d10746608afd826cffd4e7e37d53936993d200a13",
+      "size": 3467
+    },
+    "chrome-win64/hyphen-data/hyph-bn.hyb": {
+      "sha256": "c2784e33158a807135850f7125a7eaabe472b3cfc7afb82c74f02da69ea250fe",
+      "size": 703
+    },
+    "chrome-win64/hyphen-data/hyph-cs.hyb": {
+      "sha256": "97a4755fe9e653a08969f1933e3db19c712078b227bd5aa6799093abc5a0edc3",
+      "size": 64245
+    },
+    "chrome-win64/hyphen-data/hyph-cu.hyb": {
+      "sha256": "2baee19d5024ff87dcf3a1b9d0da1b3ac5a1e506adeead3b96a4de5395d0290e",
+      "size": 52842
+    },
+    "chrome-win64/hyphen-data/hyph-cy.hyb": {
+      "sha256": "4d0569fe2f4b41b3164cf610310e1d996fd2c553cc39de6062e50f4e033cc207",
+      "size": 35913
+    },
+    "chrome-win64/hyphen-data/hyph-da.hyb": {
+      "sha256": "86fdfc8db62cdaa11f615dad3712da1f4708294e029a4aad0fc285d4ea16c4bd",
+      "size": 6967
+    },
+    "chrome-win64/hyphen-data/hyph-de-1901.hyb": {
+      "sha256": "8c5fa4b29519d17593e923bc6a9a284df7a6d07fac42f897110b8fb2e0baeef5",
+      "size": 121393
+    },
+    "chrome-win64/hyphen-data/hyph-de-1996.hyb": {
+      "sha256": "d673805547a0228d2f57a5ad551b8760cfcc521f38c49284ed3976e3515bca49",
+      "size": 120412
+    },
+    "chrome-win64/hyphen-data/hyph-de-ch-1901.hyb": {
+      "sha256": "8223a912160354e05735522fdb339dc59b353ad5d1e4f4cfa94898dc348e748f",
+      "size": 120218
+    },
+    "chrome-win64/hyphen-data/hyph-el.hyb": {
+      "sha256": "76ae3454fb0045adb83094832578aa4749ce4dc694c4edcf85b419c1e2d9bcd3",
+      "size": 4219
+    },
+    "chrome-win64/hyphen-data/hyph-en-gb.hyb": {
+      "sha256": "ae4b78009d18e849d87458677151ee3aad1608ad72ec050dfd2421d22e7d031f",
+      "size": 46607
+    },
+    "chrome-win64/hyphen-data/hyph-en-us.hyb": {
+      "sha256": "03727cd6f4aa71b203c4c74ca6987ac7d87f13037337ac6f4b6996c2a0dc5f8c",
+      "size": 59802
+    },
+    "chrome-win64/hyphen-data/hyph-es.hyb": {
+      "sha256": "137461792537a2e56a6475e81e2b9ad7a2bdabf1f4738fae186dca3022357349",
+      "size": 14995
+    },
+    "chrome-win64/hyphen-data/hyph-et.hyb": {
+      "sha256": "10079c66014dd2e6abfef5a018e6553fd5a036afb96bd2a235440a188f88b15e",
+      "size": 21421
+    },
+    "chrome-win64/hyphen-data/hyph-eu.hyb": {
+      "sha256": "e2778a4fc7b8f064a32b6a44bc29f10e264d9d6214b8edb8ebd1f5f6d68e2eb2",
+      "size": 665
+    },
+    "chrome-win64/hyphen-data/hyph-fr.hyb": {
+      "sha256": "00bd8b2d398d77575da2bfbbc5ec641aad7f2a87d4a31186ec169e85a27de5b7",
+      "size": 8165
+    },
+    "chrome-win64/hyphen-data/hyph-ga.hyb": {
+      "sha256": "1e3043f395bfb2a4c43d0480ba2f168ed622881cc3482359ca6e99821e983be8",
+      "size": 35824
+    },
+    "chrome-win64/hyphen-data/hyph-gl.hyb": {
+      "sha256": "89d98eff14e2cf1c2314efdf392339e62d7e786f100202a7377bf7b22095a0c5",
+      "size": 9289
+    },
+    "chrome-win64/hyphen-data/hyph-gu.hyb": {
+      "sha256": "af0edb67c2219b803c3eb6c1dee6f2d41a3fe00468a9da8be8ef5056d701abf3",
+      "size": 655
+    },
+    "chrome-win64/hyphen-data/hyph-hi.hyb": {
+      "sha256": "f4df224d459fd111698dd5a13613c5bbf0ed11f04278d60230d028010eac0c42",
+      "size": 687
+    },
+    "chrome-win64/hyphen-data/hyph-hr.hyb": {
+      "sha256": "d5f066a5657f1d7c39d053956df204b7926f40d2fe4f69573af09d909066e26c",
+      "size": 3031
+    },
+    "chrome-win64/hyphen-data/hyph-hu.hyb": {
+      "sha256": "8b3a16268cc932b226c17ff405b3cfb6eb38a9511a2043d653dc03729efceac1",
+      "size": 317251
+    },
+    "chrome-win64/hyphen-data/hyph-hy.hyb": {
+      "sha256": "9b34dfca85cb27546829f104f137757efb274934c1e9d4991f55ad564962a76a",
+      "size": 605
+    },
+    "chrome-win64/hyphen-data/hyph-it.hyb": {
+      "sha256": "f9c027d7fd44b01cd5e1cdf802e20c63560673098af18bea0930ba9af334e0f7",
+      "size": 2512
+    },
+    "chrome-win64/hyphen-data/hyph-ka.hyb": {
+      "sha256": "2472271c7955c67e9fdb86d0cd3c5d88f5e598da4f44b6741284b2bbcb2e4d52",
+      "size": 9996
+    },
+    "chrome-win64/hyphen-data/hyph-kn.hyb": {
+      "sha256": "2b999d0a152f804601aa8f38ff0d3a6e5949977bf1daa76fa888acae21526287",
+      "size": 711
+    },
+    "chrome-win64/hyphen-data/hyph-la.hyb": {
+      "sha256": "fd4b6f36135cd3b932e350ec2017dfd89d2e36ac226f54e4c8f2e4bc6db0593d",
+      "size": 1839
+    },
+    "chrome-win64/hyphen-data/hyph-lt.hyb": {
+      "sha256": "6fe2da26a96834fb9aecbe586d40f728df0ef676a4f235450054e66841b9e2ca",
+      "size": 7774
+    },
+    "chrome-win64/hyphen-data/hyph-lv.hyb": {
+      "sha256": "65962ccb5055e4c693e5ac493d6affdc810ec168eb2942f5705b7f4e464f9993",
+      "size": 38602
+    },
+    "chrome-win64/hyphen-data/hyph-ml.hyb": {
+      "sha256": "90572db8f49b01ec6a102732cdf14fc3f07d363cbe0d261103e583043164e888",
+      "size": 776
+    },
+    "chrome-win64/hyphen-data/hyph-mn-cyrl.hyb": {
+      "sha256": "0d2731f16aa2c90faec8e63260358cbccede403faf95e3af8c66bc2db0729ca0",
+      "size": 5142
+    },
+    "chrome-win64/hyphen-data/hyph-mr.hyb": {
+      "sha256": "f4df224d459fd111698dd5a13613c5bbf0ed11f04278d60230d028010eac0c42",
+      "size": 687
+    },
+    "chrome-win64/hyphen-data/hyph-mul-ethi.hyb": {
+      "sha256": "f2fac1bd069ffe5cd1112d94cc31137ed38a1b161093ecd74c9c1688428b688b",
+      "size": 3740
+    },
+    "chrome-win64/hyphen-data/hyph-nb.hyb": {
+      "sha256": "c2771fbb1bfff7db5e267dc7a4505a9675c6b98cfe7a8f7ae5686d7a5a2b3dd0",
+      "size": 145263
+    },
+    "chrome-win64/hyphen-data/hyph-nl.hyb": {
+      "sha256": "5ebde398944b461cf940f0520c5a49c0882b6f36f9ac5cda0538c8c8b44fb7ca",
+      "size": 77080
+    },
+    "chrome-win64/hyphen-data/hyph-nn.hyb": {
+      "sha256": "5bcbb58eaf65f13f6d039244d942f37c127344e3a0a2e6c32d08236945132809",
+      "size": 145263
+    },
+    "chrome-win64/hyphen-data/hyph-or.hyb": {
+      "sha256": "4e9cd302baffc4ea3e9652327ea24072ebf37b5c4fc0719292bdac10aaad665b",
+      "size": 647
+    },
+    "chrome-win64/hyphen-data/hyph-pa.hyb": {
+      "sha256": "470329d28faa484f945d78ffefb176dcb6f2032c753e25bc014106ad24b2c68a",
+      "size": 607
+    },
+    "chrome-win64/hyphen-data/hyph-pt.hyb": {
+      "sha256": "f6fbf1bcb260cc86256fc494f388f7b27d10865fbf8f61517dee25af4d58d6e8",
+      "size": 1414
+    },
+    "chrome-win64/hyphen-data/hyph-ru.hyb": {
+      "sha256": "336ce2048ffd31b7bcaf435e53badfaf0579e405042d49adbc0823f6be5f9614",
+      "size": 19886
+    },
+    "chrome-win64/hyphen-data/hyph-sk.hyb": {
+      "sha256": "138c5990961da21993653f54a413ddacb8921d6d70b892b7ca154d6e8ad2028c",
+      "size": 64103
+    },
+    "chrome-win64/hyphen-data/hyph-sl.hyb": {
+      "sha256": "ad746c68562603ac3b15e89da03c76e081c08e7d9c8d4c9f64763e53d696c77c",
+      "size": 6631
+    },
+    "chrome-win64/hyphen-data/hyph-sq.hyb": {
+      "sha256": "bc29c9401ce952414cbaebc5c8ee1d27c1706c6f77807b5ff713e2124438b3ca",
+      "size": 2013
+    },
+    "chrome-win64/hyphen-data/hyph-sv.hyb": {
+      "sha256": "56642aa5a37625ff9d034761d16b034d4ba5be74090cbd825956bbce2775ecd1",
+      "size": 72119
+    },
+    "chrome-win64/hyphen-data/hyph-ta.hyb": {
+      "sha256": "40fda94856a86f065de8baa6184ea63dcdb011ee4ca498a7c1fee44c99314c67",
+      "size": 554
+    },
+    "chrome-win64/hyphen-data/hyph-te.hyb": {
+      "sha256": "516fa9654fa3aeaab480d40eaf6ad78fc039086bd8edc144be3d59525edcac29",
+      "size": 703
+    },
+    "chrome-win64/hyphen-data/hyph-tk.hyb": {
+      "sha256": "77fdaed29bd842aaa976ab7ef81b617a15c0a2d1ebd1161c1bf26b79a108b5cd",
+      "size": 2712
+    },
+    "chrome-win64/hyphen-data/hyph-uk.hyb": {
+      "sha256": "1c626abe40d43f6d56a01b5b40305d7c7d6481f616eac00a3f3aaaaca8388786",
+      "size": 19417
+    },
+    "chrome-win64/hyphen-data/hyph-und-ethi.hyb": {
+      "sha256": "1de83cb787dfaf53fb7e6e8db3aae5008ad24ebdd28be02031306ea9e9f3e285",
+      "size": 3484
+    },
+    "chrome-win64/hyphen-data/manifest.json": {
+      "sha256": "aeb0e502811ddb8d2561e81e2e82a013152d8b49de59e4b0c04669982138d641",
+      "size": 77
+    },
+    "chrome-win64/icudtl.dat": {
+      "sha256": "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2",
+      "size": 10824576
+    },
+    "chrome-win64/libEGL.dll": {
+      "sha256": "d076ca9ac308f04aa2486c0c66b207c23ef5f498fd54499c2d3939873f20d1fd",
+      "size": 455168
+    },
+    "chrome-win64/libGLESv2.dll": {
+      "sha256": "f0519ebb372589b8fc6184640b6f7d8da822a32faa000bdc1f034eedd15e0a46",
+      "size": 455168
+    },
+    "chrome-win64/locales/af.pak": {
+      "sha256": "ad2c873f948a633081f06e65b166da1ba638943435e948f14ae7241e66c0dd3a",
+      "size": 572616
+    },
+    "chrome-win64/locales/af_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/af_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/af_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/am.pak": {
+      "sha256": "ea84c1dc571fdb4b033fdae145ce544942787820a452bae59aee1da2fc6ec384",
+      "size": 925226
+    },
+    "chrome-win64/locales/am_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/am_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/am_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ar.pak": {
+      "sha256": "49be7e2a3190c632eb647c085637dc3e85e6b94f5c2688e39e82703d534d071a",
+      "size": 1027860
+    },
+    "chrome-win64/locales/ar_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ar_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ar_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bg.pak": {
+      "sha256": "0962c3060bc37a49b056cc5ceff1e5f72e3f541cd72be6084ccbc249dd2ee725",
+      "size": 1063391
+    },
+    "chrome-win64/locales/bg_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bg_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bg_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bn.pak": {
+      "sha256": "a4946e49e238556831c4b69835a2158c684b6e2d33515feed3615e98f064a407",
+      "size": 1353796
+    },
+    "chrome-win64/locales/bn_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bn_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/bn_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ca.pak": {
+      "sha256": "3ab7c141618db3df3fee5c3fa19316a9932fa3f6ebdbbbfc2f70a60edc1da611",
+      "size": 653957
+    },
+    "chrome-win64/locales/ca_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ca_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ca_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/cs.pak": {
+      "sha256": "e31fad5aa3596a956fc01775391dd07a3384211e50881e53ce7f04d975a3f8e9",
+      "size": 671067
+    },
+    "chrome-win64/locales/cs_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/cs_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/cs_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/da.pak": {
+      "sha256": "6a9f91afe70309da3bc3e9bd81dc085665734754cc7725c504ee1f567763cb59",
+      "size": 605912
+    },
+    "chrome-win64/locales/da_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/da_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/da_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/de.pak": {
+      "sha256": "2a38f4cdc47fabf8143f9a080d43f25733104a6865a6e2a10f954e0fbab9f9ab",
+      "size": 658551
+    },
+    "chrome-win64/locales/de_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/de_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/de_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/el.pak": {
+      "sha256": "654dee7ed642ffa2c98f40477d4f4de7d294b65f3f217b98aea7060d2b4eac28",
+      "size": 1169215
+    },
+    "chrome-win64/locales/el_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/el_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/el_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-GB.pak": {
+      "sha256": "52984b19d9c5034dcca49ecb08e96bf0bed73899e612b0ab60b8db7e68bb5da7",
+      "size": 521736
+    },
+    "chrome-win64/locales/en-GB_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-GB_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-GB_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-US.pak": {
+      "sha256": "49e334c56148b29b4fc246a3c4f97b671c5de2aa6b93c5b40652057655909c59",
+      "size": 527757
+    },
+    "chrome-win64/locales/en-US_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-US_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/en-US_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es-419.pak": {
+      "sha256": "5ca9cc0bcfdb630312bb37d8d40aeecf4a53f9f5e9ee3d7ecf82d6e11c605bf9",
+      "size": 639372
+    },
+    "chrome-win64/locales/es-419_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es-419_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es-419_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es.pak": {
+      "sha256": "71a494c6d0f71ef4eca5a0063658b384a30e2a1bd435f4cb9676f1f1a7e0a540",
+      "size": 635811
+    },
+    "chrome-win64/locales/es_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/es_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/et.pak": {
+      "sha256": "13dd4b50fbe36d0665caefbe165b4afe13b8258f16fcdcaf0a551cda3700581c",
+      "size": 582730
+    },
+    "chrome-win64/locales/et_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/et_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/et_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fa.pak": {
+      "sha256": "3f41a16d2346304c727ee5c75dde41bd531b6dcb67c2a75b3eba33c69c60b6c6",
+      "size": 960409
+    },
+    "chrome-win64/locales/fa_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fa_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fa_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fi.pak": {
+      "sha256": "d4e62f49adbadb354cb4fc8d49d2392a1730f6f16bdd4d62a914078f475fd355",
+      "size": 591913
+    },
+    "chrome-win64/locales/fi_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fi_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fi_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fil.pak": {
+      "sha256": "8826fd08ab79e483e42a31b441363a300a499536dd81338ea4e6a9f822a29261",
+      "size": 668410
+    },
+    "chrome-win64/locales/fil_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fil_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fil_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fr.pak": {
+      "sha256": "f07072a73b4e59e16015b065ecf3204f899dea2ceedbf11abbf5d8419b3a71cd",
+      "size": 695799
+    },
+    "chrome-win64/locales/fr_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fr_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/fr_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/gu.pak": {
+      "sha256": "f8c84bc3be7666718c54115904ab05ffed225f45dd636b35d7c554a481f157b6",
+      "size": 1344912
+    },
+    "chrome-win64/locales/gu_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/gu_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/gu_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/he.pak": {
+      "sha256": "2bd9cb8af8777491b714f05e06f80be1ec887c2ae495c7653dec6c6e1a952f71",
+      "size": 842242
+    },
+    "chrome-win64/locales/he_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/he_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/he_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hi.pak": {
+      "sha256": "8d56697ac0f14b6f8945f694afc5ff4764ec3312389814fa1777f75ba83bbef1",
+      "size": 1434833
+    },
+    "chrome-win64/locales/hi_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hi_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hi_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hr.pak": {
+      "sha256": "c411cdc221659db098d13b40fcf1e2cc0d653a5a1d5744dd7e51a6bab9f3ab5d",
+      "size": 646540
+    },
+    "chrome-win64/locales/hr_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hr_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hr_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hu.pak": {
+      "sha256": "ff6c3c34abccca99fe34c2f2d3ecbfde43e45748c7a5fa9cc61a27ce466e60e0",
+      "size": 693202
+    },
+    "chrome-win64/locales/hu_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hu_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/hu_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/id.pak": {
+      "sha256": "8af88b5845ea0788f0098c90e458f28a88b6dfd2c8be267dbe8a08b00fe0b2e4",
+      "size": 573446
+    },
+    "chrome-win64/locales/id_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/id_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/id_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/it.pak": {
+      "sha256": "b26de5a64cab14c8b8c92403f59c55f364c64750f2c6682cafe3f7cffaad7d94",
+      "size": 633592
+    },
+    "chrome-win64/locales/it_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/it_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/it_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ja.pak": {
+      "sha256": "54723d7699004583e9e3f027481f55e7ca704bb2495ab6b25147a799c7e23268",
+      "size": 766534
+    },
+    "chrome-win64/locales/ja_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ja_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ja_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/kn.pak": {
+      "sha256": "1a00c0c5e797f222fb6b7acfee9894132c27281edd0ba87eb6d3819ee4411d35",
+      "size": 1541864
+    },
+    "chrome-win64/locales/kn_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/kn_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/kn_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ko.pak": {
+      "sha256": "a7f05d91704d35390451d2482d5c020638ba891fbd07cb941e362a9142981340",
+      "size": 654084
+    },
+    "chrome-win64/locales/ko_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ko_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ko_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lt.pak": {
+      "sha256": "a1dd5dba9eaefe902e4a3355749ea6b21e0e3c6320a28c7e957b5db6e49ba8c3",
+      "size": 700959
+    },
+    "chrome-win64/locales/lt_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lt_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lt_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lv.pak": {
+      "sha256": "640db26acfd27427429e32ad5cd9103fd884acbfb1c561dd8096f6a4e70f1d71",
+      "size": 698009
+    },
+    "chrome-win64/locales/lv_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lv_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/lv_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ml.pak": {
+      "sha256": "7a66f5aaf95aaf19d378b8cf43770b9b46a3c6934d51e4cdbf7bf755cdfc4814",
+      "size": 1587279
+    },
+    "chrome-win64/locales/ml_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ml_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ml_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/mr.pak": {
+      "sha256": "0073046a23a900aa4e56ad7f14e4530f2b78151f1a051de47f1eb22b4d064ba5",
+      "size": 1316304
+    },
+    "chrome-win64/locales/mr_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/mr_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/mr_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ms.pak": {
+      "sha256": "0343e20f0d2e1e4a7274707ac4a2dd3744755426ded5b820400a5e165a5fd291",
+      "size": 603187
+    },
+    "chrome-win64/locales/ms_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ms_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ms_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nb.pak": {
+      "sha256": "e63da185abdaf914c756880a9dfee4cd4a98822131c8f71fa3db8910633e31a1",
+      "size": 575547
+    },
+    "chrome-win64/locales/nb_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nb_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nb_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nl.pak": {
+      "sha256": "8093278e9edf63ad5f24be4bfee030046718a70fded94aad96d524a5085b1fb7",
+      "size": 601449
+    },
+    "chrome-win64/locales/nl_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nl_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/nl_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pl.pak": {
+      "sha256": "1c108d92d60e7bbad4acda2083b1e5e094d1244a4a94179a8e462cd2f17fa946",
+      "size": 673236
+    },
+    "chrome-win64/locales/pl_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pl_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pl_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-BR.pak": {
+      "sha256": "22ee28e24db9ab037257d5e62e4c3218759922fc1a164b821344256fe9f359df",
+      "size": 629683
+    },
+    "chrome-win64/locales/pt-BR_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-BR_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-BR_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-PT.pak": {
+      "sha256": "409d82cd41fef8e606fa577895ffac6e5609dcc13518b66f3f877c3727fcc78d",
+      "size": 633110
+    },
+    "chrome-win64/locales/pt-PT_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-PT_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/pt-PT_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ro.pak": {
+      "sha256": "60bc1334ab5bf3c9b2dcbb12761b9cd90730d056e5f509a772cd67b228e23a32",
+      "size": 654802
+    },
+    "chrome-win64/locales/ro_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ro_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ro_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ru.pak": {
+      "sha256": "7591a6cefa0bf81d9aa741d3eb9b462c72df9f987bef80afa068d02038888968",
+      "size": 1080710
+    },
+    "chrome-win64/locales/ru_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ru_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ru_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sk.pak": {
+      "sha256": "9de5720e37de24cd72159723a0a422b0510a160ce9be5905a35fda81d9fc299e",
+      "size": 682316
+    },
+    "chrome-win64/locales/sk_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sk_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sk_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sl.pak": {
+      "sha256": "4588cebd446c73f4369a8afb5c31d5947e36257e39122deb7791268c46f3b51b",
+      "size": 650700
+    },
+    "chrome-win64/locales/sl_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sl_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sl_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sr.pak": {
+      "sha256": "a61be85df16c36afd8bbf73ba717b2b6df781efe7c5ef1983665fc95e18838a3",
+      "size": 1000404
+    },
+    "chrome-win64/locales/sr_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sr_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sr_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sv.pak": {
+      "sha256": "b953165bf403f4c2b9e5834b49a80cf232364b96ceca5c9c5326619accbb82df",
+      "size": 584206
+    },
+    "chrome-win64/locales/sv_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sv_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sv_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sw.pak": {
+      "sha256": "207098a18d079564764934fd8e50bb771faed902863d061df86ef45204043fcd",
+      "size": 617819
+    },
+    "chrome-win64/locales/sw_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sw_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/sw_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ta.pak": {
+      "sha256": "fdad4791118b078b569c261b3402fd0740e77b53fa2e8ebbf9ef125903e524ed",
+      "size": 1582069
+    },
+    "chrome-win64/locales/ta_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ta_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ta_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/te.pak": {
+      "sha256": "83dc771ae93517435e3c24ec18ef97693150d11950440c4d924574903919954e",
+      "size": 1466633
+    },
+    "chrome-win64/locales/te_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/te_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/te_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/th.pak": {
+      "sha256": "0546524a0f7e0bf6d645ae4622f362dd7653cbd9d4f8f22cba10a6dc51dea766",
+      "size": 1227691
+    },
+    "chrome-win64/locales/th_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/th_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/th_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/tr.pak": {
+      "sha256": "2739767365e724320ccb1ec97154c626b1edac005a45c57f0af60536e6a88172",
+      "size": 630241
+    },
+    "chrome-win64/locales/tr_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/tr_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/tr_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/uk.pak": {
+      "sha256": "fc5ce8dfb79eae1c04148f4f37c69db8f0346cec0c3f9238971791f90b938690",
+      "size": 1088609
+    },
+    "chrome-win64/locales/uk_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/uk_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/uk_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ur.pak": {
+      "sha256": "76471e4c9db1aebf96d068970c304023c5bfc94304761deac41aac0d82182bbe",
+      "size": 940856
+    },
+    "chrome-win64/locales/ur_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ur_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/ur_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/vi.pak": {
+      "sha256": "805401a6f385dd3b4a44582998a05b21b43e5d21b1a1d459bc820c107858f201",
+      "size": 749904
+    },
+    "chrome-win64/locales/vi_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/vi_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/vi_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-CN.pak": {
+      "sha256": "7fff44ffe132c7c45030e7b9f091b3cfd396ea8fae176bbdfbcabf774012054c",
+      "size": 536582
+    },
+    "chrome-win64/locales/zh-CN_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-CN_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-CN_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-TW.pak": {
+      "sha256": "6809568f48ec14e6e4a7a90311e707d4d48faf5d892ba83811b7a938b156f592",
+      "size": 530494
+    },
+    "chrome-win64/locales/zh-TW_FEMININE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-TW_MASCULINE.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/locales/zh-TW_NEUTER.pak": {
+      "sha256": "ca73097bd968b363b7145e86b64f3c595e533808b0763dc8863a27fc363cfa51",
+      "size": 18
+    },
+    "chrome-win64/notification_helper.exe": {
+      "sha256": "dc57e1f657ae078c13d27b3accbae4349ab93b58c3a97eff7aa8f0dc96560992",
+      "size": 2829312
+    },
+    "chrome-win64/resources.pak": {
+      "sha256": "fd09238de4e08ce617a47e2e72995a6fbd11a3304949b2973ae6594de2ffa2ba",
+      "size": 24808843
+    },
+    "chrome-win64/resources/accessibility/reading_mode_gdocs_helper/content.js": {
+      "sha256": "6c0aeaaf9a71ad68aa45764c111e70bb23aa0fbf406644a375b6b709cbbe4b6e",
+      "size": 439
+    },
+    "chrome-win64/resources/accessibility/reading_mode_gdocs_helper/gdocs_script.js": {
+      "sha256": "d291adabcfcb1a4a4a2ffacdd9d04fdb473ab0d6903556bef7446be9c3646d86",
+      "size": 1425
+    },
+    "chrome-win64/resources/accessibility/reading_mode_gdocs_helper_manifest.json": {
+      "sha256": "48ebe7d7689874bb90cc329485b4998b897dc2d93ab1691d4862bb8da1d1545d",
+      "size": 2400
+    },
+    "chrome-win64/setup.exe": {
+      "sha256": "74fe8e33c527b32f4d44b517502bfe362f6663be13c013a30bc0c68ebf70e909",
+      "size": 7059456
+    },
+    "chrome-win64/v8_context_snapshot.bin": {
+      "sha256": "560ea36fc1398010dddc1612d1b58ee91ac75ab3ed4938d40240f7870cd426b4",
+      "size": 753328
+    },
+    "chrome-win64/vk_swiftshader.dll": {
+      "sha256": "bf191e4707ec2b0c6732619d720897c00fe1cfb8fcb5c787a9476b5095496595",
+      "size": 5406720
+    },
+    "chrome-win64/vk_swiftshader_icd.json": {
+      "sha256": "32d83ff113fef532a9f97e0d2831f8656628ab1c99e9060f0332b1532839afd9",
+      "size": 106
+    },
+    "chrome-win64/vulkan-1.dll": {
+      "sha256": "9a9307ee23e7706b01d362707e308ec108e084aa362c3f5d16a84eeb3b8a5de4",
+      "size": 988160
+    }
+  }
+}

@@ -19,6 +19,12 @@ function fold(payloads: AgentEventPayload[], content = new RunContent()) {
 }
 
 describe("RunContent", () => {
+  it("retains typed non-text content instead of misclassifying it as a tool call", () => {
+    const part = { type: "reasoning-summary", text: "Compared options" } as const;
+    expect(fromBackendParts([part])).toEqual([
+      { type: "data", name: "helios-content", data: part },
+    ]);
+  });
   it("accumulates streamed text cumulatively, as assistant-ui expects", () => {
     const { snapshots } = fold([
       { type: "message.delta", text: "Hel" },

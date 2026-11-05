@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAui, useAuiState, type AssistantRuntime } from "@assistant-ui/react";
 import { events } from "@/bindings";
-import { api, hasNativeBackend } from "@/lib/tauri";
+import { hasNativeBackend } from "@/lib/tauri";
 import { nativeEventWindow } from "@/features/window-controls/window-role";
 import { putConversation } from "@/features/conversations/conversation-store";
 import { loadSettings } from "@/features/settings/settings-store";
@@ -9,6 +9,7 @@ import { refreshProviders } from "@/features/settings/providers-store";
 import { visibilityStore } from "@/features/window-controls/window-state";
 import { acceptSharedState, historyChanges } from "./shared-state";
 import { toRepository } from "./thread-adapters";
+import { loadPagedHistory } from "./paged-history";
 import { conversationRuns, releaseReconciledRun } from "./conversation-run";
 
 /** Refreshes caches in place; never remounts/replaces a runtime or imports into a live owner. */
@@ -43,11 +44,12 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
       if (selected !== id) return;
       const token = ++generation;
       if (deleted) {
+        if (id.startsWith("temporary-")) runtime.thread.import({ messages: [] });
         aui.threads().switchToNewThread();
         return;
       }
       const completed = conversationRuns.get()[id];
-      const snapshot = await api.loadThread(id);
+      const snapshot = await loadPagedHistory(id);
       if (disposed || token !== generation || aui.threadListItem().getState().remoteId !== id)
         return;
       putConversation(snapshot.conversation);
@@ -59,6 +61,22 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
     const unsubscribe = historyChanges.subscribe(() => {
       const change = historyChanges.get();
       if (!change) return;
+      if (change.deleted && change.id.startsWith("temporary-")) {
+        const list = runtime.threads.getState();
+        const ids = new Set([
+          ...Object.keys(list.threadItems ?? {}),
+          ...list.threadIds,
+          ...list.archivedThreadIds,
+          list.mainThreadId,
+        ]);
+        for (const local of ids) {
+          const item = runtime.threads.getItemById(local);
+          if (item.getState().remoteId !== change.id) continue;
+          const thread = runtime.threads.getById(local);
+          thread.import({ messages: [] });
+          void thread.composer.reset().finally(() => item.detach());
+        }
+      }
       void refreshSelected(change.id, change.deleted).catch(() => undefined);
       reloadList();
     });

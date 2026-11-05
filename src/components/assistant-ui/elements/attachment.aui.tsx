@@ -15,7 +15,10 @@ import {
   AttachmentPrimitive,
   ComposerPrimitive,
   MessagePrimitive,
+  useAuiState,
 } from "@assistant-ui/react";
+import type { MessagePart } from "@/bindings";
+import { AudioTranscription } from "@/components/chat/AudioTranscription";
 import {
   Tooltip,
   TooltipContent,
@@ -111,6 +114,11 @@ const AttachmentThumb: FC<{ src: string | undefined }> = ({ src }) => {
 };
 
 const AttachmentUI: FC = () => {
+  const audioAsset = useAuiState((s) => {
+    const entry = s.attachment.content?.find((c) => c.type === "data" && c.name === "helios-content");
+    const data = entry?.type === "data" ? entry.data as MessagePart : undefined;
+    return data?.type === "asset" && data.asset.mime.startsWith("audio/") ? data.asset : undefined;
+  });
   const {
     isComposer,
     src,
@@ -139,7 +147,7 @@ const AttachmentUI: FC = () => {
             <TooltipTrigger asChild>
               <div
                 className={cn(
-                  "aui-attachment-tile bg-muted hover:after:bg-foreground/10 focus-visible:ring-ring/50 relative size-14 overflow-hidden rounded-[calc(var(--composer-radius,1rem)-var(--composer-padding,8px))] transition-transform outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:transition-colors after:ring-inset focus-visible:ring-1 motion-reduce:transition-none dark:after:ring-white/10",
+                  "aui-attachment-tile bg-muted hover:after:bg-foreground/10 focus-visible:ring-ring relative size-14 overflow-hidden rounded-[calc(var(--composer-radius,1rem)-var(--composer-padding,8px))] transition-transform outline-none after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:ring-black/10 after:transition-colors after:ring-inset focus-visible:ring-1 motion-reduce:transition-none dark:after:ring-white/10",
                   src ? "cursor-zoom-in active:scale-[0.96]" : "cursor-default",
                   isError &&
                     "after:ring-destructive/60 dark:after:ring-destructive/60",
@@ -191,6 +199,7 @@ const AttachmentUI: FC = () => {
           </AttachmentPreviewDialog>
           {isComposer && <AttachmentRemove name={name} />}
         </AttachmentPrimitive.Root>
+        {audioAsset && <AudioTranscription key={audioAsset.id} asset={audioAsset} />}
         <TooltipContent side="top">
           <AttachmentPrimitive.Name />
           {errorMessage && (
