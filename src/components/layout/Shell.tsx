@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { handleChatShortcut } from "@/features/conversations/chat-shortcuts";
-import { useSettings } from "@/features/settings/settings-store";
+import { settingsStore, updateSettings, useSettings } from "@/features/settings/settings-store";
 import { CompanionThread } from "@/components/chat/CompanionThread";
 import { ConversationDrawer } from "@/features/conversations/ConversationDrawer";
 import { NoticeHost } from "@/features/notices/NoticeHost";
@@ -12,6 +12,8 @@ import { closeSettings, useSettingsDialog } from "@/features/window-controls/win
 import { windowRole } from "@/features/window-controls/window-role";
 import { AuroraBackground } from "@/graphics/AuroraBackground";
 import { cn } from "@/lib/utils";
+import { errorMessage } from "@/lib/tauri";
+import { notify } from "@/features/notices/notice-store";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -24,10 +26,17 @@ export function Shell() {
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const sidebar = useRef<HTMLDivElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
-  const { textSize } = useSettings();
+  const { textSize, sidebarCollapsed } = useSettings();
+  const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    void updateSettings({ sidebarCollapsed: collapsed }).catch((error: unknown) =>
+      notify("error", errorMessage(error)),
+    );
+  }, []);
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed(!settingsStore.get().sidebarCollapsed);
+  }, [setSidebarCollapsed]);
   const newConversation = useCallback(() => {
     closeSettings();
     void aui.threads().switchToNewThread();
@@ -35,9 +44,9 @@ export function Shell() {
   }, [aui]);
   const toggleHistory = useCallback(() => {
     setHistorySearch(false);
-    if (!companion && window.matchMedia("(min-width: 960px)").matches) setSidebarOpen((v) => !v);
+    if (!companion && window.matchMedia("(min-width: 960px)").matches) toggleSidebar();
     else setHistoryOpen((v) => !v);
-  }, [companion]);
+  }, [companion, toggleSidebar]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) =>
       handleChatShortcut(event, {
@@ -52,7 +61,7 @@ export function Shell() {
         },
         search: () => {
           if (!companion && window.matchMedia("(min-width: 960px)").matches) {
-            setSidebarOpen(true);
+            setSidebarCollapsed(false);
             requestAnimationFrame(() =>
               sidebar.current
                 ?.querySelector<HTMLInputElement>('[data-slot="aui_thread-list-search"] input')
@@ -67,7 +76,7 @@ export function Shell() {
       });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [companion, newConversation, toggleHistory]);
+  }, [companion, newConversation, setSidebarCollapsed, toggleHistory]);
   return (
     <div
       data-window-role={companion ? "companion" : "main"}
@@ -82,16 +91,19 @@ export function Shell() {
           conversationId={remoteId}
           onToggleHistory={toggleHistory}
           onNewConversation={newConversation}
-          navigationOpen={companion ? historyOpen : sidebarOpen || historyOpen}
+          navigationOpen={companion ? historyOpen : !sidebarCollapsed || historyOpen}
         />
         <div className="flex min-h-0 flex-1">
           {!companion && (
             <div
               ref={sidebar}
-              data-sidebar-open={sidebarOpen}
-              className={cn("hidden", sidebarOpen && "min-[960px]:block")}
+              data-sidebar-collapsed={sidebarCollapsed}
+              className={cn(
+                "hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none min-[960px]:block",
+                sidebarCollapsed ? "w-14" : "w-60",
+              )}
             >
-              <WorkspaceSidebar />
+              <WorkspaceSidebar collapsed={sidebarCollapsed} onToggleCollapsed={toggleSidebar} />
             </div>
           )}
           <div className="flex min-w-0 flex-1 flex-col bg-background/90">

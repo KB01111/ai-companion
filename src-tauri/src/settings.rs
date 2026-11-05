@@ -71,6 +71,7 @@ pub enum AgentHarness {
 pub struct AppSettings {
     pub theme: Theme,
     pub text_size: u8,
+    pub sidebar_collapsed: bool,
     pub graphics_enabled: bool,
     pub graphics_profile: GraphicsProfile,
     /// 0.0 to 1.0
@@ -102,6 +103,7 @@ impl Default for AppSettings {
         Self {
             theme: Theme::Dark,
             text_size: 0,
+            sidebar_collapsed: false,
             graphics_enabled: true,
             graphics_profile: GraphicsProfile::Balanced,
             aurora_intensity: 0.6,
@@ -133,6 +135,7 @@ impl Default for AppSettings {
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
     pub text_size: Option<u8>,
+    pub sidebar_collapsed: Option<bool>,
     pub graphics_enabled: Option<bool>,
     pub graphics_profile: Option<GraphicsProfile>,
     pub aurora_intensity: Option<f32>,
@@ -155,6 +158,9 @@ pub struct SettingsPatch {
 
 impl AppSettings {
     pub fn apply(&mut self, patch: SettingsPatch) -> AppResult<()> {
+        if let Some(v) = patch.sidebar_collapsed {
+            self.sidebar_collapsed = v;
+        }
         if let Some(v) = patch.text_size {
             if v != 0 && !(12..=20).contains(&v) {
                 return Err(AppError::InvalidInput("text size must be default or between 12 and 20".into()));
@@ -409,6 +415,20 @@ mod tests {
         assert!(!s.always_on_top);
         assert!(s.notifications);
         assert_eq!(s.presentation, Presentation::Panel);
+    }
+
+    #[tokio::test]
+    async fn sidebar_preference_defaults_expanded_and_survives_restart() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"theme":"light"}))).unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        assert!(!store.get().sidebar_collapsed);
+        store.patch(SettingsPatch { sidebar_collapsed: Some(true), ..Default::default() }).await.unwrap();
+        let restarted = SettingsStore::load(db).unwrap();
+        assert!(restarted.get().sidebar_collapsed);
+        restarted.patch(SettingsPatch { sidebar_collapsed: Some(false), ..Default::default() }).await.unwrap();
+        assert!(!restarted.get().sidebar_collapsed);
+        assert_eq!(restarted.get().theme, Theme::Light);
     }
 
     #[test]

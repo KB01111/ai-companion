@@ -281,6 +281,23 @@ html:not([data-window-visible="true"]) *::after {
 .workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
   font-size: 13px;
 }
+.workspace-sidebar .sidebar-label {
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity 200ms ease-out,
+    transform 200ms ease-out;
+}
+.workspace-sidebar[data-collapsed="true"] .sidebar-label {
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-0.5rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-sidebar .sidebar-label {
+    transition: none;
+  }
+}
 .settings-page [data-slot="tabs-trigger"][data-state="active"] {
   background: var(--secondary);
   color: var(--foreground);

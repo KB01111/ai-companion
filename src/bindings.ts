@@ -248,6 +248,7 @@ export type AppInfo = {
 export type AppSettings = {
 	theme?: Theme,
 	textSize?: number,
+	sidebarCollapsed?: boolean,
 	graphicsEnabled?: boolean,
 	graphicsProfile?: GraphicsProfile,
 	/**  0.0 to 1.0 */
@@ -754,6 +755,7 @@ export type ScheduleState = {
 export type SettingsPatch = {
 	theme?: Theme | null,
 	textSize?: number | null,
+	sidebarCollapsed?: boolean | null,
 	graphicsEnabled?: boolean | null,
 	graphicsProfile?: GraphicsProfile | null,
 	auroraIntensity?: number | null,

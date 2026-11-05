@@ -3,6 +3,8 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TooltipIconButton } from "@/components/tooltip-icon-button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ConversationSearch } from "@/features/conversations/ConversationSearch";
 import { api, errorMessage } from "@/lib/tauri";
@@ -27,8 +29,11 @@ import { PencilSimpleIcon as PencilIcon } from "@phosphor-icons/react/dist/csr/P
 import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { MagnifyingGlassIcon as SearchIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
+import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import {
   forwardRef,
+  createContext,
+  useContext,
   Fragment,
   useEffect,
   useMemo,
@@ -39,8 +44,15 @@ import {
   type FC,
 } from "react";
 
-export const ThreadList: FC = () => {
+const CollapsedContext = createContext(false);
+
+export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
+  collapsed = false,
+  onExpand,
+}) => {
   const [search, setSearch] = useState("");
+  const [newTooltipOpen, setNewTooltipOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [archived, setArchived] = useState(false);
   const hasThreads = useAuiState((s) => s.threads.threadIds.length > 0);
   const loading = useAuiState((s) => s.threads.isLoading);
@@ -49,81 +61,123 @@ export const ThreadList: FC = () => {
   const aui = useAui();
 
   return (
-    <ThreadListRoot>
-      <ThreadListNew />
-      <ThreadListSearch
-        value={search}
-        onValueChange={(value) => {
-          setSearch(value);
-          setArchived(false);
-        }}
-      />
-      <Button
-        variant="ghost"
-        size="sm"
-        className="justify-start text-xs"
-        aria-pressed={archived}
-        onClick={() => {
-          setArchived((v) => !v);
-          setSearch("");
-        }}
-      >
-        {archived ? "Back to conversations" : "Archived conversations"}
-      </Button>
-      {!archived && !search.trim() && error != null && (
-        <div className="space-y-2 px-2.5 py-3">
-          <p role="alert" className="text-xs text-destructive">
-            {errorMessage(error)}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              void Promise.resolve()
-                .then(() => aui.threads().reload())
-                .catch(() => undefined)
-            }
-          >
-            Try again
-          </Button>
-        </div>
-      )}
-      {switchError && (
-        <div className="space-y-2 px-2.5 py-3">
-          <p role="alert" className="text-xs text-destructive">
-            {errorMessage(switchError.error)}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void aui.threads().switchToThread(switchError.threadId)}
-          >
-            Try opening again
-          </Button>
-        </div>
-      )}
-      {archived ? (
-        <ConversationSearch query="" archived />
-      ) : (
-        <ThreadListItems searchQuery={search} />
-      )}
-      {!archived && !search.trim() && !hasThreads && !loading && error == null && (
-        <p className="px-2.5 py-5 text-xs leading-5 text-muted-foreground">
-          Your conversations will appear here.
-        </p>
-      )}
-      {!archived && !search.trim() && <LoadMoreThreads />}
-    </ThreadListRoot>
+    <CollapsedContext value={collapsed}>
+      <TooltipProvider delayDuration={150}>
+        <ThreadListRoot>
+          <Tooltip open={collapsed && newTooltipOpen} onOpenChange={setNewTooltipOpen}>
+            <TooltipTrigger asChild>
+              <ThreadListNew
+                aria-label="New conversation"
+                labelClassName="sidebar-label"
+                className="overflow-hidden motion-reduce:transition-none"
+              />
+            </TooltipTrigger>
+            {collapsed && (
+              <TooltipContent side="right" sideOffset={8} className="motion-reduce:animate-none">
+                New conversation
+              </TooltipContent>
+            )}
+          </Tooltip>
+          {collapsed && (
+            <TooltipIconButton
+              tooltip="Search conversations"
+              side="right"
+              className="h-8 w-full px-2.5 motion-reduce:transition-none"
+              onClick={() => {
+                onExpand?.();
+                requestAnimationFrame(() => searchRef.current?.focus());
+              }}
+            >
+              <SearchIcon className="size-4" />
+            </TooltipIconButton>
+          )}
+          <div hidden={collapsed}>
+            <ThreadListSearch
+              ref={searchRef}
+              value={search}
+              onValueChange={(value) => {
+                setSearch(value);
+                setArchived(false);
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="justify-start text-xs"
+              aria-pressed={archived}
+              onClick={() => {
+                setArchived((v) => !v);
+                setSearch("");
+              }}
+            >
+              {archived ? "Back to conversations" : "Archived conversations"}
+            </Button>
+          </div>
+          {!archived && !search.trim() && error != null && (
+            <div className="space-y-2 px-2.5 py-3">
+              <p role="alert" className="text-xs text-destructive">
+                {errorMessage(error)}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  void Promise.resolve()
+                    .then(() => aui.threads().reload())
+                    .catch(() => undefined)
+                }
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {switchError && (
+            <div className="space-y-2 px-2.5 py-3">
+              <p role="alert" className="text-xs text-destructive">
+                {errorMessage(switchError.error)}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void aui.threads().switchToThread(switchError.threadId)}
+              >
+                Try opening again
+              </Button>
+            </div>
+          )}
+          {!collapsed && archived ? (
+            <ConversationSearch query="" archived />
+          ) : (
+            <ThreadListItems searchQuery={collapsed ? "" : search} />
+          )}
+          {!archived && !search.trim() && !hasThreads && !loading && error == null && (
+            <p
+              className={cn(
+                "px-2.5 py-5 text-xs leading-5 text-muted-foreground",
+                collapsed && "sr-only",
+              )}
+            >
+              Your conversations will appear here.
+            </p>
+          )}
+          {!archived && !search.trim() && <LoadMoreThreads />}
+        </ThreadListRoot>
+      </TooltipProvider>
+    </CollapsedContext>
   );
 };
 
 function LoadMoreThreads() {
+  const collapsed = useContext(CollapsedContext);
   const aui = useAui();
   const more = useAuiState((s) => s.threads.hasMore);
   const loading = useAuiState((s) => s.threads.isLoadingMore);
   return more ? (
     <Button
       variant="outline"
+      aria-label={loading ? "Loading conversations" : "Load older conversations"}
+      title={collapsed ? "Load older conversations" : undefined}
+      className="overflow-hidden px-2.5 motion-reduce:transition-none"
       disabled={loading}
       onClick={() =>
         void aui
@@ -132,7 +186,17 @@ function LoadMoreThreads() {
           .catch(() => undefined)
       }
     >
-      {loading ? "Loading…" : "Load older conversations"}
+      {collapsed ? (
+        loading ? (
+          <Loader2Icon className="size-4 animate-spin motion-reduce:animate-none" />
+        ) : (
+          <PlusIcon className="size-4" />
+        )
+      ) : loading ? (
+        "Loading…"
+      ) : (
+        "Load older conversations"
+      )}
     </Button>
   ) : null;
 }
@@ -307,6 +371,7 @@ export const useThreadListGroups = (searchQuery = "") => {
 };
 
 const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }) => {
+  const collapsed = useContext(CollapsedContext);
   const { threadIds, filteredIndices, groups } = useThreadListGroups(searchQuery);
   const query = searchQuery.trim();
 
@@ -332,6 +397,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
     <Fragment key={group.label}>
       <div
         data-slot="aui_thread-list-group-label"
+        hidden={collapsed}
         className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
       >
         {group.label}
@@ -399,6 +465,9 @@ const ThreadListSkeleton: FC = () => {
 };
 
 export const ThreadListItem: FC = () => {
+  const collapsed = useContext(CollapsedContext);
+  const [tooltipOpen, setTooltipOpen] = useState(false);
+  const title = useAuiState((s) => s.threadListItem.title) || "New Chat";
   const isRunning = useAuiState((s) => s.threadListItem.isRunning);
   const [isRenaming, setIsRenaming] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -413,7 +482,7 @@ export const ThreadListItem: FC = () => {
   return (
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-item"
-      className="group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors focus-visible:outline-none"
+      className="group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors motion-reduce:transition-none focus-visible:outline-none"
     >
       {isRenaming ? (
         <ThreadListItemRename
@@ -423,25 +492,49 @@ export const ThreadListItem: FC = () => {
           }}
         />
       ) : (
-        <ThreadListItemPrimitive.Trigger
-          ref={triggerRef}
-          data-slot="aui_thread-list-item-trigger"
-          className="focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center rounded-md px-2.5 text-start text-sm outline-none group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9 focus-visible:ring-1"
-        >
-          {isRunning && (
-            <Loader2Icon
-              aria-hidden
-              data-slot="aui_thread-list-item-running"
-              className="text-muted-foreground me-1.5 size-3.5 shrink-0 animate-spin"
-            />
+        <Tooltip open={collapsed && tooltipOpen} onOpenChange={setTooltipOpen}>
+          <TooltipTrigger asChild>
+            <ThreadListItemPrimitive.Trigger
+              ref={triggerRef}
+              aria-label={title}
+              data-slot="aui_thread-list-item-trigger"
+              className={cn(
+                "focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-md px-2.5 text-start text-sm outline-none focus-visible:ring-1",
+                !collapsed &&
+                  "group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9",
+              )}
+            >
+              {collapsed && !isRunning && (
+                <ChatCircleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              )}
+              {isRunning && (
+                <Loader2Icon
+                  aria-hidden
+                  data-slot="aui_thread-list-item-running"
+                  className={cn(
+                    "text-muted-foreground size-4 shrink-0 animate-spin motion-reduce:animate-none",
+                    !collapsed && "me-1.5",
+                  )}
+                />
+              )}
+              <span
+                aria-hidden={collapsed}
+                data-slot="aui_thread-list-item-title"
+                className="sidebar-label min-w-0 flex-1 truncate"
+              >
+                <ThreadListItemPrimitive.Title fallback="New Chat" />
+              </span>
+              {isRunning && <span className="sr-only">Running</span>}
+            </ThreadListItemPrimitive.Trigger>
+          </TooltipTrigger>
+          {collapsed && (
+            <TooltipContent side="right" sideOffset={8} className="motion-reduce:animate-none">
+              {title}
+            </TooltipContent>
           )}
-          <span data-slot="aui_thread-list-item-title" className="min-w-0 flex-1 truncate">
-            <ThreadListItemPrimitive.Title fallback="New Chat" />
-          </span>
-          {isRunning && <span className="sr-only">Running</span>}
-        </ThreadListItemPrimitive.Trigger>
+        </Tooltip>
       )}
-      <ThreadListItemMore onRename={() => setIsRenaming(true)} />
+      {!collapsed && <ThreadListItemMore onRename={() => setIsRenaming(true)} />}
     </ThreadListItemPrimitive.Root>
   );
 };
