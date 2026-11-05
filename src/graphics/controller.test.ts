@@ -119,18 +119,37 @@ describe("GraphicsController fallback", () => {
 describe("GraphicsController worker messages", () => {
   class FakeWorker {
     static last: FakeWorker | undefined;
+    /** Answer `init` with `ready` right away; tests set this false to deliver it by hand. */
+    static autoReady = true;
     onmessage: ((event: MessageEvent) => void) | null = null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     constructor() {
       FakeWorker.last = this;
     }
     postMessage(msg: { t: string }) {
-      if (msg.t === "init") queueMicrotask(() => this.emit({ t: "ready", adapter: "fake" }));
+      if (msg.t === "init" && FakeWorker.autoReady) {
+        queueMicrotask(() => this.emit({ t: "ready", adapter: "fake" }));
+      }
     }
     emit(data: unknown) {
       this.onmessage?.({ data } as MessageEvent);
     }
     terminate() {}
+  }
+
+  /** Installs the fake worker and returns the one created by the next `start()`. */
+  function setup(autoReady = true) {
+    FakeWorker.last = undefined;
+    FakeWorker.autoReady = autoReady;
+    setGpu({});
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("OffscreenCanvas", class {});
+    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    return () => {
+      const worker = FakeWorker.last;
+      if (!worker) throw new Error("start() did not create a worker");
+      return worker;
+    };
   }
 
   afterEach(() => {
@@ -139,27 +158,36 @@ describe("GraphicsController worker messages", () => {
   });
 
   it("forwards worker metrics, including the auto-tuning level, while running", async () => {
-    setGpu({});
-    vi.stubGlobal("Worker", FakeWorker);
-    vi.stubGlobal("OffscreenCanvas", class {});
-    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    const worker = setup();
     const { controller, last } = harness();
     await controller.start();
-    FakeWorker.last?.emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 2 } });
+    worker().emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 2 } });
     expect(last()).toMatchObject({ mode: "webgpu-worker", fps: 90, quality: 2 });
     controller.destroy();
   });
 
   it("ignores metrics still queued from the worker after destroy", async () => {
-    setGpu({});
-    vi.stubGlobal("Worker", FakeWorker);
-    vi.stubGlobal("OffscreenCanvas", class {});
-    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    const worker = setup();
     const { controller, statuses } = harness();
     await controller.start();
+    const created = worker(); // proves this controller's own worker exists
     controller.destroy();
     const before = statuses.length;
-    FakeWorker.last?.emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 3 } });
+    created.emit({ t: "metrics", metrics: { fps: 90, frameMs: 1, quality: 3 } });
     expect(statuses).toHaveLength(before);
+  });
+
+  it("settles a pending startup when destroyed before the worker answers", async () => {
+    const worker = setup(false);
+    const { controller, statuses } = harness();
+    const started = controller.start();
+    await vi.waitFor(() => worker());
+    controller.destroy();
+    // Resolves now, not after the 8 s start timeout, and a late "ready" changes nothing.
+    await expect(started).resolves.toBeUndefined();
+    const before = statuses.length;
+    worker().emit({ t: "ready", adapter: "late" });
+    expect(statuses).toHaveLength(before);
+    expect(statuses.some((s) => s.mode === "webgpu-worker")).toBe(false);
   });
 });

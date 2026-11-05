@@ -24,6 +24,8 @@ export class GraphicsController {
   private resizeObserver: ResizeObserver | null = null;
   private resizeFrame = 0;
   private stopDprWatch: (() => void) | null = null;
+  /** Settles a pending worker handshake; set only while one is in flight. */
+  private abortStartup: (() => void) | null = null;
 
   constructor(
     private readonly container: HTMLElement,
@@ -69,6 +71,7 @@ export class GraphicsController {
 
   destroy(): void {
     this.destroyed = true;
+    this.abortStartup?.();
     this.teardownRenderer();
     this.resizeObserver?.disconnect();
     this.stopDprWatch?.();
@@ -91,28 +94,31 @@ export class GraphicsController {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        this.abortStartup = null;
         resolve(value);
       };
+      this.abortStartup = () => settle({ error: "The graphics controller was destroyed." });
       const timer = setTimeout(
         () => settle({ error: "The graphics worker did not start in time." }),
         WORKER_START_TIMEOUT_MS,
       );
 
       worker.onmessage = (event: MessageEvent<FromWorker>) => {
-        // After destroy() or a fallback the worker lingers briefly; its queued metrics must not
-        // overwrite the status the host has already reset.
-        if (this.destroyed || this.worker !== worker) return;
         const msg = event.data;
+        // The startup handshake always settles. Everything else is dropped once the controller is
+        // destroyed or the worker replaced: it lingers briefly, and its queued messages must not
+        // overwrite the status the host has already reset.
+        const live = !this.destroyed && this.worker === worker;
         if (msg.t === "ready") settle({ adapter: msg.adapter });
         else if (msg.t === "failed") {
           if (!settled) settle({ error: msg.message });
-          else this.fallback(msg.message, true); // lost after startup, beyond recovery
-        } else this.onStatus(msg.metrics);
+          else if (live) this.fallback(msg.message, true); // lost after startup, beyond recovery
+        } else if (live) this.onStatus(msg.metrics);
       };
       worker.onerror = (event) => {
         const message = event.message || "The graphics worker crashed.";
         if (!settled) settle({ error: message });
-        else this.fallback(message, true);
+        else if (!this.destroyed && this.worker === worker) this.fallback(message, true);
       };
 
       const { width, height } = this.deviceSize();
