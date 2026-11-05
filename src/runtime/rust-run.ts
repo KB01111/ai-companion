@@ -33,6 +33,13 @@ export const CANCEL_GRACE_MS = 10_000;
 export async function* streamRun(
   request: StartRunRequest,
   signal?: AbortSignal,
+  /**
+   * How the run is started on the backend. The default is the Rust rig runtime; a harness that
+   * drives the loop itself starts its own run on the same channel, so queueing, cancellation and
+   * the terminal-event contract above stay identical for every harness.
+   */
+  begin: (channel: Channel<AgentEvent>) => Promise<unknown> = (channel) =>
+    api.startRun(request, channel),
 ): AsyncGenerator<AgentEvent, void> {
   if (closedTemporaryChats.get().has(request.conversationId)) return;
   const queue: AgentEvent[] = [];
@@ -76,7 +83,7 @@ export async function* streamRun(
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();
 
-  const started = api.startRun(request, channel).catch((error: unknown) => {
+  const started = begin(channel).catch((error: unknown) => {
     failure = error;
     wake?.();
   });

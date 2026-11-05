@@ -1,4 +1,149 @@
 {
+  "JavaScript/@aws-sdk/credential-provider-http/3.972.82": {
+    "repository": "https://github.com/aws/aws-sdk-js-v3",
+    "revision": "c47a84766e65e9a7f3d7151ff10d58aba29e6df0",
+    "revisionAuthority": "git tag v3.972.0; the Apache-2.0 LICENSE blob is byte-identical in v3.972.0 and v3.997.0, resolved to this commit.",
+    "files": [
+      {
+        "file": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/c47a84766e65e9a7f3d7151ff10d58aba29e6df0/LICENSE",
+        "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+      }
+    ]
+  },
+  "JavaScript/@aws-sdk/credential-provider-login/3.972.87": {
+    "repository": "https://github.com/aws/aws-sdk-js-v3",
+    "revision": "c47a84766e65e9a7f3d7151ff10d58aba29e6df0",
+    "revisionAuthority": "git tag v3.972.0; the Apache-2.0 LICENSE blob is byte-identical in v3.972.0 and v3.997.0, resolved to this commit.",
+    "files": [
+      {
+        "file": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/c47a84766e65e9a7f3d7151ff10d58aba29e6df0/LICENSE",
+        "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+      }
+    ]
+  },
+  "JavaScript/@aws-sdk/nested-clients/3.997.54": {
+    "repository": "https://github.com/aws/aws-sdk-js-v3",
+    "revision": "637dcf0ea7467a0b9e432575da50579bc432b3c5",
+    "revisionAuthority": "git tag v3.997.0; the Apache-2.0 LICENSE blob is byte-identical in v3.972.0 and v3.997.0, resolved to this commit.",
+    "files": [
+      {
+        "file": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/aws/aws-sdk-js-v3/637dcf0ea7467a0b9e432575da50579bc432b3c5/LICENSE",
+        "sha256": "edea91454b811f127fbdea3d86f378f6719bd372ed440abf82b232f6fca06c3d"
+      }
+    ]
+  },
+  "JavaScript/@earendil-works/chord/1.5.0": {
+    "repository": "https://github.com/earendil-works/pi",
+    "revision": "f9a26365568127461c47a07a37dcb42c140a3ac5",
+    "revisionAuthority": "git tag v1.5.0 (monorepo release of every @earendil-works 1.5.0 package), resolved to this commit.",
+    "files": [
+      {
+        "file": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/f9a26365568127461c47a07a37dcb42c140a3ac5/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      }
+    ]
+  },
+  "JavaScript/@earendil-works/pi-ai/1.5.0": {
+    "repository": "https://github.com/earendil-works/pi",
+    "revision": "f9a26365568127461c47a07a37dcb42c140a3ac5",
+    "revisionAuthority": "git tag v1.5.0 (monorepo release of every @earendil-works 1.5.0 package), resolved to this commit.",
+    "files": [
+      {
+        "file": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/f9a26365568127461c47a07a37dcb42c140a3ac5/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      }
+    ]
+  },
+  "JavaScript/@earendil-works/pi-codemode/1.5.0": {
+    "repository": "https://github.com/earendil-works/pi",
+    "revision": "f9a26365568127461c47a07a37dcb42c140a3ac5",
+    "revisionAuthority": "git tag v1.5.0 (monorepo release of every @earendil-works 1.5.0 package), resolved to this commit.",
+    "files": [
+      {
+        "file": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/f9a26365568127461c47a07a37dcb42c140a3ac5/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      }
+    ]
+  },
+  "JavaScript/@earendil-works/pi-durable/1.5.0": {
+    "repository": "https://github.com/earendil-works/pi",
+    "revision": "f9a26365568127461c47a07a37dcb42c140a3ac5",
+    "revisionAuthority": "git tag v1.5.0 (monorepo release of every @earendil-works 1.5.0 package), resolved to this commit.",
+    "files": [
+      {
+        "file": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/f9a26365568127461c47a07a37dcb42c140a3ac5/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      }
+    ]
+  },
+  "JavaScript/@earendil-works/pi-telemetry/1.5.0": {
+    "repository": "https://github.com/earendil-works/pi",
+    "revision": "f9a26365568127461c47a07a37dcb42c140a3ac5",
+    "revisionAuthority": "git tag v1.5.0 (monorepo release of every @earendil-works 1.5.0 package), resolved to this commit.",
+    "files": [
+      {
+        "file": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/f9a26365568127461c47a07a37dcb42c140a3ac5/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      }
+    ]
+  },
+  "JavaScript/@esbuild/win32-x64/0.28.2": {
+    "repository": "https://github.com/evanw/esbuild",
+    "revision": "609683d892977362a0f99026cb74b96263d728a9",
+    "revisionAuthority": "npm 0.28.2 gitHead, resolved to this commit.",
+    "files": [
+      {
+        "file": "b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681.txt",
+        "path": "LICENSE.md",
+        "url": "https://raw.githubusercontent.com/evanw/esbuild/609683d892977362a0f99026cb74b96263d728a9/LICENSE.md",
+        "sha256": "b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681"
+      }
+    ]
+  },
+  "JavaScript/data-uri-to-buffer/4.0.1": {
+    "repository": "https://github.com/TooTallNate/node-data-uri-to-buffer",
+    "revision": "85cd8c854aefbf1bb636789d80364cfac8ea1583",
+    "revisionAuthority": "npm 4.0.1 gitHead; the repository has no LICENSE file, its licence text is the README's License section, resolved to this commit.",
+    "files": [
+      {
+        "file": "82cf09d509993b3ae01dc47893b8b7e946cab4272424135da13049c002d2b09a.txt",
+        "path": "README.md",
+        "url": "https://raw.githubusercontent.com/TooTallNate/node-data-uri-to-buffer/85cd8c854aefbf1bb636789d80364cfac8ea1583/README.md",
+        "sha256": "82cf09d509993b3ae01dc47893b8b7e946cab4272424135da13049c002d2b09a"
+      }
+    ]
+  },
+  "JavaScript/proxy-agent-negotiate/1.1.0": {
+    "repository": "https://github.com/TooTallNate/proxy-agents",
+    "revision": "84e41e433b422cbe9f073952d8e16052eb9b0251",
+    "revisionAuthority": "the monorepo ships no LICENSE for packages/negotiate; this is the licence of the sibling package packages/proxy-agent on the default branch, resolved to this commit.",
+    "versionAssociationLimitation": "The negotiate package directory has no LICENSE file at tag proxy-agent-negotiate@1.1.0 or on the default branch; this is the sibling proxy-agent package's MIT licence from the same repository and author, and negotiate's package.json declares MIT. Confirm release attribution with upstream before public distribution.",
+    "unresolvedProvenance": true,
+    "files": [
+      {
+        "file": "8d8c55319c7729d57be811c747452636688d54f19701ee0752b6b15ad3771d9a.txt",
+        "path": "packages/proxy-agent/LICENSE",
+        "url": "https://raw.githubusercontent.com/TooTallNate/proxy-agents/84e41e433b422cbe9f073952d8e16052eb9b0251/packages/proxy-agent/LICENSE",
+        "sha256": "8d8c55319c7729d57be811c747452636688d54f19701ee0752b6b15ad3771d9a"
+      }
+    ]
+  },
   "JavaScript/react-remove-scroll-bar/2.3.8": {
     "repository": "https://github.com/theKashey/react-remove-scroll-bar",
     "revision": "7301c160fda44cb8cf2b9fdfde61efad35736196",
@@ -11,6 +156,45 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE",
         "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
+      }
+    ]
+  },
+  "JavaScript/rehype-katex/7.0.1": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "88a9497e1ede93b958237c85edbf5651faeca7af",
+    "revisionAuthority": "npm rehype-katex@7.0.1 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
+  },
+  "JavaScript/remark-math/6.0.0": {
+    "repository": "https://github.com/remarkjs/remark-math",
+    "revision": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
+    "revisionAuthority": "npm remark-math@6.0.0 gitHead; monorepo root MIT license at the exact published source revision.",
+    "files": [
+      {
+        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
+        "path": "license",
+        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
+        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+      }
+    ]
+  },
+  "JavaScript/standardwebhooks/1.1.1": {
+    "repository": "https://github.com/standard-webhooks/standard-webhooks",
+    "revision": "b4d2c14fc5b4ccff3ff271e3b087dff812254c59",
+    "revisionAuthority": "npm 1.1.1 gitHead, resolved to this commit.",
+    "files": [
+      {
+        "file": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/b4d2c14fc5b4ccff3ff271e3b087dff812254c59/LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
       }
     ]
   },
@@ -29,6 +213,19 @@
       }
     ]
   },
+  "Rust/Inflector/0.11.4": {
+    "repository": "https://github.com/whatisinternet/inflector",
+    "revision": "a4a95eac75043f4bffb127c7c8ec886b5b106053",
+    "revisionAuthority": ".cargo_vcs_info.json",
+    "files": [
+      {
+        "file": "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b.txt",
+        "path": "LICENSE.md",
+        "url": "https://raw.githubusercontent.com/whatisinternet/inflector/a4a95eac75043f4bffb127c7c8ec886b5b106053/LICENSE.md",
+        "sha256": "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b"
+      }
+    ]
+  },
   "Rust/alloc-stdlib/0.3.0": {
     "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
     "revision": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
@@ -39,6 +236,25 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
         "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+      }
+    ]
+  },
+  "Rust/dasp_sample/0.11.0": {
+    "repository": "https://github.com/RustAudio/dasp",
+    "revision": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+    "revisionAuthority": ".cargo_vcs_info.json from crates.io dasp_sample 0.11.0; exact revision dasp_sample/Cargo.toml confirms version and MIT OR Apache-2.0",
+    "files": [
+      {
+        "file": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0.txt",
+        "path": "LICENSE-MIT",
+        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT",
+        "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0"
+      },
+      {
+        "file": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512.txt",
+        "path": "LICENSE-APACHE",
+        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-APACHE",
+        "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512"
       }
     ]
   },
@@ -78,19 +294,6 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/google/flatbuffers/7e163021e59cca4f8e1e35a7c828b5c6b7915953/LICENSE",
         "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
-      }
-    ]
-  },
-  "Rust/Inflector/0.11.4": {
-    "repository": "https://github.com/whatisinternet/inflector",
-    "revision": "a4a95eac75043f4bffb127c7c8ec886b5b106053",
-    "revisionAuthority": ".cargo_vcs_info.json",
-    "files": [
-      {
-        "file": "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b.txt",
-        "path": "LICENSE.md",
-        "url": "https://raw.githubusercontent.com/whatisinternet/inflector/a4a95eac75043f4bffb127c7c8ec886b5b106053/LICENSE.md",
-        "sha256": "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b"
       }
     ]
   },
@@ -156,6 +359,19 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/0xPlaygrounds/rig/2d1071e0e0c602f994e9d6cfd8cf5faea6f53650/LICENSE",
         "sha256": "42cf0f78132fe1de338cbff947bf5b9f7d2d8a377cb827c9df9e90b4b9499ef7"
+      }
+    ]
+  },
+  "Rust/rmcp/1.4.0": {
+    "repository": "https://github.com/modelcontextprotocol/rust-sdk",
+    "revision": "4628720f89d27a01d4a126ea9f82f0775df9ed52",
+    "revisionAuthority": "Published rmcp 1.4.0 .cargo_vcs_info.json; exact workspace Cargo.toml declares version 1.4.0 and Apache-2.0. Complete upstream licensing-transition notice is retained.",
+    "files": [
+      {
+        "file": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/4628720f89d27a01d4a126ea9f82f0775df9ed52/LICENSE",
+        "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
       }
     ]
   },
@@ -295,19 +511,6 @@
       }
     ]
   },
-  "Rust/tracelogging_macros/1.2.3": {
-    "repository": "https://github.com/microsoft/tracelogging",
-    "revision": "4d3c8b02da568d34daf977db7052a819ab4b18ec",
-    "revisionAuthority": ".cargo_vcs_info.json",
-    "files": [
-      {
-        "file": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb.txt",
-        "path": "LICENSE",
-        "url": "https://raw.githubusercontent.com/microsoft/tracelogging/4d3c8b02da568d34daf977db7052a819ab4b18ec/LICENSE",
-        "sha256": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb"
-      }
-    ]
-  },
   "Rust/tracelogging/1.2.4": {
     "repository": "https://github.com/microsoft/tracelogging",
     "revision": "bdd914bd827ff6b9d6d65972d622834fdf04518a",
@@ -317,6 +520,19 @@
         "file": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb.txt",
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/microsoft/tracelogging/bdd914bd827ff6b9d6d65972d622834fdf04518a/LICENSE",
+        "sha256": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb"
+      }
+    ]
+  },
+  "Rust/tracelogging_macros/1.2.3": {
+    "repository": "https://github.com/microsoft/tracelogging",
+    "revision": "4d3c8b02da568d34daf977db7052a819ab4b18ec",
+    "revisionAuthority": ".cargo_vcs_info.json",
+    "files": [
+      {
+        "file": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/microsoft/tracelogging/4d3c8b02da568d34daf977db7052a819ab4b18ec/LICENSE",
         "sha256": "7dc541691bf807a74bf7c1090662712af131571f9be8fb8a6f6c1e6dbfbe2fbb"
       }
     ]
@@ -357,64 +573,6 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/wravery/webview2-rs/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE",
         "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
-      }
-    ]
-  },
-  "JavaScript/remark-math/6.0.0": {
-    "repository": "https://github.com/remarkjs/remark-math",
-    "revision": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
-    "revisionAuthority": "npm remark-math@6.0.0 gitHead; monorepo root MIT license at the exact published source revision.",
-    "files": [
-      {
-        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
-        "path": "license",
-        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
-        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
-      }
-    ]
-  },
-  "JavaScript/rehype-katex/7.0.1": {
-    "repository": "https://github.com/remarkjs/remark-math",
-    "revision": "88a9497e1ede93b958237c85edbf5651faeca7af",
-    "revisionAuthority": "npm rehype-katex@7.0.1 gitHead; monorepo root MIT license at the exact published source revision.",
-    "files": [
-      {
-        "file": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9.txt",
-        "path": "license",
-        "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
-        "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
-      }
-    ]
-  },
-  "Rust/dasp_sample/0.11.0": {
-    "repository": "https://github.com/RustAudio/dasp",
-    "revision": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
-    "revisionAuthority": ".cargo_vcs_info.json from crates.io dasp_sample 0.11.0; exact revision dasp_sample/Cargo.toml confirms version and MIT OR Apache-2.0",
-    "files": [
-      {
-        "file": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0.txt",
-        "path": "LICENSE-MIT",
-        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-MIT",
-        "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0"
-      },
-      {
-        "file": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512.txt",
-        "path": "LICENSE-APACHE",
-        "url": "https://raw.githubusercontent.com/RustAudio/dasp/97c3bb9b2363c0b46ac1633858bf1054fd02a980/LICENSE-APACHE",
-        "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512"
-      }
-    ]
-  },
-  "Rust/rmcp/1.4.0": {
-    "repository": "https://github.com/modelcontextprotocol/rust-sdk",
-    "revision": "4628720f89d27a01d4a126ea9f82f0775df9ed52",
-    "revisionAuthority": "Published rmcp 1.4.0 .cargo_vcs_info.json; exact workspace Cargo.toml declares version 1.4.0 and Apache-2.0. Complete upstream licensing-transition notice is retained.",
-    "files": [
-      {
-        "file": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a.txt",
-        "path": "LICENSE",
-        "url": "https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/4628720f89d27a01d4a126ea9f82f0775df9ed52/LICENSE",
-        "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
       }
     ]
   }

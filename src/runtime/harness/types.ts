@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentHarness, StartRunRequest } from "@/bindings";
 
 /** What a harness can do. The UI reads this instead of hard-coding per-harness knowledge. */
-export interface HarnessCapabilities {
+interface HarnessCapabilities {
   /** Run state is checkpointed, so an interrupted turn can resume instead of being lost. */
   durable: boolean;
   /** Runs inside the webview (as opposed to the Rust process). */

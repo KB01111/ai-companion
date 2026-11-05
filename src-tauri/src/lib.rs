@@ -166,6 +166,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             cancel_run,
             resolve_approval,
             submit_frontend_tool_result,
+            start_harness_run,
+            harness_run_info,
+            harness_turn,
+            harness_tool,
+            harness_finish,
         ])
         .events(tauri_specta::collect_events![
             commands::media::VoiceChanged,
