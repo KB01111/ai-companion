@@ -33,42 +33,50 @@ const GAP_TO = (-14 * Math.PI) / 180;
 const MID = (GAP_FROM + GAP_TO) / 2;
 const SPARK = { x: C + RING_R * Math.cos(MID), y: C + RING_R * Math.sin(MID) };
 
-// Coverage of the mark (0..1) at a point, in canvas units; the caller supersamples.
+const dist2 = (x, y, p) => Math.hypot(x - p.x, y - p.y);
+const ringPoint = (angle) => ({ x: C + RING_R * Math.cos(angle), y: C + RING_R * Math.sin(angle) });
+const CAP_A = ringPoint(GAP_FROM);
+const CAP_B = ringPoint(GAP_TO);
+
+// Angle of a point as seen from the centre, unwrapped so the gap is one contiguous range.
+function ringAngle(x, y) {
+  const a = Math.atan2(y - C, x - C);
+  return a > GAP_TO + Math.PI ? a - 2 * Math.PI : a;
+}
+
+// True where the orbit ring is inked: the stroke, minus the gap, plus its two round caps.
+function onRing(x, y) {
+  if (Math.abs(Math.hypot(x - C, y - C) - RING_R) > RING_W / 2) return false;
+  const a = ringAngle(x, y);
+  const inGap = a > GAP_FROM && a < GAP_TO;
+  return !inGap || dist2(x, y, CAP_A) <= RING_W / 2 || dist2(x, y, CAP_B) <= RING_W / 2;
+}
+
+// Coverage of the mark (0 or 1) at a point, in canvas units; the caller supersamples.
 function markCoverage(x, y) {
-  const dx = x - C;
-  const dy = y - C;
-  const dist = Math.hypot(dx, dy);
-  if (dist <= CORE_R) return 1;
-  if (Math.hypot(x - SPARK.x, y - SPARK.y) <= SPARK_R) return 1;
-  if (Math.abs(dist - RING_R) <= RING_W / 2) {
-    let a = Math.atan2(dy, dx);
-    if (a > GAP_TO + Math.PI) a -= 2 * Math.PI;
-    // Round caps: points within a stroke radius of either end stay inked.
-    const capA = { x: C + RING_R * Math.cos(GAP_FROM), y: C + RING_R * Math.sin(GAP_FROM) };
-    const capB = { x: C + RING_R * Math.cos(GAP_TO), y: C + RING_R * Math.sin(GAP_TO) };
-    const inGap = a > GAP_FROM && a < GAP_TO;
-    if (!inGap) return 1;
-    if (Math.hypot(x - capA.x, y - capA.y) <= RING_W / 2) return 1;
-    if (Math.hypot(x - capB.x, y - capB.y) <= RING_W / 2) return 1;
-  }
-  return 0;
+  const inCore = Math.hypot(x - C, y - C) <= CORE_R;
+  const inSpark = dist2(x, y, SPARK) <= SPARK_R;
+  return inCore || inSpark || onRing(x, y) ? 1 : 0;
 }
 
 const SS = 3; // 3x3 supersampling keeps the edges clean at every downscaled size
+
+// Average tile and mark coverage over an SS x SS grid of sub-samples.
+function samplePixel(x, y) {
+  let tile = 0;
+  let mark = 0;
+  for (let n = 0; n < SS * SS; n++) {
+    const fx = x + ((n % SS) + 0.5) / SS;
+    const fy = y + (Math.floor(n / SS) + 0.5) / SS;
+    if (tileDistance(fx, fy) <= 0) tile++;
+    mark += markCoverage(fx, fy);
+  }
+  return { tile: tile / (SS * SS), mark: mark / (SS * SS) };
+}
+
 for (let y = 0; y < SIZE; y++) {
   for (let x = 0; x < SIZE; x++) {
-    let tile = 0;
-    let mark = 0;
-    for (let sy = 0; sy < SS; sy++) {
-      for (let sx = 0; sx < SS; sx++) {
-        const fx = x + (sx + 0.5) / SS;
-        const fy = y + (sy + 0.5) / SS;
-        if (tileDistance(fx, fy) <= 0) tile++;
-        mark += markCoverage(fx, fy);
-      }
-    }
-    tile /= SS * SS;
-    mark /= SS * SS;
+    const { tile, mark } = samplePixel(x, y);
     if (tile <= 0) continue;
 
     // Deep charcoal tile with a faint vertical gradient and a soft centre glow.
