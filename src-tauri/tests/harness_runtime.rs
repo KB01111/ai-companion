@@ -398,6 +398,7 @@ async fn a_harness_cannot_run_a_tool_the_model_never_requested() {
         .respond_with(tool_reply("call_real", "list_directory", &json!({})))
         .mount(&h.server)
         .await;
+    std::fs::write(h.workspace.path().join("marker-file.txt"), "x").unwrap();
     let _sink = start(&h, "run8", vec![]).await;
     // Nothing was proposed yet.
     assert!(h.rt.harness_tool("run8", "call_x", "list_directory", json!({})).await.is_err());
@@ -407,6 +408,8 @@ async fn a_harness_cannot_run_a_tool_the_model_never_requested() {
     assert!(h.rt.harness_tool("run8", &turn.tool_calls[0].id, "read_text_file", json!({})).await.is_err());
     // The recorded call runs, with the recorded arguments rather than the caller's.
     let result = h.rt.harness_tool("run8", &turn.tool_calls[0].id, "list_directory", json!({ "path": "/etc" })).await;
-    assert!(result.is_ok());
+    let result = result.unwrap();
+    assert!(!result.is_error, "{}", result.content);
+    assert!(result.content.contains("marker-file.txt"), "listed the recorded (root) path: {}", result.content);
     h.rt.harness_finish("run8", completed()).await.unwrap();
 }
