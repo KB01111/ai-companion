@@ -136,6 +136,13 @@ describe("AuroraBackground", () => {
     expect(container.querySelector("canvas")).toBeNull();
   });
 
+  it("clears a stale auto-tuning level when effects are switched off", () => {
+    graphicsStatusStore.set({ ...initialGraphicsStatus, mode: "webgpu-worker", quality: 2 });
+    settingsStore.set({ ...DEFAULT_SETTINGS, graphicsEnabled: false });
+    render(<AuroraBackground />);
+    expect(graphicsStatusStore.get()).toMatchObject({ mode: "off", quality: 0 });
+  });
+
   it("is hidden from assistive technology and never takes pointer input", () => {
     const { container } = render(<AuroraBackground />);
     const root = container.firstElementChild as HTMLElement;

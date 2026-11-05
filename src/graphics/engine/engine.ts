@@ -81,6 +81,9 @@ export class GraphicsEngine {
   resize(width: number, height: number): void {
     this.size = { width, height };
     this.applySize();
+    // A resize also covers the window moving to a monitor with another refresh rate or scale, so
+    // measure the cadence afresh instead of comparing against the previous display's baseline.
+    this.tuner.reset();
     if (!this.loop.isRunning) this.frame(0, false);
   }
 

@@ -69,6 +69,23 @@ describe("QualityTuner", () => {
     expect(tuner.level).toBe(0);
   });
 
+  it("rebaselines after reset so a slower display is not mistaken for overload", () => {
+    const tuner = new QualityTuner();
+    feed(tuner, 8.33, 3); // 120 Hz display
+    tuner.reset(); // window moved to a 60 Hz display
+    feed(tuner, 16.7, 20);
+    expect(tuner.level).toBe(0);
+  });
+
+  it("keeps the current level across a reset", () => {
+    const tuner = new QualityTuner();
+    feed(tuner, 8.33, 3);
+    feed(tuner, 20, 2);
+    expect(tuner.level).toBe(1);
+    tuner.reset();
+    expect(tuner.level).toBe(1);
+  });
+
   it("ignores pauses and invalid intervals", () => {
     const tuner = new QualityTuner();
     feed(tuner, 8.33, 3);

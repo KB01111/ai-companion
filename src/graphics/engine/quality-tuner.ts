@@ -60,38 +60,42 @@ export class QualityTuner {
     this.samples.length = 0;
     this.sum = 0;
     this.baseline = Math.min(this.baseline, average);
+    return average > this.baseline * SLIP_RATIO ? this.onSlip() : this.onHealthy();
+  }
 
-    if (average > this.baseline * SLIP_RATIO) {
-      this.healthy = 0;
-      this.slips += 1;
-      if (this.slips >= SLIPS_TO_DEGRADE && this.level < QUALITY_LEVELS.length - 1) {
-        this.slips = 0;
-        // If we only just recovered and it slipped again, that step up was too optimistic.
-        if (this.probing) this.backoff = Math.min(this.backoff * 2, MAX_RECOVERY_BACKOFF);
-        this.probing = false;
-        this.level += 1;
-        return true;
-      }
-      return false;
-    }
+  /** A window ran slow. Returns true when this steps quality down. */
+  private onSlip(): boolean {
+    this.healthy = 0;
+    this.slips += 1;
+    if (this.slips < SLIPS_TO_DEGRADE || this.level >= QUALITY_LEVELS.length - 1) return false;
+    this.slips = 0;
+    // If we only just recovered and it slipped again, that step up was too optimistic.
+    if (this.probing) this.backoff = Math.min(this.backoff * 2, MAX_RECOVERY_BACKOFF);
+    this.probing = false;
+    this.level += 1;
+    return true;
+  }
 
+  /** A window ran at the baseline. Returns true when this steps quality back up. */
+  private onHealthy(): boolean {
     this.slips = 0;
     this.healthy += 1;
     if (this.probing && this.healthy >= HEALTHY_TO_PROVE_STABLE) {
       this.probing = false;
       this.backoff = 1;
     }
-    if (this.level === 0) return false;
-    if (this.healthy >= HEALTHY_TO_RECOVER * this.backoff) {
-      this.healthy = 0;
-      this.level -= 1;
-      this.probing = true;
-      return true;
-    }
-    return false;
+    if (this.level === 0 || this.healthy < HEALTHY_TO_RECOVER * this.backoff) return false;
+    this.healthy = 0;
+    this.level -= 1;
+    this.probing = true;
+    return true;
   }
 
-  /** Forget measurements, e.g. after the frame-rate target or the window state changed. */
+  /**
+   * Forget the measurements (but keep the current level), e.g. when the loop restarts or the
+   * display cadence may have changed (window moved to another monitor, canvas resized). Without
+   * this, a stale fastest-ever baseline would make a slower display look like overload.
+   */
   reset(): void {
     this.samples.length = 0;
     this.sum = 0;

@@ -100,7 +100,7 @@ export function AuroraBackground() {
   useEffect(() => {
     const container = containerRef.current;
     if (!settings.graphicsEnabled || forcedColors || !container) {
-      patchStatus({ mode: "off", fps: 0, frameMs: 0, failure: undefined });
+      patchStatus({ mode: "off", fps: 0, frameMs: 0, quality: 0, failure: undefined });
       return;
     }
     const { config: initial, visual: state, visible: shown } = latest.current;
