@@ -2,7 +2,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export function releaseConfig(env) {
+export function releaseConfig(
+  env,
+  service = JSON.parse(
+    readFileSync(new URL("../src-tauri/update-service.json", import.meta.url), "utf8"),
+  ),
+) {
   const configuredKey = JSON.parse(
     readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
   ).plugins.updater.pubkey;
@@ -32,6 +37,25 @@ export function releaseConfig(env) {
   if (pubkey !== configuredKey) {
     throw new Error("Release public key must match the updater key configured in the app");
   }
+  let gateway;
+  try {
+    gateway = new URL(service.gatewayUrl);
+  } catch {
+    throw new Error("Signed releases require a configured private update gateway");
+  }
+  if (
+    gateway.protocol !== "https:" ||
+    gateway.username ||
+    gateway.password ||
+    gateway.search ||
+    gateway.hash ||
+    gateway.pathname !== "/" ||
+    !/^\d+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(service.googleClientId ?? "")
+  ) {
+    throw new Error(
+      "Signed releases require a secure update gateway and valid Google desktop client ID",
+    );
+  }
   return {
     bundle: {
       createUpdaterArtifacts: true,
@@ -54,7 +78,7 @@ export function releaseConfig(env) {
       updater: {
         pubkey,
         requireSignedVersion: true,
-        endpoints: ["https://github.com/KB01111/ai-companion/releases/latest/download/latest.json"],
+        endpoints: [new URL("/updates/latest.json", gateway).href],
       },
     },
   };

@@ -113,7 +113,8 @@ pub fn get_app_info(
         data_dir: dir.to_string_lossy().into_owned(),
         webview_version: tauri::webview_version().ok(),
         shortcut: shortcuts.status(),
-        updater_configured: cfg!(feature = "updater"),
+        updater_configured: cfg!(feature = "updater")
+            && crate::update_auth::ServiceConfig::embedded().is_ok_and(|c| c.configured()),
     })
 }
 
@@ -231,6 +232,34 @@ pub async fn check_for_updates(app: AppHandle, install: bool) -> CmdResult<Updat
     Ok(updates::check(&app, install).await?)
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn get_update_auth(
+    auth: State<'_, crate::update_auth::UpdateAuth>,
+    secrets: State<'_, crate::state::Secrets>,
+) -> CmdResult<crate::update_auth::UpdateAuthStatus> {
+    Ok(auth.status(&crate::update_auth::ServiceConfig::embedded()?, &*secrets.0)?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_for_updates(
+    auth: State<'_, crate::update_auth::UpdateAuth>,
+    secrets: State<'_, crate::state::Secrets>,
+) -> CmdResult<crate::update_auth::UpdateAuthStatus> {
+    Ok(auth.sign_in(&crate::update_auth::ServiceConfig::embedded()?, &*secrets.0).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn sign_out_for_updates(
+    auth: State<'_, crate::update_auth::UpdateAuth>,
+    secrets: State<'_, crate::state::Secrets>,
+) -> CmdResult<crate::update_auth::UpdateAuthStatus> {
+    auth.sign_out(&*secrets.0)?;
+    Ok(auth.status(&crate::update_auth::ServiceConfig::embedded()?, &*secrets.0)?)
+}
+
 mod updates {
     use super::UpdateStatus;
     use crate::error::AppResult;
@@ -250,21 +279,64 @@ mod updates {
     #[cfg(feature = "updater")]
     pub async fn check(app: &AppHandle, install: bool) -> AppResult<UpdateStatus> {
         use crate::error::AppError;
+        use crate::update_auth::{self, ServiceConfig, UpdateAuth};
+        use tauri::Manager;
         use tauri_plugin_updater::UpdaterExt;
 
-        let updater = app.updater().map_err(|e| AppError::NotConfigured(format!("updater is not configured: {e}")))?;
-        match updater.check().await {
+        let config = ServiceConfig::embedded()?;
+        if !config.configured() {
+            let status = app.state::<UpdateAuth>().status(&config, &*app.state::<crate::state::Secrets>().0)?;
+            return Ok(UpdateStatus { configured: false, available: false, version: None, message: status.message });
+        }
+        let auth = app.state::<UpdateAuth>();
+        let secrets = app.state::<crate::state::Secrets>();
+        let lease = auth.lease(&config, &*secrets.0).await?;
+        let raw = tokio::select! {biased;_=lease.cancel.cancelled()=>return Err(AppError::Security("Private update check was cancelled. Sign in again.".into())),r=update_auth::manifest(&lease)=>r?};
+        let Some(raw) = raw else {
+            return Ok(UpdateStatus {
+                configured: true,
+                available: false,
+                version: None,
+                message: "No signed release has been published yet.".into(),
+            });
+        };
+        let mut headers = http::HeaderMap::new();
+        let mut authorization = http::HeaderValue::from_str(&format!("Bearer {}", lease.token))
+            .map_err(|_| AppError::Security("Invalid Google authorization. Sign in again.".into()))?;
+        authorization.set_sensitive(true);
+        headers.insert(http::header::AUTHORIZATION, authorization);
+        let updater = app
+            .updater_builder()
+            .clear_headers()
+            .headers(headers)
+            .endpoints(vec![lease
+                .gateway
+                .join("/updates/latest.json")
+                .map_err(|_| AppError::NotConfigured("Invalid update service.".into()))?])
+            .map_err(|_| AppError::NotConfigured("Invalid update service endpoint.".into()))?
+            .configure_client(|client| {
+                client
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(std::time::Duration::from_secs(10))
+                    .timeout(std::time::Duration::from_secs(600))
+            })
+            .build()
+            .map_err(|_| AppError::NotConfigured("The signed updater is not configured.".into()))?;
+        match updater.restore_update(raw) {
             Ok(Some(update)) => {
+                update_auth::validate_download(&lease.gateway, &update.download_url)?;
                 let version = update.version.clone();
                 if install {
-                    use tauri::Manager;
                     let runtime = app.state::<crate::agent::runtime::AgentRuntime>();
+                    if lease.cancel.is_cancelled() {
+                        return Err(AppError::Security("Private update installation was cancelled.".into()));
+                    }
                     runtime.prepare_exit().await?;
                     // Signature verification against the configured public key is always on.
-                    let installed = update
-                        .download_and_install(|_, _| {}, || {})
-                        .await
-                        .map_err(|e| AppError::Internal(format!("update failed: {e}")));
+                    let installed = tokio::select! {biased;
+                        _=lease.cancel.cancelled()=>Err(AppError::Security("Private update installation was cancelled.".into())),
+                        result=update.download_and_install(|_, _| {}, || {})=>result.map_err(|_|AppError::Internal("The private update could not be downloaded or its signature/version could not be verified.".into()))
+                    };
                     if let Err(e) = installed {
                         runtime.resume_after_failed_exit();
                         return Err(e);
@@ -284,7 +356,9 @@ mod updates {
                 version: None,
                 message: "You are up to date.".into(),
             }),
-            Err(e) => Err(AppError::Internal(format!("could not check for updates: {e}"))),
+            Err(_) => Err(AppError::Internal(
+                "The private update manifest is invalid or does not support this platform.".into(),
+            )),
         }
     }
 }

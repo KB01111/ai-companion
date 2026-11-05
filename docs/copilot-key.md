@@ -50,16 +50,19 @@ from the installed app, with `-Scope Machine` from an elevated shell for MSI.
 
 ## In-app updates
 
-Normal builds include the updater. In **Settings → About**, choose **Check for
+Normal builds include the updater. With private Google updates configured, sign in
+from **Settings → About**, then choose **Check for
 updates**, then **Install update…** and confirm. The app checks for unsaved answers,
 stops active work, verifies the downloaded installer signature against its pinned
 updater public key, and restarts to install. Failed downloads can be retried.
 Custom offline builds can use Cargo's `--no-default-features`.
 
-The endpoint remains
-`https://github.com/KB01111/ai-companion/releases/latest/download/latest.json`.
-A release owner must publish `latest.json`, the signed installer and its `.sig`
-before updates can be downloaded. Preparing artifacts does not publish them.
+The private update gateway and Google Desktop client are configured in
+`src-tauri/update-service.json`. The gateway authorizes the approved Google account
+and reads private GitHub releases with a server-held credential. See
+[private Google updates](private-google-updates.md) for configuration and acceptance.
+A release owner must publish compatible private `latest.json`, signed installer and
+`.sig` assets before downloads are available. Preparing artifacts does not publish them.
 An existing installation without updater support needs one manual installation
 of an update-enabled build first.
 

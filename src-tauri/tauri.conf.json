@@ -94,9 +94,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2MTBERkRGMTU5MDIyRjAKUldUd0lwQVYzOThRaGk3Zk5UMVhTY0RjRGQxVHpuaTBTcmlNOXpydnd0dldYTkdNM3RhV0xhaU8K",
       "requireSignedVersion": true,
-      "endpoints": [
-        "https://github.com/KB01111/ai-companion/releases/latest/download/latest.json"
-      ],
+      "endpoints": [],
       "windows": {
         "installMode": "passive"
       }

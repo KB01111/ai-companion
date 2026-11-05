@@ -1,7 +1,7 @@
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import type { AppInfo, UpdateStatus } from "@/bindings";
+import type { AppInfo, UpdateAuthStatus, UpdateStatus } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -10,25 +10,91 @@ import { Field } from "./Field";
 
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [auth, setAuth] = useState<UpdateAuthStatus | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const authRequest = useRef(0);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [operation, setOperation] = useState<"check" | "install" | null>(null);
+  const [operation, setOperation] = useState<
+    "check" | "install" | "sign-in" | "sign-out" | "auth-status" | null
+  >(null);
   const checking = operation !== null;
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
+    let active = true;
     void api
       .getAppInfo()
-      .then(setInfo)
+      .then((value) => {
+        if (active) setInfo(value);
+      })
       .catch((e: unknown) => notify("error", errorMessage(e)));
+    void api
+      .getUpdateAuth()
+      .then((value) => {
+        if (active) setAuth(value);
+      })
+      .catch((e: unknown) => {
+        if (active) setAuthError(errorMessage(e));
+      });
+    return () => {
+      active = false;
+      authRequest.current += 1;
+    };
   }, []);
 
+  async function readAuthStatus(request = authRequest.current) {
+    try {
+      const value = await api.getUpdateAuth();
+      if (request !== authRequest.current) return null;
+      setAuth(value);
+      setAuthError(null);
+      return value;
+    } catch (error) {
+      if (request !== authRequest.current) return null;
+      setAuth(null);
+      setAuthError(errorMessage(error));
+      return null;
+    }
+  }
+
+  async function retryStatus() {
+    setOperation("auth-status");
+    try {
+      await readAuthStatus();
+    } finally {
+      setOperation(null);
+    }
+  }
+
+  async function changeAccount(signIn: boolean) {
+    const request = ++authRequest.current;
+    setConfirming(false);
+    setUpdate(null);
+    setOperation(signIn ? "sign-in" : "sign-out");
+    try {
+      const result = await (signIn ? api.signInForUpdates() : api.signOutForUpdates());
+      if (request !== authRequest.current) return;
+      setAuth(result);
+      setAuthError(null);
+    } catch (error) {
+      if (request !== authRequest.current) return;
+      notify("error", errorMessage(error));
+      await readAuthStatus(request);
+    } finally {
+      if (request === authRequest.current) setOperation(null);
+    }
+  }
+
   async function check(install = false) {
+    if (!auth?.signedIn || checking) return;
     setConfirming(false);
     setOperation(install ? "install" : "check");
     try {
       setUpdate(await api.checkForUpdates(install));
     } catch (error) {
       notify("error", errorMessage(error));
+      const currentAuth = await readAuthStatus();
+      if (!currentAuth?.signedIn) setUpdate(null);
     } finally {
       setOperation(null);
     }
@@ -48,8 +114,8 @@ export function AboutSettings() {
         </dl>
         <p className="pt-2 text-xs text-muted-foreground">
           No telemetry or analytics. Provider requests use the native backend and your own key.
-          Configured builds also contact GitHub when you check for updates and download an
-          installer.
+          Google sign-in identifies your update account. Private update checks and downloads go
+          through the Helios update service; your conversations are not uploaded.
         </p>
       </div>
 
@@ -59,14 +125,58 @@ export function AboutSettings() {
         hint={
           operation === "install"
             ? "Downloading and verifying the update. Helios AI will restart to install it."
-            : (update?.message ?? "Updates are signature-verified before they are installed.")
+            : (authError ?? update?.message ?? auth?.message ?? "Checking update sign-in status…")
         }
       >
-        <Button size="sm" variant="outline" disabled={checking} onClick={() => void check(false)}>
-          {checking && <Loader2 className="animate-spin" />}
+        {authError && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={checking}
+            onClick={() => void retryStatus()}
+          >
+            Retry sign-in status
+          </Button>
+        )}
+        {auth?.configured && (
+          <div className="flex flex-wrap items-center gap-2">
+            {auth.signedIn ? (
+              <>
+                <span className="text-sm text-muted-foreground">{auth.email}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={checking}
+                  onClick={() => void changeAccount(false)}
+                >
+                  Sign out
+                </Button>
+              </>
+            ) : (
+              <Button size="sm" disabled={checking} onClick={() => void changeAccount(true)}>
+                {operation === "sign-in" && <Loader2 className="animate-spin" />}
+                {operation === "sign-in" ? "Signing in…" : "Sign in with Google"}
+              </Button>
+            )}
+            {operation === "sign-in" && (
+              <Button size="sm" variant="outline" onClick={() => void changeAccount(false)}>
+                Cancel sign-in
+              </Button>
+            )}
+          </div>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={checking || !auth?.signedIn}
+          onClick={() => void check(false)}
+        >
+          {(operation === "check" || operation === "install") && (
+            <Loader2 className="animate-spin" />
+          )}
           {operation === "install" ? "Installing update…" : "Check for updates"}
         </Button>
-        {update?.available && !confirming && (
+        {auth?.signedIn && update?.available && !confirming && (
           <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>
             Install update…
           </Button>

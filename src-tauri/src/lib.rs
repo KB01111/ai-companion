@@ -27,6 +27,7 @@ pub mod settings;
 pub mod shared_state;
 pub mod state;
 pub mod storage;
+pub mod update_auth;
 pub mod vision;
 pub mod voice;
 pub mod windows;
@@ -130,6 +131,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             open_external,
             quit_app,
             check_for_updates,
+            get_update_auth,
+            sign_in_for_updates,
+            sign_out_for_updates,
             list_providers,
             save_api_key,
             remove_api_key,
@@ -372,6 +376,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
     app.manage(db);
+    app.manage(update_auth::UpdateAuth::new(&data_dir));
     app.manage(storage::recovery::DataProfile(data_dir));
     app.manage(settings.clone());
     app.manage(Secrets(secrets));

@@ -1,0 +1,15 @@
+{
+  "name": "@helios/update-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "bundle": "wrangler deploy --dry-run --outdir dist"
+  },
+  "dependencies": {
+    "jose": "6.2.3"
+  },
+  "devDependencies": {
+    "wrangler": "4.158.0"
+  }
+}

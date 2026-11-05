@@ -27,9 +27,15 @@ New-Item -ItemType Directory -Path $OutputDir | Out-Null
 $commit = & git rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Source commit unavailable' }
 @{ sourceCommit = $commit.Trim(); version = $version; preparedUtc = [DateTime]::UtcNow.ToString('o'); authenticodeThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT; installedAcceptance = 'unverified: owner clean-account qualification required'; publicationApproved = $false } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'build-evidence.json') -Encoding utf8NoBOM
-foreach ($file in $installers) { Copy-Item -LiteralPath $file.FullName, ($file.FullName + '.sig') -Destination $OutputDir }
+foreach ($file in $installers) {
+    # GitHub normalizes spaces; make the manifest and uploaded names agree in advance.
+    $assetName = $file.Name.Replace(' ', '.')
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $OutputDir $assetName)
+    Copy-Item -LiteralPath ($file.FullName + '.sig') -Destination (Join-Path $OutputDir ($assetName + '.sig'))
+}
 Copy-Item -LiteralPath THIRD-PARTY-NOTICES.txt, docs/RELEASE_NOTES.md -Destination $OutputDir
 $nsis = $installers | Where-Object Extension -eq '.exe'
-$latest = @{ version = $version; notes = (Get-Content docs/RELEASE_NOTES.md -Raw); pub_date = [DateTime]::UtcNow.ToString('o'); platforms = @{ 'windows-x86_64' = @{ signature = (Get-Content ($nsis.FullName + '.sig') -Raw).Trim(); url = "https://github.com/KB01111/ai-companion/releases/download/v$version/$([Uri]::EscapeDataString($nsis.Name))" } } }
+$assetName = $nsis.Name.Replace(' ', '.')
+$latest = @{ version = $version; notes = (Get-Content docs/RELEASE_NOTES.md -Raw); pub_date = [DateTime]::UtcNow.ToString('o'); platforms = @{ 'windows-x86_64' = @{ signature = (Get-Content ($nsis.FullName + '.sig') -Raw).Trim(); url = "https://github.com/KB01111/ai-companion/releases/download/v$version/$([Uri]::EscapeDataString($assetName))" } } }
 $latest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputDir 'latest.json') -Encoding utf8NoBOM
 Get-ChildItem -LiteralPath $OutputDir -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -LiteralPath (Join-Path $OutputDir 'SHA256SUMS.txt') -Encoding utf8NoBOM

@@ -20,6 +20,26 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  update-gateway:
+    name: Private update gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: services/update-gateway/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: services/update-gateway
+      - run: npm test
+        working-directory: services/update-gateway
+      - run: npm run bundle
+        working-directory: services/update-gateway
+      - run: npm audit
+        working-directory: services/update-gateway
   frontend:
     name: Frontend (types, lint, format, unused code, tests, build)
     runs-on: windows-latest
