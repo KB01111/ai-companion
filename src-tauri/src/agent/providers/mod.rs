@@ -355,7 +355,13 @@ impl ProviderHandle {
     pub fn completion_model(&self, model: &str) -> DynModel<Completion> {
         match self.client() {
             Client::OpenAi { client, custom_endpoint: true } => client.chat(model).erase(),
-            Client::OpenAi { client, custom_endpoint: false } => client.completion(model).erase(),
+            Client::OpenAi { client, custom_endpoint: false } => {
+                if self.id == ProviderId::OpenAi && crate::audio_input::known_model(model) {
+                    client.chat(model).erase()
+                } else {
+                    client.completion(model).erase()
+                }
+            }
             Client::Anthropic(client) => {
                 // The Messages API requires `max_tokens`. Rig knows sensible defaults for the
                 // models it has seen; for any other id (a newer model, a typed-in name) fall back

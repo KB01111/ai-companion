@@ -80,6 +80,24 @@ it("keeps failed research guidance visible without offering a save retry", async
   fireEvent.click(screen.getByRole("button", { name: "Dismiss operation" }));
   expect(screen.queryByText(/Service HTTP 429/)).toBeNull();
 });
+it("purges labelled audio transcripts from both windows and rejects late delivery", async () => {
+  const job: CapabilityJob = {
+    ...running,
+    conversationId: "temporary-transcript-close",
+    capability: "audio-transcription",
+    status: "completed",
+    result: { type: "transcription", assetId: "audio", text: "Private imported transcript" },
+  };
+  state.list.mockResolvedValue([job]);
+  const main = renderHook(useCapabilityJobs),
+    companion = renderHook(useCapabilityJobs);
+  await waitFor(() => expect(main.result.current.jobs).toHaveLength(1));
+  await waitFor(() => expect(companion.result.current.jobs).toHaveLength(1));
+  act(() => forgetTemporaryChat(job.conversationId!));
+  act(() => state.listeners.forEach((receive) => receive({ payload: { job } })));
+  expect(main.result.current.jobs).toHaveLength(0);
+  expect(companion.result.current.jobs).toHaveLength(0);
+});
 
 const retained: CapabilityJob = {
   ...running,

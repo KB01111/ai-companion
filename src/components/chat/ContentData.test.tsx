@@ -10,7 +10,9 @@ const native = vi.hoisted(() => ({
   exportAsset: vi.fn(),
   readAssetContext: vi.fn(),
   editContext: vi.fn(),
+  transcribeAttachment: vi.fn(),
 }));
+vi.mock("@/runtime/capability-jobs", () => ({ useCapabilityJobs: () => ({ jobs: [] }) }));
 vi.mock("@/lib/tauri", () => ({ api: native, errorMessage: (e: Error) => e.message }));
 const asset: AssetRef = {
   id: "asset",
@@ -23,6 +25,21 @@ const asset: AssetRef = {
   provenance: "user",
 };
 afterEach(() => vi.clearAllMocks());
+it("uploads imported local audio only after the disclosed explicit transcription action", async () => {
+  native.readAsset.mockRejectedValue(new Error("fixture preview unavailable"));
+  native.transcribeAttachment.mockResolvedValue("transcribe-job");
+  render(
+    <ContentData
+      data={{ type: "asset", asset: { ...asset, mime: "audio/wav", filename: "local.wav" } }}
+    />,
+  );
+  expect(native.transcribeAttachment).not.toHaveBeenCalled();
+  expect(screen.getByText(/Uploads this audio to.*OpenAI.*gpt-transcribe/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Transcribe with OpenAI" }));
+  await waitFor(() =>
+    expect(native.transcribeAttachment).toHaveBeenCalledExactlyOnceWith("owner", "asset"),
+  );
+});
 it("promotes a described owned attachment to the chat's project knowledge", async () => {
   native.readAssetPreview.mockRejectedValue(new Error("no preview"));
   native.editContext.mockResolvedValue({});

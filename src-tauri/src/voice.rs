@@ -325,12 +325,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
         let message = if let Some(message_id) = options.message_id.as_deref() {
             db.with(|c| messages::get(c, message_id))?
         } else {
-            db.with(|c| {
-                Ok(messages::list_for_conversation(c, &owner)?.into_iter().rev().find(|m| {
-                    m.role == MessageRole::Assistant
-                        && m.parts.iter().any(|p| matches!(p,MessagePart::Text{text} if !text.trim().is_empty()))
-                }))
-            })?
+            db.with(|c| messages::latest_selected_assistant_text(c, &owner))?
         }
         .filter(|m| m.conversation_id == owner && m.role == MessageRole::Assistant)
         .ok_or_else(|| AppError::NotFound("Choose an assistant text message in this chat to read aloud.".into()))?;

@@ -195,6 +195,10 @@ pub fn hash_params(params: &Value) -> String {
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
+    /// Remote definitions contain variable, untrusted metadata and keep the full byte bound.
+    fn definition_is_static(&self) -> bool {
+        true
+    }
     fn name(&self) -> &str {
         self.spec().name
     }

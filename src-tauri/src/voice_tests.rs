@@ -309,21 +309,18 @@ async fn temporary_voice_close_cancels_child_rig_and_waits_for_owned_device_befo
         assert!(Instant::now() < until);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    rt.cancel_capability_job(&id);
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
-        rt.active_run_count(),
-        0,
-        "Stop must cancel its child Rig turn before waiting for a blocked device to drain"
-    );
     let close_rt = rt.clone();
     let close = tokio::spawn(async move { close_rt.close_temporary_chats(Some("companion")).await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let remaining_children = rt.active_run_count();
     assert!(!close.is_finished());
     assert!(root.exists());
     assert!(rt.is_running(&owner));
+    // Always release the synthetic device, including on the unfixed RED path.
+    rt.cancel_capability_job(&id);
     release.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(5), close).await.unwrap().unwrap().unwrap();
+    assert_eq!(remaining_children, 0, "Close itself must cancel child Rig work before device drain");
     assert!(!root.exists());
     assert_eq!(rt.active_run_count(), 0);
     assert!(!rt.is_running(&owner));
@@ -564,6 +561,105 @@ struct SyntheticVoiceIo {
     transcription: String,
     deny: bool,
 }
+struct ReadAloudIo;
+#[async_trait::async_trait]
+impl VoiceIo for ReadAloudIo {
+    fn device(
+        &self,
+        pcm: SharedPcm,
+        input: bool,
+        output: bool,
+        name: Option<String>,
+        cancel: CancellationToken,
+        ready: tokio::sync::oneshot::Sender<AppResult<()>>,
+    ) {
+        SyntheticVoiceIo { transcription: String::new(), deny: false }.device(pcm, input, output, name, cancel, ready);
+    }
+    async fn transcribe(&self, _key: &str, _wav: Vec<u8>, _cancel: &CancellationToken) -> AppResult<String> {
+        panic!("read aloud cannot transcribe")
+    }
+    async fn speak(&self, _key: &str, text: &str, _pcm: SharedPcm, _cancel: &CancellationToken) -> AppResult<String> {
+        Ok(text.into())
+    }
+}
+#[tokio::test]
+async fn read_aloud_uses_selected_ancestry_and_rejects_foreign_explicit_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("companion.db")).unwrap();
+    db.with(|c| {
+        conversations::create(c, "selected", None, None, None)?;
+        conversations::create(c, "other", None, None, None)?;
+        for (id, parent, owner, text, at) in [
+            ("root", None, "selected", "Question", 1),
+            ("a", Some("root"), "selected", "Selected branch A", 2),
+            ("b", Some("root"), "selected", "Newest sibling B", 3),
+            ("foreign", None, "other", "Foreign text", 4),
+            ("damaged", Some("root"), "selected", "Damaged off-branch", 5),
+        ] {
+            messages::upsert(
+                c,
+                &crate::storage::models::StoredMessage {
+                    id: id.into(),
+                    conversation_id: owner.into(),
+                    parent_id: parent.map(str::to_string),
+                    role: if id == "root" { MessageRole::User } else { MessageRole::Assistant },
+                    parts: vec![MessagePart::Text { text: text.into() }],
+                    status: crate::storage::models::MessageStatus::Complete,
+                    stop_reason: None,
+                    provider: None,
+                    model: None,
+                    usage: None,
+                    error: None,
+                    created_at: at,
+                },
+            )?;
+        }
+        conversations::set_head(c, "selected", "a")?;
+        // An unrelated damaged body must not be materialized by default narration.
+        c.execute("UPDATE messages SET content_json='damaged sibling' WHERE id='damaged'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let rt = runtime(db.clone(), "http://127.0.0.1:1");
+    for explicit in [None, Some("foreign")] {
+        let registry = rt.voice_registry();
+        let mut options = options();
+        options.mode = VoiceMode::ReadAloud;
+        options.message_id = explicit.map(str::to_string);
+        let input = SessionInput {
+            runtime: rt.clone(),
+            registry: registry.clone(),
+            db: db.clone(),
+            profile: dir.path().into(),
+            owner: "selected".into(),
+            window: "main".into(),
+            key: "fixture-only".into(),
+            options,
+            observer: Arc::new(|_| {}),
+            sink: Arc::new(VecSink::default()),
+            permit: registry.device_gate.clone().try_acquire_owned().unwrap(),
+            start: registry.reserve("main", true, true).unwrap(),
+        };
+        let id = rt
+            .start_capability_job("voice", Some("selected".into()), None, move |ctx| {
+                session_with(ctx, input, Arc::new(ReadAloudIo))
+            })
+            .await
+            .unwrap();
+        let job = finished(&rt, &id).await;
+        if explicit.is_none() {
+            assert_eq!(
+                job.result,
+                Some(CapabilityResult::Voice { transcript: "Selected branch A".into() }),
+                "{:?}",
+                job
+            );
+        } else {
+            assert_eq!(job.status, JobStatus::Failed);
+            assert!(job.result.is_none());
+        }
+    }
+}
 struct CountedVoiceIo {
     inner: SyntheticVoiceIo,
     calls: Arc<std::sync::atomic::AtomicUsize>,
@@ -696,6 +792,57 @@ impl VoiceIo for SyntheticVoiceIo {
         panic!("Dictation must not invoke speech generation")
     }
 }
+#[tokio::test]
+async fn temporary_direct_close_stops_muted_idle_voice_without_stop_on_hide() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open(&dir.path().join("companion.db")).unwrap();
+    let rt = runtime(db.clone(), "http://127.0.0.1:1");
+    let owner = rt.create_temporary_conversation("main".into(), None, None).await.unwrap().id;
+    let root = db.profile_for(&owner, dir.path()).unwrap();
+    let registry = rt.voice_registry();
+    let mut options = options();
+    options.mode = VoiceMode::Dictation;
+    options.stop_on_hide = false;
+    let input = SessionInput {
+        runtime: rt.clone(),
+        registry: registry.clone(),
+        db: db.for_conversation(&owner).unwrap(),
+        profile: root.clone(),
+        owner: owner.clone(),
+        window: "main".into(),
+        key: "fixture-only".into(),
+        options,
+        observer: Arc::new(|_| {}),
+        sink: Arc::new(VecSink::default()),
+        permit: registry.device_gate.clone().try_acquire_owned().unwrap(),
+        start: registry.reserve("main", false, true).unwrap(),
+    };
+    let io = Arc::new(SyntheticVoiceIo { transcription: "http://127.0.0.1:1/never".into(), deny: false });
+    let id = rt
+        .start_capability_job("voice", Some(owner.clone()), None, move |ctx| session_with(ctx, input, io))
+        .await
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(3);
+    while !registry.list().iter().any(|s| s.phase == "recording") {
+        assert!(Instant::now() < until);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    registry.control(&id, VoiceControl::Mute).unwrap();
+    let close_rt = rt.clone();
+    let mut close = tokio::spawn(async move { close_rt.close_temporary_chats(Some("main")).await });
+    let direct = tokio::time::timeout(Duration::from_secs(2), &mut close).await.is_ok();
+    if !direct {
+        rt.cancel_capability_job(&id);
+        close.await.unwrap().unwrap();
+    }
+    assert!(direct, "explicit close must cancel idle/muted capability work without a prior Stop");
+    assert!(registry.list().is_empty());
+    assert!(registry.device_gate.clone().try_acquire_owned().is_ok());
+    assert!(!root.exists());
+    assert!(db.for_conversation(&owner).is_err());
+    assert!(!rt.capability_jobs().await.unwrap().iter().any(|j| j.conversation_id.as_deref() == Some(&owner)));
+}
+
 #[tokio::test]
 async fn synthetic_dictation_session_actual_http_persists_text_and_raw_audio_only_when_explicitly_saved() {
     let server = MockServer::start().await;

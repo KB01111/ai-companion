@@ -93,30 +93,36 @@ fn mini_image_tokens(image: &rig_core::message::Image) -> u64 {
     2833 + 5667 * width.div_ceil(512) * height.div_ceil(512)
 }
 
-fn message_tokens(message: &Message, model: &str) -> u64 {
+fn message_tokens(message: &Message, model: &str) -> Result<u64, String> {
     // Media is provider input, not base64 prose. Images are bounded/resized by the history
     // materializer to at most 2048px/side; reserve 8192 tokens per image in addition to
     // framing and the 25% margin. gpt-4o-mini uses a separate, much larger image tariff.
     // Keep serialized byte bounds for all text and tool results (including tool JSON).
-    match message {
+    // Typed audio reaches this estimator only after the runtime verifies its native route contract.
+    Ok(match message {
         Message::User { content } => {
             content
                 .iter()
-                .map(|part| match part {
-                    UserContent::Image(image) => {
-                        if model.contains("gpt-4o-mini") {
-                            mini_image_tokens(image)
-                        } else {
-                            8192
+                .map(|part| {
+                    Ok(match part {
+                        UserContent::Image(image) => {
+                            if model.contains("gpt-4o-mini") {
+                                mini_image_tokens(image)
+                            } else {
+                                8192
+                            }
                         }
-                    }
-                    _ => estimate(&serde_json::to_string(part).expect("Rig content serializes")) + 12,
+                        UserContent::Audio(audio) => crate::audio_input::tokens(audio).map_err(|e| e.to_string())?,
+                        _ => estimate(&serde_json::to_string(part).expect("Rig content serializes")) + 12,
+                    })
                 })
+                .collect::<Result<Vec<u64>, String>>()?
+                .iter()
                 .sum::<u64>()
                 + 12
         }
         _ => estimate(&serde_json::to_string(message).expect("Rig messages serialize")) + 12,
-    }
+    })
 }
 
 pub fn capacity(explicit: Option<u32>, metadata: Option<u32>) -> (u64, bool) {
@@ -152,11 +158,11 @@ pub fn bounded_for_model(
     if original > 0 {
         starts.push(original);
     }
-    let mut input =
-        fixed + message_tokens(prompt, model) + history.iter().map(|m| message_tokens(m, model)).sum::<u64>();
+    let history_tokens = history.iter().map(|m| message_tokens(m, model)).collect::<Result<Vec<_>, _>>()?;
+    let mut input = fixed + message_tokens(prompt, model)? + history_tokens.iter().sum::<u64>();
     let mut previous = 0;
     for start in starts {
-        input -= history[previous..start].iter().map(|m| message_tokens(m, model)).sum::<u64>();
+        input -= history_tokens[previous..start].iter().sum::<u64>();
         previous = start;
         let total = input.saturating_add(input.div_ceil(4)).saturating_add(128).saturating_add(output);
         if total <= capacity {
@@ -169,6 +175,25 @@ pub fn bounded_for_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn valid_ten_second_imported_audio_uses_calibrated_media_tokens_with_text_bounds() {
+        use base64::Engine;
+        use rig_core::message::{Audio, AudioMediaType, DocumentSourceKind};
+        let wav = crate::media_audio::wav(&vec![0; 240_000]);
+        assert_eq!(wav.len(), 480_044);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&wav);
+        assert_eq!(encoded.len(), 640_060);
+        let mut content = vec![UserContent::Audio(Audio {
+            data: DocumentSourceKind::Base64(encoded),
+            media_type: Some(AudioMediaType::WAV),
+        })];
+        let prompt = Message::User { content: content.clone() };
+        let (_, _, tokens) = bounded_for_model(&[], &prompt, 0, 100, 128_000, 1024, "gpt-audio-1.5").unwrap();
+        assert!(tokens < 2_000, "10s audio is100 input tokens plus normal overhead/output, got {tokens}");
+        assert_eq!(capacity(None, None), (4096, true));
+        content.push(UserContent::text("aZ9_Q2x7".repeat(20_000)));
+        assert!(bounded_for_model(&[], &Message::User { content }, 0, 100, 128_000, 1024, "gpt-audio-1.5").is_err());
+    }
     #[test]
     fn ordinary_typed_image_is_budgeted_as_media_instead_of_base64_text() {
         use rig_core::message::{DocumentSourceKind, Image, ImageMediaType};

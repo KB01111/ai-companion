@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { SourcePanel } from "./SourcePanel";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 import { ArtifactInspector } from "@/features/analysis/AnalysisControls";
+import { AudioTranscription } from "./AudioTranscription";
 
 function AssetCard({ asset }: { asset: AssetRef }) {
   const [preview, setPreview] = useState<string>();
@@ -63,6 +64,7 @@ function AssetCard({ asset }: { asset: AssetRef }) {
       )}
       <p className="truncate">{asset.filename}</p>
       <span className="text-muted-foreground">{Math.ceil(asset.size / 1024)} KiB</span>
+      {asset.mime.startsWith("audio/") && <AudioTranscription key={asset.id} asset={asset} />}
       {(asset.mime === "text/plain" ||
         asset.mime === "application/pdf" ||
         asset.mime.includes("officedocument")) && (

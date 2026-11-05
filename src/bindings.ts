@@ -50,6 +50,7 @@ export const commands = {
 	readAsset: (conversationId: string, id: string, offset: number) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset", { conversationId, id, offset })),
 	readAssetPreview: (conversationId: string, id: string) => typedError<number[], CommandError>(__TAURI_INVOKE("read_asset_preview", { conversationId, id })),
 	readAssetContext: (conversationId: string, id: string) => typedError<string | null, CommandError>(__TAURI_INVOKE("read_asset_context", { conversationId, id })),
+	transcribeAttachment: (conversationId: string, id: string) => typedError<string, CommandError>(__TAURI_INVOKE("transcribe_attachment", { conversationId, id })),
 	exportAsset: (conversationId: string, id: string) => typedError<boolean, CommandError>(__TAURI_INVOKE("export_asset", { conversationId, id })),
 	/**  Functional navigation can begin only after this caller's event listeners are installed. */
 	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
@@ -333,7 +334,7 @@ export type CapabilityProfile = {
 	imageModel: string,
 };
 
-export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string };
+export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string } | { type: "transcription"; assetId: string; text: string };
 
 export type CapabilityService = "openai" | "tavily";
 
@@ -374,7 +375,7 @@ export type ConnectorView = {
 	state: string,
 };
 
-export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number };
+export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "declareNativeAudio"; enabled: boolean } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number };
 
 export type ContextItem = {
 	description: string,
@@ -521,6 +522,8 @@ export type ModelSettings = {
 	temperature: number | null,
 	maxOutputTokens: number | null,
 	contextWindow: number | null,
+	/**  Hash of the exact custom provider/endpoint/model audio accounting declaration. */
+	nativeAudio?: string | null,
 };
 
 export type NativeTarget = {

@@ -62,6 +62,9 @@ export function CapabilityJobs() {
               {job.result?.type === "voice" && (
                 <p className="w-full whitespace-pre-wrap">{job.result.transcript}</p>
               )}
+              {job.result?.type === "transcription" && (
+                <p className="w-full whitespace-pre-wrap">{job.result.text}</p>
+              )}
               <Button size="sm" onClick={() => run(api.resolveCapabilitySave(job.id, false))}>
                 Retry save
               </Button>
@@ -95,13 +98,15 @@ export function CapabilityJobs() {
                   ? "MCP integrations in Settings > Commands"
                   : job.capability === "vision"
                     ? "Describe attachment"
-                    : job.capability === "attachment-import"
-                      ? "Attach file"
-                      : job.capability === "voice"
-                        ? "Voice and dictation"
-                        : job.capability === "image"
-                          ? "Images"
-                          : "the capability service setup"}
+                    : job.capability === "audio-transcription"
+                      ? "Transcribe with OpenAI on the audio attachment"
+                      : job.capability === "attachment-import"
+                        ? "Attach file"
+                        : job.capability === "voice"
+                          ? "Voice and dictation"
+                          : job.capability === "image"
+                            ? "Images"
+                            : "the capability service setup"}
             .
           </p>
           <Button

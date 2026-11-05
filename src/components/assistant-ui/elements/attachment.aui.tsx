@@ -15,7 +15,10 @@ import {
   AttachmentPrimitive,
   ComposerPrimitive,
   MessagePrimitive,
+  useAuiState,
 } from "@assistant-ui/react";
+import type { MessagePart } from "@/bindings";
+import { AudioTranscription } from "@/components/chat/AudioTranscription";
 import {
   Tooltip,
   TooltipContent,
@@ -111,6 +114,11 @@ const AttachmentThumb: FC<{ src: string | undefined }> = ({ src }) => {
 };
 
 const AttachmentUI: FC = () => {
+  const audioAsset = useAuiState((s) => {
+    const entry = s.attachment.content?.find((c) => c.type === "data" && c.name === "helios-content");
+    const data = entry?.type === "data" ? entry.data as MessagePart : undefined;
+    return data?.type === "asset" && data.asset.mime.startsWith("audio/") ? data.asset : undefined;
+  });
   const {
     isComposer,
     src,
@@ -191,6 +199,7 @@ const AttachmentUI: FC = () => {
           </AttachmentPreviewDialog>
           {isComposer && <AttachmentRemove name={name} />}
         </AttachmentPrimitive.Root>
+        {audioAsset && <AudioTranscription key={audioAsset.id} asset={audioAsset} />}
         <TooltipContent side="top">
           <AttachmentPrimitive.Name />
           {errorMessage && (

@@ -28,11 +28,27 @@ pub enum JobStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CapabilityResult {
-    Connection { models: Vec<String> },
-    Content { parts: Vec<MessagePart> },
-    ImportedAsset { asset: crate::storage::models::AssetRef },
-    Dictation { text: String, recording: Option<crate::storage::models::AssetRef> },
-    Voice { transcript: String },
+    Connection {
+        models: Vec<String>,
+    },
+    Content {
+        parts: Vec<MessagePart>,
+    },
+    ImportedAsset {
+        asset: crate::storage::models::AssetRef,
+    },
+    Dictation {
+        text: String,
+        recording: Option<crate::storage::models::AssetRef>,
+    },
+    Voice {
+        transcript: String,
+    },
+    Transcription {
+        #[serde(rename = "assetId")]
+        asset_id: String,
+        text: String,
+    },
 }
 pub type JobObserver = Arc<dyn Fn(CapabilityJob) + Send + Sync>;
 
@@ -211,6 +227,12 @@ pub fn mark_interrupted(conn: &rusqlite::Connection) -> AppResult<()> {
 fn persist_result(conn: &mut rusqlite::Connection, job: &CapabilityJob) -> AppResult<()> {
     let tx = conn.transaction()?;
     if job.status == JobStatus::Completed {
+        if let (Some(owner), Some(CapabilityResult::Transcription { asset_id, text })) =
+            (&job.conversation_id, &job.result)
+        {
+            crate::storage::assets::get(&tx, owner, asset_id)?;
+            crate::storage::assets::save_context_with_pdf_state(&tx, asset_id, text, None)?;
+        }
         if let (Some(owner), Some(CapabilityResult::Content { parts })) = (&job.conversation_id, &job.result) {
             let message = StoredMessage {
                 id: job.id.clone(),
@@ -447,6 +469,57 @@ impl AgentRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn temporary_close_cancels_each_capability_kind_seals_admission_and_preserves_other_owner() {
+        let rt = runtime();
+        let other = rt
+            .start_capability_job("research", Some("c".into()), None, |_| {
+                std::future::pending::<AppResult<CapabilityResult>>()
+            })
+            .await
+            .unwrap();
+        for capability in ["attachment-import", "image", "web-research", "python-analysis"] {
+            let owner = rt.create_temporary_conversation("main".into(), None, None).await.unwrap().id;
+            let (entered, ready) = tokio::sync::oneshot::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            rt.start_capability_job(capability, Some(owner.clone()), None, move |ctx| async move {
+                let token = ctx.token.clone();
+                ctx.blocking(move || {
+                    let _ = entered.send(token);
+                    let _ = wait.recv();
+                    Ok(())
+                })
+                .await?;
+                Ok(CapabilityResult::Connection { models: vec![] })
+            })
+            .await
+            .unwrap();
+            let token = ready.await.unwrap();
+            let closing = rt.clone();
+            let close = tokio::spawn(async move { closing.close_temporary_chats(Some("main")).await });
+            tokio::time::timeout(Duration::from_secs(2), token.cancelled()).await.unwrap();
+            assert!(!close.is_finished(), "actual blocking work must drain before purge");
+            assert!(rt
+                .start_capability_job("late-image", Some(owner.clone()), None, |_| async {
+                    Ok(CapabilityResult::Connection { models: vec![] })
+                })
+                .await
+                .is_err());
+            assert!(rt.is_running("c"), "another conversation's capability must remain active");
+            release.send(()).unwrap();
+            close.await.unwrap().unwrap();
+            assert!(rt.inner.db.for_conversation(&owner).is_err());
+            assert!(!rt.capability_jobs().await.unwrap().iter().any(|j| j.conversation_id.as_deref() == Some(&owner)));
+        }
+        rt.cancel_capability_job(&other);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while rt.is_running("c") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
     #[tokio::test]
     async fn artifact_failed_final_save_retains_bytes_without_publishing_then_retries_once() {
         use crate::storage::{artifacts, assets, models::ArtifactVersion};

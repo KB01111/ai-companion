@@ -23,20 +23,28 @@ pub(crate) async fn transcribe_at(
     cancel: &CancellationToken,
     endpoint: &str,
 ) -> AppResult<String> {
-    if wav.len() > 25 * 1024 * 1024 || !wav.starts_with(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
-        return Err(AppError::InvalidInput("Record a WAV clip up to 25 MiB.".into()));
-    }
+    transcribe_file_at(key, wav, "audio/wav", "recording.wav", cancel, endpoint).await
+}
+pub(crate) async fn transcribe_file_at(
+    key: &str,
+    bytes: Vec<u8>,
+    mime: &str,
+    filename: &str,
+    cancel: &CancellationToken,
+    endpoint: &str,
+) -> AppResult<String> {
+    crate::audio_input::duration_millis(&bytes, mime)?;
     let form = reqwest::multipart::Form::new().text("model", "gpt-transcribe").part(
         "file",
-        reqwest::multipart::Part::bytes(wav)
-            .file_name("recording.wav")
-            .mime_str("audio/wav")
-            .map_err(|_| AppError::Internal("Invalid WAV type.".into()))?,
+        reqwest::multipart::Part::bytes(bytes)
+            .file_name(filename.to_string())
+            .mime_str(mime)
+            .map_err(|_| AppError::Internal("Invalid audio type.".into()))?,
     );
     let value = send(client()?.post(endpoint).bearer_auth(key).multipart(form), cancel, 256 * 1024).await?;
     value["text"]
         .as_str()
-        .filter(|s| !s.trim().is_empty() && s.len() <= 200_000)
+        .filter(|s| !s.trim().is_empty() && s.len() <= 199_000)
         .map(str::to_owned)
         .ok_or_else(|| AppError::InvalidInput("Transcription returned no usable text. Record again.".into()))
 }
@@ -175,7 +183,7 @@ mod tests {
             .await;
         let text = transcribe_at(
             "fixture-media",
-            b"RIFF0000WAVEfixture".to_vec(),
+            crate::media_audio::wav(&vec![0; 2400]),
             &CancellationToken::new(),
             &format!("{}/transcriptions", server.uri()),
         )
@@ -230,7 +238,7 @@ mod tests {
             .await;
         let error = transcribe_at(
             "fixture-media",
-            b"RIFF0000WAVEfixture".to_vec(),
+            crate::media_audio::wav(&vec![0; 2400]),
             &CancellationToken::new(),
             &format!("{}/denied", server.uri()),
         )
@@ -244,7 +252,7 @@ mod tests {
             .await;
         assert!(transcribe_at(
             "fixture-media",
-            b"RIFF0000WAVEfixture".to_vec(),
+            crate::media_audio::wav(&vec![0; 2400]),
             &CancellationToken::new(),
             &format!("{}/malformed", server.uri())
         )

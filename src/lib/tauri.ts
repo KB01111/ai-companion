@@ -125,6 +125,8 @@ export const api = {
     unwrap(commands.readAssetPreview(conversationId, id)),
   readAssetContext: (conversationId: string, id: string) =>
     unwrap(commands.readAssetContext(conversationId, id)),
+  transcribeAttachment: (conversationId: string, id: string) =>
+    unwrap(commands.transcribeAttachment(conversationId, id)),
   exportAsset: (conversationId: string, id: string) =>
     unwrap(commands.exportAsset(conversationId, id)),
   appReady: () => commands.appReady(),

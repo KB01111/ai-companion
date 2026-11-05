@@ -205,10 +205,16 @@ pub struct ModelSettings {
     pub temperature: Option<f32>,
     pub max_output_tokens: Option<u32>,
     pub context_window: Option<u32>,
+    /// Hash of the exact custom provider/endpoint/model audio accounting declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_audio: Option<String>,
 }
 
 impl ModelSettings {
     pub fn validate(&self) -> Result<(), String> {
+        if self.native_audio.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err("Declare compatible native audio from model Parameters.".into());
+        }
         if let Some(t) = self.temperature {
             if !(0.0..=2.0).contains(&t) {
                 return Err("temperature must be between 0 and 2".into());

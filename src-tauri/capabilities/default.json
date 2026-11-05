@@ -99,6 +99,7 @@
     "allow-read-asset",
     "allow-read-asset-preview",
     "allow-read-asset-context",
+    "allow-transcribe-attachment",
     "allow-export-asset",
     "allow-get-capability-profile",
     "allow-test-capability-service",

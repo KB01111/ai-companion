@@ -701,7 +701,18 @@ impl AgentRuntime {
             self.inner.closing_temporary.lock().unwrap().extend(ids.iter().cloned());
             for id in &ids {
                 self.cancel_conversation(id);
-                self.cancel_automation_jobs(id);
+                let jobs: Vec<_> = self
+                    .inner
+                    .jobs
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .filter(|j| j.snapshot.conversation_id.as_deref() == Some(id))
+                    .map(|j| j.snapshot.id.clone())
+                    .collect();
+                for job in jobs {
+                    self.cancel_capability_job(&job);
+                }
             }
         }
         while ids.iter().any(|id| {
@@ -1354,6 +1365,12 @@ impl AgentRuntime {
         let model =
             ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
                 .completion_model(&model_name);
+        let native_audio = crate::audio_input::native_route(
+            provider_id,
+            &model_name,
+            endpoints.get(provider_id.as_str()).map(String::as_str),
+            conversation.model_settings.native_audio.as_deref(),
+        );
         let cached_capacity = inner.db.with(|c| {
             Ok(kv::cached_models(c, provider_id.as_str())?
                 .and_then(|(_, json)| serde_json::from_str::<Vec<super::providers::ModelInfo>>(&json).ok())
@@ -1442,6 +1459,7 @@ impl AgentRuntime {
                     tx.execute("INSERT INTO run_context(message_id,memory_ids_json,citations_json,memory_uses_json) VALUES(?1,?2,?3,?4)",rusqlite::params![assistant_id,serde_json::to_string(&used_memories)?,serde_json::to_string(&citations)?,serde_json::to_string(&memory_provenance)?])?;
                     let branch = messages::branch(&tx, &conv_id, &user_id)?;
                     let model_messages = history::to_messages_with_assets(&tx, profile.as_deref(), &branch)?;
+                    crate::audio_input::validate_messages(&model_messages,native_audio)?;
                     tx.commit()?;
                     Ok(model_messages)
                 })
@@ -1523,7 +1541,9 @@ impl AgentRuntime {
                 .filter(|t| assembly.tools.as_ref().is_none_or(|allowed| allowed.contains(&t.name)))
                 .collect(),
             allowed_tools: assembly.tools,
+            registered_tools: Vec::new(),
             cached_capacity,
+            native_audio,
         };
         tokio::spawn(task.execute());
         Ok(())
@@ -2174,6 +2194,7 @@ struct RunTask {
     summarized_messages: usize,
     reasoning: Option<String>,
     allowed_tools: Option<Vec<String>>,
+    registered_tools: Vec<Arc<dyn Tool>>,
     shared: Arc<RunShared>,
     provider_id: ProviderId,
     model: DynModel<Completion>,
@@ -2185,6 +2206,7 @@ struct RunTask {
     user_text: String,
     frontend_tools: Vec<FrontendToolSpec>,
     cached_capacity: Option<u32>,
+    native_audio: bool,
 }
 
 fn finish_label(f: Option<&RigFinish>) -> String {
@@ -2199,6 +2221,8 @@ fn finish_label(f: Option<&RigFinish>) -> String {
 
 impl RunTask {
     async fn execute(mut self) {
+        // Freeze exactly the preset-filtered definitions used by registration and every budget round.
+        self.registered_tools = self.collect_native_tools();
         let s = &self.shared;
         s.emit(AgentEventPayload::RunStarted {
             assistant_message_id: s.assistant_id.clone(),
@@ -2216,6 +2240,8 @@ impl RunTask {
 
     async fn prepare_context(&mut self) -> AppResult<()> {
         self.prepare_visual_context().await?;
+        crate::audio_input::validate_messages(&self.history, self.native_audio)?;
+        crate::audio_input::validate_messages(std::slice::from_ref(&self.prompt), self.native_audio)?;
         let (capacity, _) = self.budget_capacity();
         let output = u64::from(self.settings.max_output_tokens.unwrap_or(1024));
         let (_, initial, _) = context_budget::bounded_for_model(
@@ -2409,14 +2435,19 @@ impl RunTask {
 
     fn fixed_tokens(&self) -> u64 {
         let native = self
-            .native_tools()
+            .registered_tools
             .iter()
             .map(|tool| {
                 let spec = tool.spec();
-                context_budget::static_tokens(
-                    &json!({"name": tool.name(), "description": tool.description(), "parameters": spec.input_schema})
-                        .to_string(),
-                ) + 16
+                let serialized =
+                    json!({"name": tool.name(), "description": tool.description(), "parameters": spec.input_schema})
+                        .to_string();
+                let tokens = if tool.definition_is_static() {
+                    context_budget::static_tokens(&serialized)
+                } else {
+                    context_budget::estimate(&serialized)
+                };
+                tokens + 16
             })
             .sum::<u64>();
         let frontend = self.frontend_tools.iter().map(context_budget::frontend_tokens).sum::<u64>();
@@ -2505,7 +2536,7 @@ impl RunTask {
         }
     }
 
-    fn native_tools(&self) -> Vec<Arc<dyn Tool>> {
+    fn collect_native_tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools = self.shared.inner.tools.all().to_vec();
         for observe in [true, false] {
             tools.push(Arc::new(super::tools::automation::AutomationTool::new(
@@ -2578,7 +2609,7 @@ impl RunTask {
         tools
     }
     fn build_tools(&self) -> Vec<DynamicTool> {
-        let available = self.native_tools();
+        let available = &self.registered_tools;
         let native = available.iter().filter_map(|tool| {
             let spec = tool.spec();
             let name = ToolName::new(tool.name().to_string()).ok()?;

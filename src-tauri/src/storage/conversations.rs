@@ -216,12 +216,14 @@ pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
 pub fn set_model(conn: &Connection, id: &str, provider: &str, model: &str, settings: &ModelSettings) -> AppResult<()> {
     settings.validate().map_err(AppError::InvalidInput)?;
     let old = get(conn, id)?;
+    let mut settings = settings.clone();
     if old.provider.as_deref() != Some(provider) || old.model.as_deref() != Some(model) {
+        settings.native_audio = None;
         conn.execute("UPDATE chat_context SET reasoning=NULL WHERE conversation_id=?1", [id])?;
     }
     let n = conn.execute(
         "UPDATE conversations SET provider = ?2, model = ?3, model_settings_json = ?4, updated_at = ?5 WHERE id = ?1",
-        params![id, provider, model, serde_json::to_string(settings)?, now_ms()],
+        params![id, provider, model, serde_json::to_string(&settings)?, now_ms()],
     )?;
     if n == 0 {
         return Err(AppError::NotFound(format!("conversation {id} not found")));
@@ -458,13 +460,17 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         db.with(|c| {
             create(c, "c1", None, None, None)?;
-            let ok =
-                ModelSettings { temperature: Some(0.5), max_output_tokens: Some(1000), context_window: Some(8192) };
+            let ok = ModelSettings {
+                temperature: Some(0.5),
+                max_output_tokens: Some(1000),
+                context_window: Some(8192),
+                ..Default::default()
+            };
             set_model(c, "c1", "anthropic", "m", &ok)?;
             let conv = get(c, "c1")?;
             assert_eq!(conv.provider.as_deref(), Some("anthropic"));
             assert_eq!(conv.model_settings, ok);
-            let bad = ModelSettings { temperature: Some(9.0), max_output_tokens: None, context_window: None };
+            let bad = ModelSettings { temperature: Some(9.0), ..Default::default() };
             assert!(set_model(c, "c1", "anthropic", "m", &bad).is_err());
             Ok(())
         })

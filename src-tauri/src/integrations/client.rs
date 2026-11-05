@@ -345,6 +345,9 @@ struct McpTool {
 }
 #[async_trait]
 impl Tool for McpTool {
+    fn definition_is_static(&self) -> bool {
+        false
+    }
     fn spec(&self) -> &ToolSpec {
         &self.spec
     }

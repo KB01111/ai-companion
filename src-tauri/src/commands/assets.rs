@@ -199,6 +199,35 @@ pub async fn read_asset_context(db: State<'_, Db>, conversation_id: String, id: 
 
 #[tauri::command]
 #[specta::specta]
+pub async fn transcribe_attachment(
+    app: AppHandle,
+    runtime: State<'_, AgentRuntime>,
+    db: State<'_, Db>,
+    profile: State<'_, DataProfile>,
+    secrets: State<'_, crate::state::Secrets>,
+    conversation_id: String,
+    id: String,
+) -> CmdResult<String> {
+    let dir = db.profile_for(&conversation_id, &profile.0)?;
+    let input = crate::audio_input::prepare_transcription(
+        db.for_conversation(&conversation_id)?,
+        dir,
+        &*secrets.0,
+        &conversation_id,
+        &id,
+    )?;
+    Ok(runtime
+        .start_capability_job(
+            "audio-transcription",
+            Some(conversation_id),
+            Some(super::capabilities::observer(app)),
+            move |ctx| crate::audio_input::transcribe_owned(ctx, input),
+        )
+        .await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn export_asset(
     app: AppHandle,
     db: State<'_, Db>,

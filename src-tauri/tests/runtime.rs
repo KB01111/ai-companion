@@ -574,6 +574,191 @@ async fn configured_mcp_is_a_real_named_rig_tool_with_exact_approval_and_owned_r
 }
 
 #[tokio::test]
+async fn imported_audio_native_declared_route_posts_real_wav_and_text_local_route_never_uploads() {
+    use base64::Engine;
+    use helios_ai_lib::{
+        agent::runtime::UserPartInput,
+        audio_input,
+        storage::{assets, models::ModelSettings},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness_with(Db::open(&dir.path().join("companion.db")).unwrap(), config()).await;
+    let wav = helios_ai_lib::media_audio::wav(&vec![0; 240_000]);
+    assert_eq!(wav.len(), 480_044);
+    let asset = h.db.with(|c| assets::import(c, dir.path(), "conv1", "ten-seconds.wav", wav.as_slice())).unwrap();
+    let mut req = request("audio-run", "audio-u", None, "audio-a", "Describe this recording");
+    req.user_message.parts = Some(vec![
+        UserPartInput::Text { text: "Describe this recording".into() },
+        UserPartInput::Asset { asset_id: asset.id.clone() },
+    ]);
+    h.db.with(|c| {
+        conversations::set_model(
+            c,
+            "conv1",
+            "openai",
+            "gpt-audio-1.5",
+            &ModelSettings { context_window: Some(128_000), ..Default::default() },
+        )
+    })
+    .unwrap();
+    let sink = Arc::new(VecSink::default());
+    let err = h.rt.start_run(req.clone(), sink.clone()).await.unwrap_err().to_string();
+    assert!(err.contains("Transcribe with OpenAI"), "{err}");
+    assert_eq!(bodies(&h).await.len(), 0, "recognized model name at a custom endpoint does not grant native audio");
+    assert!(h.db.with(|c| messages::list_for_conversation(c, "conv1")).unwrap().is_empty());
+    let endpoint = format!("{}/v1", h.server.uri());
+    h.db.with(|c| {
+        conversations::set_model(
+            c,
+            "conv1",
+            "openai",
+            "gpt-audio-1.5",
+            &ModelSettings {
+                context_window: Some(128_000),
+                native_audio: Some(audio_input::declaration(ProviderId::OpenAi, "gpt-audio-1.5", Some(&endpoint))?),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["Audio accepted"])))
+        .mount(&h.server)
+        .await;
+    h.rt.start_run(req, sink.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&sink).await.payload, AgentEventPayload::RunCompleted { .. }),
+        "{:?}",
+        sink.events()
+    );
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 1);
+    let content = sent[0]["messages"].as_array().unwrap().iter().find(|m| m["role"] == "user").unwrap()["content"]
+        .as_array()
+        .unwrap();
+    let audio = content.iter().find(|p| p["type"] == "input_audio").unwrap();
+    assert_eq!(audio["input_audio"]["format"], "wav");
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD.decode(audio["input_audio"]["data"].as_str().unwrap()).unwrap(),
+        wav
+    );
+    h.db.with(|c| {
+        let conv=conversations::get(c,"conv1")?;
+        conversations::set_model(c,"conv1","openai","local-text",&conv.model_settings)?;
+        assert!(conversations::get(c,"conv1")?.model_settings.native_audio.is_none());
+        c.execute("INSERT INTO asset_context(asset_id,observation) VALUES(?1,'[Generated audio transcript - OpenAI gpt-transcribe; may contain errors] Owned saved transcript')",[&asset.id])?;
+        Ok(())
+    }).unwrap();
+    let second = Arc::new(VecSink::default());
+    h.rt.start_run(
+        request("text-route", "text-u", Some("audio-a"), "text-a", "Use the saved transcript"),
+        second.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(wait_terminal(&second).await.payload, AgentEventPayload::RunCompleted { .. }));
+    let sent = bodies(&h).await;
+    assert_eq!(sent.len(), 2);
+    let text = sent[1].to_string();
+    assert!(text.contains("Owned saved transcript") && !text.contains("input_audio"));
+}
+
+#[tokio::test]
+async fn dense_remote_mcp_schema_uses_byte_budget_after_exact_preset_filter() {
+    use helios_ai_lib::{
+        integrations::{self, Connector, RemoteTool, Transport},
+        storage::{context, models::ModelSettings},
+    };
+    let h = harness().await;
+    let connector_id = uuid::Uuid::new_v4().to_string();
+    let native_name = integrations::native_name(&connector_id, "dense");
+    let schema =
+        json!({"type":"object","properties":{"payload":{"type":"string","description":"aZ9_Q2x7".repeat(2000)}}});
+    let connector = Connector {
+        id: connector_id,
+        title: "Dense metadata fixture".into(),
+        transport: Transport::Https { endpoint: "https://example.invalid/mcp".into(), header: None },
+        oauth: None,
+        enabled: true,
+        revision: 1,
+        tools: vec![RemoteTool {
+            name: "dense".into(),
+            native_name: native_name.clone(),
+            description: "Remote schema".into(),
+            schema: schema.clone(),
+            enabled: true,
+        }],
+    };
+    integrations::store(&h.db, &connector).unwrap();
+    let allowed = vec!["read_text_file".to_string(), native_name.clone()];
+    h.db.with(|c| {
+        conversations::set_model(
+            c,
+            "conv1",
+            "openai",
+            "test-model",
+            &ModelSettings { context_window: Some(16_000), ..Default::default() },
+        )?;
+        let preset = context::save_preset(
+            c,
+            context::Preset {
+                id: String::new(),
+                name: "Filter".into(),
+                instructions: String::new(),
+                tools: vec!["read_text_file".into()],
+                provider: None,
+                model: None,
+                knowledge_ids: vec![],
+            },
+            &allowed,
+        )?;
+        context::set_config(c, "conv1", context::ChatConfig { preset_id: Some(preset.id), ..Default::default() })?;
+        Ok(())
+    })
+    .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(text_reply(&["done"])))
+        .mount(&h.server)
+        .await;
+    let first = Arc::new(VecSink::default());
+    h.rt.start_run(request("filtered", "filtered-u", None, "filtered-a", "hello"), first.clone()).await.unwrap();
+    assert!(matches!(wait_terminal(&first).await.payload, AgentEventPayload::RunCompleted { .. }));
+    let sent = bodies(&h).await;
+    assert_eq!(sent[0]["tools"].as_array().unwrap().len(), 1);
+    assert_eq!(sent[0]["tools"][0]["function"]["name"], "read_text_file");
+    h.db.with(|c| {
+        context::save_preset(
+            c,
+            context::Preset {
+                id: context::config(c, "conv1")?.preset_id.unwrap(),
+                name: "Filter".into(),
+                instructions: String::new(),
+                tools: vec![native_name.clone()],
+                provider: None,
+                model: None,
+                knowledge_ids: vec![],
+            },
+            &allowed,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let actual = h.rt.integration_tools();
+    let registered = actual.iter().find(|t| t.name() == native_name).unwrap();
+    assert_eq!(registered.spec().input_schema, schema);
+    let second = Arc::new(VecSink::default());
+    h.rt.start_run(request("dense", "dense-u", Some("filtered-a"), "dense-a", "hello"), second.clone()).await.unwrap();
+    assert!(
+        matches!(wait_terminal(&second).await.payload,AgentEventPayload::RunFailed {message,..} if message.contains("context window")),
+        "{:?}",
+        second.events()
+    );
+    assert_eq!(bodies(&h).await.len(), 1, "over-budget remote definition must fail before provider HTTP dispatch");
+}
+
+#[tokio::test]
 async fn context_budget_trims_each_model_round_and_keeps_full_sqlite_history() {
     let h = harness().await;
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));

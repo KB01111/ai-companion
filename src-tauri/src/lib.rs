@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod analysis;
+pub mod audio_input;
 pub mod automation;
 pub mod capabilities;
 pub mod commands;
@@ -112,6 +113,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             read_asset,
             read_asset_preview,
             read_asset_context,
+            transcribe_attachment,
             export_asset,
             set_navigation_ready,
             get_app_info,

@@ -141,6 +141,38 @@ pub fn branch(conn: &Connection, conversation_id: &str, leaf_id: &str) -> AppRes
     Ok(chain)
 }
 
+/// Follow the canonical head, materializing only assistant candidates until the first usable text.
+pub fn latest_selected_assistant_text(conn: &Connection, conversation_id: &str) -> AppResult<Option<StoredMessage>> {
+    let mut cursor = super::conversations::head(conn, conversation_id)?;
+    let mut seen = HashSet::new();
+    while let Some(id) = cursor {
+        if !seen.insert(id.clone()) || seen.len() > 10_000 {
+            return Err(AppError::Database("message tree contains a cycle or is too deep".into()));
+        }
+        let (owner, parent, role): (String, Option<String>, String) = conn
+            .query_row("SELECT conversation_id,parent_id,role FROM messages WHERE id=?1", [&id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?
+            .ok_or_else(|| AppError::NotFound("branch message not found".into()))?;
+        if owner != conversation_id {
+            return Err(AppError::Security("branch belongs to a different conversation".into()));
+        }
+        if role == "assistant" {
+            let message = get(conn, &id)?.ok_or_else(|| AppError::NotFound("branch message not found".into()))?;
+            if message
+                .parts
+                .iter()
+                .any(|p| matches!(p,super::models::MessagePart::Text{text} if !text.trim().is_empty()))
+            {
+                return Ok(Some(message));
+            }
+        }
+        cursor = parent;
+    }
+    Ok(None)
+}
+
 /// Walk only IDs/roles to locate the page, then decode bodies for complete turns on that page.
 pub fn branch_page(
     conn: &Connection,
