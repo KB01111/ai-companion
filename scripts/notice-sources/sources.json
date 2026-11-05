@@ -297,6 +297,383 @@
       }
     ]
   },
+  "Rust/fsst/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published fsst 14.0.2 .cargo_vcs_info.json git.sha1; rust/compression/fsst/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/jieba-macros/0.10.4": {
+    "repository": "https://github.com/messense/jieba-rs",
+    "revision": "9faccca490d8e797a14d6daffed2a96de9629df7",
+    "revisionAuthority": "Published jieba-macros 0.10.4 .cargo_vcs_info.json git.sha1; jieba-macros/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "92257c8d1c7a059fa02720b34fce017574a990bed14cee8f565597f4fbfb1f13.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/messense/jieba-rs/9faccca490d8e797a14d6daffed2a96de9629df7/LICENSE",
+        "sha256": "92257c8d1c7a059fa02720b34fce017574a990bed14cee8f565597f4fbfb1f13"
+      }
+    ]
+  },
+  "Rust/jieba-rs/0.10.4": {
+    "repository": "https://github.com/messense/jieba-rs",
+    "revision": "9faccca490d8e797a14d6daffed2a96de9629df7",
+    "revisionAuthority": "Published jieba-rs 0.10.4 .cargo_vcs_info.json git.sha1; jieba/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "92257c8d1c7a059fa02720b34fce017574a990bed14cee8f565597f4fbfb1f13.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/messense/jieba-rs/9faccca490d8e797a14d6daffed2a96de9629df7/LICENSE",
+        "sha256": "92257c8d1c7a059fa02720b34fce017574a990bed14cee8f565597f4fbfb1f13"
+      }
+    ]
+  },
+  "Rust/kanaria/0.2.0": {
+    "repository": "https://github.com/samunohito/kanaria",
+    "revision": "c994ccf06d179851a1c7c3285c3a408ccb6279ec",
+    "revisionAuthority": "Published kanaria 0.2.0 .cargo_vcs_info.json git.sha1; kanaria_core/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE.txt applies to this crate; exact source tree inspected for additional NOTICE files. Published repository URL sam-osamu/com.kanaria is unavailable; GitHub commit search resolves this identical immutable commit to samunohito/kanaria; kanaria_core/Cargo.toml exactly matches the published source manifest.",
+    "files": [
+      {
+        "file": "f44d765862a602a68553b3614e63b0ea4646d7698d2c34fc8d60f7998c9a8e7b.txt",
+        "path": "LICENSE.txt",
+        "url": "https://raw.githubusercontent.com/samunohito/kanaria/c994ccf06d179851a1c7c3285c3a408ccb6279ec/LICENSE.txt",
+        "sha256": "f44d765862a602a68553b3614e63b0ea4646d7698d2c34fc8d60f7998c9a8e7b"
+      }
+    ]
+  },
+  "Rust/lance-arrow-scalar/58.0.0": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "24d578702d5a1dd3cb0ee1e249b4eeacc1e3dc5c",
+    "revisionAuthority": "Published lance-arrow-scalar 58.0.0 .cargo_vcs_info.json git.sha1; rust/arrow-scalar/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "3788e71aa43d61a457749d4aa070d9705c36d25ed978cd52c5766ec4bd361aa9.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/24d578702d5a1dd3cb0ee1e249b4eeacc1e3dc5c/LICENSE",
+        "sha256": "3788e71aa43d61a457749d4aa070d9705c36d25ed978cd52c5766ec4bd361aa9"
+      }
+    ]
+  },
+  "Rust/lance-arrow-stats/58.0.0": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "24d578702d5a1dd3cb0ee1e249b4eeacc1e3dc5c",
+    "revisionAuthority": "Published lance-arrow-stats 58.0.0 .cargo_vcs_info.json git.sha1; rust/arrow-stats/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "3788e71aa43d61a457749d4aa070d9705c36d25ed978cd52c5766ec4bd361aa9.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/24d578702d5a1dd3cb0ee1e249b4eeacc1e3dc5c/LICENSE",
+        "sha256": "3788e71aa43d61a457749d4aa070d9705c36d25ed978cd52c5766ec4bd361aa9"
+      }
+    ]
+  },
+  "Rust/lance-arrow/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-arrow 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-arrow/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-bitpacking/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-bitpacking 14.0.2 .cargo_vcs_info.json git.sha1; rust/compression/bitpacking/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-core/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-core 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-core/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-datafusion/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-datafusion 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-datafusion/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-datagen/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-datagen 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-datagen/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-derive/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-derive 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-derive/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-encoding/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-encoding 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-encoding/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-file/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-file 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-file/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-index-core/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-index-core 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-index-core/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-index/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-index 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-index/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-io/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-io 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-io/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-jsonb/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-jsonb 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-jsonb/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-linalg/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-linalg 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-linalg/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-namespace-impls/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-namespace-impls 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-namespace-impls/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-namespace-reqwest-client/0.13.0": {
+    "repository": "https://github.com/lancedb/lance-namespace",
+    "revision": "8528f9f250336e608d6d592287af6ad67a0ef30e",
+    "revisionAuthority": "Published lance-namespace-reqwest-client 0.13.0 .cargo_vcs_info.json git.sha1; rust/lance-namespace-reqwest-client/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files. Published package omits repository metadata; exact git.sha1 and path_in_vcs resolve to lancedb/lance-namespace and its matching source manifest.",
+    "files": [
+      {
+        "file": "03c4e02af8cbe96dd3a9bfaac9ee27ec6a8e9a3ee38ed7b290d50495c11eea48.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lancedb/lance-namespace/8528f9f250336e608d6d592287af6ad67a0ef30e/LICENSE",
+        "sha256": "03c4e02af8cbe96dd3a9bfaac9ee27ec6a8e9a3ee38ed7b290d50495c11eea48"
+      }
+    ]
+  },
+  "Rust/lance-namespace/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-namespace 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-namespace/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-select/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-select 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-select/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-table/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-table 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-table/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance-tokenizer/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance-tokenizer 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance-tokenizer/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lance/14.0.2": {
+    "repository": "https://github.com/lance-format/lance",
+    "revision": "40f15ed1b71b66950961b175829fdf17a763f108",
+    "revisionAuthority": "Published lance 14.0.2 .cargo_vcs_info.json git.sha1; rust/lance/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lance-format/lance/40f15ed1b71b66950961b175829fdf17a763f108/LICENSE",
+        "sha256": "6f4030a4f059f5618cf00375afd8f5d18fe48e0fc2be1c2e98b2c32c90c44938"
+      }
+    ]
+  },
+  "Rust/lancedb/0.41.0": {
+    "repository": "https://github.com/lancedb/lancedb",
+    "revision": "3936a8b3bcce8f8e073f3ec6a47e4ca4d3381b92",
+    "revisionAuthority": "Published lancedb 0.41.0 .cargo_vcs_info.json git.sha1; rust/lancedb/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lancedb/lancedb/3936a8b3bcce8f8e073f3ec6a47e4ca4d3381b92/LICENSE",
+        "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+      }
+    ]
+  },
+  "Rust/lindera-dictionary/3.0.7": {
+    "repository": "https://github.com/lindera/lindera",
+    "revision": "d135c2821f65eb1becbbd4835cf2c1a5d0c2045e",
+    "revisionAuthority": "Published lindera-dictionary 3.0.7 .cargo_vcs_info.json git.sha1; lindera-dictionary/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "d37249886de3136db31717f15f6ade215a36fbed1c782381e38b2bf6047e8ec4.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lindera/lindera/d135c2821f65eb1becbbd4835cf2c1a5d0c2045e/LICENSE",
+        "sha256": "d37249886de3136db31717f15f6ade215a36fbed1c782381e38b2bf6047e8ec4"
+      }
+    ]
+  },
+  "Rust/lindera/3.0.7": {
+    "repository": "https://github.com/lindera/lindera",
+    "revision": "d135c2821f65eb1becbbd4835cf2c1a5d0c2045e",
+    "revisionAuthority": "Published lindera 3.0.7 .cargo_vcs_info.json git.sha1; lindera/Cargo.toml at this exact revision matches the published Cargo.toml.orig. Repository-root LICENSE applies to this crate; exact source tree inspected for additional NOTICE files.",
+    "files": [
+      {
+        "file": "d37249886de3136db31717f15f6ade215a36fbed1c782381e38b2bf6047e8ec4.txt",
+        "path": "LICENSE",
+        "url": "https://raw.githubusercontent.com/lindera/lindera/d135c2821f65eb1becbbd4835cf2c1a5d0c2045e/LICENSE",
+        "sha256": "d37249886de3136db31717f15f6ade215a36fbed1c782381e38b2bf6047e8ec4"
+      }
+    ]
+  },
   "Rust/mxc-sdk/1.0.1": {
     "repository": "https://github.com/microsoft/mxc",
     "revision": "fda29ac63bc306b7f97f3b86b4b63d44f7f40cf2",

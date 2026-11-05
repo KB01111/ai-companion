@@ -31,6 +31,8 @@ allow = [
   "CC0-1.0",
   "0BSD",
   "MPL-2.0",
+  # Boost's permissive license, used by LanceDB's xxhash-rust hashing dependency.
+  "BSL-1.0",
   # Mozilla CA root data in webpki-roots (certificate data, not code).
   "CDLA-Permissive-2.0",
 ]

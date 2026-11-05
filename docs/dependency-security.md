@@ -77,8 +77,11 @@ JavaScript graph and the locked Windows x64 Rust graph with all features. This i
 inventory including Rust build/dev/optional dependencies. It records package versions, declared
 licences, authors, source locations and distributed licence/notice texts. Missing packaged texts are
 resolved through the committed, checksum-verified [notice-source cache](../scripts/notice-sources/README.md).
-Unrecognized or missing cached notices fail generation. Re-run after either lockfile changes and include
-the notices alongside release distributions. Dependency licences remain separate from this application's MIT licence.
+Unrecognized or missing cached notices fail generation. The aggregate is ignored build output;
+the lockfiles and verified source cache remain versioned. `pnpm build` regenerates it before the
+Tauri build hook packages the app. CI validates generation and the source-cache checks, and the
+signed release workflow still requires `pnpm notices:release` before bundling and copying the full
+notices alongside release distributions. Dependency licences remain separate from this application's MIT licence.
 
 `pnpm test:notices` checks missing text, cache integrity and release qualification. Before public
 distribution, `pnpm notices:release` must pass. It currently fails on two explicitly recorded upstream

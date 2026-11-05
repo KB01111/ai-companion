@@ -18,6 +18,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # Lance/DataFusion code generation is memory-intensive on Windows runners.
+  CARGO_BUILD_JOBS: "2"
 
 jobs:
   update-gateway:
@@ -67,12 +69,12 @@ jobs:
       - name: Copilot key identity contract
         run: ./scripts/test-copilot-key.ps1
       - run: pnpm notices
-      - run: git diff --exit-code -- THIRD-PARTY-NOTICES.txt
+      - run: pnpm test:notices
 
   rust:
     name: Rust (format, clippy, tests, advisories, bindings)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: src-tauri
@@ -82,6 +84,9 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain (the version in src-tauri/rust-toolchain.toml)
         run: rustup show active-toolchain
+      - name: Protobuf compiler for LanceDB
+        shell: pwsh
+        run: ../scripts/setup-protoc.ps1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
@@ -121,7 +126,7 @@ jobs:
     # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
     # https://github.com/actions/runner-images/issues/14738
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -133,6 +138,9 @@ jobs:
           cache: pnpm
       - run: rustup show active-toolchain
         working-directory: src-tauri
+      - name: Protobuf compiler for LanceDB
+        shell: pwsh
+        run: ./scripts/setup-protoc.ps1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri

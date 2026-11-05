@@ -9,6 +9,10 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	vectorUpsert: (request: UpsertRequest) => typedError<WriteResult, CommandError>(__TAURI_INVOKE("vector_upsert", { request })),
+	vectorSearch: (request: SearchRequest) => typedError<SearchHit[], CommandError>(__TAURI_INVOKE("vector_search", { request })),
+	vectorDelete: (request: DeleteRequest) => typedError<WriteResult, CommandError>(__TAURI_INVOKE("vector_delete", { request })),
+	vectorSyncStatus: () => typedError<SyncStatus, CommandError>(__TAURI_INVOKE("vector_sync_status")),
 	automationState: (conversationId: string) => typedError<AutomationState, CommandError>(__TAURI_INVOKE("automation_state", { conversationId })),
 	automationWindows: (conversationId: string) => typedError<NativeTarget[], CommandError>(__TAURI_INVOKE("automation_windows", { conversationId })),
 	automationControl: (conversationId: string, action: AutomationControl) => typedError<string, CommandError>(__TAURI_INVOKE("automation_control", { conversationId, action })),
@@ -451,6 +455,11 @@ export type ConversationSummary = {
 
 export type Decision = "approve" | "reject";
 
+export type DeleteRequest = {
+	id: string,
+	updatedAtMs: number | null,
+};
+
 export type DiffPreview = {
 	unified: string,
 	added: number,
@@ -459,11 +468,18 @@ export type DiffPreview = {
 	truncated: boolean,
 };
 
+export type Distance = "cosine";
+
 export type Element = {
 	id: string,
 	role: string,
 	label: string,
 	editable: boolean,
+};
+
+export type EmbeddingConfig = {
+	provider: ProviderId,
+	model: string,
 };
 
 export type ErrorCode = "database" | "not_found" | "invalid_input" | "security" | "auth" | "rate_limited" | "network" | "timeout" | "provider" | "cancelled" | "not_configured" | "io" | "internal";
@@ -691,6 +707,12 @@ export type ProviderStatus = {
 	customEndpoint: boolean,
 };
 
+export type RemoteConfig = {
+	/**  Qdrant Cloud gRPC endpoint, typically https://cluster.cloud.qdrant.io:6334. */
+	endpoint: string,
+	collection: string,
+};
+
 export type RemoteTool = {
 	name: string,
 	nativeName: string,
@@ -749,6 +771,20 @@ export type ScheduleState = {
 	schedules: Schedule[],
 	runs: ScheduleRun[],
 	active: ActiveRunSnapshot[],
+};
+
+export type SearchHit = {
+	id: string,
+	text: string,
+	source: string,
+	updatedAtMs: number,
+	distance: number | null,
+};
+
+export type SearchRequest = {
+	text: string | null,
+	vector: (number | null)[] | null,
+	limit: number,
 };
 
 /**  A partial update. Absent fields are left alone; `lastConversationId: ""` clears it. */
@@ -826,6 +862,16 @@ export type Summary = {
 	body: string,
 };
 
+export type SyncStatus = {
+	configured: boolean,
+	remoteEnabled: boolean,
+	pending: number,
+	attempts: number,
+	nextRetryMs: number | null,
+	lastScrollMs: number | null,
+	lastError: string | null,
+};
+
 export type Theme = "system" | "dark" | "light";
 
 /**  Everything the frontend needs to restore a conversation. */
@@ -865,6 +911,18 @@ export type UpdateStatus = {
 	message: string,
 };
 
+export type UpsertRequest = {
+	id: string,
+	text: string,
+	source: string,
+	vector: (number | null)[] | null,
+	updatedAtMs: number | null,
+	/**  Required on first use. Dimension/model are immutable; a remote can be attached later. */
+	config: VectorConfig | null,
+	/**  Written only to SecretStore; never persisted or included in responses. */
+	remoteApiKey: string | null,
+};
+
 export type Usage = {
 	inputTokens: number | null,
 	outputTokens: number | null,
@@ -880,6 +938,13 @@ export type UserMessageInput = {
 export type UserPartInput = { type: "text"; text: string } | { type: "asset"; assetId: string };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };
+
+export type VectorConfig = {
+	dimension: number,
+	distance: Distance,
+	embedding: EmbeddingConfig | null,
+	remote: RemoteConfig | null,
+};
 
 export type VisibilityChanged = {
 	visible: boolean,
@@ -914,6 +979,12 @@ export type VoiceSnapshot = {
 	revision: number,
 	transcript: string | null,
 	stopOnHide: boolean,
+};
+
+export type WriteResult = {
+	id: string,
+	updatedAtMs: number,
+	applied: boolean,
 };
 
 /* Tauri Specta runtime */

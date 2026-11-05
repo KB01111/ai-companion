@@ -347,6 +347,19 @@ impl ProviderHandle {
         }
     }
 
+    pub fn embedding_model(
+        &self,
+        model: &str,
+        dimension: usize,
+    ) -> AppResult<DynModel<rig_core::operation::Embedding>> {
+        match self.client() {
+            Client::OpenAi { client, .. } => Ok(client.embedding(model, Some(dimension)).erase()),
+            Client::Anthropic(_) => {
+                Err(crate::error::AppError::InvalidInput("this provider does not support embeddings".into()))
+            }
+        }
+    }
+
     /// The streaming-capable completion model for `model`.
     ///
     /// Official OpenAI uses Rig's default route (the Responses API). A custom OpenAI endpoint is

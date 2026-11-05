@@ -40,7 +40,7 @@ Python runtime installation and runtime usability are separate. Strict native me
 
 ## Build and verify
 
-Windows 11, Node 22+, pnpm 11, Rust **1.95**, Visual Studio C++ build tools and WebView2 are required. Tauri/React remain in place; Rig stays on **0.44**, windows-rs on **0.62**, and MCP SDK on patched **1.4.0**.
+Windows 11, Node 22+, pnpm 11, Rust **1.95**, Visual Studio C++ build tools, WebView2 and `protoc` are required. Run `./scripts/setup-protoc.ps1` in your PowerShell session before building to configure the pinned protobuf compiler for LanceDB. Tauri/React remain in place; Rig stays on **0.44**, windows-rs on **0.62**, and MCP SDK on patched **1.4.0**.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -53,6 +53,8 @@ pnpm notices
 pnpm test:notices
 pnpm audit --prod
 ```
+
+`pnpm build` regenerates the full third-party notice bundle before building. The bundle is generated output; the lockfiles and verified notice sources are tracked in Git.
 
 From `src-tauri`:
 
@@ -70,6 +72,6 @@ Set `HELIOS_AI_DATA_DIR` to an absolute isolated profile for experiments. Creden
 
 ## Release status
 
-No telemetry, analytics, synchronization, billing or automatic conversation uploads are added. The approved Google account authorizes private update downloads only. Explicit configured services and approved connectors/actions can contact their configured destinations. Keys, OAuth refresh credentials and verifiers remain in the native backend and profile-scoped credential storage; external tool results remain untrusted.
+No telemetry, analytics, billing or automatic conversation uploads are added. The optional [vector store](docs/vector-storage.md) keeps embeddings locally and syncs only explicitly submitted vector records when Qdrant Cloud is configured. The approved Google account authorizes private update downloads only. Explicit configured services and approved connectors/actions can contact their configured destinations. Keys, OAuth refresh credentials and verifiers remain in the native backend and profile-scoped credential storage; external tool results remain untrusted.
 
 The [signed preparation workflow](.github/workflows/prepare-release.yml) requires real Authenticode/updater signing material and private update configuration, and uploads prepared artifacts without publishing. Do not invent keys or treat an unsigned package as signed acceptance. Strict `pnpm notices:release` still blocks public distribution on the two documented attribution provenance failures (`react-remove-scroll-bar` 2.3.8 and `use-composed-ref` 1.4.0). See [dependency security](docs/dependency-security.md) and [release notes](docs/RELEASE_NOTES.md).

@@ -28,6 +28,7 @@ pub mod shared_state;
 pub mod state;
 pub mod storage;
 pub mod update_auth;
+pub mod vector;
 pub mod vision;
 pub mod voice;
 pub mod windows;
@@ -70,10 +71,14 @@ use crate::{
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
         analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
-        integrations::*, media::*, providers::*, research::*,
+        integrations::*, media::*, providers::*, research::*, vector::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
+            vector_upsert,
+            vector_search,
+            vector_delete,
+            vector_sync_status,
             automation_state,
             automation_windows,
             automation_control,
@@ -208,7 +213,9 @@ fn init_tracing() {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,helios_ai_lib=info"));
     // SDK wire diagnostics can contain peer payloads or authorization data, even at debug.
     let safe = filter_fn(|m| {
-        !["rmcp", "reqwest", "hyper", "sse_stream", "process_wrap"].iter().any(|p| m.target().starts_with(p))
+        !["rmcp", "reqwest", "hyper", "sse_stream", "process_wrap", "qdrant_client", "tonic", "lance", "datafusion"]
+            .iter()
+            .any(|p| m.target().starts_with(p))
     });
     let _ = tracing_subscriber::registry()
         .with(filter)
@@ -225,6 +232,9 @@ pub fn quit(app: &AppHandle) {
                 companion::show_main(&app, None);
                 return;
             }
+        }
+        if let Some(vectors) = app.try_state::<Arc<vector::VectorStore>>() {
+            vectors.shutdown().await;
         }
         let _ = app.save_window_state(STATE_FLAGS);
         app.exit(0);
@@ -390,6 +400,9 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
+    let vectors = Arc::new(vector::VectorStore::new(db.clone(), data_dir.join("vectors"), secrets.clone()));
+    vectors.start();
+    app.manage(vectors);
     app.manage(db);
     app.manage(update_auth::UpdateAuth::new(&data_dir));
     app.manage(storage::recovery::DataProfile(data_dir));
@@ -693,6 +706,9 @@ mod tests {
             .filter(|s| !s.is_empty())
             .collect();
         assert_eq!(granted_commands, registered);
+        for command in ["vector_upsert", "vector_search", "vector_delete", "vector_sync_status"] {
+            assert!(granted_commands.contains(command), "vector command must have an explicit local grant: {command}");
+        }
 
         let plugin_calls: Vec<&&str> = permissions.iter().filter(|p| p.contains(':')).collect();
         assert!(

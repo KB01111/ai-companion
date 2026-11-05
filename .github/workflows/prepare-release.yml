@@ -12,8 +12,9 @@ jobs:
     # local model, timestamped Authenticode identity and the protected environment.
     runs-on: [self-hosted, Windows, X64, ai-companion-release]
     environment: release-preparation
-    timeout-minutes: 120
+    timeout-minutes: 240
     env:
+      CARGO_BUILD_JOBS: "2"
       CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
       HELIOS_AI_REQUIRE_SANDBOX: "1"
       HELIOS_AI_LIVE_PROVIDERS: "1"
@@ -63,6 +64,9 @@ jobs:
       - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68
         with:
           tool: cargo-nextest,cargo-deny
+      - name: Protobuf compiler for LanceDB
+        shell: pwsh
+        run: ./scripts/setup-protoc.ps1
       - name: Required native, sandbox, live provider and contract gates
         shell: pwsh
         working-directory: src-tauri
