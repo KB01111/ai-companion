@@ -164,8 +164,8 @@ A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by
 - the agent state drives the look, and **only from real events**: thinking (run started, tool finished), streaming (text
   arrives), tool (a tool is running), awaiting approval (a calm, amber state), completed, error;
 - device loss is recovered up to three times, then the CSS fallback takes over; failures are reported with the reason;
-- a dev-only overlay (Ctrl+Shift+G) shows **CPU-side** numbers (frame-to-frame rate, encode time) and says plainly that GPU
-  time is not measured.
+- settings and a dev-only overlay (Ctrl+Shift+G) show submitted frames per second; encoding time is measured on the
+  CPU. GPU execution time and displayed frames are not measured. WebGPU requests a low-power adapter.
 
 ## Security decisions
 

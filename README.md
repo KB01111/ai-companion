@@ -64,7 +64,7 @@ cargo deny check
 cargo test --lib export_bindings
 ```
 
-`pnpm tauri build` produces MSI and NSIS packages. Default local/PR builds are unsigned and the updater is unconfigured. `pnpm tauri:dev` enables debug-only DevTools/MCP instrumentation; release builds reject those features. Native GUI/E2E is a separate opt-in qualification step, currently skipped by instruction. Fixtures and compilation do not establish installed, browser/UIA, visual, live-service or hardware acceptance.
+`pnpm tauri build` produces MSI and NSIS packages. Normal builds include signed-update checking in Settings → About; update artifact generation requires the private signing key. Default local/PR installers remain unsigned. See [Copilot key and signed updates](docs/copilot-key.md) for identity-enabled installers, signing and release setup. `pnpm tauri:dev` enables debug-only DevTools/MCP instrumentation; release builds reject those features. Native GUI/E2E is a separate opt-in qualification step. Fixtures and compilation do not establish installed, browser/UIA, visual, live-service or hardware acceptance.
 
 Set `HELIOS_AI_DATA_DIR` to an absolute isolated profile for experiments. Credential-writing tests must also use a unique `HELIOS_AI_CREDENTIAL_NAMESPACE`; legacy aliases are conflict-checked. Existing `dev.aicompanion.app`, `companion.db`, credential service, updater URL and MSI UpgradeCode are preserved. See [upgrade compatibility](docs/upgrade-compatibility.md) and [data recovery](docs/data-recovery.md). Restores clear workspace/tool approvals, disable MCP connectors, pause schedules and discard volatile automation authority before reuse. Backups contain conversation data, not vault keys.
 

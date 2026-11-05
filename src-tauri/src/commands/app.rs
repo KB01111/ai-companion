@@ -242,7 +242,7 @@ mod updates {
             configured: false,
             available: false,
             version: None,
-            message: "Updates are not configured for this build. See the README for how to enable signed updates."
+            message: "In-app updates are unavailable in this custom build. Install an update-enabled Helios AI build."
                 .into(),
         })
     }

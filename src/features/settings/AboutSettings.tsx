@@ -11,7 +11,8 @@ import { Field } from "./Field";
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [operation, setOperation] = useState<"check" | "install" | null>(null);
+  const checking = operation !== null;
   const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
@@ -23,13 +24,13 @@ export function AboutSettings() {
 
   async function check(install = false) {
     setConfirming(false);
-    setChecking(true);
+    setOperation(install ? "install" : "check");
     try {
       setUpdate(await api.checkForUpdates(install));
     } catch (error) {
       notify("error", errorMessage(error));
     } finally {
-      setChecking(false);
+      setOperation(null);
     }
   }
 
@@ -55,10 +56,15 @@ export function AboutSettings() {
       <Field
         id="updates"
         label="Updates"
-        hint={update?.message ?? "Updates are signature-verified before they are installed."}
+        hint={
+          operation === "install"
+            ? "Downloading and verifying the update. Helios AI will restart to install it."
+            : (update?.message ?? "Updates are signature-verified before they are installed.")
+        }
       >
         <Button size="sm" variant="outline" disabled={checking} onClick={() => void check(false)}>
-          {checking && <Loader2 className="animate-spin" />} Check for updates
+          {checking && <Loader2 className="animate-spin" />}
+          {operation === "install" ? "Installing update…" : "Check for updates"}
         </Button>
         {update?.available && !confirming && (
           <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>

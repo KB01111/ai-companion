@@ -830,6 +830,18 @@ Section Install
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
 
+  ; Identity is optional in developer builds; signed builds ship this helper and package.
+  IfFileExists "$INSTDIR\CopilotKey\register.ps1" 0 copilot_install_done
+    nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\CopilotKey\register.ps1" -Action Register -InstallDir "$INSTDIR\." -Scope User'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+      DetailPrint "Copilot key registration failed: $1"
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Helios AI was installed, but Windows could not register Copilot key support. Check that the signing certificate is trusted. You can retry by running CopilotKey\register.ps1 in the installation folder." /SD IDOK
+      SetErrorLevel 1
+    ${EndIf}
+  copilot_install_done:
+
   ; Auto close this page for passive mode
   ${If} $PassiveMode = 1
     SetAutoClose true
@@ -876,6 +888,19 @@ Section Uninstall
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  ; The incoming installer updates the same identity; do not remove it during upgrades.
+  ${If} $UpdateMode != 1
+    IfFileExists "$INSTDIR\CopilotKey\register.ps1" 0 copilot_remove_done
+      nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$INSTDIR\CopilotKey\register.ps1" -Action Remove -InstallDir "$INSTDIR\." -Scope User'
+      Pop $0
+      Pop $1
+      ${If} $0 != 0
+        MessageBox MB_OK|MB_ICONSTOP "Windows could not remove Helios AI Copilot key registration. Uninstall stopped so it can be retried.$\r$\n$1" /SD IDOK
+        Abort
+      ${EndIf}
+    copilot_remove_done:
+  ${EndIf}
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

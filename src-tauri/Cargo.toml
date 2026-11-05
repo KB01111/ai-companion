@@ -79,8 +79,9 @@ windows = { version = "0.62", features = ["Win32_Storage_Xps", "Win32_UI_Accessi
 mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
 
 [features]
-# The Tauri updater needs a signing public key and an endpoint in tauri.conf.json (see README),
-# so it is opt-in. Without it, `check_for_updates` reports that updates are not configured.
+default = ["updater"]
+# Normal builds can check and install verified updates using the committed public key.
+# Custom offline builds may opt out with --no-default-features.
 updater = ["dep:tauri-plugin-updater"]
 # Development tooling. Both are compiled in only when asked for AND only in debug builds
 # (`cfg(debug_assertions)`), so a release build can never contain them. `pnpm tauri:dev` enables them.

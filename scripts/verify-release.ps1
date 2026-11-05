@@ -3,9 +3,10 @@ $ErrorActionPreference = 'Stop'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 if (Test-Path -LiteralPath $OutputDir) { throw 'Output directory must be new' }
 $exe = Join-Path $TargetDir 'release/helios-ai.exe'
+$identity = Join-Path $PSScriptRoot '../src-tauri/copilot-key/generated/HeliosAI.identity.msix'
 $installers = @((Get-ChildItem -LiteralPath (Join-Path $TargetDir 'release/bundle/msi') -Filter '*.msi'), (Get-ChildItem -LiteralPath (Join-Path $TargetDir 'release/bundle/nsis') -Filter '*.exe')) | ForEach-Object { $_ }
 if ($installers.Count -ne 2) { throw 'Expected exactly one MSI and one NSIS installer' }
-foreach ($file in @($exe) + @($installers.FullName)) {
+foreach ($file in @($exe, $identity) + @($installers.FullName)) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT -or -not $signature.TimeStamperCertificate) {
         throw "Valid timestamped Authenticode signature with configured identity required: $file"

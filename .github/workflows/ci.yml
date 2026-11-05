@@ -44,6 +44,8 @@ jobs:
       - run: pnpm build
       - run: pnpm audit --prod
       - run: pnpm test:release
+      - name: Copilot key identity contract
+        run: ./scripts/test-copilot-key.ps1
       - run: pnpm notices
       - run: git diff --exit-code -- THIRD-PARTY-NOTICES.txt
 
