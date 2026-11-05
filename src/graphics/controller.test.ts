@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GraphicsController } from "./controller";
-import { rendererConfig, MAINS } from "./performance/profile";
+import { rendererConfig } from "./performance/profile";
 import type { GraphicsStatus } from "./status";
 
 const config = rendererConfig({
   profile: "balanced",
-  power: MAINS,
   intensity: 0.6,
   reducedMotion: false,
   light: false,

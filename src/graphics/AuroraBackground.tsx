@@ -6,12 +6,7 @@ import { cn } from "@/lib/utils";
 
 import { useAgentVisual } from "./agent-state";
 import { GraphicsController } from "./controller";
-import {
-  usePowerContext,
-  usePrefersReducedMotion,
-  useResolvedTheme,
-  useForcedColors,
-} from "./hooks";
+import { usePrefersReducedMotion, useResolvedTheme, useForcedColors } from "./hooks";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
 import { graphicsStatusStore, useGraphicsStatus, type GraphicsStatus } from "./status";
@@ -67,19 +62,17 @@ export function AuroraBackground() {
   const status = useGraphicsStatus();
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
-  const power = usePowerContext();
   const theme = useResolvedTheme(settings.theme);
 
   const config = useMemo(
     () =>
       rendererConfig({
         profile: settings.graphicsProfile,
-        power,
         intensity: settings.auroraIntensity,
         reducedMotion,
         light: theme === "light",
       }),
-    [settings.graphicsProfile, settings.auroraIntensity, power, reducedMotion, theme],
+    [settings.graphicsProfile, settings.auroraIntensity, reducedMotion, theme],
   );
 
   // Latest values for the (re)start effect without making it depend on them.

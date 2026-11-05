@@ -1,4 +1,12 @@
-# Helios AI 0.2.0 — development candidate
+# Helios AI 0.2.1 — private preview patch
+
+- Quality selections now apply on battery, including low battery. Ultra, High, Balanced and Eco retain their selected frame-rate target and render resolution instead of silently falling back to Balanced or Eco.
+- Appearance settings identify these as background quality controls and show measured background FPS, with paused and reduced-motion states. They do not change scrolling or typing frame rates. Display refresh and system performance still limit actual FPS.
+- Regression coverage checks every quality button on battery and verifies frame-rate and resolution changes without restarting the renderer.
+
+This patch remains an unsigned private evaluation prerelease, with manual installation and no configured signed updater. Higher background profiles can increase battery use. The qualification limits below still apply; live hardware FPS and installed upgrade acceptance have not been verified for this patch.
+
+## Helios AI 0.2.0 — development candidate
 
 Helios AI combines a full Windows desktop workspace and separate Alt+Space companion. The existing artwork/layout is retained with dark blue interactive accents. Independent chats and drafts share durable history, settings, active-run observations and exact approval decisions.
 

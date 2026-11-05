@@ -1,8 +1,10 @@
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
 import { visibilityStore } from "@/features/window-controls/window-state";
+import { GraphicsSettings } from "@/features/settings/GraphicsSettings";
+import { api } from "@/lib/tauri";
 
 import { AuroraBackground } from "./AuroraBackground";
 import { graphicsStatusStore, initialGraphicsStatus } from "./status";
@@ -16,11 +18,59 @@ beforeEach(() => {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, "gpu");
+  Reflect.deleteProperty(navigator, "getBattery");
+  vi.restoreAllMocks();
 });
 
 const blobs = (root: HTMLElement) => root.querySelectorAll(".blur-3xl");
 
 describe("AuroraBackground", () => {
+  it("shows a static background instead of stale FPS when reduced motion stops animation", () => {
+    graphicsStatusStore.set({
+      ...initialGraphicsStatus,
+      mode: "webgpu-worker",
+      fps: 120,
+      targetFps: 120,
+    });
+    render(<GraphicsSettings />);
+    expect(screen.getByText("120.0 FPS (CPU-side)")).toBeInTheDocument();
+    act(() => graphicsStatusStore.update((s) => ({ ...s, targetFps: 1 })));
+    expect(screen.getByText("Static (reduced motion)")).toBeInTheDocument();
+    expect(screen.queryByText("120.0 FPS (CPU-side)")).not.toBeInTheDocument();
+  });
+
+  it("applies each quality button immediately even when the battery is not charging", async () => {
+    Object.defineProperty(navigator, "getBattery", {
+      configurable: true,
+      value: async () => Object.assign(new EventTarget(), { charging: false, level: 0.1 }),
+    });
+    vi.spyOn(api, "updateSettings").mockImplementation(async () => settingsStore.get());
+    render(
+      <>
+        <AuroraBackground />
+        <GraphicsSettings />
+      </>,
+    );
+    // Let the battery API settle before selecting a profile.
+    await act(async () => {});
+    for (const [label, profile, fps] of [
+      ["Ultra", "ultra", 240],
+      ["High", "high", 120],
+      ["Balanced", "balanced", 60],
+      ["Eco", "eco", 30],
+    ] as const) {
+      const button = screen.getByRole("radio", { name: new RegExp(label) });
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(button).toHaveAttribute("aria-checked", "true");
+        expect(graphicsStatusStore.get()).toMatchObject({
+          effectiveProfile: profile,
+          targetFps: fps,
+        });
+      });
+    }
+  });
+
   it("shows the CSS gradient, animated, when WebGPU is unavailable", async () => {
     const { container } = render(<AuroraBackground />);
     await waitFor(() => expect(graphicsStatusStore.get().mode).toBe("css-fallback"));

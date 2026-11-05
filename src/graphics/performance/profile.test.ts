@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { effectiveProfile, MAINS, PROFILES, rendererConfig } from "./profile";
+import { PROFILES, rendererConfig } from "./profile";
 
 describe("graphics profiles", () => {
   it("scales frame rate and resolution down from Ultra to Eco", () => {
@@ -13,39 +13,11 @@ describe("graphics profiles", () => {
     );
     expect(scales).toEqual([...scales].sort((a, b) => b - a));
   });
-
-  it("uses exactly what the user chose on mains power", () => {
-    for (const p of ["eco", "balanced", "high", "ultra"] as const)
-      expect(effectiveProfile(p, MAINS)).toBe(p);
-  });
-
-  it("caps the profile at Balanced on battery, and never raises a lower choice", () => {
-    const battery = { onBattery: true, batteryLevel: 0.8 };
-    expect(effectiveProfile("ultra", battery)).toBe("balanced");
-    expect(effectiveProfile("high", battery)).toBe("balanced");
-    expect(effectiveProfile("balanced", battery)).toBe("balanced");
-    expect(effectiveProfile("eco", battery)).toBe("eco");
-  });
-
-  it("drops to Eco on a low battery", () => {
-    expect(effectiveProfile("ultra", { onBattery: true, batteryLevel: 0.15 })).toBe("eco");
-    expect(effectiveProfile("balanced", { onBattery: true, batteryLevel: 0.19 })).toBe("eco");
-    expect(effectiveProfile("balanced", { onBattery: true, batteryLevel: 0.2 })).toBe("balanced");
-  });
-
-  it("ignores the battery level when the API reports none", () => {
-    expect(effectiveProfile("ultra", { onBattery: true, batteryLevel: null })).toBe("balanced");
-  });
-
-  it("does not throttle when the battery API says it is charging", () => {
-    expect(effectiveProfile("ultra", { onBattery: false, batteryLevel: 0.05 })).toBe("ultra");
-  });
 });
 
 describe("rendererConfig", () => {
   const base = {
     profile: "high" as const,
-    power: MAINS,
     intensity: 0.6,
     reducedMotion: false,
     light: false,
@@ -72,15 +44,21 @@ describe("rendererConfig", () => {
     expect(rendererConfig({ ...base, intensity: -2 }).intensity).toBe(0);
   });
 
-  it("reports the profile it actually applied, not the one requested", () => {
-    const c = rendererConfig({
-      ...base,
-      profile: "ultra",
-      power: { onBattery: true, batteryLevel: 0.9 },
-    });
-    expect(c.appliedProfile).toBe("balanced");
-    expect(c.targetFps).toBe(60);
-  });
+  it.each([
+    ["ultra", 240, 1],
+    ["high", 120, 0.8],
+    ["balanced", 60, 0.55],
+    ["eco", 30, 0.4],
+  ] as const)(
+    "applies the selected %s frame cap and resolution",
+    (profile, targetFps, resolutionScale) => {
+      expect(rendererConfig({ ...base, profile })).toMatchObject({
+        appliedProfile: profile,
+        targetFps,
+        resolutionScale,
+      });
+    },
+  );
 
   it("passes the light theme through", () => {
     expect(rendererConfig({ ...base, light: true }).light).toBe(true);

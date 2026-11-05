@@ -157,9 +157,10 @@ A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by
 
 - runs in a **Web Worker on an `OffscreenCanvas`** when the platform supports it (capability-checked), else on the main
   thread, else a CSS gradient; the render loop is outside React, which only sends small semantic messages;
-- profiles **Ultra / High / Balanced / Eco** set the frame cap (240/120/60/30) and render scale (1.0/0.8/0.55/0.4); on
-  battery the profile is capped at Balanced, and below 20 % charge it drops to Eco; reduced motion renders about one
-  frame per second; a hidden window stops the loop completely (not throttled);
+- background profiles **Ultra / High / Balanced / Eco** set the frame cap (240/120/60/30) and render scale
+  (1.0/0.8/0.55/0.4); the selected profile applies on battery too. These settings control the aurora, not UI
+  scrolling or typing. Display refresh and system performance limit actual FPS; reduced motion renders a static
+  background; a hidden window stops the loop completely (not throttled);
 - the agent state drives the look, and **only from real events**: thinking (run started, tool finished), streaming (text
   arrives), tool (a tool is running), awaiting approval (a calm, amber state), completed, error;
 - device loss is recovered up to three times, then the CSS fallback takes over; failures are reported with the reason;
