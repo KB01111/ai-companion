@@ -74,6 +74,16 @@ describe("normalizeSettings", () => {
 });
 
 describe("settings persistence", () => {
+  it("restores the sidebar preference after a save and reload", async () => {
+    updateSettingsCommand.mockResolvedValue({ sidebarCollapsed: true });
+    await updateSettings({ sidebarCollapsed: true });
+    expect(settingsStore.get().sidebarCollapsed).toBe(true);
+    settingsStore.set(DEFAULT_SETTINGS);
+    getSettings.mockResolvedValue({ sidebarCollapsed: true });
+    await loadSettings();
+    expect(settingsStore.get().sidebarCollapsed).toBe(true);
+    expect(updateSettingsCommand).toHaveBeenCalledWith({ sidebarCollapsed: true });
+  });
   it("keeps a newer committed settings event when an older save response arrives", async () => {
     let finish!: (settings: AppSettings) => void;
     updateSettingsCommand.mockReturnValue(
