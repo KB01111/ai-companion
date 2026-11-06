@@ -54,6 +54,30 @@ describe("FxRegistry", () => {
 });
 
 describe("measureRegions", () => {
+  it("clips a partially visible effect to its ancestor scrollport and drops hidden effects", () => {
+    const parent = element({ left: 20, top: 40, width: 100, height: 80 });
+    parent.style.overflow = "auto";
+    parent.style.overflowX = "auto";
+    parent.style.overflowY = "auto";
+    Object.defineProperties(parent, { clientWidth: { value: 100 }, clientHeight: { value: 80 } });
+    const child = element({ left: 30, top: 100, width: 20, height: 40 });
+    parent.append(child);
+    const entries: [number, FxEntry][] = [[1, { kind: "orb", element: child, level: 1 }]];
+    expect(measureRegions(entries, origin, 2)[0]).toMatchObject({
+      x: 60,
+      y: 200,
+      width: 40,
+      height: 80,
+      clip: { x: 40, y: 80, width: 200, height: 160 },
+    });
+    vi.mocked(child.getBoundingClientRect).mockReturnValue({
+      left: 30,
+      top: 150,
+      width: 20,
+      height: 40,
+    } as DOMRect);
+    expect(measureRegions(entries, origin, 1)).toHaveLength(0);
+  });
   const entry = (rect: Partial<DOMRect>, level = 1, radius?: string): [number, FxEntry] => [
     1,
     { kind: "rim", element: element(rect, radius), level },

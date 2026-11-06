@@ -59,6 +59,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0010_integrations_schedules.sql"),
     },
     Migration { version: 11, name: "vectors", sql: include_str!("../../migrations/0011_vectors.sql") },
+    Migration {
+        version: 12,
+        name: "vector_projection",
+        sql: include_str!("../../migrations/0012_vector_projection.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {
@@ -161,7 +166,7 @@ mod tests {
         let old = Db::open_with_migrations(&path, &MIGRATIONS[..10]).unwrap();
         drop(old);
         let db = Db::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 11);
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.last().unwrap().version);
         db.with(|c| {
             assert!(c
                 .execute("INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('bad','{}',1,0)", [])
@@ -172,14 +177,51 @@ mod tests {
                 tx.execute("INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('upsert','{}',1,0)", [])?;
                 // Dropping the transaction rolls back both halves of a local write.
             }
-            for table in ["vector_records", "vector_outbox", "vector_sync_state"] {
+            for table in ["vector_records", "vector_outbox"] {
                 assert_eq!(c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get::<_, i64>(0))?, 0);
             }
             Ok(())
         })
         .unwrap();
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().schema_version().unwrap(), 11);
+        assert_eq!(Db::open(&path).unwrap().schema_version().unwrap(), MIGRATIONS.last().unwrap().version);
+    }
+
+    #[test]
+    fn vector_projection_migration_keeps_latest_pending_snapshot_per_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vectors-v11.db");
+        let old = Db::open_with_migrations(&path, &MIGRATIONS[..11]).unwrap();
+        old.with(|c| {
+            for payload in [
+                r#"{"id":"first","updatedAtMs":1}"#,
+                r#"{"id":"second","updatedAtMs":2}"#,
+                r#"{"id":"first","updatedAtMs":3}"#,
+            ] {
+                c.execute(
+                    "INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('upsert',?1,1,0)",
+                    [payload],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        db.with(|c| {
+            let mut statement = c.prepare("SELECT id,record_id FROM vector_outbox ORDER BY id")?;
+            let rows = statement
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(rows, vec![(2, "second".into()), (3, "first".into())]);
+            assert_eq!(
+                c.query_row("SELECT value FROM vector_sync_state WHERE key='projection_rebuild'", [], |r| r
+                    .get::<_, String>(0))?,
+                "1"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

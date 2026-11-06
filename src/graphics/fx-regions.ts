@@ -94,6 +94,38 @@ export function measureRegions(
     if (x + rect.width < 0 || y + rect.height < 0 || x > origin.width || y > origin.height) {
       continue;
     }
+    let left = origin.left;
+    let top = origin.top;
+    let right = left + origin.width;
+    let bottom = top + origin.height;
+    for (let parent = entry.element.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.visibility === "hidden" || style.display === "none") {
+        right = left;
+        break;
+      }
+      const clipsX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX || style.overflow);
+      const clipsY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY || style.overflow);
+      if (!clipsX && !clipsY) continue;
+      const box = parent.getBoundingClientRect();
+      if (clipsX) {
+        left = Math.max(left, box.left + parent.clientLeft);
+        right = Math.min(right, box.left + parent.clientLeft + parent.clientWidth);
+      }
+      if (clipsY) {
+        top = Math.max(top, box.top + parent.clientTop);
+        bottom = Math.min(bottom, box.top + parent.clientTop + parent.clientHeight);
+      }
+    }
+    if (
+      right <= left ||
+      bottom <= top ||
+      rect.left + rect.width <= left ||
+      rect.top + rect.height <= top ||
+      rect.left >= right ||
+      rect.top >= bottom
+    )
+      continue;
     regions.push({
       id,
       kind: entry.kind,
@@ -103,6 +135,12 @@ export function measureRegions(
       height: rect.height * dpr,
       radius: cornerRadius(entry.element, rect.width, rect.height) * dpr,
       level: Math.min(1, Math.max(0, entry.level)),
+      clip: {
+        x: (left - origin.left) * dpr,
+        y: (top - origin.top) * dpr,
+        width: (right - left) * dpr,
+        height: (bottom - top) * dpr,
+      },
     });
   }
   return regions;

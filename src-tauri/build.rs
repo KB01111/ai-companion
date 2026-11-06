@@ -5,6 +5,7 @@
 // Keep this list in sync with `collect_commands!` in src/lib.rs (a unit test enforces it).
 const COMMANDS: &[&str] = &[
     "vector_upsert",
+    "vector_configure",
     "vector_search",
     "vector_delete",
     "vector_sync_status",

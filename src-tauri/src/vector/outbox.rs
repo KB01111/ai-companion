@@ -48,9 +48,10 @@ pub fn put(c: &Transaction<'_>, record: &Record, enqueue: bool, now: i64) -> App
         params![record.id, payload, record.updated_at_ms, !enqueue],
     )? > 0;
     if changed && enqueue {
+        c.execute("DELETE FROM vector_outbox WHERE record_id=?1", [&record.id])?;
         c.execute(
-            "INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES(?1,?2,?3,0)",
-            params![if record.deleted { "delete" } else { "upsert" }, payload, now],
+            "INSERT INTO vector_outbox(op,payload,created_ms,attempts,record_id) VALUES(?1,?2,?3,0,?4)",
+            params![if record.deleted { "delete" } else { "upsert" }, payload, now, record.id],
         )?;
     }
     Ok(changed)
@@ -96,6 +97,31 @@ pub fn retry_delay_ms(attempts: u32) -> i64 {
 mod tests {
     use super::*;
     use crate::storage::Db;
+
+    #[test]
+    fn coalescing_keeps_latest_tombstone_and_does_not_acknowledge_an_in_flight_replacement() {
+        let db = Db::open_in_memory().unwrap();
+        let mut r = record(10, false);
+        db.with(|c| {
+            let tx = c.transaction()?;
+            put(&tx, &r, true, 10)?;
+            let in_flight = head(&tx)?.unwrap().id;
+            for at in 11..100 {
+                r.updated_at_ms = at;
+                put(&tx, &r, true, at)?;
+            }
+            r.updated_at_ms = 100;
+            r.deleted = true;
+            r.text.clear();
+            put(&tx, &r, true, 100)?;
+            tx.execute("DELETE FROM vector_outbox WHERE id=?1", [in_flight])?;
+            assert_eq!(tx.query_row("SELECT count(*) FROM vector_outbox", [], |row| row.get::<_, i64>(0))?, 1);
+            assert_eq!(head(&tx)?.unwrap().record, r);
+            tx.commit()?;
+            Ok(())
+        })
+        .unwrap();
+    }
     fn record(at: i64, deleted: bool) -> Record {
         Record {
             id: uuid::Uuid::new_v4().to_string(),

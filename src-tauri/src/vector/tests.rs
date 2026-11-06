@@ -20,6 +20,29 @@ fn search() -> SearchRequest {
 }
 
 #[tokio::test]
+async fn setup_does_not_create_a_document_and_restart_reuses_a_clean_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open_in_memory().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let store = VectorStore::new(db.clone(), dir.path().join("vectors"), secrets.clone());
+    let status = store.configure(ConfigureRequest { config: config(), remote_api_key: None }).await.unwrap();
+    assert!(status.configured);
+    assert_eq!(status.pending, 0);
+    assert!(store.search(search()).await.unwrap().is_empty());
+    store.upsert(request()).await.unwrap();
+    let before = store.session.get().unwrap().local.version().await.unwrap();
+    drop(store);
+    let reopened = VectorStore::new(db.clone(), dir.path().join("vectors"), secrets.clone());
+    assert_eq!(reopened.search(search()).await.unwrap().len(), 1);
+    assert_eq!(reopened.session.get().unwrap().local.version().await.unwrap(), before);
+    drop(reopened);
+    // A missing cache must recover even though canonical rows were previously marked clean.
+    std::fs::remove_dir_all(dir.path().join("vectors")).unwrap();
+    let recovered = VectorStore::new(db, dir.path().join("vectors"), secrets);
+    assert_eq!(recovered.search(search()).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn local_writes_replay_after_restart_and_stale_upserts_cannot_resurrect_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(&dir.path().join("app.db")).unwrap();
@@ -48,7 +71,7 @@ async fn local_writes_replay_after_restart_and_stale_upserts_cannot_resurrect_de
     drop(store);
     let reopened = VectorStore::new(db, dir.path().join("vectors"), secrets);
     assert_eq!(reopened.search(search()).await.unwrap()[0].text, "recovered");
-    assert_eq!(reopened.status().await.unwrap().pending, 3);
+    assert_eq!(reopened.status().await.unwrap().pending, 1);
 }
 
 #[tokio::test]
@@ -62,6 +85,7 @@ async fn restored_sqlite_rebuild_removes_records_only_present_in_the_lance_cache
     drop(store);
     db.call(|c| {
         c.execute("DELETE FROM vector_records", [])?;
+        outbox::set_state(c, "projection_rebuild", "1")?;
         Ok(())
     })
     .await

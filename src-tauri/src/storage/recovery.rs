@@ -435,7 +435,7 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
         ("mcp_connectors","UPDATE mcp_connectors SET config_json=json_set(config_json,'$.enabled',json('false'))"),
         ("local_schedules","UPDATE local_schedules SET config_json=json_set(config_json,'$.paused',json('true'),'$.catchUp',json('false'))"),
         ("schedule_runs","UPDATE schedule_runs SET status=CASE WHEN status IN ('claimed','running','awaitingApproval') THEN 'interruptedInspect' ELSE status END,job_id=NULL"),
-        ("vector_sync_state","INSERT INTO vector_sync_state(key,value) VALUES('remote_paused','1') ON CONFLICT(key) DO UPDATE SET value='1'"),
+        ("vector_sync_state","INSERT INTO vector_sync_state(key,value) VALUES('remote_paused','1'),('projection_rebuild','1') ON CONFLICT(key) DO UPDATE SET value='1'"),
     ] {
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0))?;
         if exists{tx.execute(sql,[])?;}

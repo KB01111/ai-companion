@@ -11,7 +11,7 @@ import { MAX_FX_REGIONS } from "../protocol";
 import { FrameLoop } from "./frame-loop";
 import { FxRenderer, type FxDrawRegion } from "./fx-renderer";
 import { GpuContext } from "./gpu-context";
-import { QualityTuner } from "./quality-tuner";
+import { CALIBRATION_TICKS, QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
 import { approach, StateSmoother } from "./state-params";
 
@@ -60,6 +60,7 @@ export class GraphicsEngine {
   private suspended = false;
   private destroyed = false;
   private recoveries = 0;
+  private calibrationTicks = 0;
 
   private regions = new Map<number, LiveRegion>();
   private dpr = 1;
@@ -149,6 +150,7 @@ export class GraphicsEngine {
     // A resize also covers the window moving to a monitor with another refresh rate or scale, so
     // measure the cadence afresh instead of comparing against the previous display's baseline.
     this.tuner.reset();
+    this.calibrationTicks = CALIBRATION_TICKS;
     if (!this.loop.isRunning) this.frame(0, false);
   }
 
@@ -181,8 +183,13 @@ export class GraphicsEngine {
     const shouldRun =
       this.renderer !== null && !this.suspended && !this.destroyed && !this.isStatic();
     if (shouldRun) {
-      this.lastReport = performance.now();
-      this.tuner.reset();
+      if (!this.loop.isRunning) {
+        this.lastReport = performance.now();
+        this.frames = 0;
+        this.cpuMsTotal = 0;
+        this.tuner.reset();
+        this.calibrationTicks = CALIBRATION_TICKS;
+      }
       this.loop.start();
     } else {
       this.loop.stop();
@@ -258,6 +265,8 @@ export class GraphicsEngine {
     const config = this.config;
     const canvas = this.canvas;
     if (!renderer || !config || !canvas || this.destroyed || this.suspended) return;
+    // Keep the initial static frame visible during a short unloaded display calibration.
+    if (animate && this.calibrationTicks > 0) return;
 
     const started = performance.now();
     const moving = animate && !config.reducedMotion;
@@ -333,6 +342,16 @@ export class GraphicsEngine {
         radius: r.radius * scale,
         level: live.level,
         seed: (r.id * 0.6180339887) % 1,
+        ...(r.clip
+          ? {
+              clip: {
+                x: r.clip.x * scale,
+                y: r.clip.y * scale,
+                width: r.clip.width * scale,
+                height: r.clip.height * scale,
+              },
+            }
+          : {}),
       });
     }
     fx.draw({
@@ -372,6 +391,12 @@ export class GraphicsEngine {
 
   /** Frame pacing feedback: lower resolution and shader detail when the display cadence slips. */
   private onTick(tickMs: number): void {
+    if (this.calibrationTicks > 0) {
+      this.tuner.calibrate(tickMs);
+      this.calibrationTicks -= 1;
+      this.lastReport = performance.now();
+      return;
+    }
     if (!this.tuner.record(tickMs)) return;
     this.applySize();
     this.host.metrics({ ...this.lastMetrics, quality: this.tuner.level });

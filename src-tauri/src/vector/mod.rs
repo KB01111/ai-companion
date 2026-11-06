@@ -16,7 +16,10 @@ use crate::{
 use embed::{EmbeddingProvider, ProviderEmbeddings};
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
 };
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use tokio_util::sync::CancellationToken;
@@ -37,6 +40,7 @@ pub struct VectorStore {
     writes: AsyncMutex<()>,
     cancel: CancellationToken,
     worker: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    credential_revision: AtomicU64,
 }
 
 impl VectorStore {
@@ -50,16 +54,17 @@ impl VectorStore {
             writes: AsyncMutex::new(()),
             cancel: CancellationToken::new(),
             worker: Mutex::new(None),
+            credential_revision: AtomicU64::new(0),
         }
     }
 
     async fn config(&self) -> AppResult<VectorConfig> {
         self.db.call(|c| outbox::config(c)).await?.ok_or_else(|| {
-            AppError::NotConfigured("configure the vector store in the first vector_upsert request".into())
+            AppError::NotConfigured("set up saved notes in Settings > Data or supply a vector configuration".into())
         })
     }
 
-    /// Caller holds writes. Rebuild on every process open, including after SQLite restore.
+    /// Caller holds writes. Replay dirty records; rebuild only after restore or cache loss.
     async fn session(&self) -> AppResult<&Session> {
         self.session
             .get_or_try_init(|| async {
@@ -77,15 +82,42 @@ impl VectorStore {
                                 id
                             }
                         };
-                        tx.execute("UPDATE vector_records SET dirty=1", [])?;
                         tx.commit()?;
                         Ok(id)
                     })
                     .await?;
-                let local = local::LocalStore::open(&self.root.join(store_id), &config).await?;
-                local.clear_projection().await?;
+                let path = self.root.join(store_id);
+                // Persist the rebuild intent before creating a missing cache. Process death
+                // between table creation and replay must not leave an apparently current cache.
+                let missing = !path.join("embeddings.lance").exists();
+                let rebuild = self
+                    .db
+                    .call(move |c| {
+                        let rebuild = missing || outbox::state(c, "projection_rebuild")?.as_deref() == Some("1");
+                        if rebuild {
+                            outbox::set_state(c, "projection_rebuild", "1")?;
+                        }
+                        Ok(rebuild)
+                    })
+                    .await?;
+                let local = local::LocalStore::open(&path, &config).await?;
+                if rebuild {
+                    self.db
+                        .call(|c| {
+                            c.execute("UPDATE vector_records SET dirty=1", [])?;
+                            Ok(())
+                        })
+                        .await?;
+                    local.clear_projection().await?;
+                }
                 let session = Session { config, local };
                 self.project(&session).await?;
+                self.db
+                    .call(|c| {
+                        c.execute("DELETE FROM vector_sync_state WHERE key='projection_rebuild'", [])?;
+                        Ok(())
+                    })
+                    .await?;
                 Ok(session)
             })
             .await
@@ -156,6 +188,7 @@ impl VectorStore {
                 return Err(AppError::InvalidInput("a Qdrant key requires a remote configuration".into()));
             }
             remote::save_key(self.secrets.clone(), key).await?;
+            self.credential_revision.fetch_add(1, Ordering::SeqCst);
         }
         let (applied, updated) = self
             .db
@@ -182,6 +215,33 @@ impl VectorStore {
         let session = self.session().await?;
         self.project(session).await?;
         Ok(WriteResult { id, updated_at_ms: updated, applied })
+    }
+
+    /// Explicit setup/attachment, without inserting a synthetic document or embedding text.
+    pub async fn configure(&self, request: ConfigureRequest) -> AppResult<SyncStatus> {
+        request.config.validate()?;
+        let _guard = self.writes.lock().await;
+        if let Some(existing) = self.db.call(|c| outbox::config(c)).await? {
+            existing.validate_change(&request.config)?;
+        }
+        let resume = request.remote_api_key.is_some();
+        if let Some(key) = request.remote_api_key {
+            if request.config.remote.is_none() {
+                return Err(AppError::InvalidInput("a Qdrant key requires a remote configuration".into()));
+            }
+            remote::save_key(self.secrets.clone(), key).await?;
+            self.credential_revision.fetch_add(1, Ordering::SeqCst);
+        }
+        self.db.call(move |c| {
+            let tx = c.transaction()?;
+            outbox::configure(&tx, &request.config)?;
+            if resume {
+                tx.execute("DELETE FROM vector_sync_state WHERE key IN ('next_retry_ms','last_error','failures','remote_paused')", [])?;
+            }
+            tx.commit()?;
+            Ok(())
+        }).await?;
+        self.status().await
     }
 
     pub async fn delete(&self, request: DeleteRequest) -> AppResult<WriteResult> {
@@ -249,6 +309,7 @@ impl VectorStore {
                 let pending = c.query_row("SELECT count(*) FROM vector_outbox", [], |r| r.get(0))?;
                 let attempts = outbox::head(c)?.map(|p| p.attempts).unwrap_or(0);
                 Ok(SyncStatus {
+                    config: config.clone(),
                     configured: config.is_some(),
                     remote_enabled: config.as_ref().is_some_and(|c| c.remote.is_some())
                         && outbox::state(c, "remote_paused")?.as_deref() != Some("1"),
@@ -265,6 +326,7 @@ impl VectorStore {
     pub fn start(self: &Arc<Self>) {
         let this = self.clone();
         let task = tauri::async_runtime::spawn(async move {
+            let mut remote = None;
             let mut ticks = tokio::time::interval(std::time::Duration::from_secs(2));
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -273,7 +335,7 @@ impl VectorStore {
                     _=ticks.tick()=>{
                         tokio::select! {
                             _=this.cancel.cancelled()=>break,
-                            _=this.tick()=>{},
+                            _=this.tick(&mut remote)=>{},
                         }
                     }
                 }
@@ -282,7 +344,7 @@ impl VectorStore {
         *self.worker.lock().expect("worker lock") = Some(task);
     }
 
-    async fn tick(&self) {
+    async fn tick(&self, cached: &mut Option<(RemoteConfig, u64, remote::RemoteStore)>) {
         let Ok(config) = self.config().await else {
             return;
         };
@@ -306,13 +368,19 @@ impl VectorStore {
         if status.next_retry_ms.is_some_and(|at| at > now) {
             return;
         }
-        match remote::RemoteStore::connect(remote, self.secrets.clone()).await {
-            Ok(remote) => {
-                // Imports use SQLite's timestamp guard; dirty projections replay before search.
-                let _ = sync::cycle(&self.db, &remote, &config, now_ms()).await;
+        let revision = self.credential_revision.load(Ordering::SeqCst);
+        if cached.as_ref().is_none_or(|(previous, key, _)| previous != remote || *key != revision) {
+            match remote::RemoteStore::connect(remote, self.secrets.clone()).await {
+                Ok(client) => *cached = Some((remote.clone(), revision, client)),
+                Err(_) => {
+                    let _ = sync::failure(&self.db, now_ms(), "Qdrant credentials or connection are unavailable").await;
+                    return;
+                }
             }
-            Err(_) => {
-                let _ = sync::failure(&self.db, now_ms(), "Qdrant credentials or connection are unavailable").await;
+        }
+        if let Some((_, _, client)) = cached.as_ref() {
+            if sync::cycle(&self.db, client, &config, now_ms()).await.is_err() {
+                *cached = None;
             }
         }
     }

@@ -20,6 +20,7 @@ export interface FxDrawRegion {
   level: number;
   /** Stable per-region value so two regions never animate in lockstep. */
   seed: number;
+  clip?: { x: number; y: number; width: number; height: number };
 }
 
 export interface FxDrawParams {
@@ -38,7 +39,7 @@ export interface FxDrawParams {
 }
 
 const HEADER_VEC4S = 6;
-const UNIFORM_FLOATS = (HEADER_VEC4S + MAX_FX_REGIONS * 2) * 4;
+const UNIFORM_FLOATS = (HEADER_VEC4S + MAX_FX_REGIONS * 3) * 4;
 
 /** Owns the overlay pass: one pipeline, one uniform buffer, one draw call per frame. */
 export class FxRenderer {
@@ -86,7 +87,7 @@ export class FxRenderer {
     u.set(p.palette[1], 16);
     u.set(p.palette[2], 20);
     for (const [i, r] of p.regions.slice(0, count).entries()) {
-      const at = HEADER_VEC4S * 4 + i * 8;
+      const at = HEADER_VEC4S * 4 + i * 12;
       u[at] = r.x;
       u[at + 1] = r.y;
       u[at + 2] = r.width;
@@ -95,6 +96,10 @@ export class FxRenderer {
       u[at + 5] = r.radius;
       u[at + 6] = r.level;
       u[at + 7] = r.seed;
+      u[at + 8] = r.clip?.x ?? 0;
+      u[at + 9] = r.clip?.y ?? 0;
+      u[at + 10] = r.clip?.width ?? p.width;
+      u[at + 11] = r.clip?.height ?? p.height;
     }
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 

@@ -40,6 +40,10 @@ fn schema(dimension: u32) -> Arc<Schema> {
 }
 
 impl LocalStore {
+    #[cfg(test)]
+    pub async fn version(&self) -> AppResult<u64> {
+        self.table.version().await.map_err(error)
+    }
     pub async fn open(path: &Path, config: &VectorConfig) -> AppResult<Self> {
         let path = path.to_str().ok_or_else(|| AppError::InvalidInput("vector store path must be Unicode".into()))?;
         let connection = lancedb::connect(path).execute().await.map_err(error)?;

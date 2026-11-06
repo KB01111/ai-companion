@@ -21,6 +21,7 @@ import { AgentSettings } from "./AgentSettings";
 import { AboutSettings } from "./AboutSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { DataSettings } from "./DataSettings";
+import { VectorSettings } from "./VectorSettings";
 import { GeneralSettings } from "./GeneralSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { SandboxSettings } from "./SandboxSettings";
@@ -160,6 +161,7 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="data">
               <DataSettings />
+              <VectorSettings />
             </TabsContent>
             <TabsContent value="about">
               <AboutSettings />

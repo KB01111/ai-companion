@@ -76,6 +76,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
             vector_upsert,
+            vector_configure,
             vector_search,
             vector_delete,
             vector_sync_status,
@@ -706,7 +707,7 @@ mod tests {
             .filter(|s| !s.is_empty())
             .collect();
         assert_eq!(granted_commands, registered);
-        for command in ["vector_upsert", "vector_search", "vector_delete", "vector_sync_status"] {
+        for command in ["vector_configure", "vector_upsert", "vector_search", "vector_delete", "vector_sync_status"] {
             assert!(granted_commands.contains(command), "vector command must have an explicit local grant: {command}");
         }
 

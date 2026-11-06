@@ -39,6 +39,10 @@ it("changes rendered frame rate and canvas resolution without restarting the eng
   const engine = new GraphicsEngine({ metrics() {}, failed() {} });
   try {
     await engine.init(canvas, { width: 1000, height: 800 }, config("balanced"));
+    for (let frame = 0; frame < 24; frame++) {
+      now += 1000 / 240;
+      nextFrame(now);
+    }
     for (const [profile, fps, width, height] of [
       ["ultra", 240, 1000, 800],
       ["high", 120, 800, 640],
@@ -88,6 +92,7 @@ it("honours an explicit max frame rate above or below the profile's cap", async 
       { width: 100, height: 100 },
       config(0),
     );
+    raf.tick(1000 / 240, 24); // unloaded calibration, before measuring submitted frames
     for (const [maxFps, expected] of [
       [0, 30], // Auto: eco's own cap
       [60, 60], // a chosen rate beats the eco cap
@@ -322,7 +327,7 @@ it("passes the theme palette to both passes", async () => {
       { width: 1, height: 1 } as HTMLCanvasElement,
     );
     engine.setRegions([region(1)], 1);
-    raf.tick(1000 / 240, 2);
+    raf.tick(1000 / 240, 24);
     expect(draw.mock.lastCall?.[0].palette).toEqual(palette);
     expect(fxDraw.mock.lastCall?.[0].palette).toEqual(palette);
   } finally {

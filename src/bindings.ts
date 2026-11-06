@@ -10,6 +10,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	vectorUpsert: (request: UpsertRequest) => typedError<WriteResult, CommandError>(__TAURI_INVOKE("vector_upsert", { request })),
+	vectorConfigure: (request: ConfigureRequest) => typedError<SyncStatus, CommandError>(__TAURI_INVOKE("vector_configure", { request })),
 	vectorSearch: (request: SearchRequest) => typedError<SearchHit[], CommandError>(__TAURI_INVOKE("vector_search", { request })),
 	vectorDelete: (request: DeleteRequest) => typedError<WriteResult, CommandError>(__TAURI_INVOKE("vector_delete", { request })),
 	vectorSyncStatus: () => typedError<SyncStatus, CommandError>(__TAURI_INVOKE("vector_sync_status")),
@@ -406,6 +407,11 @@ export type Citation = {
 export type CommandError = {
 	code: ErrorCode,
 	message: string,
+};
+
+export type ConfigureRequest = {
+	config: VectorConfig,
+	remoteApiKey: string | null,
 };
 
 export type Connector = {
@@ -878,6 +884,7 @@ export type Summary = {
 };
 
 export type SyncStatus = {
+	config: VectorConfig | null,
 	configured: boolean,
 	remoteEnabled: boolean,
 	pending: number,

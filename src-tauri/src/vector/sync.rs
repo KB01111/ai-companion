@@ -129,14 +129,14 @@ mod tests {
         db.call(|c| {
             let head = outbox::head(c)?.unwrap();
             assert_eq!(head.attempts, 1);
-            assert_eq!(head.record.updated_at_ms, 10);
+            assert_eq!(head.record.updated_at_ms, 20);
             Ok(())
         })
         .await
         .unwrap();
         server.reset().await;
         upsert_mock(&server).await;
-        assert_eq!(drain(&db, &remote(&server)).await.unwrap(), 2);
+        assert_eq!(drain(&db, &remote(&server)).await.unwrap(), 1);
         assert!(db.call(|c| outbox::head(c)).await.unwrap().is_none());
     }
 

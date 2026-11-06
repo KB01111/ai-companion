@@ -6,13 +6,14 @@
  * around the edge (rim), a soft glow outside it (halo) or a small filled disc (orb), so the UI
  * underneath stays readable and clickable. Output is premultiplied alpha.
  *
- * Uniform layout (6 × vec4f header, then 8 regions × 2 × vec4f; 352 bytes):
+ * Uniform layout (6 × vec4f header, then 8 regions × 3 × vec4f; 480 bytes):
  *   a = (canvas.x, canvas.y, time, intensity)
  *   b = (regionCount, light, unit, tintAmount)      unit = canvas pixels per CSS pixel
  *   c = (tint.r, tint.g, tint.b, pulse)
  *   d, e, f = palette 1, 2, 3 (rgb, reserved)
- *   regions[2i]     = (x, y, width, height)
- *   regions[2i + 1] = (kind, cornerRadius, level, seed)   kind 0 rim, 1 halo, 2 orb
+ *   regions[3i]     = (x, y, width, height)
+ *   regions[3i + 1] = (kind, cornerRadius, level, seed)   kind 0 rim, 1 halo, 2 orb
+ *   regions[3i + 2] = ancestor clip (x, y, width, height)
  */
 export const FX_WGSL = /* wgsl */ `
 struct Params {
@@ -22,7 +23,7 @@ struct Params {
   d: vec4f,
   e: vec4f,
   f: vec4f,
-  regions: array<vec4f, 16>,
+  regions: array<vec4f, 24>,
 };
 
 @group(0) @binding(0) var<uniform> u: Params;
@@ -89,8 +90,10 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   var acc = vec4f(0.0);
   for (var i = 0; i < 8; i++) {
     if (i >= count) { break; }
-    let rect = u.regions[i * 2];
-    let prm = u.regions[i * 2 + 1];
+    let rect = u.regions[i * 3];
+    let prm = u.regions[i * 3 + 1];
+    let clip = u.regions[i * 3 + 2];
+    if (any(px < clip.xy) || any(px >= clip.xy + clip.zw)) { continue; }
     let level = prm.z;
     if (level < 0.01) { continue; }
 

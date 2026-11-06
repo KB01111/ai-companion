@@ -36,6 +36,7 @@ export class GraphicsController {
   private stopPointer: (() => void) | null = null;
   private stopRegions: (() => void) | null = null;
   private regionFrame = 0;
+  private lastRegions = "";
 
   constructor(
     private readonly container: HTMLElement,
@@ -48,6 +49,7 @@ export class GraphicsController {
   }
 
   async start(): Promise<void> {
+    if (this.destroyed) return;
     if (!globalThis.navigator?.gpu) {
       this.fallback("WebGPU is not available in this WebView.", false);
       return;
@@ -58,7 +60,20 @@ export class GraphicsController {
       typeof Worker !== "undefined" &&
       typeof OffscreenCanvas !== "undefined" &&
       "transferControlToOffscreen" in HTMLCanvasElement.prototype;
-    if (canUseWorker && (await this.startInWorker())) return;
+    if (canUseWorker) {
+      try {
+        if (await this.startInWorker()) return;
+      } catch (error) {
+        // Transfer, Worker construction and postMessage can throw before a handshake exists.
+        // A transferred canvas cannot be reused by the main-thread fallback.
+        this.abortStartup?.();
+        this.worker?.terminate();
+        this.worker = null;
+        this.removeCanvases();
+        if (this.destroyed) return;
+        this.onStatus({ failure: error instanceof Error ? error.message : String(error) });
+      }
+    }
     if (this.destroyed) return;
     await this.startOnMainThread();
   }
@@ -71,14 +86,18 @@ export class GraphicsController {
   setConfig(config: RendererConfig): void {
     this.config = config;
     this.send({ t: "config", config });
+    this.scheduleRegions();
   }
 
   setSuspended(suspended: boolean): void {
     this.suspended = suspended;
     this.onStatus({ suspended });
     this.send({ t: suspended ? "suspend" : "resume" });
-    if (suspended) cancelAnimationFrame(this.resizeFrame);
-    else {
+    if (suspended) {
+      cancelAnimationFrame(this.resizeFrame);
+      cancelAnimationFrame(this.regionFrame);
+      this.regionFrame = 0;
+    } else {
       this.scheduleResize();
       this.scheduleRegions();
     }
@@ -279,32 +298,71 @@ export class GraphicsController {
       this.scheduleRegions();
     };
     const unsubscribe = fxRegistry.subscribe(sync);
+    // Streaming text and sibling layout changes can move a same-size registered element.
+    // Observe DOM changes as well as sizes, including in reduced-motion mode.
+    const mutations = new MutationObserver(() => this.scheduleRegions());
+    mutations.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden"],
+    });
     const onLayout = () => this.scheduleRegions();
     window.addEventListener("resize", onLayout);
     window.addEventListener("scroll", onLayout, { capture: true, passive: true });
     // Layout can shift without any element resizing (a panel sliding in), so re-measure when a
     // transition or animation ends.
     document.addEventListener("transitionend", onLayout, true);
+    document.addEventListener("transitionrun", onLayout, true);
+    document.addEventListener("animationstart", onLayout, true);
     document.addEventListener("animationend", onLayout, true);
     sync();
     this.stopRegions = () => {
       unsubscribe();
       elementObserver.disconnect();
+      mutations.disconnect();
+      cancelAnimationFrame(this.regionFrame);
+      this.regionFrame = 0;
+      this.lastRegions = "";
       window.removeEventListener("resize", onLayout);
       window.removeEventListener("scroll", onLayout, true);
       document.removeEventListener("transitionend", onLayout, true);
+      document.removeEventListener("transitionrun", onLayout, true);
+      document.removeEventListener("animationstart", onLayout, true);
       document.removeEventListener("animationend", onLayout, true);
     };
   }
 
   private scheduleRegions(): void {
     if (!this.fxCanvas || this.destroyed || this.suspended) return;
-    cancelAnimationFrame(this.regionFrame);
+    // Coalesce notifications; do not postpone the measurement on every streaming mutation.
+    if (this.regionFrame) return;
     this.regionFrame = requestAnimationFrame(() => {
+      this.regionFrame = 0;
+      if (this.destroyed || this.suspended || !this.fxCanvas) return;
       const rect = (this.fxContainer ?? this.container).getBoundingClientRect();
       const dpr = this.dpr();
       const regions = measureRegions(fxRegistry.list(), rect, dpr);
-      this.send({ t: "regions", regions, dpr });
+      const snapshot = JSON.stringify({ regions, dpr });
+      if (snapshot !== this.lastRegions) {
+        this.lastRegions = snapshot;
+        this.send({ t: "regions", regions, dpr });
+      }
+      // Position changes during ancestor transforms do not resize or mutate the element.
+      // Only track animations that can move a registered region, never idle logo keyframes.
+      if (
+        !this.config.reducedMotion &&
+        document.getAnimations?.().some((animation) => {
+          const target = (animation.effect as KeyframeEffect | null)?.target;
+          return (
+            animation.playState === "running" &&
+            target instanceof Element &&
+            fxRegistry.list().some(([, entry]) => target.contains(entry.element))
+          );
+        })
+      )
+        this.scheduleRegions();
     });
   }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { QUALITY_LEVELS, QualityTuner } from "./quality-tuner";
+import { CALIBRATION_TICKS, QUALITY_LEVELS, QualityTuner } from "./quality-tuner";
 
 /** Feed `windows` full measurement windows of constant tick interval. */
 function feed(tuner: QualityTuner, tickMs: number, windows: number): void {
@@ -8,6 +8,19 @@ function feed(tuner: QualityTuner, tickMs: number, windows: number): void {
 }
 
 describe("QualityTuner", () => {
+  it("detects cold-start overload using an unloaded cadence sample", () => {
+    const tuner = new QualityTuner();
+    for (let i = 0; i < CALIBRATION_TICKS; i++) tuner.calibrate(1000 / 60);
+    feed(tuner, 50, 4);
+    expect(tuner.level).toBeGreaterThan(0);
+  });
+
+  it("preserves full quality on an actually slow display after calibration", () => {
+    const tuner = new QualityTuner();
+    for (let i = 0; i < CALIBRATION_TICKS; i++) tuner.calibrate(50);
+    feed(tuner, 50, 20);
+    expect(tuner.level).toBe(0);
+  });
   it("stays at full quality while pacing matches the display", () => {
     const tuner = new QualityTuner();
     feed(tuner, 8.33, 20);

@@ -8,6 +8,7 @@
   ],
   "permissions": [
     "allow-vector-upsert",
+    "allow-vector-configure",
     "allow-vector-search",
     "allow-vector-delete",
     "allow-vector-sync-status",

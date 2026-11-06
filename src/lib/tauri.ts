@@ -42,6 +42,15 @@ async function unwrap<T>(pending: Promise<Result<T>>): Promise<T> {
 }
 
 export const api = {
+  vectorConfigure: (request: Parameters<typeof commands.vectorConfigure>[0]) =>
+    unwrap(commands.vectorConfigure(request)),
+  vectorUpsert: (request: Parameters<typeof commands.vectorUpsert>[0]) =>
+    unwrap(commands.vectorUpsert(request)),
+  vectorSearch: (request: Parameters<typeof commands.vectorSearch>[0]) =>
+    unwrap(commands.vectorSearch(request)),
+  vectorDelete: (request: Parameters<typeof commands.vectorDelete>[0]) =>
+    unwrap(commands.vectorDelete(request)),
+  vectorSyncStatus: () => unwrap(commands.vectorSyncStatus()),
   getUpdateAuth: () => unwrap(commands.getUpdateAuth()),
   signInForUpdates: () => unwrap(commands.signInForUpdates()),
   signOutForUpdates: () => unwrap(commands.signOutForUpdates()),

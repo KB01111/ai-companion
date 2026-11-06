@@ -5,6 +5,7 @@ const backup = vi.hoisted(() => vi.fn());
 vi.mock("@assistant-ui/react", () => ({ useAuiState: () => "conversation" }));
 vi.mock("@/lib/tauri", () => ({ api: { backupData: backup }, errorMessage: String }));
 vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => null }));
+vi.mock("./VectorSettings", () => ({ VectorSettings: () => null }));
 import { settingsDialogStore } from "@/features/window-controls/window-state";
 import { SettingsDialog } from "./SettingsDialog";
 beforeEach(() => {

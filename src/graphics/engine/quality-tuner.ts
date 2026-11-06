@@ -26,6 +26,8 @@ export const QUALITY_LEVELS: readonly QualityLevel[] = [
 ];
 
 const WINDOW = 90;
+/** Brief rendering-free cadence sample, so cold-start overload is not the baseline. */
+export const CALIBRATION_TICKS = 12;
 /** Rolling average this far above the baseline counts as dropped pacing. */
 const SLIP_RATIO = 1.3;
 /** Consecutive slipping windows before stepping down (avoids reacting to a one-off hitch). */
@@ -41,12 +43,24 @@ export class QualityTuner {
   private readonly samples: number[] = [];
   private sum = 0;
   private baseline = Infinity;
+  private calibrationSum = 0;
+  private calibrationCount = 0;
   private slips = 0;
   private healthy = 0;
   private backoff = 1;
   /** A step up was taken recently and has not yet proven stable. */
   private probing = false;
   level = 0;
+
+  /** Call only on ticks where the engine deliberately submits no rendering work. */
+  calibrate(tickMs: number): void {
+    if (!Number.isFinite(tickMs) || tickMs <= 0 || tickMs > 250) return;
+    this.calibrationSum += tickMs;
+    this.calibrationCount += 1;
+    if (this.calibrationCount >= CALIBRATION_TICKS) {
+      this.baseline = this.calibrationSum / this.calibrationCount;
+    }
+  }
 
   /** Feed one rAF tick interval in ms. Returns true when `level` changed. */
   record(tickMs: number): boolean {
@@ -100,6 +114,8 @@ export class QualityTuner {
     this.samples.length = 0;
     this.sum = 0;
     this.baseline = Infinity;
+    this.calibrationSum = 0;
+    this.calibrationCount = 0;
     this.slips = 0;
     this.healthy = 0;
   }

@@ -98,6 +98,13 @@ pub struct UpsertRequest {
 
 #[derive(Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigureRequest {
+    pub config: VectorConfig,
+    pub remote_api_key: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SearchRequest {
     pub text: Option<String>,
     pub vector: Option<Vec<f32>>,
@@ -161,6 +168,7 @@ pub struct SearchHit {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatus {
+    pub config: Option<VectorConfig>,
     pub configured: bool,
     pub remote_enabled: bool,
     pub pending: u32,

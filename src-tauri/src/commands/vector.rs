@@ -7,6 +7,12 @@ use tauri::State;
 
 #[tauri::command]
 #[specta::specta]
+pub async fn vector_configure(store: State<'_, Arc<VectorStore>>, request: ConfigureRequest) -> CmdResult<SyncStatus> {
+    Ok(store.configure(request).await?)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn vector_upsert(store: State<'_, Arc<VectorStore>>, request: UpsertRequest) -> CmdResult<WriteResult> {
     Ok(store.upsert(request).await?)
 }

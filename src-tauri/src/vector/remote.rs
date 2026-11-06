@@ -45,6 +45,7 @@ pub struct RemoteStore {
     client: Qdrant,
     collection: String,
     key: String,
+    schema_checked: tokio::sync::Mutex<Option<(VectorConfig, tokio::time::Instant)>>,
 }
 
 impl RemoteStore {
@@ -65,7 +66,12 @@ impl RemoteStore {
             .skip_compatibility_check()
             .build()
             .map_err(|_| AppError::InvalidInput("could not configure Qdrant client".into()))?;
-        Ok(Self { client, collection: config.collection.clone(), key: key.into() })
+        Ok(Self {
+            client,
+            collection: config.collection.clone(),
+            key: key.into(),
+            schema_checked: tokio::sync::Mutex::new(None),
+        })
     }
 
     fn error(&self, e: QdrantError) -> AppError {
@@ -80,6 +86,13 @@ impl RemoteStore {
     }
 
     pub async fn ensure_schema(&self, config: &VectorConfig) -> AppResult<()> {
+        let mut checked = self.schema_checked.lock().await;
+        if checked
+            .as_ref()
+            .is_some_and(|(previous, at)| previous == config && at.elapsed() < std::time::Duration::from_secs(60))
+        {
+            return Ok(());
+        }
         // Older protobuf servers can silently ignore update_filter, which would turn a
         // timestamp-conditional write into an unconditional overwrite. Fail before writes.
         let health = self.client.health_check().await.map_err(|e| self.error(e))?;
@@ -141,6 +154,7 @@ impl RemoteStore {
                 }
             }
         }
+        *checked = Some((config.clone(), tokio::time::Instant::now()));
         Ok(())
     }
 
@@ -235,6 +249,30 @@ pub(super) mod tests {
         matchers::{header, path},
         Mock, MockServer, ResponseTemplate,
     };
+
+    #[tokio::test]
+    async fn schema_cache_reuses_validation_but_rechecks_changed_configuration() {
+        let server = MockServer::start().await;
+        schema_mock(&server, 2).await;
+        let client = remote(&server);
+        let config = VectorConfig {
+            dimension: 2,
+            distance: super::super::types::Distance::Cosine,
+            embedding: None,
+            remote: None,
+        };
+        client.ensure_schema(&config).await.unwrap();
+        let calls = server.received_requests().await.unwrap().len();
+        client.ensure_schema(&config).await.unwrap();
+        assert_eq!(server.received_requests().await.unwrap().len(), calls);
+        *client.schema_checked.lock().await =
+            Some((config.clone(), tokio::time::Instant::now() - std::time::Duration::from_secs(61)));
+        client.ensure_schema(&config).await.unwrap();
+        assert!(server.received_requests().await.unwrap().len() > calls);
+        let calls = server.received_requests().await.unwrap().len();
+        assert!(client.ensure_schema(&VectorConfig { dimension: 3, ..config }).await.is_err());
+        assert!(server.received_requests().await.unwrap().len() > calls);
+    }
 
     pub fn grpc(message: impl Message) -> ResponseTemplate {
         let body = message.encode_to_vec();

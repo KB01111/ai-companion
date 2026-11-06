@@ -32,6 +32,8 @@ export interface FxRegion {
   radius: number;
   /** 0..1 target strength, eased by the engine. */
   level: number;
+  /** Visible ancestor scrollport, in full-window device pixels. */
+  clip?: { x: number; y: number; width: number; height: number };
 }
 
 export interface PointerState {

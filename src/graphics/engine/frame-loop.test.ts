@@ -60,6 +60,21 @@ afterEach(() => {
 });
 
 describe("FrameLoop", () => {
+  it.each([
+    [144, 60],
+    [120, 90],
+    [165, 144],
+    [144, 30],
+  ])("preserves a %i Hz display's remainder at a %i FPS cap", (hz, fps) => {
+    const display = installDisplay(hz);
+    const tick = vi.fn();
+    const loop = new FrameLoop(tick, () => fps);
+    loop.start();
+    display.frames(hz * 10);
+    loop.stop();
+    expect(Math.abs(tick.mock.calls.length - fps * 10)).toBeLessThanOrEqual(1);
+    expect(tick.mock.calls.reduce((sum, [dt]) => sum + (dt as number), 0)).toBeCloseTo(10, 1);
+  });
   it("caps the frame rate below the display rate", () => {
     const display = installDisplay(60);
     const tick = vi.fn();
