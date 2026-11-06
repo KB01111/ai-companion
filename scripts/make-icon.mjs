@@ -26,7 +26,7 @@ if (process.argv.includes("--finish")) {
   const variantFor = (size) => (size <= 32 ? "small" : "full");
   const frames = [16, 24, 32, 48, 64, 256].map((size) => ({
     size,
-    png: renderPng({ size, variant: variantFor(size) }),
+    png: renderPng({ size, variant: variantFor(size), plated: false }),
   }));
   write("src-tauri/icons/icon.ico", encodeIco(frames));
   // `tauri icon` also emits mobile sets; this is a desktop-only app.
@@ -37,10 +37,10 @@ if (process.argv.includes("--finish")) {
     ["32x32.png", 32],
     ["Square30x30Logo.png", 30],
   ]) {
-    write(`src-tauri/icons/${name}`, renderPng({ size, variant: variantFor(size) }));
+    write(`src-tauri/icons/${name}`, renderPng({ size, variant: variantFor(size), plated: false }));
   }
 } else {
-  write("src-tauri/app-icon.png", renderPng({ size: 1024, variant: "full" }));
+  write("src-tauri/app-icon.png", renderPng({ size: 1024, variant: "full", plated: false }));
   // Tray: the mark alone (the OS draws its own background), heavy variant for 16px at 100% DPI.
   write("src-tauri/icons/tray.png", renderPng({ size: 32, variant: "small", plated: false }));
   // MSIX identity assets: unplated, so Windows can place them on any tile colour.
@@ -51,5 +51,5 @@ if (process.argv.includes("--finish")) {
   ]) {
     write(`src-tauri/copilot-key/assets/${name}`, renderPng({ size, variant, plated: false }));
   }
-  write("public/favicon.svg", `${markSvg("small", { tile: true })}\n`);
+  write("public/favicon.svg", `${markSvg("small")}\n`);
 }

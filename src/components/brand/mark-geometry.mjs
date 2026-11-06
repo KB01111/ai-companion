@@ -49,13 +49,13 @@ export const GRADIENT = {
  */
 export const MARK = {
   full: {
-    extent: 28.8,
-    core: { r: 7.4, hot: 0.55 },
+    extent: 29.6,
+    core: { r: 8.2, hot: 0.55 },
     arcs: [
-      { id: "arc-inner", r: 15.4, width: 3.4, from: 195, to: 435 },
-      { id: "arc-outer", r: 23.4, width: 4.2, from: 20, to: 290 },
+      { id: "arc-inner", r: 15.8, width: 4.4, from: 195, to: 435 },
+      { id: "arc-outer", r: 23.6, width: 5.4, from: 20, to: 290 },
     ],
-    spark: { r: 5.4, orbit: 23.4, angle: 335 },
+    spark: { r: 6, orbit: 23.6, angle: 335 },
   },
   small: {
     extent: 24.8,
