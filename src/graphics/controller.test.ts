@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GraphicsController } from "./controller";
+import { fxRegistry } from "./fx-regions";
 import { rendererConfig } from "./performance/profile";
 import type { GraphicsStatus } from "./status";
 
@@ -105,6 +106,23 @@ describe("GraphicsController fallback", () => {
     expect(() => controller.setConfig(config)).not.toThrow();
   });
 
+  it("reports nothing when a startup failure arrives after the controller was destroyed", async () => {
+    let answer: (adapter: null) => void = () => {};
+    setGpu({
+      requestAdapter: vi.fn(() => new Promise((resolve) => (answer = resolve))),
+      getPreferredCanvasFormat: () => "bgra8unorm",
+    });
+    const { controller, statuses } = harness();
+    const started = controller.start();
+    await vi.waitFor(() => expect(navigator.gpu.requestAdapter).toHaveBeenCalled());
+    controller.destroy(); // a replacement controller now owns the status
+    const before = statuses.length;
+    answer(null); // the adapter request then fails
+    await started;
+    expect(statuses).toHaveLength(before);
+    expect(statuses.some((s) => s.mode === "css-fallback")).toBe(false);
+  });
+
   it("tracks suspension (the window is hidden) even with no renderer", async () => {
     const { controller, last } = harness();
     await controller.start();
@@ -189,5 +207,179 @@ describe("GraphicsController worker messages", () => {
     worker().emit({ t: "ready", adapter: "late" });
     expect(statuses).toHaveLength(before);
     expect(statuses.some((s) => s.mode === "webgpu-worker")).toBe(false);
+  });
+});
+
+describe("GraphicsController overlay, pointer and regions", () => {
+  class RecordingWorker {
+    static last: RecordingWorker | undefined;
+    messages: { t: string; [key: string]: unknown }[] = [];
+    transfers: unknown[][] = [];
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    constructor() {
+      RecordingWorker.last = this;
+    }
+    postMessage(msg: { t: string }, transfer: unknown[] = []) {
+      this.messages.push(msg);
+      this.transfers.push(transfer);
+      if (msg.t === "init") {
+        queueMicrotask(() =>
+          this.onmessage?.({ data: { t: "ready", adapter: "fake" } } as MessageEvent),
+        );
+      }
+    }
+    of(type: string) {
+      return this.messages.filter((m) => m.t === type);
+    }
+    terminate() {}
+  }
+
+  beforeEach(() => {
+    RecordingWorker.last = undefined;
+    setGpu({});
+    vi.stubGlobal("Worker", RecordingWorker);
+    vi.stubGlobal("OffscreenCanvas", class {});
+    HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen");
+    fxRegistry.list().forEach(([id]) => fxRegistry.remove(id));
+  });
+
+  function overlayHarness() {
+    const container = document.createElement("div");
+    const fxContainer = document.createElement("div");
+    document.body.append(container, fxContainer);
+    const controller = new GraphicsController(container, config, () => {}, fxContainer);
+    const worker = () => {
+      if (!RecordingWorker.last) throw new Error("no worker");
+      return RecordingWorker.last;
+    };
+    return { container, fxContainer, controller, worker };
+  }
+
+  it("creates a second canvas in the overlay container and transfers both to the worker", async () => {
+    const { container, fxContainer, controller, worker } = overlayHarness();
+    await controller.start();
+    expect(container.querySelectorAll("canvas")).toHaveLength(1);
+    expect(fxContainer.querySelectorAll("canvas")).toHaveLength(1);
+    const [init] = worker().of("init");
+    expect(init?.fxCanvas).toBeDefined();
+    expect(worker().transfers[worker().messages.indexOf(init!)]).toHaveLength(2);
+    controller.destroy();
+    expect(fxContainer.querySelector("canvas")).toBeNull();
+  });
+
+  it("makes no overlay canvas when no overlay container is given", async () => {
+    const { container, controller, worker } = harnessWorker();
+    await controller.start();
+    expect(container.querySelectorAll("canvas")).toHaveLength(1);
+    expect(worker().of("init")[0]?.fxCanvas).toBeUndefined();
+    controller.destroy();
+
+    function harnessWorker() {
+      const h = harness();
+      return { ...h, worker: () => RecordingWorker.last! };
+    }
+  });
+
+  it("sends the pointer position relative to the window, and clears it on leave", async () => {
+    const { container, controller, worker } = overlayHarness();
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 250, clientY: 400 }));
+    expect(worker().of("pointer").at(-1)).toMatchObject({
+      pointer: { x: 0.25, y: 0.8, active: true },
+    });
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    expect(worker().of("pointer").at(-1)).toMatchObject({ pointer: { active: false } });
+    controller.destroy();
+  });
+
+  it("keeps tracking the pointer when it comes back after leaving", async () => {
+    const { container, controller, worker } = overlayHarness();
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 500, clientY: 250 }));
+    const last = worker().of("pointer").at(-1) as unknown as {
+      pointer: { x: number; active: boolean };
+    };
+    expect(last.pointer).toMatchObject({ x: 0.5, active: true });
+    controller.destroy();
+  });
+
+  it("does not let a queued pointer frame reactivate the pointer after it left", async () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      queued.push(cb);
+      return queued.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      queued[id - 1] = () => {};
+    });
+    const { container, controller, worker } = overlayHarness();
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    queued.length = 0; // drop frames queued during startup
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    queued.forEach((cb) => cb(0)); // the stale frame fires after the leave
+    const pointers = worker().of("pointer") as unknown as { pointer: { active: boolean } }[];
+    expect(pointers.at(-1)?.pointer.active).toBe(false);
+    expect(pointers.some((m) => m.pointer.active)).toBe(false);
+    controller.destroy();
+  });
+
+  it("forwards registered elements as regions and drops them when unregistered", async () => {
+    const { controller, fxContainer, worker } = overlayHarness();
+    vi.spyOn(fxContainer, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 800,
+    } as DOMRect);
+    await controller.start();
+    const element = document.createElement("div");
+    vi.spyOn(element, "getBoundingClientRect").mockReturnValue({
+      left: 40,
+      top: 60,
+      width: 300,
+      height: 50,
+    } as DOMRect);
+    document.body.append(element);
+    const id = fxRegistry.add({ kind: "rim", element, level: 0.5 });
+    const added = worker().of("regions").at(-1) as unknown as { regions: unknown[] };
+    expect(added.regions).toMatchObject([
+      { id, kind: "rim", x: 40, y: 60, width: 300, level: 0.5 },
+    ]);
+    fxRegistry.remove(id);
+    const removed = worker().of("regions").at(-1) as unknown as { regions: unknown[] };
+    expect(removed.regions).toHaveLength(0);
+    controller.destroy();
   });
 });

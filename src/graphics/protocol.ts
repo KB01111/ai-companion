@@ -10,7 +10,41 @@ export type AgentVisualState =
 
 export type GraphicsProfileName = "ultra" | "high" | "balanced" | "eco";
 
+/** Theme colours as display-encoded sRGB, resolved on the page (a worker cannot read CSS). */
+type Rgb = readonly [number, number, number];
+export type Palette = readonly [Rgb, Rgb, Rgb];
+
+/** The overlay effects an element can ask for; the numbers are the shader's `kind` values. */
+export type FxKind = "rim" | "halo" | "orb";
+export const FX_KIND_INDEX: Record<FxKind, number> = { rim: 0, halo: 1, orb: 2 };
+/** The overlay shader's fixed region capacity. */
+export const MAX_FX_REGIONS = 8;
+
+/** One element the overlay draws around or into. Rects are in device pixels of the full window. */
+export interface FxRegion {
+  id: number;
+  kind: FxKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Corner radius in device pixels. */
+  radius: number;
+  /** 0..1 target strength, eased by the engine. */
+  level: number;
+}
+
+export interface PointerState {
+  /** 0..1 across the window, 0 at the top left. */
+  x: number;
+  y: number;
+  /** False once the pointer leaves the window or goes quiet. */
+  active: boolean;
+}
+
 export interface RendererConfig {
+  /** Teal / indigo / orchid ramp (`--aurora-1/2/3`). */
+  palette: Palette;
   /** 0..1, how strong the effect is. */
   intensity: number;
   /** Frame-rate cap in frames per second. */
@@ -33,9 +67,19 @@ export interface Metrics {
 }
 
 export type ToWorker =
-  | { t: "init"; canvas: OffscreenCanvas; width: number; height: number; config: RendererConfig }
+  | {
+      t: "init";
+      canvas: OffscreenCanvas;
+      /** The interface-effects overlay; absent when that setting is off. */
+      fxCanvas?: OffscreenCanvas;
+      width: number;
+      height: number;
+      config: RendererConfig;
+    }
   | { t: "resize"; width: number; height: number }
   | { t: "visual"; state: AgentVisualState }
+  | { t: "pointer"; pointer: PointerState }
+  | { t: "regions"; regions: FxRegion[]; dpr: number }
   | { t: "config"; config: RendererConfig }
   | { t: "suspend" }
   | { t: "resume" }

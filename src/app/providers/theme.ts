@@ -1,6 +1,14 @@
 import { useEffect } from "react";
 
-import type { Theme } from "@/bindings";
+import type { Accent, Theme } from "@/bindings";
+
+/** Apply the colour accent to the document; the presets live in tokens.css under `data-accent`. */
+export function useApplyAccent(accent: Accent): void {
+  useEffect(() => {
+    if (accent === "aurora") delete document.documentElement.dataset.accent;
+    else document.documentElement.dataset.accent = accent;
+  }, [accent]);
+}
 
 /** Apply the theme to the document: a `dark` class (Tailwind/shadcn) and a `data-theme` attribute. */
 export function useApplyTheme(theme: Theme): void {

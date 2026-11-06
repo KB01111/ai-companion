@@ -2,6 +2,8 @@
 
 - Signed identity-enabled installers register Helios AI in Windows' Copilot-key picker. Windows retains control of the user's selected app.
 - Normal builds enable in-app checks and confirmed installation of signature-verified updates from Settings → About. Release files must be published separately before downloads are available.
+- The animated background now follows the theme: its colours come from the active accent, and it leans toward the pointer. A new transparent GPU overlay (Settings → Appearance → Interface effects) adds a glowing edge to the message box and running tool cards, an approval pulse, and a live orb while the assistant works. A still or CSS version is shown when WebGPU or the setting is off.
+- New **Accent** setting (Aurora, Ember, Forest, Rose, Graphite) for the interface, background and effects.
 - Background FPS now identifies submitted frames and explains that GPU execution time is not measured. The existing low-power WebGPU renderer remains active.
 
 Local signing uses a self-signed development certificate for Kevin Bridgelal. This does not establish public certificate trust or installed Copilot-key/update acceptance. See [Copilot key and signed updates](copilot-key.md).

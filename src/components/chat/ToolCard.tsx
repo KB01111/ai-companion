@@ -11,6 +11,7 @@ import { WrenchIcon as Wrench } from "@phosphor-icons/react/dist/csr/Wrench";
 import { useState, type ReactNode } from "react";
 
 import { ApprovalCard } from "@/features/approvals/ApprovalCard";
+import { useFxRegion } from "@/graphics/useFxRegion";
 import { useToolLive } from "@/runtime/approvals-store";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,8 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   const messageId = useAuiState((s) => s.message.id);
   const live = useToolLive(toolCallId, messageId);
   const [open, setOpen] = useState(false);
+  // A running tool gets a soft edge glow; the approval card draws its own.
+  const fx = useFxRegion<HTMLDivElement>({ kind: "rim", level: result === undefined ? 0.6 : 0 });
 
   if (live?.phase === "awaiting-approval") {
     return (
@@ -160,7 +163,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   }
 
   return (
-    <div className="my-0.5 rounded-lg border bg-card/50 text-[13px]">
+    <div {...fx} className="my-0.5 rounded-lg border bg-card/50 text-[13px]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

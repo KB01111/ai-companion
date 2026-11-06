@@ -1,5 +1,5 @@
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
-import { Logo } from "@/components/brand/Logo";
+import { LogoTile } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import {
   refreshProviders,
@@ -14,16 +14,7 @@ export function Welcome() {
   const ready = providers.some((p) => p.hasKey);
   return (
     <div className="animate-enter mx-auto flex w-full max-w-md flex-col items-center gap-4 px-3 py-10 text-center">
-      <div
-        aria-hidden
-        className="grid size-14 place-items-center rounded-2xl border bg-card shadow-soft"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 25% 20%, color-mix(in oklch, var(--aurora-1) 20%, transparent), transparent 65%),radial-gradient(circle at 80% 85%, color-mix(in oklch, var(--aurora-2) 22%, transparent), transparent 65%)",
-        }}
-      >
-        <Logo className="size-8" />
-      </div>
+      <LogoTile intro className="size-14 rounded-2xl shadow-soft" />
       <div>
         <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
           A little space to think

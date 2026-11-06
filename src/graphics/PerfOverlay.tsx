@@ -28,7 +28,7 @@ function PerfOverlayDev() {
 
   if (!shown) return null;
   return (
-    <pre className="pointer-events-none absolute top-10 right-2 z-50 rounded-md border bg-black/70 p-2 font-mono text-[10px] leading-4 text-green-300">
+    <pre className="pointer-events-none absolute top-10 right-2 z-50 rounded-md border bg-black/70 p-2 font-mono text-[10px] leading-4 text-success">
       {[
         `renderer    ${g.mode}${g.suspended ? " (suspended)" : ""}`,
         `webgpu      ${g.webgpuAvailable ? "yes" : "no"}`,

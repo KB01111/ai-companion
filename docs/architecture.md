@@ -173,19 +173,43 @@ be caught.
 
 ### Graphics
 
-A WGSL fragment shader on a fullscreen triangle (a 64-byte uniform), rendered by `GraphicsEngine`:
+Two WGSL passes share one low-power `GPUDevice` (`GpuContext`) and are driven by one `GraphicsEngine`:
 
-- runs in a **Web Worker on an `OffscreenCanvas`** when the platform supports it (capability-checked), else on the main
+- the **aurora** (`AuroraRenderer`): a fullscreen-triangle fragment shader behind the content, 128 bytes of uniforms.
+  Its colours are the theme's `--aurora-1/2/3`, resolved on the page into numbers (a worker cannot read CSS) and
+  re-resolved when the theme or accent changes. The pointer gently pulls the curtains and lights a soft bloom
+  (`pointer` messages, one per frame, fading out after 4 s of stillness);
+- the **interface-effects overlay** (`FxRenderer`, `shaders/fx.wgsl.ts`): a transparent canvas above the content
+  (`pointer-events-none`, below dialogs) that draws a `rim` (gradient edge plus glow), `halo` or `orb` for up to eight
+  rounded-rectangle regions. Components ask for one with `useFxRegion(ref, {kind, level})`; the controller measures the
+  registered elements (`fx-regions.ts`) and forwards device-pixel rectangles (`regions` messages), and the engine eases
+  each region's strength. The shader paints only a thin band around an element, so content stays readable. The overlay
+  is skipped entirely while no region exists, runs at full resolution, and drops to 75% after the tuner steps down twice.
+  When WebGPU is unavailable the hook sets `data-fx="css"` and `index.css` draws an animated gradient equivalent;
+  with the "Interface effects" setting off it sets `data-fx="static"` for a still one.
+
+Common to both:
+
+- runs in a **Web Worker on `OffscreenCanvas`es** when the platform supports it (capability-checked), else on the main
   thread, else a CSS gradient; the render loop is outside React, which only sends small semantic messages;
 - background profiles **Ultra / High / Balanced / Eco** set the frame cap (240/120/60/30) and render scale
-  (1.0/0.8/0.55/0.4); the selected profile applies on battery too. These settings control the aurora, not UI
-  scrolling or typing. Display refresh and system performance limit actual FPS; reduced motion renders a static
-  background; a hidden window stops the loop completely (not throttled);
+  (1.0/0.8/0.55/0.4); the selected profile applies on battery too. An explicit **max frame rate** overrides the profile's
+  cap, **idle** time (30 s without input while the agent is idle) drops to 15 fps, and a **quality tuner** lowers
+  resolution and noise octaves when frame pacing slips. These settings control the aurora, not UI scrolling or typing.
+  Display refresh and system performance limit actual FPS; reduced motion renders a static frame; a hidden window stops
+  the loop completely (not throttled);
 - the agent state drives the look, and **only from real events**: thinking (run started, tool finished), streaming (text
   arrives), tool (a tool is running), awaiting approval (a calm, amber state), completed, error;
-- device loss is recovered up to three times, then the CSS fallback takes over; failures are reported with the reason;
+- device loss is recovered up to three times (both passes rebuild), then the CSS fallback takes over; failures are
+  reported with the reason;
 - settings and a dev-only overlay (Ctrl+Shift+G) show submitted frames per second; encoding time is measured on the
   CPU. GPU execution time and displayed frames are not measured. WebGPU requests a low-power adapter.
+
+### Theme
+
+`styles/tokens.css` is the only place colours are defined (OKLCH). The **accent** setting (`aurora`, `ember`, `forest`,
+`rose`, `graphite`) is applied as `data-accent` on `<html>` and swaps `--accent-h`, the chroma multiplier `--accent-k`
+and the aurora trio together, so the interface, the animated background and the effects follow one choice.
 
 ## Security decisions
 

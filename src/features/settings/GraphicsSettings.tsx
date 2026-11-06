@@ -70,6 +70,20 @@ export function GraphicsSettings() {
       />
 
       <Field
+        id="gfx-ui-effects"
+        label="Interface effects"
+        hint="Glowing edges on the message box and a live indicator while the assistant works. Uses the same GPU renderer; a still version is shown when this is off."
+        control={
+          <Switch
+            id="gfx-ui-effects"
+            checked={s.uiEffects}
+            disabled={!s.graphicsEnabled}
+            onCheckedChange={(v) => apply({ uiEffects: v })}
+          />
+        }
+      />
+
+      <Field
         id="gfx-profile"
         label="Background quality"
         hint="Controls the animated background, not scrolling or typing. Your selection also applies on battery. Frame rate is limited by your display and system performance; reduced motion keeps the background still."
