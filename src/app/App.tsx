@@ -11,7 +11,7 @@ import { conversationSelectionKey } from "@/features/window-controls/window-role
 
 import { Companion } from "./Companion";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { useApplyTheme } from "./providers/theme";
+import { useApplyAccent, useApplyTheme } from "./providers/theme";
 
 type Boot =
   | { status: "loading" }
@@ -92,8 +92,9 @@ function StartupFailure({ message, onRetry }: { message: string; onRetry: () => 
 }
 
 export function App() {
-  const { theme } = useSettings();
+  const { theme, accent } = useSettings();
   useApplyTheme(theme);
+  useApplyAccent(accent);
 
   const [boot, setBoot] = useState<Boot>({ status: "loading" });
   const [threadId, setThreadId] = useState<string | undefined>(undefined);

@@ -1,4 +1,5 @@
 import type {
+  Accent,
   AgentHarness,
   AppSettings,
   GraphicsProfile,
@@ -16,9 +17,12 @@ import { api } from "@/lib/tauri";
  */
 export type Settings = {
   theme: Theme;
+  accent: Accent;
   textSize: number;
   sidebarCollapsed: boolean;
   graphicsEnabled: boolean;
+  /** GPU glow effects on interface elements (composer, working indicator, logo). */
+  uiEffects: boolean;
   graphicsProfile: GraphicsProfile;
   /** Background frame-rate ceiling; 0 = auto (follow the quality profile / display). */
   maxFps: number;
@@ -44,9 +48,11 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
+  accent: "aurora",
   textSize: 0,
   sidebarCollapsed: false,
   graphicsEnabled: true,
+  uiEffects: true,
   graphicsProfile: "balanced",
   maxFps: 0,
   auroraIntensity: 0.6,
@@ -73,9 +79,11 @@ export function normalizeSettings(raw: AppSettings): Settings {
   const d = DEFAULT_SETTINGS;
   return {
     theme: raw.theme ?? d.theme,
+    accent: raw.accent ?? d.accent,
     textSize: raw.textSize ?? d.textSize,
     sidebarCollapsed: raw.sidebarCollapsed ?? d.sidebarCollapsed,
     graphicsEnabled: raw.graphicsEnabled ?? d.graphicsEnabled,
+    uiEffects: raw.uiEffects ?? d.uiEffects,
     graphicsProfile: raw.graphicsProfile ?? d.graphicsProfile,
     maxFps: raw.maxFps ?? d.maxFps,
     auroraIntensity: raw.auroraIntensity ?? d.auroraIntensity,

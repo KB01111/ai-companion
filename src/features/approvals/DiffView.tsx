@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 function lineClass(line: string): string {
   if (line.startsWith("+++") || line.startsWith("---")) return "text-muted-foreground";
-  if (line.startsWith("@@")) return "text-sky-400/90";
+  if (line.startsWith("@@")) return "text-link";
   if (line.startsWith("+")) return "bg-success/10 text-success";
   if (line.startsWith("-")) return "bg-destructive/10 text-destructive";
   return "text-muted-foreground";

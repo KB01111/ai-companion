@@ -1,9 +1,19 @@
-import type { AgentVisualState, CanvasLike, Metrics, RendererConfig } from "../protocol";
+import type {
+  AgentVisualState,
+  CanvasLike,
+  FxRegion,
+  Metrics,
+  PointerState,
+  RendererConfig,
+} from "../protocol";
+import { MAX_FX_REGIONS } from "../protocol";
 
 import { FrameLoop } from "./frame-loop";
+import { FxRenderer, type FxDrawRegion } from "./fx-renderer";
+import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
-import { StateSmoother } from "./state-params";
+import { approach, StateSmoother } from "./state-params";
 
 export interface EngineHost {
   metrics(metrics: Metrics): void;
@@ -13,15 +23,35 @@ export interface EngineHost {
 
 const MAX_RECOVERIES = 3;
 const REPORT_EVERY_MS = 500;
+/** How fast the pointer position follows the real pointer (per second). */
+const POINTER_RATE = 9;
+/** How fast the pointer's influence fades in and out (per second). */
+const POINTER_FADE_RATE = 4;
+/** How fast an overlay region fades to its target strength (per second). */
+const REGION_RATE = 8;
+/** The overlay drops to this fraction of full resolution once auto-tuning has stepped down twice. */
+const FX_REDUCED_SCALE = 0.75;
+
+interface LiveRegion {
+  region: FxRegion;
+  /** Eased strength actually drawn. */
+  level: number;
+}
 
 /**
- * The renderer, its animation loop and state smoothing. It runs identically on the main thread and
- * inside the worker; neither React nor the DOM is involved, so rendering cost never depends on the
- * UI re-rendering.
+ * The renderers, their animation loop and state smoothing. It runs identically on the main thread
+ * and inside the worker; neither React nor the DOM is involved, so rendering cost never depends on
+ * the UI re-rendering.
+ *
+ * Two passes share one GPU device: the aurora behind the content and, when the interface-effects
+ * setting is on, a transparent overlay above it for rims, halos and orbs.
  */
 export class GraphicsEngine {
+  private gpu: GpuContext | null = null;
   private renderer: AuroraRenderer | null = null;
+  private fx: FxRenderer | null = null;
   private canvas: CanvasLike | null = null;
+  private fxCanvas: CanvasLike | null = null;
   private config: RendererConfig | null = null;
   private size = { width: 1, height: 1 };
   private readonly smoother = new StateSmoother();
@@ -30,6 +60,15 @@ export class GraphicsEngine {
   private suspended = false;
   private destroyed = false;
   private recoveries = 0;
+
+  private regions = new Map<number, LiveRegion>();
+  private dpr = 1;
+  /** True while the overlay holds drawn regions, so one more frame can clear it. */
+  private fxDirty = false;
+  /** Seconds of animation, unaffected by the agent-state speed. */
+  private time = 0;
+  private pointerTarget: PointerState = { x: 0.5, y: 0.5, active: false };
+  private pointer = { x: 0.5, y: 0.5, strength: 0 };
 
   private frames = 0;
   private cpuMsTotal = 0;
@@ -49,16 +88,17 @@ export class GraphicsEngine {
     canvas: CanvasLike,
     size: { width: number; height: number },
     config: RendererConfig,
+    fxCanvas?: CanvasLike,
   ): Promise<{ adapter: string }> {
     this.canvas = canvas;
+    this.fxCanvas = fxCanvas ?? null;
     this.config = config;
     this.size = size;
     this.applySize();
-    this.renderer = await AuroraRenderer.create(canvas);
-    this.watchForLoss(this.renderer);
+    await this.createGpu();
     this.frame(0.016, false);
     this.syncLoop();
-    return { adapter: this.renderer.adapterName };
+    return { adapter: this.gpu?.adapterName ?? "unknown adapter" };
   }
 
   setVisual(state: AgentVisualState): void {
@@ -66,6 +106,31 @@ export class GraphicsEngine {
     if (this.isStatic()) {
       // No animation loop: jump straight to the new look and draw it once.
       this.smoother.step(10, false);
+      this.frame(0, false);
+    }
+  }
+
+  /** Where the pointer is (0..1 across the window). The background leans toward it. */
+  setPointer(pointer: PointerState): void {
+    this.pointerTarget = pointer;
+    // The first sample jumps in so the bloom does not sweep in from the middle of the window.
+    if (pointer.active && this.pointer.strength < 0.01) {
+      this.pointer.x = pointer.x;
+      this.pointer.y = pointer.y;
+    }
+  }
+
+  /** The elements the overlay draws around, in device pixels; `dpr` converts CSS pixels. */
+  setRegions(regions: readonly FxRegion[], dpr: number): void {
+    this.dpr = Math.max(0.5, dpr);
+    const next = new Map<number, LiveRegion>();
+    for (const region of regions.slice(0, MAX_FX_REGIONS)) {
+      next.set(region.id, { region, level: this.regions.get(region.id)?.level ?? 0 });
+    }
+    this.regions = next;
+    if (!this.loop.isRunning) {
+      // No animation loop (reduced motion or hidden): jump to the target and draw once.
+      for (const live of this.regions.values()) live.level = live.region.level;
       this.frame(0, false);
     }
   }
@@ -102,9 +167,10 @@ export class GraphicsEngine {
   destroy(): void {
     this.destroyed = true;
     this.loop.stop();
-    this.renderer?.destroy();
-    this.renderer = null;
+    this.destroyGpu();
     this.canvas = null;
+    this.fxCanvas = null;
+    this.regions.clear();
   }
 
   private isStatic(): boolean {
@@ -123,6 +189,38 @@ export class GraphicsEngine {
     }
   }
 
+  private async createGpu(): Promise<void> {
+    if (!this.canvas) return;
+    const gpu = await GpuContext.create();
+    try {
+      const renderer = await AuroraRenderer.create(gpu, this.canvas);
+      const fx = this.fxCanvas ? await FxRenderer.create(gpu, this.fxCanvas) : null;
+      if (this.destroyed) {
+        renderer.destroy();
+        fx?.destroy();
+        gpu.destroy();
+        return;
+      }
+      this.gpu = gpu;
+      this.renderer = renderer;
+      this.fx = fx;
+      this.fxDirty = false;
+      this.watchForLoss(gpu);
+    } catch (error) {
+      gpu.destroy();
+      throw error;
+    }
+  }
+
+  private destroyGpu(): void {
+    this.renderer?.destroy();
+    this.fx?.destroy();
+    this.gpu?.destroy();
+    this.renderer = null;
+    this.fx = null;
+    this.gpu = null;
+  }
+
   private applySize(): void {
     if (!this.canvas || !this.config) return;
     // The profile's scale, further reduced when the tuner finds the frame rate cannot be sustained.
@@ -135,6 +233,16 @@ export class GraphicsEngine {
     // Assigning an unchanged size would needlessly reallocate the swap chain.
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
+
+    // The overlay carries thin, crisp lines, so it stays at full resolution until the tuner has
+    // had to step down twice.
+    if (this.fxCanvas) {
+      const fxScale = this.tuner.level >= 2 ? FX_REDUCED_SCALE : 1;
+      const fxWidth = Math.max(1, Math.round(this.size.width * fxScale));
+      const fxHeight = Math.max(1, Math.round(this.size.height * fxScale));
+      if (this.fxCanvas.width !== fxWidth) this.fxCanvas.width = fxWidth;
+      if (this.fxCanvas.height !== fxHeight) this.fxCanvas.height = fxHeight;
+    }
   }
 
   private frame(dt: number, animate: boolean): void {
@@ -144,7 +252,10 @@ export class GraphicsEngine {
     if (!renderer || !config || !canvas || this.destroyed || this.suspended) return;
 
     const started = performance.now();
-    const p = this.smoother.step(dt, animate && !config.reducedMotion);
+    const moving = animate && !config.reducedMotion;
+    const p = this.smoother.step(dt, moving);
+    if (moving) this.time += dt;
+    this.stepPointer(dt, moving);
     try {
       renderer.draw({
         width: canvas.width,
@@ -158,7 +269,11 @@ export class GraphicsEngine {
         tintAmount: p.tintAmount,
         light: config.light,
         octaves: this.tuner.current.octaves,
+        palette: config.palette,
+        pointer: this.pointer,
+        time: this.time,
       });
+      this.drawFx(config, p, dt, moving);
     } catch (error) {
       // A thrown draw means the device is gone or the canvas became invalid; recovery runs from the
       // device-lost promise, so just stop this frame.
@@ -166,6 +281,67 @@ export class GraphicsEngine {
       return;
     }
     this.record(started, animate);
+  }
+
+  private stepPointer(dt: number, moving: boolean): void {
+    if (!moving) {
+      this.pointer.strength = 0;
+      return;
+    }
+    const target = this.pointerTarget;
+    this.pointer.x = approach(this.pointer.x, target.x, dt, POINTER_RATE);
+    this.pointer.y = approach(this.pointer.y, target.y, dt, POINTER_RATE);
+    this.pointer.strength = approach(
+      this.pointer.strength,
+      target.active ? 1 : 0,
+      dt,
+      POINTER_FADE_RATE,
+    );
+  }
+
+  private drawFx(
+    config: RendererConfig,
+    p: { tint: readonly [number, number, number]; tintAmount: number; pulse: number },
+    dt: number,
+    moving: boolean,
+  ): void {
+    const fx = this.fx;
+    const canvas = this.fxCanvas;
+    if (!fx || !canvas) return;
+    // Nothing on screen and nothing left to clear: skip the pass entirely.
+    if (this.regions.size === 0 && !this.fxDirty) return;
+
+    const scale = canvas.width / Math.max(1, this.size.width);
+    const regions: FxDrawRegion[] = [];
+    for (const live of this.regions.values()) {
+      const r = live.region;
+      live.level = moving ? approach(live.level, r.level, dt, REGION_RATE) : r.level;
+      regions.push({
+        kind: r.kind,
+        x: r.x * scale,
+        y: r.y * scale,
+        width: r.width * scale,
+        height: r.height * scale,
+        radius: r.radius * scale,
+        level: live.level,
+        seed: (r.id * 0.6180339887) % 1,
+      });
+    }
+    fx.draw({
+      width: canvas.width,
+      height: canvas.height,
+      time: this.time,
+      intensity: Math.min(1, 0.45 + config.intensity * 0.9),
+      light: config.light,
+      unit: this.dpr * scale,
+      tint: p.tint,
+      tintAmount: p.tintAmount,
+      pulse: p.pulse,
+      palette: config.palette,
+      regions,
+    });
+    // After the last region goes away one more (empty) frame is needed to clear the overlay.
+    this.fxDirty = regions.length > 0;
   }
 
   private record(started: number, animate: boolean): void {
@@ -193,29 +369,26 @@ export class GraphicsEngine {
     this.host.metrics({ ...this.lastMetrics, quality: this.tuner.level });
   }
 
-  private watchForLoss(renderer: AuroraRenderer): void {
-    void renderer.lost.then((info) => {
-      if (this.destroyed || this.renderer !== renderer || info.reason === "destroyed") return;
+  private watchForLoss(gpu: GpuContext): void {
+    void gpu.lost.then((info) => {
+      if (this.destroyed || this.gpu !== gpu || info.reason === "destroyed") return;
       void this.recover(`GPU device lost (${info.reason}): ${info.message}`);
     });
   }
 
-  /** Rebuild the device and pipeline a few times before giving up and letting the host fall back. */
+  /** Rebuild the device and pipelines a few times before giving up and letting the host fall back. */
   private async recover(cause: string): Promise<void> {
     this.loop.stop();
     this.renderer = null;
+    this.fx = null;
+    this.gpu = null;
     while (!this.destroyed && this.recoveries < MAX_RECOVERIES) {
       this.recoveries += 1;
       await new Promise((resolve) => setTimeout(resolve, 400 * 2 ** (this.recoveries - 1)));
       if (this.destroyed || !this.canvas) return;
       try {
-        const renderer = await AuroraRenderer.create(this.canvas);
-        if (this.destroyed) {
-          renderer.destroy();
-          return;
-        }
-        this.renderer = renderer;
-        this.watchForLoss(renderer);
+        await this.createGpu();
+        if (this.destroyed) return;
         this.frame(0.016, false);
         this.syncLoop();
         return;

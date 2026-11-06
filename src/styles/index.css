@@ -213,7 +213,16 @@ html:not([data-window-visible="true"]) *::after {
   --workspace-thread-width: 50rem;
 }
 .app-titlebar {
-  background: color-mix(in oklch, var(--background) 94%, transparent);
+  background: color-mix(in oklch, var(--background) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(1.25);
+  box-shadow: inset 0 -1px 0 color-mix(in oklch, var(--aurora-2) 14%, var(--border));
+}
+@media (forced-colors: active) {
+  .app-titlebar {
+    background: Canvas;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
 }
 [data-window-role="main"] [data-slot="aui_thread-viewport"] > div {
   padding-top: 1.5rem;
@@ -277,6 +286,26 @@ html:not([data-window-visible="true"]) *::after {
 .workspace-sidebar [data-slot="aui_thread-list-item"] {
   height: 2.4rem;
   border-radius: 0.625rem;
+}
+/* The active conversation carries a brand-gradient bar that grows in rather than snapping. */
+.workspace-sidebar [data-slot="aui_thread-list-item"] {
+  position: relative;
+}
+.workspace-sidebar [data-slot="aui_thread-list-item"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 26%;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--gradient-brand);
+  transform: scaleY(0);
+  transition: transform var(--duration-base) var(--ease-out);
+  pointer-events: none;
+}
+.workspace-sidebar
+  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])::before {
+  transform: scaleY(1);
 }
 .workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
   font-size: 13px;
@@ -367,4 +396,126 @@ html:not([data-window-visible="true"]) *::after {
 }
 .search-found {
   animation: search-found 320ms var(--ease-out, ease-out) both;
+}
+
+/*
+ * Effects without the GPU. `useFxRegion` adds data-fx (and kind/level) to an element only when the
+ * WebGPU overlay is not drawing it for them: "css" = WebGPU unavailable (animated), "static" =
+ * effects switched off (a quiet, still version). Motion stops under reduced motion and forced
+ * colours through the global rules above.
+ */
+@property --fx-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes fx-spin {
+  to {
+    --fx-angle: 360deg;
+  }
+}
+@keyframes fx-breathe {
+  0%,
+  100% {
+    opacity: var(--fx-opacity-lo, 0.55);
+  }
+  50% {
+    opacity: var(--fx-opacity-hi, 1);
+  }
+}
+
+[data-fx][data-fx-kind="rim"] {
+  position: relative;
+  --fx-opacity-hi: 1;
+  --fx-opacity-lo: 0.55;
+}
+[data-fx][data-fx-kind="rim"]::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--fx-angle),
+    var(--aurora-1),
+    var(--aurora-2),
+    var(--aurora-3),
+    var(--aurora-1)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+[data-fx][data-fx-kind="rim"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 28px -8px color-mix(in oklch, var(--aurora-2) 70%, transparent);
+  opacity: 0;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+[data-fx][data-fx-kind="rim"][data-fx-level="low"]::before {
+  opacity: 0.4;
+}
+[data-fx][data-fx-kind="rim"][data-fx-level="high"]::before,
+[data-fx][data-fx-kind="rim"][data-fx-level="high"]::after {
+  opacity: 1;
+}
+[data-fx="css"][data-fx-kind="rim"]:not([data-fx-level="off"])::before {
+  animation: fx-spin 7s linear infinite;
+}
+[data-fx="css"][data-fx-kind="rim"][data-fx-level="high"]::after {
+  animation: fx-breathe 2.4s ease-in-out infinite;
+}
+[data-fx="static"][data-fx-kind="rim"][data-fx-level="high"]::before {
+  opacity: 0.55;
+}
+[data-fx="static"][data-fx-kind="rim"]::after {
+  display: none;
+}
+
+[data-fx][data-fx-kind="halo"] {
+  transition: box-shadow var(--duration-slow) var(--ease-out);
+}
+[data-fx][data-fx-kind="halo"]:not([data-fx-level="off"]) {
+  box-shadow: 0 0 18px -2px color-mix(in oklch, var(--aurora-2) 65%, transparent);
+}
+[data-fx="css"][data-fx-kind="halo"][data-fx-level="high"] {
+  animation: fx-breathe 2.4s ease-in-out infinite;
+}
+[data-fx="static"][data-fx-kind="halo"] {
+  box-shadow: none;
+}
+
+[data-fx][data-fx-kind="orb"] {
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 30%, white 0, var(--aurora-1) 28%, var(--aurora-2) 70%);
+  box-shadow: 0 0 12px color-mix(in oklch, var(--aurora-2) 60%, transparent);
+}
+[data-fx="css"][data-fx-kind="orb"] {
+  animation: fx-breathe 1.6s ease-in-out infinite;
+  --fx-opacity-lo: 0.6;
+}
+
+/* The send button lifts a soft accent ring on hover and settles on press. */
+.aui-composer-send,
+.aui-composer-cancel {
+  transition:
+    box-shadow var(--duration-base) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.aui-composer-send:not(:disabled):hover,
+.aui-composer-cancel:hover {
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 24%, transparent);
+}
+.aui-composer-send:not(:disabled):active,
+.aui-composer-cancel:active {
+  transform: scale(0.92);
 }

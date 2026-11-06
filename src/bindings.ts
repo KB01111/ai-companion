@@ -163,6 +163,9 @@ export const events = {
 };
 
 /* Types */
+/**  The colour accent: it sets the hue of the interface and the colours of the aurora and effects. */
+export type Accent = "aurora" | "ember" | "forest" | "rose" | "graphite";
+
 export type Action = { type: "navigate"; url: string } | { type: "click"; element: string } | { type: "fill"; element: string; text: string } | { type: "invoke"; element: string } | { type: "value"; element: string; text: string };
 
 export type ActionPreview = {
@@ -251,11 +254,18 @@ export type AppInfo = {
 
 export type AppSettings = {
 	theme?: Theme,
+	accent?: Accent,
 	textSize?: number,
 	sidebarCollapsed?: boolean,
 	graphicsEnabled?: boolean,
+	/**  Whether interface elements (the composer, working indicators, the logo) get GPU glow effects. */
+	uiEffects?: boolean,
 	graphicsProfile?: GraphicsProfile,
-	/**  Frame-rate ceiling for the animated background. 0 means "auto": follow the quality profile and the display's refresh rate. The webview cannot render faster than the display, so values above its refresh rate simply render at the display rate. */
+	/**
+	 *  Frame-rate ceiling for the animated background. 0 means "auto": follow the quality profile
+	 *  and the display's refresh rate. The webview cannot render faster than the display, so
+	 *  values above its refresh rate simply render at the display rate.
+	 */
 	maxFps?: number,
 	/**  0.0 to 1.0 */
 	auroraIntensity?: number | null,
@@ -792,9 +802,11 @@ export type SearchRequest = {
 /**  A partial update. Absent fields are left alone; `lastConversationId: ""` clears it. */
 export type SettingsPatch = {
 	theme?: Theme | null,
+	accent?: Accent | null,
 	textSize?: number | null,
 	sidebarCollapsed?: boolean | null,
 	graphicsEnabled?: boolean | null,
+	uiEffects?: boolean | null,
 	graphicsProfile?: GraphicsProfile | null,
 	maxFps?: number | null,
 	auroraIntensity?: number | null,

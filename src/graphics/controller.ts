@@ -1,20 +1,27 @@
 import { GraphicsEngine } from "./engine/engine";
+import { fxRegistry, measureRegions } from "./fx-regions";
 import type { AgentVisualState, FromWorker, RendererConfig, ToWorker } from "./protocol";
 import type { GraphicsStatus } from "./status";
 
 type StatusPatch = Partial<GraphicsStatus>;
 
 const WORKER_START_TIMEOUT_MS = 8000;
+/** The pointer stops pulling on the background this long after the last movement. */
+const POINTER_QUIET_MS = 4000;
 
 /**
  * The main-thread side of the graphics subsystem. React tells it *what* changed (state, config,
  * visibility); it owns *how*: picking a worker or main-thread renderer from runtime capability
  * checks, resizing, DPR changes, and falling back to CSS if the GPU path fails.
  *
+ * It manages up to two canvases: the aurora behind the content and, when an overlay container is
+ * given, a transparent canvas above it for element effects. Both are drawn by one engine.
+ *
  * React never touches the render loop; this class only forwards small messages.
  */
 export class GraphicsController {
   private canvas: HTMLCanvasElement | null = null;
+  private fxCanvas: HTMLCanvasElement | null = null;
   private worker: Worker | null = null;
   private engine: GraphicsEngine | null = null;
   private config: RendererConfig;
@@ -26,11 +33,16 @@ export class GraphicsController {
   private stopDprWatch: (() => void) | null = null;
   /** Settles a pending worker handshake; set only while one is in flight. */
   private abortStartup: (() => void) | null = null;
+  private stopPointer: (() => void) | null = null;
+  private stopRegions: (() => void) | null = null;
+  private regionFrame = 0;
 
   constructor(
     private readonly container: HTMLElement,
     config: RendererConfig,
     private readonly onStatus: (patch: StatusPatch) => void,
+    /** Where the effects overlay canvas goes; omit to run the background only. */
+    private readonly fxContainer: HTMLElement | null = null,
   ) {
     this.config = config;
   }
@@ -66,7 +78,10 @@ export class GraphicsController {
     this.onStatus({ suspended });
     this.send({ t: suspended ? "suspend" : "resume" });
     if (suspended) cancelAnimationFrame(this.resizeFrame);
-    else this.scheduleResize();
+    else {
+      this.scheduleResize();
+      this.scheduleRegions();
+    }
   }
 
   destroy(): void {
@@ -75,7 +90,10 @@ export class GraphicsController {
     this.teardownRenderer();
     this.resizeObserver?.disconnect();
     this.stopDprWatch?.();
+    this.stopPointer?.();
+    this.stopRegions?.();
     cancelAnimationFrame(this.resizeFrame);
+    cancelAnimationFrame(this.regionFrame);
   }
 
   // -- startup paths --------------------------------------------------------------------------
@@ -83,6 +101,8 @@ export class GraphicsController {
   private async startInWorker(): Promise<boolean> {
     const canvas = this.newCanvas();
     const offscreen = canvas.transferControlToOffscreen();
+    const fxCanvas = this.newFxCanvas();
+    const fxOffscreen = fxCanvas?.transferControlToOffscreen();
     const worker = new Worker(new URL("./workers/render.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -123,16 +143,25 @@ export class GraphicsController {
 
       const { width, height } = this.deviceSize();
       if (this.suspended) this.post({ t: "suspend" });
-      this.post({ t: "init", canvas: offscreen, width, height, config: this.config }, [offscreen]);
+      this.post(
+        {
+          t: "init",
+          canvas: offscreen,
+          ...(fxOffscreen ? { fxCanvas: fxOffscreen } : {}),
+          width,
+          height,
+          config: this.config,
+        },
+        fxOffscreen ? [offscreen, fxOffscreen] : [offscreen],
+      );
     });
 
     if (this.destroyed) return true;
     if ("error" in outcome) {
-      // The canvas was consumed by the transfer; discard it and let the caller try the main thread.
+      // The canvases were consumed by the transfer; discard them and let the caller try the main thread.
       worker.terminate();
       this.worker = null;
-      canvas.remove();
-      this.canvas = null;
+      this.removeCanvases();
       this.onStatus({ failure: outcome.error });
       return false;
     }
@@ -142,6 +171,7 @@ export class GraphicsController {
 
   private async startOnMainThread(): Promise<void> {
     const canvas = this.newCanvas();
+    const fxCanvas = this.newFxCanvas();
     const engine = new GraphicsEngine({
       metrics: (m) => this.onStatus(m),
       failed: (message) => this.fallback(message, true),
@@ -149,7 +179,12 @@ export class GraphicsController {
     this.engine = engine;
     if (this.suspended) engine.suspend();
     try {
-      const { adapter } = await engine.init(canvas, this.deviceSize(), this.config);
+      const { adapter } = await engine.init(
+        canvas,
+        this.deviceSize(),
+        this.config,
+        fxCanvas ?? undefined,
+      );
       if (this.destroyed) {
         engine.destroy();
         return;
@@ -158,8 +193,7 @@ export class GraphicsController {
     } catch (error) {
       engine.destroy();
       this.engine = null;
-      canvas.remove();
-      this.canvas = null;
+      this.removeCanvases();
       this.fallback(error instanceof Error ? error.message : String(error), false);
     }
   }
@@ -168,9 +202,100 @@ export class GraphicsController {
     this.onStatus({ mode, adapter, failure: undefined });
     this.send({ t: "visual", state: this.visual });
     if (this.suspended) this.send({ t: "suspend" });
-    this.resizeObserver = new ResizeObserver(() => this.scheduleResize());
+    this.resizeObserver = new ResizeObserver(() => {
+      this.scheduleResize();
+      this.scheduleRegions();
+    });
     this.resizeObserver.observe(this.container);
     this.watchDpr();
+    this.watchPointer();
+    if (this.fxCanvas) this.watchRegions();
+  }
+
+  // -- pointer and effect regions -------------------------------------------------------------
+
+  /** Forward the pointer, at most once per frame, so the background can lean toward it. */
+  private watchPointer(): void {
+    let frame = 0;
+    let quietTimer: ReturnType<typeof setTimeout> | undefined;
+    let last = { x: 0.5, y: 0.5 };
+    const push = (active: boolean) => {
+      frame = 0;
+      this.send({ t: "pointer", pointer: { ...last, active } });
+    };
+    const onMove = (event: PointerEvent) => {
+      const rect = this.container.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      last = {
+        x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+        y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+      };
+      if (!frame) frame = requestAnimationFrame(() => push(true));
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => push(false), POINTER_QUIET_MS);
+    };
+    const onLeave = () => {
+      clearTimeout(quietTimer);
+      push(false);
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    document.documentElement.addEventListener("pointerleave", onLeave);
+    this.stopPointer = () => {
+      window.removeEventListener("pointermove", onMove);
+      document.documentElement.removeEventListener("pointerleave", onLeave);
+      cancelAnimationFrame(frame);
+      clearTimeout(quietTimer);
+    };
+  }
+
+  /** Keep the overlay's regions in step with the registered elements as they move and resize. */
+  private watchRegions(): void {
+    const elementObserver = new ResizeObserver(() => this.scheduleRegions());
+    const observed = new Set<Element>();
+    const sync = () => {
+      const current = new Set<Element>(fxRegistry.list().map(([, entry]) => entry.element));
+      for (const element of observed) {
+        if (!current.has(element)) {
+          elementObserver.unobserve(element);
+          observed.delete(element);
+        }
+      }
+      for (const element of current) {
+        if (!observed.has(element)) {
+          elementObserver.observe(element);
+          observed.add(element);
+        }
+      }
+      this.scheduleRegions();
+    };
+    const unsubscribe = fxRegistry.subscribe(sync);
+    const onLayout = () => this.scheduleRegions();
+    window.addEventListener("resize", onLayout);
+    window.addEventListener("scroll", onLayout, { capture: true, passive: true });
+    // Layout can shift without any element resizing (a panel sliding in), so re-measure when a
+    // transition or animation ends.
+    document.addEventListener("transitionend", onLayout, true);
+    document.addEventListener("animationend", onLayout, true);
+    sync();
+    this.stopRegions = () => {
+      unsubscribe();
+      elementObserver.disconnect();
+      window.removeEventListener("resize", onLayout);
+      window.removeEventListener("scroll", onLayout, true);
+      document.removeEventListener("transitionend", onLayout, true);
+      document.removeEventListener("animationend", onLayout, true);
+    };
+  }
+
+  private scheduleRegions(): void {
+    if (!this.fxCanvas || this.destroyed || this.suspended) return;
+    cancelAnimationFrame(this.regionFrame);
+    this.regionFrame = requestAnimationFrame(() => {
+      const rect = (this.fxContainer ?? this.container).getBoundingClientRect();
+      const dpr = this.dpr();
+      const regions = measureRegions(fxRegistry.list(), rect, dpr);
+      this.send({ t: "regions", regions, dpr });
+    });
   }
 
   // -- plumbing -------------------------------------------------------------------------------
@@ -184,9 +309,30 @@ export class GraphicsController {
     return canvas;
   }
 
+  private newFxCanvas(): HTMLCanvasElement | null {
+    if (!this.fxContainer) return null;
+    const canvas = document.createElement("canvas");
+    canvas.className = "absolute inset-0 h-full w-full";
+    canvas.setAttribute("aria-hidden", "true");
+    this.fxContainer.prepend(canvas);
+    this.fxCanvas = canvas;
+    return canvas;
+  }
+
+  private removeCanvases(): void {
+    this.canvas?.remove();
+    this.canvas = null;
+    this.fxCanvas?.remove();
+    this.fxCanvas = null;
+  }
+
+  private dpr(): number {
+    return Math.min(window.devicePixelRatio || 1, 2);
+  }
+
   private deviceSize(): { width: number; height: number } {
     const rect = this.container.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.dpr();
     return {
       width: Math.max(1, Math.round(rect.width * dpr)),
       height: Math.max(1, Math.round(rect.height * dpr)),
@@ -208,6 +354,7 @@ export class GraphicsController {
     const query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
     const onChange = () => {
       this.scheduleResize();
+      this.scheduleRegions();
       this.watchDpr();
     };
     query.addEventListener("change", onChange, { once: true });
@@ -224,6 +371,12 @@ export class GraphicsController {
     switch (msg.t) {
       case "visual":
         engine.setVisual(msg.state);
+        break;
+      case "pointer":
+        engine.setPointer(msg.pointer);
+        break;
+      case "regions":
+        engine.setRegions(msg.regions, msg.dpr);
         break;
       case "config":
         engine.setConfig(msg.config);
@@ -255,13 +408,16 @@ export class GraphicsController {
     }
     this.engine?.destroy();
     this.engine = null;
-    this.canvas?.remove();
-    this.canvas = null;
+    this.removeCanvases();
   }
 
   /** WebGPU is unusable: show the CSS background and stop all GPU work. */
   private fallback(reason: string, available: boolean): void {
     this.teardownRenderer();
+    this.stopPointer?.();
+    this.stopPointer = null;
+    this.stopRegions?.();
+    this.stopRegions = null;
     this.onStatus({
       mode: "css-fallback",
       webgpuAvailable: available,

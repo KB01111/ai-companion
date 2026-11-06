@@ -7,6 +7,9 @@ import { ContextNotice } from "@/runtime/ContextNotice";
 import { ConversationRunProvider, PassiveMessages } from "@/runtime/PassiveMessages";
 import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { useWindowVisible } from "@/features/window-controls/window-state";
+import { useAgentVisual } from "@/graphics/agent-state";
+import type { AgentVisualState } from "@/graphics/protocol";
+import { useFxRegion } from "@/graphics/useFxRegion";
 
 import { ComposerAttachments } from "@/components/assistant-ui/elements/attachment.aui";
 import { ContentData, OwnedUserAttachments } from "@/components/chat/ContentData";
@@ -430,9 +433,35 @@ const ThreadSuggestionItem: FC = () => {
   );
 };
 
+/** How strongly the composer's rim glows: calm at rest, brighter when focused, full while the agent works. */
+function composerRimLevel(state: AgentVisualState, focused: boolean): number {
+  if (state === "idle" || state === "completed") return focused ? 0.7 : 0.25;
+  return 1;
+}
+
+/** The "assistant is working" indicator: a small plasma orb the overlay renders (CSS when it cannot). */
+const WorkingOrb: FC = () => {
+  const fx = useFxRegion<HTMLSpanElement>({ kind: "orb", level: 1 });
+  return (
+    <span
+      {...fx}
+      role="status"
+      data-slot="aui_assistant-message-indicator"
+      aria-label="Assistant is working"
+      className="ms-0.5 inline-block size-3.5 align-middle"
+    />
+  );
+};
+
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const run = useDisplayedConversationRun();
   const blocked = run?.isBusy && run.isRemoteOwner;
+  const visual = useAgentVisual();
+  const [focused, setFocused] = useState(false);
+  const rim = useFxRegion<HTMLDivElement>({
+    kind: "rim",
+    level: composerRimLevel(visual, focused),
+  });
   return (
     <ComposerPrimitive.Root
       className="aui-composer-root relative flex w-full flex-col"
@@ -444,7 +473,12 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
       }}
     >
       <div
+        {...rim}
         data-slot="aui_composer-shell"
+        onFocus={() => setFocused(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
+        }}
         className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
       >
         <ComposerAttachments />
@@ -591,7 +625,7 @@ const ComposerAction: FC = () => {
 const MessageError: FC = () => {
   return (
     <MessagePrimitive.Error>
-      <ErrorPrimitive.Root className="aui-message-error-root border-destructive bg-destructive/10 text-destructive dark:bg-destructive/5 mt-2 rounded-md border p-3 text-sm dark:text-red-200">
+      <ErrorPrimitive.Root className="aui-message-error-root border-destructive bg-destructive/10 text-destructive dark:bg-destructive/5 mt-2 rounded-md border p-3 text-sm dark:text-destructive">
         <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2" />
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
@@ -673,13 +707,7 @@ const AssistantMessage: FC = () => {
                 );
               case "indicator":
                 return (
-                  <span
-                    data-slot="aui_assistant-message-indicator"
-                    className="animate-pulse font-sans"
-                    aria-label="Assistant is working"
-                  >
-                    {"●"}
-                  </span>
+                  <WorkingOrb />
                 );
               default:
                 return null;

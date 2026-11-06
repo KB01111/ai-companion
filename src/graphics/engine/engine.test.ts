@@ -1,9 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 const draw = vi.hoisted(() => vi.fn());
-vi.mock("./renderer", () => ({
-  AuroraRenderer: {
-    create: async () => ({ draw, adapterName: "test", lost: new Promise(() => {}), destroy() {} }),
+const fxDraw = vi.hoisted(() => vi.fn());
+vi.mock("./gpu-context", () => ({
+  GpuContext: {
+    create: async () => ({ adapterName: "test", lost: new Promise(() => {}), destroy() {} }),
   },
+}));
+vi.mock("./renderer", () => ({
+  AuroraRenderer: { create: async () => ({ draw, destroy() {} }) },
+}));
+vi.mock("./fx-renderer", () => ({
+  FxRenderer: { create: async () => ({ draw: fxDraw, destroy() {} }) },
 }));
 import { GraphicsEngine } from "./engine";
 import { rendererConfig } from "../performance/profile";
@@ -11,6 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   draw.mockClear();
+  fxDraw.mockClear();
 });
 
 it("changes rendered frame rate and canvas resolution without restarting the engine", async () => {
@@ -159,4 +167,162 @@ it("draws zero frames while suspended, including initialization, resize and conf
   engine.resume();
   expect(draw).toHaveBeenCalledTimes(1);
   engine.destroy();
+});
+
+const region = (id: number, level = 1) => ({
+  id,
+  kind: "rim" as const,
+  x: 100,
+  y: 200,
+  width: 400,
+  height: 80,
+  radius: 24,
+  level,
+});
+
+it("draws the effects overlay only while regions exist, then clears it once", async () => {
+  const raf = installRaf();
+  const canvas = { width: 1, height: 1 } as HTMLCanvasElement;
+  const fxCanvas = { width: 1, height: 1 } as HTMLCanvasElement;
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  const config = rendererConfig({
+    profile: "ultra",
+    intensity: 0.6,
+    reducedMotion: false,
+    light: false,
+  });
+  try {
+    await engine.init(canvas, { width: 1000, height: 800 }, config, fxCanvas);
+    expect(fxCanvas).toMatchObject({ width: 1000, height: 800 }); // full resolution, not the profile scale
+    raf.tick(1000 / 240, 10);
+    expect(fxDraw).not.toHaveBeenCalled(); // nothing registered: the pass is skipped entirely
+
+    engine.setRegions([region(7)], 2);
+    raf.tick(1000 / 240, 4);
+    const params = fxDraw.mock.lastCall?.[0];
+    expect(params.regions).toHaveLength(1);
+    expect(params.regions[0]).toMatchObject({ kind: "rim", x: 100, width: 400, radius: 24 });
+    expect(params.unit).toBe(2);
+    expect(params.regions[0].level).toBeGreaterThan(0); // fading in
+    expect(params.regions[0].level).toBeLessThan(1);
+
+    raf.tick(1000 / 240, 240);
+    expect(fxDraw.mock.lastCall?.[0].regions[0].level).toBeGreaterThan(0.99);
+
+    engine.setRegions([], 2);
+    fxDraw.mockClear();
+    raf.tick(1000 / 240, 10);
+    expect(fxDraw).toHaveBeenCalledTimes(1); // one empty frame wipes the overlay
+    expect(fxDraw.mock.lastCall?.[0].regions).toHaveLength(0);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("scales overlay regions with the overlay resolution and keeps at most eight", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  const config = rendererConfig({
+    profile: "ultra",
+    intensity: 0.6,
+    reducedMotion: false,
+    light: false,
+  });
+  const fxCanvas = { width: 1, height: 1 } as HTMLCanvasElement;
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 1000, height: 800 },
+      config,
+      fxCanvas,
+    );
+    raf.tick(1000 / 120, 400); // establish a healthy 120 Hz baseline
+    // The display cadence then collapses; every step down is reported until the overlay follows.
+    for (let i = 0; i < 20 && fxCanvas.width === 1000; i++) raf.tick(25, 90);
+    expect(fxCanvas.width).toBe(750);
+    engine.setRegions(
+      Array.from({ length: 12 }, (_, i) => region(i + 1)),
+      1,
+    );
+    raf.tick(25, 2);
+    const params = fxDraw.mock.lastCall?.[0];
+    expect(params.regions).toHaveLength(8);
+    expect(params.regions[0]).toMatchObject({ x: 75, width: 300, radius: 18 });
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("draws overlay regions statically under reduced motion, at full strength", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  await engine.init(
+    { width: 1, height: 1 } as HTMLCanvasElement,
+    { width: 100, height: 100 },
+    rendererConfig({ profile: "balanced", intensity: 0.6, reducedMotion: true, light: false }),
+    { width: 1, height: 1 } as HTMLCanvasElement,
+  );
+  engine.setRegions([region(1, 0.8)], 1);
+  expect(fxDraw.mock.lastCall?.[0].regions[0].level).toBe(0.8);
+  engine.destroy();
+});
+
+it("eases the pointer in and out, and ignores it under reduced motion", async () => {
+  const raf = installRaf();
+  const config = (reducedMotion: boolean) =>
+    rendererConfig({ profile: "ultra", intensity: 0.6, reducedMotion, light: false });
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      config(false),
+    );
+    expect(draw.mock.lastCall?.[0].pointer.strength).toBe(0);
+    engine.setPointer({ x: 0.2, y: 0.7, active: true });
+    raf.tick(1000 / 240, 240);
+    const active = draw.mock.lastCall?.[0].pointer;
+    expect(active.strength).toBeGreaterThan(0.9);
+    expect(active.x).toBeCloseTo(0.2, 1);
+    expect(active.y).toBeCloseTo(0.7, 1);
+    engine.setPointer({ x: 0.2, y: 0.7, active: false });
+    raf.tick(1000 / 240, 480);
+    expect(draw.mock.lastCall?.[0].pointer.strength).toBeLessThan(0.05);
+    engine.setPointer({ x: 0.9, y: 0.9, active: true });
+    engine.setConfig(config(true));
+    expect(draw.mock.lastCall?.[0].pointer.strength).toBe(0);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("passes the theme palette to both passes", async () => {
+  const raf = installRaf();
+  const palette = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ] as const;
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+        palette,
+      }),
+      { width: 1, height: 1 } as HTMLCanvasElement,
+    );
+    engine.setRegions([region(1)], 1);
+    raf.tick(1000 / 240, 2);
+    expect(draw.mock.lastCall?.[0].palette).toEqual(palette);
+    expect(fxDraw.mock.lastCall?.[0].palette).toEqual(palette);
+  } finally {
+    engine.destroy();
+  }
 });
