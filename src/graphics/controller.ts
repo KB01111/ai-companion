@@ -194,6 +194,8 @@ export class GraphicsController {
       engine.destroy();
       this.engine = null;
       this.removeCanvases();
+      // A controller destroyed mid-startup must not report a failure over its replacement's status.
+      if (this.destroyed) return;
       this.fallback(error instanceof Error ? error.message : String(error), false);
     }
   }

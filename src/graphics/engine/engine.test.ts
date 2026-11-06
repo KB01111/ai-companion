@@ -1,17 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
 const draw = vi.hoisted(() => vi.fn());
 const fxDraw = vi.hoisted(() => vi.fn());
+const auroraCreate = vi.hoisted(() => vi.fn());
 vi.mock("./gpu-context", () => ({
   GpuContext: {
     create: async () => ({ adapterName: "test", lost: new Promise(() => {}), destroy() {} }),
   },
 }));
 vi.mock("./renderer", () => ({
-  AuroraRenderer: { create: async () => ({ draw, destroy() {} }) },
+  AuroraRenderer: { create: (...args: unknown[]) => auroraCreate(...args) },
 }));
 vi.mock("./fx-renderer", () => ({
   FxRenderer: { create: async () => ({ draw: fxDraw, destroy() {} }) },
 }));
+auroraCreate.mockImplementation(async () => ({ draw, destroy() {} }));
 import { GraphicsEngine } from "./engine";
 import { rendererConfig } from "../performance/profile";
 afterEach(() => {
@@ -19,6 +21,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   draw.mockClear();
   fxDraw.mockClear();
+  auroraCreate.mockClear();
 });
 
 it("changes rendered frame rate and canvas resolution without restarting the engine", async () => {
@@ -339,5 +342,7 @@ it("resolves quietly, without touching the canvas, when destroyed while the GPU 
   );
   engine.destroy(); // the controller was torn down before the adapter answered
   await expect(started).resolves.toBeDefined();
+  // Renderer setup was never attempted, so the (cleared) canvases were never read.
+  expect(auroraCreate).not.toHaveBeenCalled();
   expect(draw).not.toHaveBeenCalled();
 });

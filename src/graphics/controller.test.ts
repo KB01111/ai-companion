@@ -106,6 +106,23 @@ describe("GraphicsController fallback", () => {
     expect(() => controller.setConfig(config)).not.toThrow();
   });
 
+  it("reports nothing when a startup failure arrives after the controller was destroyed", async () => {
+    let answer: (adapter: null) => void = () => {};
+    setGpu({
+      requestAdapter: vi.fn(() => new Promise((resolve) => (answer = resolve))),
+      getPreferredCanvasFormat: () => "bgra8unorm",
+    });
+    const { controller, statuses } = harness();
+    const started = controller.start();
+    await vi.waitFor(() => expect(navigator.gpu.requestAdapter).toHaveBeenCalled());
+    controller.destroy(); // a replacement controller now owns the status
+    const before = statuses.length;
+    answer(null); // the adapter request then fails
+    await started;
+    expect(statuses).toHaveLength(before);
+    expect(statuses.some((s) => s.mode === "css-fallback")).toBe(false);
+  });
+
   it("tracks suspension (the window is hidden) even with no renderer", async () => {
     const { controller, last } = harness();
     await controller.start();
@@ -289,6 +306,25 @@ describe("GraphicsController overlay, pointer and regions", () => {
     });
     document.documentElement.dispatchEvent(new Event("pointerleave"));
     expect(worker().of("pointer").at(-1)).toMatchObject({ pointer: { active: false } });
+    controller.destroy();
+  });
+
+  it("keeps tracking the pointer when it comes back after leaving", async () => {
+    const { container, controller, worker } = overlayHarness();
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 500, clientY: 250 }));
+    const last = worker().of("pointer").at(-1) as unknown as {
+      pointer: { x: number; active: boolean };
+    };
+    expect(last.pointer).toMatchObject({ x: 0.5, active: true });
     controller.destroy();
   });
 
