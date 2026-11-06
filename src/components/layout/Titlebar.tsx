@@ -10,6 +10,7 @@ import { PushPinSlashIcon as PinOff } from "@phosphor-icons/react/dist/csr/PushP
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { NotePencilIcon as SquarePen } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
+import { LogoTile } from "@/components/brand/Logo";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { useSettings } from "@/features/settings/settings-store";
 import {
@@ -24,7 +25,6 @@ import { windowRole } from "@/features/window-controls/window-role";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import appIcon from "../../../src-tauri/app-icon.png";
 
 interface TitlebarProps {
   title: string;
@@ -82,6 +82,7 @@ export function Titlebar({
     >
       {companion ? (
         <div className="no-drag flex items-center gap-1">
+          <LogoTile className="mr-1" interactive />
           <TooltipIconButton
             tooltip="Conversations"
             aria-expanded={navigationOpen}
@@ -100,12 +101,7 @@ export function Titlebar({
         </div>
       ) : (
         <div data-tauri-drag-region className="flex w-[216px] shrink-0 items-center gap-2.5">
-          <img
-            src={appIcon}
-            alt=""
-            draggable={false}
-            className="pointer-events-none size-7 rounded-lg"
-          />
+          <LogoTile className="no-drag" interactive />
           <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
             Helios AI
           </span>

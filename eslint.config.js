@@ -22,7 +22,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
-    files: ["**/*.{ts,tsx}"],
+    files: ["**/*.{ts,tsx,d.mts}"],
     languageOptions: {
       ecmaVersion: 2023,
       globals: { ...globals.browser, ...globals.worker },
