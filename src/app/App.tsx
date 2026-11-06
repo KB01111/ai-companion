@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { AssistantRuntime } from "@/runtime/assistant-runtime";
+import { LogoTile } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
 import { putConversation } from "@/features/conversations/conversation-store";
 import { refreshProviders } from "@/features/settings/providers-store";
@@ -124,7 +125,17 @@ export function App() {
     setAttempt((n) => n + 1);
   }, []);
 
-  if (boot.status === "loading") return <div className="h-full bg-background" />;
+  if (boot.status === "loading") {
+    return (
+      <div
+        role="status"
+        aria-label="Starting Helios AI"
+        className="grid h-full place-items-center bg-background"
+      >
+        <LogoTile intro animation="thinking" className="size-16 rounded-2xl shadow-soft" />
+      </div>
+    );
+  }
   if (boot.status === "failed") return <StartupFailure message={boot.message} onRetry={retry} />;
 
   return (
