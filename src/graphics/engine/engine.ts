@@ -190,11 +190,19 @@ export class GraphicsEngine {
   }
 
   private async createGpu(): Promise<void> {
-    if (!this.canvas) return;
+    // `destroy()` clears the canvases while GPU setup is still awaiting, so use local copies and
+    // stop quietly (resolve, not reject) if the engine went away in the meantime.
+    const canvas = this.canvas;
+    const fxCanvas = this.fxCanvas;
+    if (!canvas || this.destroyed) return;
     const gpu = await GpuContext.create();
+    if (this.destroyed) {
+      gpu.destroy();
+      return;
+    }
     try {
-      const renderer = await AuroraRenderer.create(gpu, this.canvas);
-      const fx = this.fxCanvas ? await FxRenderer.create(gpu, this.fxCanvas) : null;
+      const renderer = await AuroraRenderer.create(gpu, canvas);
+      const fx = fxCanvas ? await FxRenderer.create(gpu, fxCanvas) : null;
       if (this.destroyed) {
         renderer.destroy();
         fx?.destroy();

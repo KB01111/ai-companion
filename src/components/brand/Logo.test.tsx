@@ -1,4 +1,6 @@
 import { act, render } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { agentVisualStore } from "@/graphics/agent-state";
@@ -64,6 +66,19 @@ it("renders a complete, still mark under reduced motion, with no intro or state 
     expect(svg.querySelector(`[data-part="${part}"]`), part).not.toBeNull();
   }
   expect(svg.querySelectorAll("[style*=animation]")).toHaveLength(0);
+});
+
+it("is stilled by the global reduced-motion stylesheet rule, which carries the CSS-driven animations", () => {
+  // Vitest does not load CSS, and the logo animations live in index.css, so the inline-style check
+  // above cannot see them. Assert the stylesheet rule that silences every animation instead.
+  const css = readFileSync(resolve(process.cwd(), "src/styles/index.css"), "utf8");
+  const block = css.match(
+    /@media \(prefers-reduced-motion: reduce\), \(forced-colors: active\) \{[\s\S]*?\n\}/,
+  )?.[0];
+  expect(block).toBeDefined();
+  expect(block).toMatch(/\*,\s*\*::before,\s*\*::after/);
+  expect(block).toMatch(/animation: none !important/);
+  expect(css).toMatch(/\.logo-|data-logo-state/); // the animations that rule must cover exist
 });
 
 it("plays the draw-on intro once, then settles into the agent state", () => {

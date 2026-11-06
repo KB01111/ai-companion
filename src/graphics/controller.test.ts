@@ -292,6 +292,33 @@ describe("GraphicsController overlay, pointer and regions", () => {
     controller.destroy();
   });
 
+  it("does not let a queued pointer frame reactivate the pointer after it left", async () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      queued.push(cb);
+      return queued.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      queued[id - 1] = () => {};
+    });
+    const { container, controller, worker } = overlayHarness();
+    vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    queued.length = 0; // drop frames queued during startup
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
+    document.documentElement.dispatchEvent(new Event("pointerleave"));
+    queued.forEach((cb) => cb(0)); // the stale frame fires after the leave
+    const pointers = worker().of("pointer") as unknown as { pointer: { active: boolean } }[];
+    expect(pointers.at(-1)?.pointer.active).toBe(false);
+    expect(pointers.some((m) => m.pointer.active)).toBe(false);
+    controller.destroy();
+  });
+
   it("forwards registered elements as regions and drops them when unregistered", async () => {
     const { controller, fxContainer, worker } = overlayHarness();
     vi.spyOn(fxContainer, "getBoundingClientRect").mockReturnValue({

@@ -326,3 +326,18 @@ it("passes the theme palette to both passes", async () => {
     engine.destroy();
   }
 });
+
+it("resolves quietly, without touching the canvas, when destroyed while the GPU is still starting", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  const started = engine.init(
+    { width: 1, height: 1 } as HTMLCanvasElement,
+    { width: 100, height: 100 },
+    rendererConfig({ profile: "balanced", intensity: 0.6, reducedMotion: false, light: false }),
+    { width: 1, height: 1 } as HTMLCanvasElement,
+  );
+  engine.destroy(); // the controller was torn down before the adapter answered
+  await expect(started).resolves.toBeDefined();
+  expect(draw).not.toHaveBeenCalled();
+});

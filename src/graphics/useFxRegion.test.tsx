@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
 
@@ -82,5 +82,21 @@ describe("useFxRegion", () => {
     act(() => graphicsStatusStore.set({ ...initialGraphicsStatus, mode: "css-fallback" }));
     expect(registered()).toHaveLength(0);
     expect(getByTestId("probe")).toHaveAttribute("data-fx", "css");
+  });
+
+  it("does not wait for a GPU path under forced colours, where the renderer is deliberately off", () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes("forced-colors"),
+          media: query,
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown as MediaQueryList,
+    );
+    graphicsStatusStore.set({ ...initialGraphicsStatus, mode: "off" });
+    const { getByTestId } = render(<Probe level={1} />);
+    expect(registered()).toHaveLength(0);
+    expect(getByTestId("probe")).toHaveAttribute("data-fx", "static");
   });
 });

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSettings } from "@/features/settings/settings-store";
 
 import { fxRegistry } from "./fx-regions";
+import { useForcedColors } from "./hooks";
 import type { FxKind } from "./protocol";
 import { useGraphicsStatus } from "./status";
 
@@ -30,7 +31,10 @@ export function useFxRegion<T extends HTMLElement>({ kind, level }: Options) {
 
   // While the renderer is still starting (mode "off") the GPU path is assumed, so the CSS version
   // never flashes up for a moment before the overlay takes over.
-  const effects = settings.graphicsEnabled && settings.uiEffects;
+  // Forced colours shuts the renderer down on purpose (status "off" forever), so unlike startup it
+  // must not be mistaken for a GPU path that is about to appear.
+  const forcedColors = useForcedColors();
+  const effects = settings.graphicsEnabled && settings.uiEffects && !forcedColors;
   const mode: FxMode = !effects ? "static" : status.mode === "css-fallback" ? "css" : "gpu";
 
   // Regions at strength 0 are not registered at all: the overlay holds only eight, and an idle

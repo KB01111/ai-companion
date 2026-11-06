@@ -220,6 +220,9 @@ export class GraphicsController {
     let quietTimer: ReturnType<typeof setTimeout> | undefined;
     let last = { x: 0.5, y: 0.5 };
     const push = (active: boolean) => {
+      // A frame still queued from an earlier move must not reactivate a pointer that has since
+      // gone quiet or left the window.
+      cancelAnimationFrame(frame);
       frame = 0;
       this.send({ t: "pointer", pointer: { ...last, active } });
     };
@@ -230,7 +233,12 @@ export class GraphicsController {
         x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
         y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
       };
-      if (!frame) frame = requestAnimationFrame(() => push(true));
+      if (!frame) {
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          this.send({ t: "pointer", pointer: { ...last, active: true } });
+        });
+      }
       clearTimeout(quietTimer);
       quietTimer = setTimeout(() => push(false), POINTER_QUIET_MS);
     };
