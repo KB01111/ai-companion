@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   role: "main",
@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   showMain: vi.fn(),
   settings: vi.fn(),
   pin: vi.fn(),
+  notify: vi.fn(),
 }));
 vi.mock("@/features/window-controls/window-role", () => ({ windowRole: () => h.role }));
 vi.mock("@/features/window-controls/window-state", () => ({
@@ -24,12 +25,76 @@ vi.mock("@/lib/tauri", () => ({
   hasNativeBackend: () => false,
   errorMessage: String,
 }));
+vi.mock("@/features/notices/notice-store", () => ({ notify: h.notify }));
+import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
 import { Titlebar } from "./Titlebar";
 beforeEach(() => {
   h.role = "main";
+  settingsStore.set(DEFAULT_SETTINGS);
+  h.notify.mockReset();
   for (const fn of [h.minimize, h.maximize, h.restore, h.hide, h.showMain, h.settings, h.pin])
     fn.mockReset().mockResolvedValue(undefined);
 });
+it("uses shared maximize state for the restore action and preserves the full conversation title", () => {
+  const props = {
+    title: "A long conversation title",
+    onToggleHistory: vi.fn(),
+    onNewConversation: vi.fn(),
+  };
+  const { rerender } = render(<Titlebar {...props} maximized />);
+  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+  expect(h.restore).toHaveBeenCalledOnce();
+  expect(screen.getByTitle(props.title)).toHaveAttribute("data-tauri-drag-region");
+  rerender(<Titlebar {...props} maximized={false} navigationOpen />);
+  expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
+  const navigation = screen.getByRole("button", { name: "Conversations" });
+  expect(navigation).toHaveAttribute("aria-expanded", "true");
+  expect(navigation).toHaveClass("no-drag");
+  fireEvent.click(navigation);
+  expect(props.onToggleHistory).toHaveBeenCalledOnce();
+});
+
+it("keeps companion navigation, pin feedback, settings and tray hiding accessible", () => {
+  h.role = "companion";
+  const props = { title: "Quick chat", onToggleHistory: vi.fn(), onNewConversation: vi.fn() };
+  const { rerender } = render(<Titlebar {...props} navigationOpen={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(props.onToggleHistory).toHaveBeenCalledOnce();
+  expect(props.onNewConversation).toHaveBeenCalledOnce();
+  const pin = screen.getByRole("button", { name: "Keep on top" });
+  expect(pin).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(pin);
+  expect(h.pin).toHaveBeenCalledOnce();
+  settingsStore.set({ ...DEFAULT_SETTINGS, alwaysOnTop: true });
+  rerender(<Titlebar {...props} navigationOpen />);
+  expect(screen.getByRole("button", { name: "Unpin from top" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide (keeps running in the tray)" }));
+  expect(h.settings).toHaveBeenCalledOnce();
+  expect(h.hide).toHaveBeenCalledOnce();
+});
+
+it.each(["main", "companion"])(
+  "reports a failed window action in %s without losing controls",
+  async (role) => {
+    h.role = role;
+    h.hide.mockRejectedValueOnce(new Error("Window action failed"));
+    render(<Titlebar title="Draft" onToggleHistory={() => {}} onNewConversation={() => {}} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: role === "main" ? "Close window" : "Hide (keeps running in the tray)",
+      }),
+    );
+    await waitFor(() =>
+      expect(h.notify).toHaveBeenCalledWith("error", "Error: Window action failed"),
+    );
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+  },
+);
 it("gives main real window controls without companion mode or pin controls", () => {
   render(<Titlebar title="My chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
   expect(screen.getByRole("banner")).toHaveAttribute("data-tauri-drag-region");

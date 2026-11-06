@@ -10,6 +10,7 @@ import { NoticeHost } from "@/features/notices/NoticeHost";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
 import { closeSettings, useSettingsDialog } from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
+import { useWindowChrome } from "@/features/window-controls/use-window-chrome";
 import { AuroraBackground } from "@/graphics/AuroraBackground";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/tauri";
@@ -21,6 +22,7 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar";
 export function Shell() {
   const aui = useAui();
   const companion = windowRole() === "companion";
+  const chrome = useWindowChrome();
   const { open: settingsOpen } = useSettingsDialog();
   const title = useAuiState((s) => s.threadListItem.title);
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
@@ -96,13 +98,16 @@ export function Shell() {
   return (
     <div
       data-window-role={companion ? "companion" : "main"}
+      data-window-active={chrome.focused}
+      data-window-maximized={chrome.maximized}
       data-text-size={textSize ? "custom" : "default"}
-      className="relative flex h-full flex-col overflow-hidden bg-background"
+      className="app-window relative flex h-full flex-col overflow-hidden bg-background"
       style={{ "--chat-text-size": textSize ? `${textSize}px` : undefined } as React.CSSProperties}
     >
       <AuroraBackground />
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <Titlebar
+          maximized={chrome.maximized}
           title={title || "New conversation"}
           conversationId={remoteId}
           onToggleHistory={toggleHistory}
