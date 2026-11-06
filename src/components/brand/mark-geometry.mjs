@@ -168,7 +168,9 @@ export function markSvg(variant = "full", { tile = false, size = 64 } = {}) {
       ? `<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${BRAND.tileTop}"/><stop offset="1" stop-color="${BRAND.tileBottom}"/></linearGradient>`
       : "");
   if (!tile) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${size}" height="${size}"><defs>${defs}</defs>${body}</svg>`;
+    // Scale about the centre so the extent fills the canvas as the unplated raster icons do.
+    const k = (0.48 * GRID) / m.extent;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${size}" height="${size}"><defs>${defs}</defs><g transform="translate(${CENTER} ${CENTER}) scale(${round(k)}) translate(${-CENTER} ${-CENTER})">${body}</g></svg>`;
   }
   // Tile mode: scale the grid so the extent fills the tile the same way the raster icon does.
   const margin = TILE.margin[variant] * GRID;
