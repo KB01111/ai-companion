@@ -17,7 +17,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 const mixRgb = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 
 /** Share of the canvas radius an unplated mark (tray, MSIX) may fill. */
-const UNPLATED_FILL = 0.47;
+const UNPLATED_FILL = 0.48;
 
 /** True when (gx, gy) lies inside the stroked arc, round caps included. */
 function inArc(arc, gx, gy) {

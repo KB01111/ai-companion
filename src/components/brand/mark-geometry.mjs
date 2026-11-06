@@ -49,13 +49,13 @@ export const GRADIENT = {
  */
 export const MARK = {
   full: {
-    extent: 28.8,
-    core: { r: 7.4, hot: 0.55 },
+    extent: 29.6,
+    core: { r: 8.2, hot: 0.55 },
     arcs: [
-      { id: "arc-inner", r: 15.4, width: 3.4, from: 195, to: 435 },
-      { id: "arc-outer", r: 23.4, width: 4.2, from: 20, to: 290 },
+      { id: "arc-inner", r: 15.8, width: 4.4, from: 195, to: 435 },
+      { id: "arc-outer", r: 23.6, width: 5.4, from: 20, to: 290 },
     ],
-    spark: { r: 5.4, orbit: 23.4, angle: 335 },
+    spark: { r: 6, orbit: 23.6, angle: 335 },
   },
   small: {
     extent: 24.8,
@@ -168,7 +168,9 @@ export function markSvg(variant = "full", { tile = false, size = 64 } = {}) {
       ? `<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${BRAND.tileTop}"/><stop offset="1" stop-color="${BRAND.tileBottom}"/></linearGradient>`
       : "");
   if (!tile) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${size}" height="${size}"><defs>${defs}</defs>${body}</svg>`;
+    // Scale about the centre so the extent fills the canvas as the unplated raster icons do.
+    const k = (0.48 * GRID) / m.extent;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${size}" height="${size}"><defs>${defs}</defs><g transform="translate(${CENTER} ${CENTER}) scale(${round(k)}) translate(${-CENTER} ${-CENTER})">${body}</g></svg>`;
   }
   // Tile mode: scale the grid so the extent fills the tile the same way the raster icon does.
   const margin = TILE.margin[variant] * GRID;

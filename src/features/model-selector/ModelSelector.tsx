@@ -103,13 +103,14 @@ export function ModelSelector() {
       type="button"
       variant="ghost"
       size="sm"
-      className="group/model-trigger no-drag h-7 max-w-[15rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-accent-foreground"
+      className="group/model-trigger no-drag h-7 max-w-[min(34rem,70vw)] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-accent-foreground"
       aria-label={`Model: ${label}. Change model`}
+      title={label}
     >
       <Cpu className="size-3.5 shrink-0" />
-      <span className="truncate">{label}</span>
+      <span className="min-w-0 truncate">{label}</span>
       {provider && (
-        <span className="hidden text-muted-foreground/70 group-hover/model-trigger:text-accent-foreground sm:inline">
+        <span className="hidden shrink-0 text-muted-foreground/70 group-hover/model-trigger:text-accent-foreground sm:inline">
           · {providerLabel(provider)}
         </span>
       )}
@@ -123,7 +124,7 @@ export function ModelSelector() {
       <PopoverContent
         align="start"
         side="top"
-        className="max-h-[calc(100vh-2rem)] w-[21rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
+        className="max-h-[calc(100vh-2rem)] w-[34rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
         {/* Mounted only while open, so its search text, tab and error start fresh every time. */}
@@ -210,10 +211,10 @@ function PickerBody({
               className="h-7 flex-1 gap-1 text-xs"
               onClick={() => setBrowsing(id)}
             >
-              {p?.label ?? id}
+              <span className="truncate">{p?.label ?? id}</span>
               <span
                 className={cn(
-                  "size-1.5 rounded-full",
+                  "size-1.5 shrink-0 rounded-full",
                   p?.hasKey ? "bg-success" : "bg-muted-foreground/40",
                 )}
                 aria-label={p?.hasKey ? "key saved" : "no key"}
@@ -245,7 +246,7 @@ function PickerBody({
             onValueChange={setTyped}
             placeholder="Search or type a model id…"
           />
-          <CommandList className="max-h-56">
+          <CommandList className="max-h-72">
             {loading && (
               <div className="flex items-center gap-2 p-3 text-xs text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin" /> Loading models…
@@ -255,13 +256,20 @@ function PickerBody({
             <CommandEmpty>No matching models.</CommandEmpty>
             <CommandGroup>
               {models.map((m) => (
-                <CommandItem key={m.id} value={m.id} onSelect={() => void choose(browsing, m.id)}>
-                  <span className="truncate">{m.name ?? m.id}</span>
-                  {m.name && (
-                    <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
-                      {m.id}
-                    </span>
-                  )}
+                <CommandItem
+                  key={m.id}
+                  value={m.id}
+                  className="items-start"
+                  onSelect={() => void choose(browsing, m.id)}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="break-words leading-snug">{m.name ?? m.id}</span>
+                    {m.name && m.name !== m.id && (
+                      <span className="break-all font-mono text-[11px] leading-snug text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
+                        {m.id}
+                      </span>
+                    )}
+                  </span>
                 </CommandItem>
               ))}
             </CommandGroup>
