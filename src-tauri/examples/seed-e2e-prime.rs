@@ -5,6 +5,8 @@ use helios_ai_lib::{
 };
 use std::{path::PathBuf, process::Command};
 
+const SAVE_FAILURE_TRIGGER: &str = "CREATE TRIGGER e2e_fail_prime_save BEFORE UPDATE ON messages WHEN NEW.status='complete' AND NEW.role='assistant' AND NEW.content_json LIKE '%UNSAVED_E2E%' BEGIN SELECT RAISE(ABORT,'owned acceptance save failure'); END";
+
 fn main() {
     let profile = PathBuf::from(helios_ai_lib::environment::read("DATA_DIR").unwrap().expect("owned profile"));
     let namespace = helios_ai_lib::environment::read_string("CREDENTIAL_NAMESPACE").unwrap().unwrap();
@@ -13,8 +15,29 @@ fn main() {
     let profile = dunce::canonicalize(profile).unwrap();
     assert_eq!(profile.parent().unwrap(), dunce::canonicalize(std::env::temp_dir()).unwrap());
     assert!(profile.file_name().unwrap().to_string_lossy().starts_with("helios-ai-e2e-"));
-    let db = Db::open(&profile.join("companion.db")).unwrap();
-    match std::env::args().nth(1).as_deref() {
+    let database = profile.join("companion.db");
+    let action = std::env::args().nth(1);
+    if action.as_deref() == Some("allow-save") {
+        // Normal startup correctly rejects our deliberately modified schema.
+        // Remove only the exact fixture trigger before using normal validation.
+        let mut conn =
+            rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let tx = conn.transaction().unwrap();
+        let sql: String = tx
+            .query_row("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='e2e_fail_prime_save'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(sql, SAVE_FAILURE_TRIGGER);
+        tx.execute_batch("DROP TRIGGER e2e_fail_prime_save;").unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+        Db::open(&database).unwrap();
+        return;
+    }
+    let db = Db::open(&database).unwrap();
+    match action.as_deref() {
         Some("seed") => {
             let binary_dir = dunce::canonicalize(std::env::args().nth(2).expect("built binary directory")).unwrap();
             let assets = binary_dir.join("prime-runtime");
@@ -22,17 +45,37 @@ fn main() {
             std::fs::create_dir(&source).unwrap();
             std::fs::write(source.join("value.py"), "def answer():\n    return 41\n").unwrap();
             std::fs::write(source.join("test_value.py"), "import importlib.util\nfrom pathlib import Path\nspec = importlib.util.spec_from_file_location('value', Path('value.py'))\nmodule = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(module)\nassert module.answer() == 42\nprint('CONTAINED_TEST_PASS')\n").unwrap();
-            std::fs::write(source.join("AGENTS.md"), "Use the private checkout. Run test_value.py after changing answer().\n").unwrap();
-            for args in [vec!["init", "--quiet"], vec!["add", "."], vec!["-c", "user.name=Owned E2E", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Committed acceptance base"]] {
+            std::fs::write(
+                source.join("AGENTS.md"),
+                "Use the private checkout. Run test_value.py after changing answer().\n",
+            )
+            .unwrap();
+            for args in [
+                vec!["init", "--quiet"],
+                vec!["add", "."],
+                vec![
+                    "-c",
+                    "user.name=Owned E2E",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    "Committed acceptance base",
+                ],
+            ] {
                 let output = Command::new(assets.join("git/bin/git.exe"))
-                    .args(args).current_dir(&source).env_clear()
+                    .args(args)
+                    .current_dir(&source)
+                    .env_clear()
                     .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
                     .env("TEMP", &source)
                     .env("TMP", &source)
                     .env("GIT_CONFIG_NOSYSTEM", "1")
                     .env("GIT_CONFIG_GLOBAL", assets.join("git/helios-empty.gitconfig"))
                     .env("GIT_TERMINAL_PROMPT", "0")
-                    .output().unwrap();
+                    .output()
+                    .unwrap();
                 assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             }
             // Source changes must not appear in the contained checkout.
@@ -44,16 +87,24 @@ fn main() {
                 ] {
                     conversations::create(conn, id, Some("openai"), Some("e2e-local-model"), workspace.as_deref())?;
                     conversations::rename(conn, id, title)?;
-                    conversations::set_model(conn, id, "openai", "e2e-local-model", &ModelSettings {context_window: Some(65536), ..Default::default()})?;
+                    conversations::set_model(
+                        conn,
+                        id,
+                        "openai",
+                        "e2e-local-model",
+                        &ModelSettings { context_window: Some(65536), ..Default::default() },
+                    )?;
                 }
                 Ok(())
-            }).unwrap();
+            })
+            .unwrap();
         }
-        Some("fail-save") => db.with(|conn| {
-            conn.execute_batch("CREATE TRIGGER e2e_fail_prime_save BEFORE UPDATE ON messages WHEN NEW.status='complete' AND NEW.role='assistant' AND NEW.content_json LIKE '%UNSAVED_E2E%' BEGIN SELECT RAISE(ABORT,'owned acceptance save failure'); END;")?;
-            Ok(())
-        }).unwrap(),
-        Some("allow-save") => db.with(|conn| { conn.execute_batch("DROP TRIGGER e2e_fail_prime_save;")?; Ok(()) }).unwrap(),
+        Some("fail-save") => db
+            .with(|conn| {
+                conn.execute_batch(SAVE_FAILURE_TRIGGER)?;
+                Ok(())
+            })
+            .unwrap(),
         Some("inspect") => {
             let rows = db.with(|conn| {
                 let mut statement = conn.prepare("SELECT r.id,r.status,p.profile_id,p.state FROM runs r LEFT JOIN prime_runtime_sessions p ON p.run_id=r.id ORDER BY r.started_at")?;

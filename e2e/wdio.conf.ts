@@ -12,10 +12,13 @@
 import { isAbsolute, join, resolve } from "node:path";
 
 const binary = resolve(
-  process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
-  process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug"
-    ? "debug/helios-ai.exe"
-    : "release/helios-ai.exe",
+  process.env.HELIOS_AI_E2E_APPLICATION ??
+    join(
+      process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
+      process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug"
+        ? "debug/helios-ai.exe"
+        : "release/helios-ai.exe",
+    ),
 );
 
 // This file is evaluated by the launcher and again by every worker. The launcher creates the

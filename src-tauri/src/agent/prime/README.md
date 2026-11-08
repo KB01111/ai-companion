@@ -176,6 +176,10 @@ The WebDriver configuration passes the same folder through
 The test checks the actual owned browser process and storage directory. Restart
 acceptance interrupts the idle owned app and verifies a fresh process identity;
 reconnecting a WebDriver session alone is insufficient for that evidence.
+Prime desktop qualification restricts executable lookup to Windows, Node and the
+test drivers, and checks that host Python and Git are unavailable through PATH.
+The kernel separately resolves its packaged Python and Git through its explicit
+environment allowlist. The launcher verifies the pinned runtime before seeding.
 Its fixtures exercise Personal approval/restart/recall, Coding isolation, private
 edits and a real contained test command, diff/application, descendant cancellation
 and failed-save retry. Provider responses are controlled local fixtures. The
@@ -183,3 +187,18 @@ separate native voice/schedule qualification uses synthetic audio devices and a
 real HTTP transcription fixture through the voice state machine and schedule
 executor; hardware, live services, installer/upgrade and power measurements remain
 separate acceptance evidence.
+
+Build local installer qualification packages with a separate application,
+registry, shortcut and upgrade identity:
+
+```powershell
+node scripts/prime-install-qualification.mjs ABSOLUTE_PREPARED_RUNTIME 0.2.3
+pnpm tauri build --debug --config src-tauri/target/prime-install-qualification/config-0.2.3.json
+```
+
+The `0.2.4` fixture removes a resource included in `0.2.3` to exercise upgrade
+cleanup. These fixture versions do not modify the app's source version. To run
+the desktop suite against the installed payload, set
+`HELIOS_AI_E2E_APPLICATION` to its absolute `helios-ai.exe` path and run the same
+`pnpm e2e --prime --debug` command. The launcher verifies that payload before
+using its managed Git, and still owns the disposable data and credential scopes.

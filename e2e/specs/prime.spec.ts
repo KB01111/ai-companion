@@ -6,11 +6,13 @@ import { PUBLIC_FIXTURE_KEY } from "../mock-provider";
 import { PRIVATE_PREFERENCE, primeProvider } from "../prime-provider";
 
 const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
-const binary = join(
-  target,
-  process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug" ? "debug" : "release",
-  "helios-ai.exe",
-);
+const binary =
+  process.env.HELIOS_AI_E2E_APPLICATION ??
+  join(
+    target,
+    process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug" ? "debug" : "release",
+    "helios-ai.exe",
+  );
 const profile = process.env.HELIOS_AI_DATA_DIR!;
 const screenshots = resolve("src-tauri/target/prime-desktop-evidence");
 const input = () => $("textarea[aria-label='Message input']");
@@ -23,9 +25,16 @@ async function exec(file: string, args: string[]) {
       file,
       args,
       { env: process.env, windowsHide: true, timeout: 30_000 },
-      (error, stdout) =>
+      (error, stdout, stderr) =>
         error
-          ? reject(new Error("Owned acceptance helper failed", { cause: error }))
+          ? reject(
+              new Error(
+                `Owned acceptance helper failed: ${(stderr || error.message).slice(0, 8192)}`,
+                {
+                  cause: error,
+                },
+              ),
+            )
           : done(stdout),
     ),
   );
@@ -170,6 +179,15 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     await windows();
     expect(await readdir(profile)).toContain("webview");
     await desktopIdentity();
+    expect(
+      (
+        await exec("powershell.exe", [
+          "-NoProfile",
+          "-Command",
+          "@(Get-Command python.exe,git.exe -CommandType Application -ErrorAction SilentlyContinue).Count",
+        ])
+      ).trim(),
+    ).toBe("0");
     await openSettings();
     const settings = $("section[aria-label='Settings']");
     await settings.$("[role='tab']=Providers").click();
@@ -267,6 +285,16 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
         .map((row) => row.toolResult)
         .join("\n"),
     ).toContain("CONTAINED_TEST_PASS");
+    const toolGroup = $("[data-slot='tool-group-root']");
+    const toolGroupTrigger = toolGroup.$("[data-slot='tool-group-trigger']");
+    if ((await toolGroupTrigger.getAttribute("aria-expanded")) !== "true")
+      await toolGroupTrigger.click();
+    const toolOutput = toolGroup.$("[data-slot='tool-group-content']");
+    const toolCardTrigger = toolOutput.$("button[aria-expanded]");
+    if ((await toolCardTrigger.getAttribute("aria-expanded")) !== "true")
+      await toolCardTrigger.click();
+    await expect(toolOutput).toHaveText(expect.stringContaining("CONTAINED_TEST_PASS"));
+    await snapshot("coding-contained-test-result");
     expect(await readFile(join(profile, "coding-source/value.py"), "utf8")).toContain("return 41");
     const dialog = await context();
     await dialog.$("button=Review changed files").click();

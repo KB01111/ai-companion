@@ -3,21 +3,32 @@ import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compatibleEnvironment } from "../scripts/environment.mjs";
 import { descendants, desktopBusy } from "../scripts/owned-processes.mjs";
+import { primePreviewConfig } from "../scripts/prime-preview-config.mjs";
+import { managedDesktopEnvironment } from "../scripts/desktop-environment.mjs";
 
 if (process.platform !== "win32") throw new Error("Release desktop E2E requires Windows");
 const environment = compatibleEnvironment(process.env);
 const nativeOnly = process.argv.includes("--native");
 const prime = process.argv.includes("--prime");
 const buildProfile = process.argv.includes("--debug") ? "debug" : "release";
-const binary = resolve(
+const builtBinary = resolve(
   process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
   buildProfile,
   "helios-ai.exe",
 );
+const application = environment.HELIOS_AI_E2E_APPLICATION;
+if (application && !isAbsolute(application)) throw new Error("E2E application must be absolute");
+const binary = realpathSync(application || builtBinary);
+if (
+  basename(binary).toLowerCase() !== "helios-ai.exe" ||
+  lstatSync(application || builtBinary).isSymbolicLink() ||
+  !lstatSync(binary).isFile()
+)
+  throw new Error("E2E requires an ordinary Helios application executable");
 if (process.argv.slice(2).some((arg) => !["--native", "--prime", "--debug"].includes(arg)))
   throw new Error("Unknown E2E launcher argument");
 function inventory() {
@@ -65,10 +76,30 @@ if (desktopBusy(inventory()))
     "Helios AI or a desktop driver started while preparing E2E; refusing shared-instance activation",
   );
 const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
+// Verify an installed payload too, before its managed Git is used to seed data.
+if (prime) primePreviewConfig(join(dirname(binary), "prime-runtime"));
+let desktopEnvironment = environment;
+if (prime) {
+  const windowsDirectory = process.env.SystemRoot;
+  if (!windowsDirectory) throw new Error("Desktop acceptance requires the Windows directory");
+  const driverBinary = execFileSync(
+    join(windowsDirectory, "System32", "where.exe"),
+    ["tauri-driver.exe"],
+    { encoding: "utf8", windowsHide: true },
+  )
+    .trim()
+    .split(/\r?\n/)[0];
+  desktopEnvironment = managedDesktopEnvironment(
+    environment,
+    process.execPath,
+    realpathSync(driverBinary),
+    windowsDirectory,
+  );
+}
 const profile = mkdtempSync(join(tmpdir(), "helios-ai-e2e-"));
 const namespace = `e2e-${randomUUID()}`;
 const isolatedEnvironment = compatibleEnvironment({
-  ...environment,
+  ...desktopEnvironment,
   HELIOS_AI_E2E_DIR: profile,
   AI_COMPANION_E2E_DIR: profile,
   HELIOS_AI_DATA_DIR: profile,
@@ -76,6 +107,7 @@ const isolatedEnvironment = compatibleEnvironment({
   HELIOS_AI_CREDENTIAL_NAMESPACE: namespace,
   AI_COMPANION_CREDENTIAL_NAMESPACE: namespace,
   HELIOS_AI_E2E_BUILD_PROFILE: buildProfile,
+  HELIOS_AI_E2E_APPLICATION: binary,
   HELIOS_AI_E2E_PRIME: prime ? "1" : "0",
   // WebView2's documented process override also isolates IndexedDB/localStorage.
   WEBVIEW2_USER_DATA_FOLDER: join(profile, "webview"),
