@@ -138,22 +138,6 @@ export const commands = {
 	resolveApproval: (approvalId: string, toolCallId: string, paramsHash: string, decision: Decision) => typedError<null, CommandError>(__TAURI_INVOKE("resolve_approval", { approvalId, toolCallId, paramsHash, decision })),
 	/**  Report the result of an interface tool the UI layer ran for the model. */
 	submitFrontendToolResult: (runId: string, toolCallId: string, outcome: FrontendToolOutcome) => typedError<null, CommandError>(__TAURI_INVOKE("submit_frontend_tool_result", { runId, toolCallId, outcome })),
-	/**
-	 *  Start a run the given harness drives (or the Rig runtime, for [`AgentHarness::Rig`]). Rust
-	 *  records which harness ran and keeps owning keys, tools, approvals, the sandbox and history.
-	 */
-	startHarnessRun: (start: HarnessStart, onEvent: Channel<AgentEvent>) => typedError<null, CommandError>(__TAURI_INVOKE("start_harness_run", { start, onEvent })),
-	/**  The tools a harness may offer the model for this run, and the model it talks to. Never keys. */
-	harnessRunInfo: (runId: string) => typedError<HarnessRunInfo, CommandError>(__TAURI_INVOKE("harness_run_info", { runId })),
-	/**  Run ONE model turn of a harness-driven run, through the provider guard and key handling. */
-	harnessTurn: (runId: string) => typedError<HarnessTurn, CommandError>(__TAURI_INVOKE("harness_turn", { runId })),
-	/**
-	 *  Run ONE tool call of a harness-driven run through the registry, approval gate (bound to the
-	 *  parameter hash), sandbox and audit trail.
-	 */
-	harnessTool: (runId: string, toolCallId: string, toolName: string, args: Value) => typedError<HarnessToolResult, CommandError>(__TAURI_INVOKE("harness_tool", { runId, toolCallId, toolName, args })),
-	/**  End a harness-driven run: persist the finished turn into history and emit the terminal event. */
-	harnessFinish: (runId: string, outcome: HarnessOutcome) => typedError<null, CommandError>(__TAURI_INVOKE("harness_finish", { runId, outcome })),
 };
 
 /** Events */
@@ -217,16 +201,6 @@ export type AgentEventPayload = { type: "run.started"; assistantMessageId: strin
 paramsHash: string; preview: ApprovalPreview; expiresAt: number } | 
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
 { type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string; result?: Value | null } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
-
-/**  The agent harness that drives a run: how turns, tool calls and recovery are orchestrated. */
-export type AgentHarness = 
-/**
- *  Pi Durable: the default runtime. Runs are checkpointed so an interrupted turn can be
- *  recovered instead of lost.
- */
-"piDurable" | 
-/**  The Rust "rig" agent runtime: the in-process loop that owns history, tools and approvals. */
-"rig";
 
 export type AgentObservation = {
 	ownerWindow: string,
@@ -302,7 +276,6 @@ export type AppSettings = {
 	sandboxBackend?: SandboxBackendChoice,
 	/**  Whether the assistant may offer the web search and extract tools to the model. */
 	webSearchEnabled?: boolean,
-	agentHarness?: AgentHarness,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -571,63 +544,6 @@ export type FrontendToolSpec = {
 };
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
-
-/**  How the harness says the run ended. */
-export type HarnessOutcome = {
-	kind: HarnessOutcomeKind,
-	finishReason: string | null,
-	message: string | null,
-};
-
-export type HarnessOutcomeKind = "completed" | "cancelled" | "failed";
-
-export type HarnessRunInfo = {
-	provider: string,
-	model: string,
-	tools: HarnessToolSpec[],
-};
-
-/**
- *  A run whose agent loop `harness` drives. `seed_parts` carries what an earlier attempt of the
- *  same assistant message already produced, so a run recovered after a restart keeps its context.
- */
-export type HarnessStart = {
-	request: StartRunRequest,
-	harness: AgentHarness,
-	seedParts?: MessagePart[],
-};
-
-export type HarnessToolCall = {
-	id: string,
-	name: string,
-	arguments: Value,
-};
-
-export type HarnessToolResult = {
-	isError: boolean,
-	/**  The text the model should see, already bounded. */
-	content: string,
-};
-
-/**
- *  One tool the harness may offer the model. Interface tools run in the webview but are still
- *  executed through [`AgentRuntime::harness_tool`], which waits for the UI's answer.
- */
-export type HarnessToolSpec = {
-	name: string,
-	description: string,
-	parameters: Value,
-	interface: boolean,
-};
-
-/**  What one model turn produced. The text was already streamed to the UI as `message.delta`. */
-export type HarnessTurn = {
-	finishReason: string,
-	text: string,
-	toolCalls: HarnessToolCall[],
-	inputTokens: number | null,
-	outputTokens: number | null,
-};
 
 export type ImageRequest = {
 	prompt: string,
@@ -934,7 +850,6 @@ export type SettingsPatch = {
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	webSearchEnabled?: boolean | null,
-	agentHarness?: AgentHarness | null,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,

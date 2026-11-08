@@ -159,7 +159,7 @@ impl AgentRuntime {
         match harness {
             AgentHarness::Rig => self.start_run_owned(req, sink, owner).await,
             AgentHarness::PiDurable => {
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 if self.native_prime_available() {
                     return Err(AppError::Security("Legacy interrupted runs are available for inspection. Continuing starts a fresh Prime run without replaying prior actions.".into()));
                 }

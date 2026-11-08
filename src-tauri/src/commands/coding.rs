@@ -1,5 +1,5 @@
 //! Native user actions only. No checkout publication or model tool entry points.
-#[cfg(not(feature = "prime-runtime-preview"))]
+#[cfg(not(feature = "prime-runtime"))]
 use crate::error::AppError;
 use crate::{
     agent::runtime::AgentRuntime,
@@ -18,9 +18,9 @@ pub async fn get_coding_workspace_state(
     runtime: State<'_, AgentRuntime>,
     conversation_id: String,
 ) -> CmdResult<CodingWorkspaceState> {
-    #[cfg(feature = "prime-runtime-preview")]
+    #[cfg(feature = "prime-runtime")]
     let available = runtime.native_prime_available();
-    #[cfg(not(feature = "prime-runtime-preview"))]
+    #[cfg(not(feature = "prime-runtime"))]
     let available = {
         let _ = runtime;
         false
@@ -36,11 +36,11 @@ pub async fn prepare_coding_workspace(
     conversation_id: String,
     replacement: Option<CodingWorkspaceReplacement>,
 ) -> CmdResult<String> {
-    #[cfg(feature = "prime-runtime-preview")]
+    #[cfg(feature = "prime-runtime")]
     return Ok(runtime
         .prepare_coding_checkout_owned(conversation_id, replacement, Some(super::capabilities::observer(app)))
         .await?);
-    #[cfg(not(feature = "prime-runtime-preview"))]
+    #[cfg(not(feature = "prime-runtime"))]
     {
         let _ = (app, runtime, conversation_id, replacement);
         Err(AppError::NotConfigured("Install a Helios build with the native Coding runtime.".into()).into())
@@ -54,9 +54,9 @@ pub async fn preview_coding_patch(
     conversation_id: String,
     workspace_id: String,
 ) -> CmdResult<PatchReview> {
-    #[cfg(feature = "prime-runtime-preview")]
+    #[cfg(feature = "prime-runtime")]
     return Ok(runtime.preview_coding_patch(conversation_id, workspace_id).await?);
-    #[cfg(not(feature = "prime-runtime-preview"))]
+    #[cfg(not(feature = "prime-runtime"))]
     {
         let _ = (runtime, conversation_id, workspace_id);
         Err(AppError::NotConfigured("Install a Helios build with the native Coding runtime.".into()).into())
@@ -73,7 +73,7 @@ pub async fn apply_coding_patch(
     expected_revision: i64,
     review_hash: String,
 ) -> CmdResult<String> {
-    #[cfg(feature = "prime-runtime-preview")]
+    #[cfg(feature = "prime-runtime")]
     return Ok(runtime
         .apply_coding_patch_owned(
             conversation_id,
@@ -83,7 +83,7 @@ pub async fn apply_coding_patch(
             Some(super::capabilities::observer(app)),
         )
         .await?);
-    #[cfg(not(feature = "prime-runtime-preview"))]
+    #[cfg(not(feature = "prime-runtime"))]
     {
         let _ = (app, runtime, conversation_id, workspace_id, expected_revision, review_hash);
         Err(AppError::NotConfigured("Install a Helios build with the native Coding runtime.".into()).into())

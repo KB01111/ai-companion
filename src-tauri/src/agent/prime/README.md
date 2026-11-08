@@ -1,8 +1,9 @@
-# Contained Prime adapter (internal preview)
+# Contained Prime adapter
 
-`prime-runtime-preview` selects the vendored `pa-core/embedded-host` build. The
-default production build does not select it. A build with the preview feature
-uses the same Rust dispatcher for chat, companion, voice and scheduled work.
+`prime-runtime` selects the vendored `pa-core/embedded-host` build and is enabled
+by default on the primary candidate. One Rust dispatcher handles chat, companion,
+voice, configured schedules and subagents. Normal Tauri commands prepare the
+locked assets at build time; missing or changed installed assets fail closed.
 No Python/uv provisioning,
 ambient interpreter/shell discovery, automatic package-source resolution,
 provider-key forwarding, or PID-based orphan cleanup is compiled into the kernel

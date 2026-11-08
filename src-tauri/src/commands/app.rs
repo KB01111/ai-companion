@@ -116,7 +116,7 @@ pub fn get_app_info(
         shortcut: shortcuts.status(),
         updater_configured: cfg!(feature = "updater")
             && crate::update_auth::ServiceConfig::embedded().is_ok_and(|c| c.configured()),
-        native_prime: cfg!(all(windows, feature = "prime-runtime-preview")),
+        native_prime: cfg!(all(windows, feature = "prime-runtime")),
     })
 }
 

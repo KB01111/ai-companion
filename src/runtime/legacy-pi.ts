@@ -1,5 +1,5 @@
 /** Inspection only. Importing this module never opens storage or loads the old harness. */
-export interface LegacyPiRecord {
+interface LegacyPiRecord {
   label: string;
   raw: string;
 }

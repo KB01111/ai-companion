@@ -14,7 +14,6 @@ pub(super) struct SessionPolicy {
     pub system: String,
     pub tools: tools::ToolSet,
     pub python_allowed: bool,
-    pub commands_allowed: bool,
     pub executions: Arc<ExecutionBudget>,
     pub namespace: Option<String>,
     pub children: Option<children::Host>,
@@ -26,7 +25,6 @@ pub(super) struct OwnedSession {
     model: pa_types::ai::Model,
     provider: Arc<PrimeProvider>,
     compact_requested: Arc<AtomicBool>,
-    pub commands: Arc<contained_commands::ContainedCommandRunner>,
     pub python_state: Arc<python_state::PythonStateSession>,
     idle: tokio::sync::Mutex<Option<python_state::IdleOwner>>,
 }
@@ -45,14 +43,6 @@ impl OwnedSession {
             policy.shared.clone(),
             namespace,
             policy.model.context_window,
-        );
-        let commands = contained_commands::ContainedCommandRunner::new(
-            policy.shared.clone(),
-            context.clone(),
-            policy.executions.clone(),
-            policy.commands_allowed,
-            false,
-            policy.namespace.clone(),
         );
         let host_tools = policy.tools.definitions(context.clone(), policy.executions.clone(), policy.namespace.clone());
         let authority = HostAuthority::new(
@@ -177,7 +167,6 @@ impl OwnedSession {
             model: policy.model,
             provider: policy.provider,
             compact_requested,
-            commands,
             python_state,
             idle: tokio::sync::Mutex::new(Some(idle)),
         })

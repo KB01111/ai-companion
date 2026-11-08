@@ -1,12 +1,10 @@
 //! The agent runtime: runs a conversation turn to completion, independent of any UI.
 //!
-//! The model loop itself is Rig's: [`rig_agent`] streams a completion, validates and dispatches the
-//! tool calls the model emits, feeds results back, and repeats until the model is done. This
-//! module wraps one such Rig run with what Rig deliberately leaves to the host:
+//! Prime owns the model loop, compaction and recursive agents. Helios resolves authority
+//! before admission and owns the boundaries around that loop:
 //!
-//! * **Tools** are exposed to Rig as `DynamicTool`s whose bodies go through our two-phase
-//!   (prepare → approve → execute) pipeline, so a human decision gates every sensitive call.
-//! * **Events** from Rig's stream (and from the tool bodies) are translated into the app's
+//! * **Tools** use explicit call IDs and the shared prepare, approve and execute broker.
+//! * **Events** from Prime (and from the tool bodies) are translated into the app's
 //!   versioned [`AgentEvent`] protocol.
 //! * **Persistence** of the user message, assistant checkpoints, run state and the audit trail.
 //! * **Cancellation, retries and shutdown.**
@@ -17,9 +15,10 @@ mod approval_policy;
 mod broker;
 #[cfg(test)]
 mod broker_tests;
-#[cfg(all(windows, feature = "prime-runtime-preview"))]
+#[cfg(all(windows, feature = "prime-runtime"))]
 mod coding;
 pub mod context_budget;
+#[cfg(test)]
 mod external;
 pub mod frontend;
 pub mod history;
@@ -27,7 +26,7 @@ pub mod jobs;
 pub mod observation;
 #[cfg(all(test, windows))]
 mod pdf_tests;
-#[cfg(all(windows, feature = "prime-runtime-preview"))]
+#[cfg(all(windows, feature = "prime-runtime"))]
 mod prime;
 mod profiles;
 pub mod reasoning;
@@ -41,7 +40,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
 use futures_util::StreamExt;
+#[cfg(test)]
 use rig_agent::{
     agent::{
         AgentBuilder, AgentHook, CompletionCallAction, CompletionCallEvent, DispatchAction, DispatchEvent, HookContext,
@@ -50,14 +51,14 @@ use rig_agent::{
     run::{patch::RequestPatch, PromptError},
     tool::{DynamicTool, ToolExecutionError, ToolOutput},
 };
+#[cfg(test)]
 use rig_core::{
     completion::FinishReason as RigFinish,
     effect::{EffectId, EffectKind},
-    message::{AssistantContent, Message, ToolName},
-    operation::Completion,
+    message::{AssistantContent, ToolName},
     streaming::{Item, StreamEvent},
-    DynModel,
 };
+use rig_core::{message::Message, operation::Completion, DynModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
@@ -65,6 +66,7 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use self::broker::BrokerError;
+#[cfg(test)]
 pub use self::external::{
     HarnessOutcome, HarnessOutcomeKind, HarnessRunInfo, HarnessToolCall, HarnessToolResult, HarnessToolSpec,
     HarnessTurn,
@@ -75,8 +77,8 @@ use super::{
     permissions::{ApprovalError, ApprovalManager, ApprovalState, Decision},
     providers::{
         endpoint_overrides,
-        guard::{GuardConfig, GuardError, ProviderGuard, ProviderHealth},
-        ProviderError, ProviderErrorKind, ProviderHandle, ProviderId,
+        guard::{GuardConfig, ProviderGuard, ProviderHealth},
+        ProviderError, ProviderHandle, ProviderId,
     },
     tools::{Gate, Prepared, Tool, ToolContext, ToolError, ToolRegistry},
 };
@@ -95,6 +97,8 @@ use crate::{
 };
 
 pub type Observer = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
+#[cfg(test)]
+use super::providers::{guard::GuardError, ProviderErrorKind};
 
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
@@ -650,7 +654,7 @@ struct Inner {
     closing_temporary: Mutex<HashSet<String>>,
     changing_profiles: Mutex<HashSet<crate::storage::agent_profiles::AgentProfileId>>,
     vectors: Mutex<Option<Arc<crate::vector::VectorStore>>>,
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     prime_installation: Mutex<Option<Arc<coding::PrimeInstallation>>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
@@ -658,7 +662,8 @@ struct Inner {
     early_cancels: Mutex<VecDeque<(String, Instant)>>,
     /// Frontend tool calls waiting for the webview to report a result.
     frontend_waiters: Mutex<HashMap<FrontendKey, oneshot::Sender<FrontendToolOutcome>>>,
-    /// Runs whose agent loop an external harness drives (see [`external`]).
+    #[cfg(test)]
+    /// Reference harness runs used only by contract tests.
     external: Mutex<HashMap<String, Arc<external::ExternalRun>>>,
     observations: Arc<Mutex<HashMap<String, observation::ActiveRunSnapshot>>>,
     #[cfg(test)]
@@ -809,13 +814,14 @@ impl AgentRuntime {
                 closing_temporary: Mutex::new(HashSet::new()),
                 changing_profiles: Mutex::new(HashSet::new()),
                 vectors: Mutex::new(None),
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 prime_installation: Mutex::new(None),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
                 early_cancels: Mutex::new(VecDeque::new()),
                 frontend_waiters: Mutex::new(HashMap::new()),
+                #[cfg(test)]
                 external: Mutex::new(HashMap::new()),
                 observations: Arc::new(Mutex::new(HashMap::new())),
                 #[cfg(test)]
@@ -1062,11 +1068,11 @@ impl AgentRuntime {
         self.inner
             .db
             .call(move |c| {
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 let checkpoints = crate::storage::prime_sessions::conversation_checkpoint_ids(c, &id)?;
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 let mut coding_removals = Vec::new();
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 if let Some(profile) = c.path().and_then(|path| std::path::Path::new(path).parent()) {
                     let parent = profile.join("coding-workspaces");
                     if parent.try_exists()? {
@@ -1083,7 +1089,7 @@ impl AgentRuntime {
                     }
                 }
                 conversations::delete(c, &id)?;
-                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                #[cfg(all(windows, feature = "prime-runtime"))]
                 for removal in coding_removals {
                     removal.commit().map_err(|error| AppError::Internal(format!("Coding cleanup failed: {error}")))?;
                 }
@@ -1091,7 +1097,7 @@ impl AgentRuntime {
                     c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf)
                 {
                     crate::storage::assets::cleanup(c, &profile)?;
-                    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                    #[cfg(all(windows, feature = "prime-runtime"))]
                     crate::agent::prime::checkpoint_lifecycle::remove_deleted(c, &profile, checkpoints)
                         .map_err(|error| AppError::Internal(format!("Prime checkpoint cleanup failed: {error}")))?;
                 }
@@ -1355,13 +1361,24 @@ impl AgentRuntime {
         owner: &str,
         parent: Option<&jobs::JobContext>,
     ) -> AppResult<()> {
-        let driver = RunDriver::Rig;
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
-        let driver = if self.native_prime_available() { RunDriver::InstalledPrime } else { driver };
-        self.start_run_inner(req, sink, owner, parent, driver).await
+        #[cfg(all(windows, feature = "prime-runtime"))]
+        {
+            #[cfg(test)]
+            if !self.native_prime_available() {
+                return self.start_run_inner(req, sink, owner, parent, RunDriver::Rig).await;
+            }
+            return self.start_run_inner(req, sink, owner, parent, RunDriver::InstalledPrime).await;
+        }
+        #[cfg(all(test, not(all(windows, feature = "prime-runtime"))))]
+        return self.start_run_inner(req, sink, owner, parent, RunDriver::Rig).await;
+        #[cfg(all(not(test), not(all(windows, feature = "prime-runtime"))))]
+        Err(AppError::NotConfigured(
+            "This build does not include the Windows Prime runtime. Install a compatible Helios build.".into(),
+        ))
     }
 
     /// Every driver uses the same admission, ownership, broker and save pipeline.
+    #[cfg(any(test, all(windows, feature = "prime-runtime")))]
     async fn start_run_inner(
         &self,
         mut req: StartRunRequest,
@@ -1370,7 +1387,7 @@ impl AgentRuntime {
         parent: Option<&jobs::JobContext>,
         driver: RunDriver,
     ) -> AppResult<()> {
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let mut driver = driver;
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
@@ -1438,7 +1455,7 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let coding_workspace_lease = if matches!(&driver, RunDriver::InstalledPrime) {
             let (config, checkout) = self.installed_prime_turn(&req, parent).await?;
             driver = RunDriver::Prime(config);
@@ -1451,7 +1468,7 @@ impl AgentRuntime {
         native.push("propose_memory");
         native.extend(["generate_image", "edit_image", "run_python_analysis"]);
         native.extend(super::tools::automation::NAMES);
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         if matches!(&driver, RunDriver::Prime(_)) {
             native.push(pa_types::ai::PYTHON_TOOL_NAME);
         }
@@ -1495,14 +1512,14 @@ impl AgentRuntime {
         let model =
             ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
                 .completion_model(&model_name);
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let prime_provider_route = super::tools::hash_params(&serde_json::json!({
             "provider": provider_id.as_str(),
             "model": model_name,
             "endpoint": endpoints.get(provider_id.as_str()).map(String::as_str).unwrap_or_else(|| provider_id.default_endpoint()),
             "credentialEpoch": credential_epochs.get(provider_id.as_str()),
         }));
-        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
         let _ = credential_epochs;
         let native_audio = crate::audio_input::native_route(
             provider_id,
@@ -1519,7 +1536,7 @@ impl AgentRuntime {
         })?;
 
         let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let workspace = match &mut driver {
             RunDriver::Prime(config) => {
                 config.profile_id = _profile_policy.id.as_str().into();
@@ -1606,7 +1623,7 @@ impl AgentRuntime {
                         },
                     )?;
                     audit::run_started(&tx, &run_id, &conv_id, &assistant_id, &provider_name, &model_label)?;
-                    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                    #[cfg(all(windows, feature = "prime-runtime"))]
                     if let Some(checkout) = coding_workspace_lease {
                         crate::storage::coding_workspaces::attach_run(&tx,&checkout,&run_id)?;
                     }
@@ -1634,7 +1651,7 @@ impl AgentRuntime {
 
         let workspace_display = workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned());
         let advertise_file_tools = !inner.tools.all().is_empty();
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let advertise_file_tools = advertise_file_tools && !matches!(&driver, RunDriver::Prime(_));
         let mut system_tokens = context_budget::system_tokens(
             Some(assembly.instructions.as_str()),
@@ -1658,7 +1675,7 @@ impl AgentRuntime {
         let workspace_access = self.workspace_access(&conversation.id);
         let workspace_generation = *workspace_access.read().await;
         let approval_policy = approval_policy::RunApprovalPolicy::review_each_action();
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let approval_policy = match &driver {
             RunDriver::Prime(config) => approval_policy::RunApprovalPolicy::contained(
                 _profile_policy.approval_mode,
@@ -1701,15 +1718,16 @@ impl AgentRuntime {
         });
         let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         let task = RunTask {
-            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            #[cfg(all(windows, feature = "prime-runtime"))]
             prime_provider_route,
-            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            #[cfg(all(windows, feature = "prime-runtime"))]
             prime_prompt_context: prime::PromptContext {
                 workspace: workspace_display,
                 file_tools: advertise_file_tools,
                 app_sections,
             },
             reasoning,
+            #[cfg(test)]
             summarized_messages: 0,
             shared,
             provider_id,
@@ -1731,17 +1749,19 @@ impl AgentRuntime {
             native_audio,
         };
         match driver {
-            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            #[cfg(all(windows, feature = "prime-runtime"))]
             RunDriver::InstalledPrime => unreachable!("Installed Prime is resolved before run registration"),
+            #[cfg(test)]
             RunDriver::Rig => {
                 tokio::spawn(task.execute());
             }
+            #[cfg(test)]
             RunDriver::Pi(seed) => {
                 let run = external::ExternalRun::new();
                 inner.external.lock().unwrap().insert(task.shared.run_id.clone(), run.clone());
                 tokio::spawn(task.execute_external(run, seed, "piDurable"));
             }
-            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            #[cfg(all(windows, feature = "prime-runtime"))]
             RunDriver::Prime(config) => {
                 tokio::spawn(task.execute_prime(config));
             }
@@ -1759,6 +1779,7 @@ struct RunState {
     seq: u32,
     parts: Vec<MessagePart>,
     usage: Usage,
+    #[cfg(test)]
     output_tokens: u32,
     proposed: HashSet<String>,
     claimed_calls: HashSet<String>,
@@ -1784,6 +1805,7 @@ impl RunState {
     }
 }
 
+#[cfg(test)]
 struct RigDispatchCall {
     call_id: String,
     name: String,
@@ -1793,8 +1815,10 @@ struct RigDispatchCall {
 /// One legacy driver attempt owns its mapping, so a retired bus cannot claim
 /// an equal numeric effect ID minted by a later attempt.
 #[derive(Default)]
+#[cfg(test)]
 struct RigCallMap(Mutex<HashMap<EffectId, RigDispatchCall>>);
 
+#[cfg(test)]
 impl From<BrokerError> for ToolExecutionError {
     fn from(error: BrokerError) -> Self {
         match error {
@@ -1860,6 +1884,7 @@ impl Drop for ActiveToolGuard {
     }
 }
 
+#[cfg(test)]
 impl RigCallMap {
     fn record(&self, effect: EffectId, id: &str, name: &str, args: &str) -> Result<(), String> {
         if id.is_empty() || id.len() > 200 {
@@ -1973,6 +1998,7 @@ impl RunShared {
         self.state.lock().unwrap().parts.clone()
     }
 
+    #[cfg(test)]
     fn produced_output(&self) -> bool {
         self.state.lock().unwrap().produced_output
     }
@@ -2024,6 +2050,7 @@ impl RunShared {
 }
 
 /// Binds Rig's exact served effect to its originating tool call before dispatch.
+#[cfg(test)]
 struct RunHook {
     shared: Arc<RunShared>,
     rig_calls: Arc<RigCallMap>,
@@ -2036,6 +2063,7 @@ struct RunHook {
     context_error: Arc<Mutex<Option<String>>>,
 }
 
+#[cfg(test)]
 impl AgentHook for RunHook {
     async fn on_completion_call(&self, _ctx: &HookContext, event: CompletionCallEvent<'_>) -> CompletionCallAction {
         match context_budget::bounded_for_model(
@@ -2090,24 +2118,28 @@ enum Outcome {
 }
 
 enum RunDriver {
+    #[cfg(test)]
     Rig,
+    #[cfg(test)]
     Pi(Vec<MessagePart>),
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     Prime(prime::PrimePreviewConfig),
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     InstalledPrime,
 }
 
+#[cfg(test)]
 enum Attempt {
     Done(Outcome),
     Failed(AppError),
 }
 
 struct RunTask {
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     prime_provider_route: String,
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     prime_prompt_context: prime::PromptContext,
+    #[cfg(test)]
     summarized_messages: usize,
     reasoning: Option<String>,
     allowed_tools: Option<Vec<String>>,
@@ -2126,6 +2158,7 @@ struct RunTask {
     native_audio: bool,
 }
 
+#[cfg(test)]
 fn finish_label(f: Option<&RigFinish>) -> String {
     match f {
         Some(RigFinish::Length) => "length".into(),
@@ -2137,6 +2170,7 @@ fn finish_label(f: Option<&RigFinish>) -> String {
 }
 
 impl RunTask {
+    #[cfg(test)]
     async fn execute(mut self) {
         // Freeze exactly the preset-filtered definitions used by registration and every budget round.
         self.registered_tools = self.collect_native_tools();
@@ -2155,6 +2189,7 @@ impl RunTask {
         self.finish(outcome).await;
     }
 
+    #[cfg(test)]
     async fn prepare_context(&mut self) -> AppResult<()> {
         self.prepare_visual_context().await?;
         crate::audio_input::validate_messages(&self.history, self.native_audio)?;
@@ -2234,6 +2269,7 @@ impl RunTask {
         ))
     }
 
+    #[cfg(test)]
     async fn prepare_visual_context(&mut self) -> AppResult<()> {
         self.prepare_visual_context_with(None).await
     }
@@ -2362,6 +2398,7 @@ impl RunTask {
         Ok(())
     }
 
+    #[cfg(test)]
     fn fixed_tokens(&self) -> u64 {
         let native = self
             .registered_tools
@@ -2391,6 +2428,7 @@ impl RunTask {
     /// provider guard sits around this: it paces runs up front and records each attempt's outcome
     /// in the provider's circuit breaker. A cancelled attempt that never reached the provider is
     /// recorded as an ordinary non-failure; that is rare and errs towards staying closed.
+    #[cfg(test)]
     async fn drive(&self) -> Outcome {
         let cfg = self.shared.inner.config.clone();
         let token = self.shared.token.clone();
@@ -2538,6 +2576,7 @@ impl RunTask {
         });
         tools
     }
+    #[cfg(test)]
     fn build_tools(&self, rig_calls: &Arc<RigCallMap>) -> Vec<DynamicTool> {
         let available = &self.registered_tools;
         let native = available.iter().filter_map(|tool| {
@@ -2587,6 +2626,7 @@ impl RunTask {
         native.chain(interface).collect()
     }
 
+    #[cfg(test)]
     async fn run_agent(&self) -> Attempt {
         let s = &self.shared;
         let cfg = &s.inner.config;
@@ -2725,23 +2765,24 @@ impl RunTask {
         )
     }
 
+    #[cfg(test)]
     async fn finish(&self, outcome: Outcome) {
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         self.finish_inner(outcome, None).await;
-        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
         self.finish_inner(outcome).await;
     }
 
     async fn finish_inner(
         &self,
         outcome: Outcome,
-        #[cfg(all(windows, feature = "prime-runtime-preview"))] mut prime: Option<prime::PrimeFinalization>,
+        #[cfg(all(windows, feature = "prime-runtime"))] mut prime: Option<prime::PrimeFinalization>,
     ) {
         let s = &self.shared;
         s.token.cancel();
         s.inner.approvals.cancel_run(&s.run_id);
         s.drain_native_work().await;
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         if let Some(prime) = prime.as_mut().filter(|prime| prime.execution_drained) {
             prime.capture_coding(&s.db, &s.run_id).await;
         }
@@ -2779,14 +2820,14 @@ impl RunTask {
         };
 
         let msg = s.assistant_message(status, stop_reason, error.clone());
-        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
         let coding_execution_drained = false;
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let coding_execution_drained =
             prime.as_ref().is_some_and(|prime| prime.execution_drained && !prime.coding_state_failed);
-        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
         let coding_state = None;
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         let coding_state = prime.as_ref().and_then(|prime| prime.coding_state.clone());
         let pending = PendingSave {
             result: UnsavedRun { run_id: s.run_id.clone(), message: msg, error: String::new() },
@@ -2797,7 +2838,7 @@ impl RunTask {
         };
         let saved = retain_final(&s.inner, pending).await;
         let failed_save = saved.is_err();
-        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        #[cfg(all(windows, feature = "prime-runtime"))]
         if let Some(prime) = prime {
             let runtime = prime.runtime.clone();
             let notice =
@@ -2860,6 +2901,7 @@ impl RunTask {
         s.inner.approvals.forget_run(&s.run_id);
         s.inner.frontend_waiters.lock().unwrap().retain(|(run, _), _| run != &s.run_id);
         s.inner.runs.lock().unwrap().remove(&s.run_id);
+        #[cfg(test)]
         s.inner.external.lock().unwrap().remove(&s.run_id);
     }
 }

@@ -46,6 +46,29 @@ with console-only classification and redirected I/O. Its separate source patch,
 
 ## Build preparation
 
+Normal Windows development and packaging use `pnpm tauri dev`, `pnpm tauri build`
+or `pnpm tauri bundle`. These prepare and verify the dedicated runtime before
+invoking Tauri. `pnpm prime:prepare` performs only preparation and writes
+`src-tauri/target/prime-build.json`; `HELIOS_PRIME_BUILD_RUNTIME` can select an
+already prepared directory, which is checked against every compiled file pin.
+
+`assemble_distribution.py` downloads the official core ZIP, PowerShell ZIP and
+33 locked wheels using the explicit URLs, sizes and SHA256 values in
+`runtime-distribution.lock.json`. It copies 23 repository resources and 45 native
+overlays from `runtime-overlays.zip`, including Git/zlib source archives and
+licences. The overlays are the outputs of the source recipes below; their
+individual pins remain in `src-tauri/prime-runtime.lock.json` and the composition
+locks. The distribution lock also binds the exact payload-manifest digest.
+Preparation validates all archive paths and publishes a new directory only
+after all 1,869 payload files match. Nothing is downloaded by the installed app.
+
+The normal build bootstraps its build-only interpreter from the existing pinned
+CPython ZIP and needs no user-installed Python, Git Bash, or native overlay
+compiler caches. Downloads are cached by SHA256. The standalone assembler's
+`--offline` mode requires those archives to be present and still verifies them.
+
+### Rebuilding native overlays
+
 Use the existing verified source directories under `src-tauri/target` when
 resuming. Do not overwrite a source checkout or candidate. On a clean builder,
 clone the repositories above at the exact revisions into `cpython-prime`,
@@ -98,7 +121,8 @@ generated `src-tauri/prime-runtime.lock.json` becomes **compiled** authority;
 never replace it from an installed receipt. Await preparation completion before
 compiling. Preview configuration verifies every package byte again, selects the
 optional Cargo feature, and maps the whole tree to `$RESOURCE/prime-runtime`.
-Default production builds do not enable Prime.
+The primary Windows build enables `prime-runtime` by default. The historical
+`prime-runtime-preview` feature name is an alias for qualification scripts.
 
 Preparation validates canonical Windows-safe paths and source/destination
 containment before copying any manifest member. Its focused tests exercise

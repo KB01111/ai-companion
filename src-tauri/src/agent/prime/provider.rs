@@ -262,6 +262,7 @@ impl PrimeProvider {
         }
     }
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     pub(crate) fn new(
         context: Arc<PrimeRunContext>,
         handle: ProviderHandle,

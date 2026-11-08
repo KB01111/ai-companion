@@ -54,7 +54,10 @@ provenance for react-remove-scroll-bar 2.3.8 and use-composed-ref 1.4.0; see
 ## Real providers and sandbox
 
 Development opts in with `HELIOS_AI_LIVE_PROVIDERS=1` and
-`cargo test --test live_providers -- --ignored` from src-tauri. It can incur provider charges.
+`cargo test --lib live_provider_contract_tests::real_provider_matrix -- --ignored` from src-tauri.
+Run `pnpm prime:prepare` first and set `HELIOS_PRIME_MXC_TEST_ROOT` to the verified resource
+directory recorded in `src-tauri/target/prime-build.json`. The matrix uses file-backed disposable
+profiles and asserts Prime provider accounting. It can incur provider charges.
 Provide `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `LOCAL_API_KEY` (may be empty
 for an unauthenticated local model), and `OPENAI_MODEL`, `ANTHROPIC_MODEL`, `OPENROUTER_MODEL`,
 `LOCAL_MODEL`, `LOCAL_ENDPOINT`. Release preparation requires all four through the actual

@@ -11,6 +11,8 @@ try {
     # No hash or asset path from an installed receipt is trusted.
     & node scripts/prime-preview-config.mjs $config $packageRoot
     if ($LASTEXITCODE -ne 0) { throw 'Prime assets differ from the compiled candidate' }
+    & (Join-Path $packageRoot 'python.exe') -I -B -c "import sys, unittest; sys.path.insert(0, 'tools/prime-compatibility'); result = unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromNames(['test_prepare_runtime', 'test_assemble_distribution'])); sys.exit(not result.wasSuccessful())"
+    if ($LASTEXITCODE -ne 0) { throw 'Prime build preparation regressions failed' }
     # Host unit tests replace every subprocess. Actual executable checks follow under MXC.
     & (Join-Path $packageRoot 'python.exe') -I -B tools/prime-compatibility/test_contained_commands.py
     if ($LASTEXITCODE -ne 0) { throw 'Prime contained command wrapper regressions failed' }

@@ -71,7 +71,7 @@ export function primePreviewConfig(
   if (expected.size)
     throw new Error("Missing Prime assets: " + [...expected.keys()].slice(0, 3).join(", "));
   return {
-    build: { features: ["prime-runtime-preview"] },
+    build: { features: ["prime-runtime"] },
     bundle: { resources: { [root.replaceAll("\\", "/") + "/"]: "prime-runtime/" } },
   };
 }

@@ -4,18 +4,15 @@ import { nativePrimeRuntime } from "./native-runtime";
 interface RuntimeBootstrap {
   native: boolean;
   info: () => Promise<{ nativePrime: boolean }>;
-  loadLegacy: () => Promise<void>;
 }
 
 export async function initializeNativeRuntime(
   deps: RuntimeBootstrap = {
     native: hasNativeBackend(),
     info: api.getAppInfo,
-    loadLegacy: async () => {
-      (await import("./harness/pi/register")).registerPiHarness();
-    },
   },
 ): Promise<void> {
+  nativePrimeRuntime.set(false);
   if (!deps.native) return;
   const info = await deps.info();
   if (typeof info.nativePrime !== "boolean") {
@@ -23,6 +20,10 @@ export async function initializeNativeRuntime(
       "The native runtime and app interface are incompatible. Restart or reinstall this Helios build.",
     );
   }
-  nativePrimeRuntime.set(info.nativePrime);
-  if (!info.nativePrime) await deps.loadLegacy();
+  if (!info.nativePrime) {
+    throw new Error(
+      "Prime runtime is unavailable in this build. Install a compatible Helios build.",
+    );
+  }
+  nativePrimeRuntime.set(true);
 }

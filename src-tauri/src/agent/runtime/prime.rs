@@ -10,6 +10,9 @@ use crate::agent::{
 use pa_core::{ExecuteFuture, PythonExecutionBody, PythonToolHost, ToolExecutionResult};
 use std::path::PathBuf;
 mod children;
+// Refinement gates and executable skill discovery are disabled by embedded-host.
+// Retain the standalone policy qualification without shipping an unused command lane.
+#[cfg(test)]
 mod contained_commands;
 mod installed;
 mod python_state;
@@ -41,6 +44,7 @@ pub(crate) struct PrimePreviewConfig {
 }
 
 impl AgentRuntime {
+    #[cfg(test)]
     pub(crate) async fn start_prime_preview_owned(
         &self,
         request: StartRunRequest,
@@ -250,10 +254,6 @@ impl RunTask {
                 .allowed_tools
                 .as_ref()
                 .is_none_or(|names| names.iter().any(|name| name == pa_types::ai::PYTHON_TOOL_NAME)),
-            commands_allowed: self
-                .allowed_tools
-                .as_ref()
-                .is_none_or(|names| names.iter().any(|name| name == "run_sandboxed_command")),
             executions: crate::agent::prime::host::ExecutionBudget::new(
                 context.identity().budget_id.clone(),
                 execution_limit,

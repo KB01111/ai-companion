@@ -5,6 +5,7 @@ description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.95"
 publish = false
+autotests = false
 license = "MIT"
 
 [lib]
@@ -41,7 +42,6 @@ specta-typescript = "=0.0.13"
 # the agent runtime all come from Rig; this app adds approvals, persistence and the UI protocol.
 # 0.44 is the newest release that builds on the pinned Rust 1.95 toolchain (0.45 needs 1.97.1).
 rig-core = { version = "0.44", default-features = false, features = ["reqwest", "rustls"] }
-rig-agent = { version = "0.44", default-features = false }
 http = "1"
 # Resilience primitives (circuit breaker, rate limiter) placed in front of LLM providers.
 tokio-prompt-orchestrator = { version = "2", default-features = false }
@@ -91,10 +91,12 @@ windows = { version = "0.62", features = ["Win32_Storage_Xps", "Win32_UI_Accessi
 mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
 
 [features]
-prime-runtime-preview = ["dep:pa-core", "dep:pa-agent", "dep:pa-ai", "dep:pa-types", "dep:anyhow"]
+prime-runtime = ["dep:pa-core", "dep:pa-agent", "dep:pa-ai", "dep:pa-types", "dep:anyhow"]
 # Qualification-only tests embed the pinned packaged-runtime manifest.
-prime-runtime-mxc-tests = ["prime-runtime-preview"]
-default = ["updater"]
+prime-runtime-mxc-tests = ["prime-runtime"]
+# Compatibility alias for existing internal qualification commands.
+prime-runtime-preview = ["prime-runtime"]
+default = ["updater", "prime-runtime"]
 # Normal builds can check and install verified updates using the committed public key.
 # Custom offline builds may opt out with --no-default-features.
 updater = ["dep:tauri-plugin-updater"]
@@ -106,11 +108,27 @@ devtools = ["dep:tauri-plugin-devtools"]
 mcp-bridge = ["dep:tauri-plugin-mcp-bridge"]
 
 [dev-dependencies]
+rig-agent = { version = "0.44", default-features = false }
 minisign-verify = "0.3"
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 wiremock = "0.6"
 prost = "0.14"
+
+[[test]]
+name = "analysis_runtime"
+[[test]]
+name = "artifacts"
+[[test]]
+name = "content"
+[[test]]
+name = "isolated_credentials"
+[[test]]
+name = "qualification"
+[[test]]
+name = "sandbox"
+[[test]]
+name = "sql_statements"
 
 [profile.release]
 codegen-units = 1

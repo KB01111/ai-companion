@@ -28,6 +28,47 @@ struct ChatFixture {
 }
 
 #[tokio::test]
+async fn prime_never_offers_legacy_execution_backends_even_when_globally_available() {
+    struct LegacyTool(ToolSpec);
+    #[async_trait::async_trait]
+    impl Tool for LegacyTool {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+        async fn prepare(&self, _: &Value, _: &ToolContext) -> Result<Prepared, ToolError> {
+            panic!("Prime cannot prepare a legacy executable backend")
+        }
+        async fn execute(&self, _: &Value, _: &ToolContext, _: &CancellationToken) -> Result<Value, ToolError> {
+            panic!("Prime cannot execute a legacy backend")
+        }
+    }
+    let mut fixture = ChatFixture::new().await;
+    let mut registry = ToolRegistry::builtin();
+    for name in ["run_sandboxed_command", "run_python_analysis"] {
+        registry = registry.with(Arc::new(LegacyTool(ToolSpec {
+            name,
+            description: "Globally available legacy execution fixture",
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+            output_schema: json!({"type":"object"}),
+            permission: PermissionLevel::Write,
+        })));
+    }
+    Arc::get_mut(&mut fixture.runtime.inner).unwrap().tools = Arc::new(registry);
+    fixture.run().await;
+    let requests = fixture.server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    let names = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["function"]["name"].as_str())
+        .collect::<Vec<_>>();
+    assert!(names.contains(&pa_types::ai::PYTHON_TOOL_NAME));
+    assert!(!names.contains(&"run_sandboxed_command") && !names.contains(&"run_python_analysis"));
+}
+
+#[tokio::test]
 async fn prime_uses_owned_semantic_memory_and_records_only_canonical_profile_revisions() {
     use crate::vector::{
         types::{Distance, EmbeddingConfig, UpsertRequest, VectorConfig},

@@ -454,11 +454,12 @@ impl RunShared {
 impl RunShared {
     /// The body of a frontend (interface) tool: hand the call to the webview and wait for its
     /// answer, bounded by a timeout and the run's cancellation.
+    #[cfg(test)]
     pub(super) async fn run_frontend_tool(&self, id: &str, name: &str, args: Value) -> Result<Value, BrokerError> {
         self.run_frontend_tool_scoped(id, name, args, None).await
     }
 
-    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    #[cfg(all(windows, feature = "prime-runtime"))]
     pub(super) fn start_frontend_tool(
         self: &Arc<Self>,
         id: String,

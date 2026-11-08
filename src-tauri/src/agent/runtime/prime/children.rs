@@ -691,7 +691,6 @@ mod tests {
             system: "Owned instructions".into(),
             tools,
             python_allowed: true,
-            commands_allowed: true,
             executions: crate::agent::prime::host::ExecutionBudget::new("budget".into(), 8),
             namespace: None,
             children: None,

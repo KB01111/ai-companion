@@ -12,6 +12,8 @@ pub mod coding_workspaces;
 pub mod context;
 pub mod conversations;
 pub mod diagnostics;
+#[cfg(test)]
+mod engine_preference_tests;
 pub mod ephemeral;
 pub mod kv;
 pub mod memory_transfers;
@@ -88,6 +90,7 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "coding_branch_states",
         sql: include_str!("../../migrations/0018_coding_branch_states.sql"),
     },
+    Migration { version: 19, name: "primary_prime", sql: include_str!("../../migrations/0019_primary_prime.sql") },
 ];
 
 pub fn now_ms() -> i64 {

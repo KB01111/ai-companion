@@ -20,10 +20,10 @@ function fixture(t) {
   return { root, manifest };
 }
 
-test("preview packages use verified directory mapping and opt-in feature", (t) => {
+test("packages use verified directory mapping and the Prime runtime feature", (t) => {
   const { root, manifest } = fixture(t);
   const config = primePreviewConfig(root, manifest);
-  assert.deepEqual(config.build.features, ["prime-runtime-preview"]);
+  assert.deepEqual(config.build.features, ["prime-runtime"]);
   assert.equal(Object.values(config.bundle.resources)[0], "prime-runtime/");
 });
 

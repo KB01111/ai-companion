@@ -11,7 +11,7 @@ impl RunApprovalPolicy {
     pub fn review_each_action() -> Self {
         Self { mode: ApprovalMode::ReviewEachAction, scope: Value::Null, task: tokio::sync::Mutex::new(false) }
     }
-    #[cfg(any(test, all(windows, feature = "prime-runtime-preview")))]
+    #[cfg(any(test, all(windows, feature = "prime-runtime")))]
     pub fn contained(mode: ApprovalMode, scope: Value) -> Self {
         Self { mode, scope, task: tokio::sync::Mutex::new(false) }
     }

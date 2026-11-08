@@ -233,16 +233,6 @@ export const api = {
     request: Parameters<typeof commands.startRun>[0],
     onEvent: Parameters<typeof commands.startRun>[1],
   ) => unwrap(commands.startRun(request, onEvent)),
-  startHarnessRun: (
-    start: Parameters<typeof commands.startHarnessRun>[0],
-    onEvent: Parameters<typeof commands.startHarnessRun>[1],
-  ) => unwrap(commands.startHarnessRun(start, onEvent)),
-  harnessRunInfo: (runId: string) => unwrap(commands.harnessRunInfo(runId)),
-  harnessTurn: (runId: string) => unwrap(commands.harnessTurn(runId)),
-  harnessTool: (runId: string, toolCallId: string, toolName: string, args: unknown) =>
-    unwrap(commands.harnessTool(runId, toolCallId, toolName, args as never)),
-  harnessFinish: (runId: string, outcome: Parameters<typeof commands.harnessFinish>[1]) =>
-    unwrap(commands.harnessFinish(runId, outcome)),
   cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
   activeRunSnapshot: (conversationId: string) => unwrap(commands.activeRunSnapshot(conversationId)),
   listUnsavedRuns: () => commands.listUnsavedRuns(),

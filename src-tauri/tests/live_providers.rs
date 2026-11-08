@@ -14,6 +14,7 @@ use std::{
 };
 
 #[tokio::test]
+#[cfg(all(windows, feature = "prime-runtime"))]
 #[ignore = "requires explicit live-provider credentials/models and may incur provider charges"]
 async fn real_provider_matrix() {
     assert_eq!(
@@ -27,7 +28,8 @@ async fn real_provider_matrix() {
         let model = std::env::var(format!("{label}_MODEL")).expect("release provider model required");
         let key = std::env::var(format!("{label}_API_KEY"))
             .expect("release provider credential required (local may be empty)");
-        let db = Db::open_in_memory().unwrap();
+        let profile = tempfile::tempdir().unwrap();
+        let db = Db::open(&profile.path().join("app.sqlite")).unwrap();
         db.with(|c| {
             if label == "LOCAL" {
                 let endpoint = std::env::var("LOCAL_ENDPOINT").expect("local model endpoint required");
@@ -39,7 +41,10 @@ async fn real_provider_matrix() {
         .unwrap();
         let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
         secrets.set(&provider_account(provider), &key).unwrap();
-        let runtime = AgentRuntime::new(db, secrets, Arc::new(ToolRegistry::builtin()), None, RuntimeConfig::default());
+        let runtime =
+            AgentRuntime::new(db.clone(), secrets, Arc::new(ToolRegistry::builtin()), None, RuntimeConfig::default());
+        let assets = std::env::var("HELIOS_PRIME_MXC_TEST_ROOT").expect("verified Prime runtime package required");
+        runtime.configure_prime_installation(std::path::PathBuf::from(assets)).unwrap();
         let sink = Arc::new(VecSink::default());
         runtime
             .start_run(
@@ -73,5 +78,7 @@ async fn real_provider_matrix() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         runtime.prepare_exit().await.unwrap();
+        let audit = db.with(|conn| helios_ai_lib::storage::audit::audit_for_run(conn, "live-run")).unwrap();
+        assert!(audit.iter().any(|row| row.kind == "prime.provider_attempt"), "{label} must use Prime");
     }
 }

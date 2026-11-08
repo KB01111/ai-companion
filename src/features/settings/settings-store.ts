@@ -1,6 +1,5 @@
 import type {
   Accent,
-  AgentHarness,
   AppSettings,
   GraphicsProfile,
   Presentation,
@@ -35,7 +34,6 @@ export type Settings = {
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   webSearchEnabled: boolean;
-  agentHarness: AgentHarness;
   lastConversationId: string | null;
   lastMainConversationId: string | null;
   lastCompanionConversationId: string | null;
@@ -64,7 +62,6 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   webSearchEnabled: true,
-  agentHarness: "piDurable",
   lastConversationId: null,
   lastMainConversationId: null,
   lastCompanionConversationId: null,
@@ -95,7 +92,6 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     webSearchEnabled: raw.webSearchEnabled ?? d.webSearchEnabled,
-    agentHarness: raw.agentHarness ?? d.agentHarness,
     lastConversationId: raw.lastConversationId ?? null,
     lastMainConversationId:
       raw.lastMainConversationId === undefined
