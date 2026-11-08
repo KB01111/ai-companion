@@ -170,6 +170,12 @@ pnpm e2e --prime --debug
 The launcher owns a disposable data directory and Credential Manager namespace.
 It also sets WebView2's [user data folder override](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl)
 so IndexedDB and local storage stay inside that test profile.
+The WebDriver configuration passes the same folder through
+`tauri:options.webviewOptions.userDataFolder`, which tauri-driver maps to
+[EdgeDriver's WebView2 options](https://learn.microsoft.com/en-us/microsoft-edge/webdriver/capabilities-edge-options).
+The test checks the actual owned browser process and storage directory. Restart
+acceptance interrupts the idle owned app and verifies a fresh process identity;
+reconnecting a WebDriver session alone is insufficient for that evidence.
 Its fixtures exercise Personal approval/restart/recall, Coding isolation, private
 edits and a real contained test command, diff/application, descendant cancellation
 and failed-save retry. Provider responses are controlled local fixtures. The

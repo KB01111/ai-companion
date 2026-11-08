@@ -44,7 +44,7 @@ export async function primeProvider() {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       if (prompt.includes("CODING_EDIT_TEST") && !toolResult) {
         const code =
-          "from pathlib import Path\nassert not Path('uncommitted-secret.txt').exists()\nPath('value.py').write_text('def answer():\\n    return 42\\n')\nresult = await bash('python -I -B test_value.py')\nprint(result)";
+          "from pathlib import Path\nassert not Path('uncommitted-secret.txt').exists()\nPath('value.py').write_text('def answer():\\n    return 42\\n')\nresult = await bash('python -I -B test_value.py')\nassert result.exit_code == 0, result.output\nprint(result.output)";
         response.write(
           chunk({
             role: "assistant",
@@ -61,7 +61,7 @@ export async function primeProvider() {
         response.write(chunk({}, "tool_calls"));
       } else if (prompt.includes("CANCEL_DESCENDANTS") && !toolResult) {
         const code =
-          "import os, json, subprocess, time\nfrom pathlib import Path\nchild = subprocess.Popen(['pwsh.exe', '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nPath('owned-pids.json').write_text(json.dumps([os.getpid(), child.pid]))\ntime.sleep(120)";
+          "import os, json, subprocess, time\nfrom pathlib import Path\nchild = subprocess.Popen([os.environ['PRIME_AGENT_BASH_SHELL'], '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\nPath('owned-pids.json').write_text(json.dumps([os.getpid(), child.pid]))\ntime.sleep(120)";
         response.write(
           chunk({
             role: "assistant",

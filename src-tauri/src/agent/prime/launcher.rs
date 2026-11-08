@@ -254,11 +254,13 @@ fn build_request(context: &PrimeRunContext) -> Result<mxc::ContainerRequest> {
     request.working_directory = Some(text(context.cwd()));
     request.inherit_default_environment = Some(false);
     let scratch = text(context.scratch());
+    let executable_path = std::env::join_paths([assets.root().to_path_buf(), assets.file("git/bin")])
+        .context("Prime managed executable paths cannot be represented safely")?;
     // Exact allowlist. No provider/Git/Python/PATH values are inherited from the host or request.
     request.environment = Some(vec![
         ("SystemRoot".into(), r"C:\Windows".into()),
         ("windir".into(), r"C:\Windows".into()),
-        ("PATH".into(), text(&assets.file("git/bin"))),
+        ("PATH".into(), executable_path.to_string_lossy().into_owned()),
         // PowerShell adds .CPL to an absent PATHEXT, which would exclude .EXE.
         // Only native executables belong in this contained command search path.
         ("PATHEXT".into(), ".EXE".into()),
@@ -801,6 +803,11 @@ mod tests {
         assert_eq!(request.filesystem.as_ref().unwrap().readonly_paths.len(), assets.files().len());
         assert_eq!(request.filesystem.unwrap().readwrite_paths, vec![text(scratch.path())]);
         let environment = request.environment.unwrap();
+        let executable_path = &environment.iter().find(|(name, _)| name == "PATH").unwrap().1;
+        assert_eq!(
+            std::env::split_paths(executable_path).collect::<Vec<_>>(),
+            vec![assets.root().to_path_buf(), assets.file("git/bin")]
+        );
         assert!(environment.iter().any(|(name, value)| name == "PATHEXT" && value == ".EXE"));
         assert!(!environment
             .iter()

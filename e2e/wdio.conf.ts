@@ -52,7 +52,16 @@ export const config = {
     ],
   ],
   capabilities: [
-    { browserName: "tauri", "tauri:options": { application: binary, args: ["--autostart"] } },
+    {
+      browserName: "tauri",
+      "tauri:options": {
+        application: binary,
+        args: ["--autostart"],
+        // tauri-driver maps this into ms:edgeOptions. EdgeDriver otherwise
+        // replaces WEBVIEW2_USER_DATA_FOLDER with its own temporary directory.
+        webviewOptions: { userDataFolder: process.env.WEBVIEW2_USER_DATA_FOLDER },
+      },
+    },
   ],
   logLevel: "info",
   outputDir: resolve(import.meta.dirname, "logs"),

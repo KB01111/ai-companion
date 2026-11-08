@@ -390,7 +390,25 @@ print('PRIME_ADAPTER_STATE_SET')
         ),
     )
     .await?;
-    let output = execute(&first, "assert answer == 41\nfrom rlm.repl import host_request\nreply = await host_request({'type':'qualification.ping','value':answer})\nassert reply['result']['value'] == 41\nfrom rlm import bash\nshell_result = await bash(\"'PRIME_ADAPTER_SHELL_OK'\")\nassert shell_result.exit_code == 0, shell_result.output\nassert shell_result.output.strip() == 'PRIME_ADAPTER_SHELL_OK'\nprint('PRIME_ADAPTER_BRIDGE_AND_SHELL_OK')").await?;
+    let output = execute(
+        &first,
+        r#"
+assert answer == 41
+import sys
+from rlm.repl import host_request
+reply = await host_request({'type':'qualification.ping','value':answer})
+assert reply['result']['value'] == 41
+from rlm import bash
+shell_result = await bash("'PRIME_ADAPTER_SHELL_OK'")
+assert shell_result.exit_code == 0, shell_result.output
+assert shell_result.output.strip() == 'PRIME_ADAPTER_SHELL_OK'
+python_result = await bash('python -I -B -c "import sys; print(sys.executable)"')
+assert python_result.exit_code == 0, python_result.output
+assert Path(python_result.output.strip()).resolve() == Path(sys.executable).resolve(), python_result.output
+print('PRIME_ADAPTER_BRIDGE_AND_SHELL_OK')
+"#,
+    )
+    .await?;
     anyhow::ensure!(output.stdout.contains("PRIME_ADAPTER_BRIDGE_AND_SHELL_OK"));
     anyhow::ensure!(
         first.snapshot_state().await.is_some(),
