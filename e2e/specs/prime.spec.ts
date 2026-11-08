@@ -1,7 +1,7 @@
 import { $, $$, browser, expect } from "@wdio/globals";
 import { execFile } from "node:child_process";
-import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile, readdir, mkdir, writeFile, realpath } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { PUBLIC_FIXTURE_KEY } from "../mock-provider";
 import { PRIVATE_PREFERENCE, primeProvider } from "../prime-provider";
 
@@ -14,9 +14,15 @@ const binary =
     "helios-ai.exe",
   );
 const profile = process.env.HELIOS_AI_DATA_DIR!;
+const phase = process.env.HELIOS_AI_E2E_PHASE;
+if (phase !== "prepare" && phase !== "verify" && phase !== "integrity")
+  throw new Error("Prime acceptance requires the owned two-phase launcher");
+const restartIdentity = join(profile, "restart-identity.json");
 const screenshots = resolve("src-tauri/target/prime-desktop-evidence");
 const input = () => $("textarea[aria-label='Message input']");
 const handles = new Map<string, string>();
+const metrics: Record<string, unknown> = {};
+let sentAt = 0;
 type DesktopIdentity = { pid: number; started: string };
 const psLiteral = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 async function exec(file: string, args: string[]) {
@@ -42,16 +48,22 @@ async function exec(file: string, args: string[]) {
 async function helper(action: string) {
   return exec(join(target, "debug/examples/seed-e2e-prime.exe"), [action]);
 }
-function ownedDesktopQuery() {
+function desktopProcessQuery() {
   return `$ErrorActionPreference='Stop';
     $hosts=@(Get-CimInstance Win32_Process -Filter "Name = 'helios-ai.exe'" |
       Where-Object { $_.ExecutablePath -eq ${psLiteral(binary)} });
     if ($hosts.Count -ne 1) { throw 'Expected one owned desktop process' };
-    $entry=$hosts[0];
+    $entry=$hosts[0];`;
+}
+function ownedDesktopQuery() {
+  return (
+    desktopProcessQuery() +
+    `
     $views=@(Get-CimInstance Win32_Process -Filter ('ParentProcessId = '+$entry.ProcessId) |
       Where-Object { $_.Name -eq 'msedgewebview2.exe' -and
         $_.CommandLine.Contains(${psLiteral(join(profile, "webview"))}) });
-    if ($views.Count -ne 1) { throw 'Desktop WebView does not own the isolated storage folder' };`;
+    if ($views.Count -ne 1) { throw 'Desktop WebView does not own the isolated storage folder' };`
+  );
 }
 async function desktopIdentity(): Promise<DesktopIdentity> {
   const identity = JSON.parse(
@@ -66,25 +78,38 @@ async function desktopIdentity(): Promise<DesktopIdentity> {
   expect(identity.started).toMatch(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/);
   return identity;
 }
-async function restartApp() {
-  const previous = await desktopIdentity();
-  // Closing a WebDriver session leaves this tray app running. Interrupt the
-  // idle, owned process to test actual restart recovery after memory approval.
-  await exec("powershell.exe", [
-    "-NoProfile",
-    "-Command",
-    ownedDesktopQuery() +
-      `if ($entry.ProcessId -ne ${previous.pid} -or
-        $entry.CreationDate.ToUniversalTime().ToString('o') -ne ${psLiteral(previous.started)}) {
-        throw 'Desktop process identity changed before restart'
-      };
-      $owned=[Diagnostics.Process]::GetProcessById($entry.ProcessId);
-      $owned.Kill();
-      if (-not $owned.WaitForExit(25000)) { throw 'Owned desktop did not exit' };`,
-  ]);
-  await browser.reloadSession();
-  await windows();
-  expect(await desktopIdentity()).not.toEqual(previous);
+async function processSample() {
+  return JSON.parse(
+    await exec("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      ownedDesktopQuery() +
+        `$rows=@(Get-CimInstance Win32_Process);
+        $ids=New-Object 'Collections.Generic.HashSet[uint32]';
+        [void]$ids.Add($entry.ProcessId);
+        do {
+          $changed=$false;
+          foreach ($row in $rows) {
+            if ($ids.Contains($row.ParentProcessId) -and $ids.Add($row.ProcessId)) { $changed=$true }
+          }
+        } while ($changed);
+        $processes=@($rows | Where-Object { $ids.Contains($_.ProcessId) } | ForEach-Object {
+          $role='native';
+          if ($_.Name -eq 'msedgewebview2.exe') {
+            $role='browser';
+            if ($_.CommandLine -match '--type=(renderer|gpu-process|utility|crashpad-handler)') { $role=$Matches[1] }
+          };
+          @{pid=$_.ProcessId;started=$_.CreationDate.ToUniversalTime().ToString('o');name=$_.Name;
+            role=$role;
+            cpuSeconds=([double]$_.KernelModeTime+[double]$_.UserModeTime)/10000000;
+            workingSetBytes=[double]$_.WorkingSetSize}
+        });
+        $battery=@(Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus -ErrorAction SilentlyContinue |
+          Select-Object PowerOnline,Discharging,Charging,DischargeRate,RemainingCapacity,Voltage);
+        @{at=[DateTime]::UtcNow.ToString('o');logicalProcessors=[Environment]::ProcessorCount;
+          processes=$processes;battery=$battery} | ConvertTo-Json -Depth 4 -Compress`,
+    ]),
+  ) as unknown;
 }
 async function windows() {
   handles.clear();
@@ -117,6 +142,7 @@ async function chat(title: string) {
   await input().waitForDisplayed();
 }
 async function send(text: string) {
+  sentAt = Date.now();
   await input().setValue(text);
   await $("button[aria-label='Send message']").click();
 }
@@ -142,12 +168,22 @@ async function answer(text: string) {
       ),
     { timeout: 120_000 },
   );
+  metrics[text] = { observedAnswerMs: Date.now() - sentAt };
 }
 async function finished() {
+  let failure: string | null = null;
   await browser.waitUntil(
-    async () => (await $("section[aria-label='Agent progress']").getText()).includes("Finished"),
+    async () => {
+      const state = await $("section[aria-label='Agent progress']").getText();
+      if (/Failed|Cancelled/.test(state)) {
+        failure = (await $("body").getText()).slice(-16_384);
+        return true;
+      }
+      return state.includes("Finished");
+    },
     { timeout: 120_000 },
   );
+  if (failure !== null) throw new Error(failure);
 }
 async function context() {
   await $("button[aria-label='Chat context']").click();
@@ -178,7 +214,10 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     fixture = await primeProvider();
     await windows();
     expect(await readdir(profile)).toContain("webview");
-    await desktopIdentity();
+    const identity = await desktopIdentity();
+    metrics.hostAgeAtUiReadyMs = Date.now() - Date.parse(identity.started);
+    if (phase !== "prepare")
+      expect(identity).not.toEqual(JSON.parse(await readFile(restartIdentity, "utf8")));
     expect(
       (
         await exec("powershell.exe", [
@@ -197,28 +236,39 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     await card.$("details").$("button=Save").click();
     await expect($("span=Endpoint saved.")).toExist();
     card = settings.$("section[aria-label='OpenAI']");
-    await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
-    await card.$("button=Save").click();
-    await expect(card).toHaveText(expect.stringContaining("Key saved"));
+    if (phase === "prepare") {
+      await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
+      await card.$("button=Save").click();
+      await expect(card).toHaveText(expect.stringContaining("Key saved"));
+    }
     await $("button=Back to chat").click();
   });
   after(async () => {
     // Capture the observed UI before the owned launcher removes the test profile,
     // including when setup or an assertion fails before a milestone screenshot.
     try {
-      await snapshot("last-observed");
+      if (phase === "verify") {
+        metrics.finalProcesses = await processSample();
+        metrics.executionStage = (await privateFile("execution-stage.txt"))?.body;
+      }
+      await snapshot(`last-observed-${phase}`);
       await writeFile(
-        join(screenshots, "last-observed.txt"),
+        join(screenshots, `last-observed-${phase}.txt`),
         await browser.execute(() => document.body.innerText.slice(0, 128 * 1024)),
         "utf8",
       );
       await writeFile(
-        join(screenshots, "provider-results.json"),
+        join(screenshots, `provider-results-${phase}.json`),
         JSON.stringify(
           fixture.requests.map(({ prompt, toolResult }) => ({ prompt, toolResult })),
           null,
           2,
         ),
+        "utf8",
+      );
+      await writeFile(
+        join(screenshots, `runtime-metrics-${phase}.json`),
+        JSON.stringify(metrics, null, 2),
         "utf8",
       );
     } catch {
@@ -227,19 +277,60 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     await fixture?.close();
   });
 
+  if (phase === "prepare") {
+    it("approves a Personal preference before shutting down the first desktop process", async () => {
+      await chat("Prime Personal acceptance");
+      await expect($("select[aria-label='Profile']")).toHaveValue("personal");
+      const dialog = await context();
+      await dialog.$("label*=New memory").$("textarea").setValue(PRIVATE_PREFERENCE);
+      await dialog.$("label*=Memory scope").$("select").selectByAttribute("value", "global");
+      await dialog.$("button=Propose memory").click();
+      await dialog.$("button=Approve").click();
+      await expect(dialog.$("[role='group'][aria-label^='Memory ']")).toHaveText(
+        expect.stringContaining("approved"),
+      );
+      await closeContext();
+      await writeFile(restartIdentity, JSON.stringify(await desktopIdentity()), "utf8");
+    });
+    return;
+  }
+
+  if (phase === "integrity") {
+    it("shows a setup error for damaged installed runtime assets without calling a model", async () => {
+      const receipt = JSON.parse(
+        (
+          await readFile(join(target, "prime-install-qualification/installed-receipt.json"), "utf8")
+        ).replace(/^\uFEFF/, ""),
+      ) as { status: string; installRoot: string };
+      expect(receipt.status).toBe("installed");
+      expect(await realpath(receipt.installRoot)).toBe(await realpath(dirname(binary)));
+      expect(dirname(await realpath(receipt.installRoot))).toBe(await realpath(target));
+      expect(receipt.installRoot).toMatch(/[\\/]pqi-[0-9a-f]{8}$/);
+      const license = join(receipt.installRoot, "prime-runtime/LICENSE.txt");
+      const original = await readFile(license);
+      await writeFile(join(profile, "runtime-license-recovery.txt"), original);
+      try {
+        await writeFile(
+          license,
+          Buffer.concat([original, Buffer.from("\nOwned integrity fixture\n")]),
+        );
+        await chat("Prime Personal acceptance");
+        await send("DAMAGED_ASSET: this must stop at runtime setup");
+        await browser.waitUntil(
+          async () => (await $("body").getText()).includes("changed asset size: LICENSE.txt"),
+          { timeout: 30_000, timeoutMsg: "Damaged assets must produce a visible setup error" },
+        );
+        expect(fixture.requests).toHaveLength(0);
+        await snapshot("damaged-runtime-setup");
+      } finally {
+        await writeFile(license, original);
+        expect(await readFile(license)).toEqual(original);
+      }
+    });
+    return;
+  }
+
   it("persists an explicitly approved Personal preference across restart and excludes it from Coding", async () => {
-    await chat("Prime Personal acceptance");
-    await expect($("select[aria-label='Profile']")).toHaveValue("personal");
-    let dialog = await context();
-    await dialog.$("label*=New memory").$("textarea").setValue(PRIVATE_PREFERENCE);
-    await dialog.$("label*=Memory scope").$("select").selectByAttribute("value", "global");
-    await dialog.$("button=Propose memory").click();
-    await dialog.$("button=Approve").click();
-    await expect(dialog.$("[role='group'][aria-label^='Memory ']")).toHaveText(
-      expect.stringContaining("approved"),
-    );
-    await closeContext();
-    await restartApp();
     await chat("Prime Personal acceptance");
     await send("RECALL_PERSONAL: recall my approved preference");
     await answer("PERSONAL_RECALL_OK");
@@ -247,11 +338,21 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     await snapshot("personal-recall");
     await chat("Prime Coding acceptance");
     await expect($("select[aria-label='Profile']")).toHaveValue("coding");
-    dialog = await context();
+    const dialog = await context();
     await dialog.$("button=Prepare private checkout").click();
-    await browser.waitUntil(async () => (await dialog.getText()).includes("Status: ready"), {
-      timeout: 120_000,
-    });
+    let setupFailure: string | null = null;
+    await browser.waitUntil(
+      async () => {
+        const failure = dialog.$("[role='alert']");
+        if (await failure.isExisting()) {
+          setupFailure = await failure.getText();
+          return true;
+        }
+        return (await dialog.getText()).includes("Status: ready");
+      },
+      { timeout: 120_000 },
+    );
+    if (setupFailure !== null) throw new Error(setupFailure);
     await expect(dialog).toHaveText(expect.stringContaining("Base revision:"));
     await closeContext();
     await send("RECALL_CODING: use only this profile's approved context");
@@ -328,6 +429,7 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     ) as string[];
     expect(alive.length).toBe(2);
     expect(alive.every((path) => path.toLowerCase().includes("prime-runtime"))).toBe(true);
+    metrics.activeKernel = await processSample();
     await $("button[aria-label='Stop generating']").click();
     await browser.waitUntil(
       async () => {
@@ -366,5 +468,50 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     }[];
     expect(runs.some((run) => run.profile === "coding" && run.checkpoint === "ready")).toBe(true);
     expect(runs.some((run) => run.profile === "personal" && run.checkpoint === "ready")).toBe(true);
+  });
+
+  it("measures idle processes with graphics and local vectors enabled without background model calls", async () => {
+    const services = await browser.execute(async () => {
+      const invoke = (
+        window as unknown as {
+          __TAURI_INTERNALS__: { invoke: (command: string, args?: object) => Promise<unknown> };
+        }
+      ).__TAURI_INTERNALS__.invoke;
+      const settings = (await invoke("get_settings")) as {
+        graphicsEnabled: boolean;
+        uiEffects: boolean;
+        graphicsProfile: string;
+      };
+      const id = "8907bef1-66c6-4c51-b01c-3ff2de233d68";
+      await invoke("vector_upsert", {
+        request: {
+          id,
+          text: "Owned local vector performance fixture",
+          source: "desktop-acceptance",
+          vector: [1, 0, 0],
+          updatedAtMs: null,
+          remoteApiKey: null,
+          config: { dimension: 3, distance: "cosine", embedding: null, remote: null },
+        },
+      });
+      const hits = (await invoke("vector_search", {
+        request: { text: null, vector: [1, 0, 0], limit: 1 },
+      })) as { id: string }[];
+      return {
+        settings,
+        visibleDocument: document.visibilityState,
+        vectorFixtureFound: hits.some((hit) => hit.id === id),
+        vectors: await invoke("vector_sync_status"),
+      };
+    });
+    expect(services.settings.graphicsEnabled).toBe(true);
+    expect(services.settings.uiEffects).toBe(true);
+    expect(services.vectorFixtureFound).toBe(true);
+    const requests = fixture.requests.length;
+    const before = await processSample();
+    await browser.pause(10_000);
+    const after = await processSample();
+    expect(fixture.requests.length).toBe(requests);
+    metrics.idle = { services, before, after };
   });
 });

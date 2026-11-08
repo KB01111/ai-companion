@@ -174,8 +174,10 @@ The WebDriver configuration passes the same folder through
 `tauri:options.webviewOptions.userDataFolder`, which tauri-driver maps to
 [EdgeDriver's WebView2 options](https://learn.microsoft.com/en-us/microsoft-edge/webdriver/capabilities-edge-options).
 The test checks the actual owned browser process and storage directory. Restart
-acceptance interrupts the idle owned app and verifies a fresh process identity;
-reconnecting a WebDriver session alone is insufficient for that evidence.
+acceptance runs two separate WebDriver launches with the same disposable profile
+and credential namespace, and verifies a fresh app process identity. Between
+launches the launcher stops only its verified app/driver processes and waits for
+the owned WebView2 processes to exit before reusing the data folder.
 Prime desktop qualification restricts executable lookup to Windows, Node and the
 test drivers, and checks that host Python and Git are unavailable through PATH.
 The kernel separately resolves its packaged Python and Git through its explicit
@@ -202,3 +204,12 @@ the desktop suite against the installed payload, set
 `HELIOS_AI_E2E_APPLICATION` to its absolute `helios-ai.exe` path and run the same
 `pnpm e2e --prime --debug` command. The launcher verifies that payload before
 using its managed Git, and still owns the disposable data and credential scopes.
+Setting `HELIOS_AI_E2E_INSTALLER_ACCEPTANCE=1` adds a damaged-asset setup check.
+That destructive fixture requires the isolated qualification install receipt;
+it restores the exact original bytes in `finally`, and the launcher verifies
+the entire payload before removing its disposable profile. Each phase saves its
+own observed UI, provider results and metrics under `target/prime-desktop-evidence`.
+The measurement case opens a local vector index with remote sync and embeddings
+disabled, keeps graphics enabled, records active kernel memory and a ten-second
+idle process sample, and verifies that no background model call occurs. Battery
+telemetry records whether AC power or discharging was actually observed.

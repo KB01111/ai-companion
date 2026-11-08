@@ -44,7 +44,7 @@ export async function primeProvider() {
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       if (prompt.includes("CODING_EDIT_TEST") && !toolResult) {
         const code =
-          "from pathlib import Path\nassert not Path('uncommitted-secret.txt').exists()\nPath('value.py').write_text('def answer():\\n    return 42\\n')\nresult = await bash('python -I -B test_value.py')\nassert result.exit_code == 0, result.output\nprint(result.output)";
+          "from pathlib import Path\nPath('execution-stage.txt').write_text('cell started')\nassert not Path('uncommitted-secret.txt').exists()\nPath('value.py').write_text('def answer():\\n    return 42\\n')\nPath('execution-stage.txt').write_text('awaiting shell')\nresult = await bash('python -I -B test_value.py')\nPath('execution-stage.txt').write_text('shell returned: ' + str(result.exit_code))\nassert result.exit_code == 0, result.output\nprint(result.output)";
         response.write(
           chunk({
             role: "assistant",

@@ -197,7 +197,7 @@ async fn prepare_inner(
     let drained = context.revoke_and_drain().await;
     drop(context);
     drop(parent_leases);
-    drained?;
+    require_preparation_drain(&outcome, drained)?;
     std::fs::remove_dir_all(&scratch)?;
     match outcome {
         Ok(evidence) => {
@@ -228,6 +228,13 @@ async fn prepare_inner(
             Err(error)
         }
     }
+}
+
+fn require_preparation_drain<T>(outcome: &Result<T>, drained: Result<()>) -> Result<()> {
+    drained.map_err(|cleanup| match outcome.as_ref().err() {
+        Some(failure) => anyhow::anyhow!("{failure:#}; process cleanup remains unconfirmed: {cleanup:#}"),
+        None => cleanup,
+    })
 }
 
 /// Resolve filesystem locations from the authoritative UUID, never renderer paths.
@@ -276,6 +283,18 @@ pub(crate) fn load_registered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preparation_failure_keeps_its_cause_without_approving_unconfirmed_cleanup() {
+        let outcome = Err::<(), _>(anyhow::anyhow!("host kernel launch timed out"));
+        let error =
+            require_preparation_drain(&outcome, Err(anyhow::anyhow!("cleanup deadline"))).unwrap_err().to_string();
+        assert!(error.contains("host kernel launch timed out"));
+        assert!(error.contains("cleanup deadline"));
+        assert!(require_preparation_drain(&Ok(()), Err(anyhow::anyhow!("cleanup deadline"))).is_err());
+        assert!(require_preparation_drain(&outcome, Ok(())).is_ok());
+        assert!(outcome.is_err());
+    }
 
     #[cfg(feature = "prime-runtime-mxc-tests")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

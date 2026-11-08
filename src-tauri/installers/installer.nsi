@@ -711,6 +711,36 @@ SectionEnd
   ${EndIf}
 !macroend
 
+; Silent/update installs skip the reinstall page. Let the previous installer
+; remove its exact resource list, including files absent from the new package.
+; /UPDATE preserves user data, shortcuts, autostart and the Copilot identity.
+Function ReplacePreviousPrimeFiles
+  IfFileExists "$INSTDIR\prime-runtime" 0 prime_replace_done
+  ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+  ReadRegStr $1 SHCTX "${MANUPRODUCTKEY}" ""
+  ${If} $0 != "$\"$INSTDIR\uninstall.exe$\""
+  ${OrIf} $1 != $INSTDIR
+    MessageBox MB_OK|MB_ICONSTOP "The existing Prime installation does not match its registered directory. Repair or uninstall that installation before retrying." /SD IDOK
+    Abort
+  ${EndIf}
+  IfFileExists "$INSTDIR\uninstall.exe" 0 prime_replace_failed
+  ClearErrors
+  ExecWait '$\"$INSTDIR\uninstall.exe$\" /S /UPDATE _?=$INSTDIR' $0
+  ${If} ${Errors}
+    Goto prime_replace_failed
+  ${EndIf}
+  ${If} $0 != 0
+    Goto prime_replace_failed
+  ${EndIf}
+  IfFileExists "$INSTDIR\prime-runtime" prime_replace_failed
+  Delete "$INSTDIR\uninstall.exe"
+  Goto prime_replace_done
+  prime_replace_failed:
+    MessageBox MB_OK|MB_ICONSTOP "Windows could not remove the previous Prime runtime. Close Helios and retry the installation." /SD IDOK
+    Abort
+  prime_replace_done:
+FunctionEnd
+
 Section Install
   SetOutPath $INSTDIR
 
@@ -721,6 +751,8 @@ Section Install
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\ai-companion.exe" "${INSTALLIDENTITY}"
+
+  Call ReplacePreviousPrimeFiles
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
