@@ -1,0 +1,323 @@
+//! Prime definitions dispatch explicit call IDs into the shared Helios broker.
+use super::*;
+use pa_agent::{
+    abort::AbortSignal,
+    types::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolExecutionMode},
+    BoxFut,
+};
+
+#[derive(Clone)]
+enum Target {
+    Native(Arc<dyn Tool>),
+    Frontend(FrontendToolSpec),
+}
+struct HostTool {
+    shared: Arc<RunShared>,
+    target: Target,
+    context: Arc<PrimeRunContext>,
+    budget: Arc<crate::agent::prime::host::ExecutionBudget>,
+    namespace: Option<String>,
+}
+#[derive(Clone)]
+pub(super) struct ToolSet {
+    shared: Arc<RunShared>,
+    targets: Vec<Target>,
+}
+impl ToolSet {
+    pub fn new(task: &RunTask) -> Self {
+        let targets = task
+            .registered_tools
+            .iter()
+            .map(|tool| Target::Native(tool.clone()))
+            .chain(task.frontend_tools.iter().cloned().map(Target::Frontend))
+            .collect();
+        Self { shared: task.shared.clone(), targets }
+    }
+    #[cfg(test)]
+    pub fn empty(shared: Arc<RunShared>) -> Self {
+        Self { shared, targets: vec![] }
+    }
+    pub fn specs(&self) -> Vec<Value> {
+        self.targets
+            .iter()
+            .map(|target| match target {
+                Target::Native(tool) => {
+                    json!({"name":tool.name(),"description":tool.description(),"schema":tool.spec().input_schema})
+                }
+                Target::Frontend(spec) => {
+                    json!({"name":spec.name,"description":spec.description,"schema":spec.parameters})
+                }
+            })
+            .collect()
+    }
+    pub fn definitions(
+        &self,
+        context: Arc<PrimeRunContext>,
+        budget: Arc<crate::agent::prime::host::ExecutionBudget>,
+        namespace: Option<String>,
+    ) -> Vec<Arc<dyn AgentTool>> {
+        self.targets
+            .iter()
+            .cloned()
+            .map(|target| {
+                Arc::new(HostTool {
+                    shared: self.shared.clone(),
+                    target,
+                    context: context.clone(),
+                    budget: budget.clone(),
+                    namespace: namespace.clone(),
+                }) as Arc<dyn AgentTool>
+            })
+            .collect()
+    }
+}
+
+/// Dropping a Prime call cancels only its own operation; the host still drains
+/// the registered broker task and records any effect that already completed.
+struct CallScope {
+    cancel: CancellationToken,
+    watcher: tokio::task::JoinHandle<()>,
+}
+impl CallScope {
+    fn new(run: &CancellationToken, signal: AbortSignal, inner: Option<CancellationToken>) -> Self {
+        let cancel = run.child_token();
+        if signal.is_aborted() || inner.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            cancel.cancel();
+        }
+        let token = cancel.clone();
+        let watcher = tokio::spawn(async move {
+            tokio::select! {
+                _=signal.aborted()=>token.cancel(),
+                _=async { match inner {Some(inner)=>inner.cancelled().await,None=>std::future::pending().await} }=>token.cancel(),
+                _=token.cancelled()=>{},
+            }
+        });
+        Self { cancel, watcher }
+    }
+}
+impl Drop for CallScope {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+        self.watcher.abort();
+    }
+}
+struct ScopedNative {
+    tool: Arc<dyn Tool>,
+    cancel: CancellationToken,
+    context: Arc<PrimeRunContext>,
+    budget: Arc<crate::agent::prime::host::ExecutionBudget>,
+}
+#[async_trait::async_trait]
+impl Tool for ScopedNative {
+    fn contained_task_work(&self) -> bool {
+        self.tool.contained_task_work()
+    }
+    fn spec(&self) -> &ToolSpec {
+        self.tool.spec()
+    }
+    fn cancellation(&self) -> Option<CancellationToken> {
+        Some(self.cancel.clone())
+    }
+    fn available(&self) -> bool {
+        self.tool.available()
+    }
+    fn definition_is_static(&self) -> bool {
+        self.tool.definition_is_static()
+    }
+    async fn prepare(&self, args: &Value, context: &ToolContext) -> Result<Prepared, ToolError> {
+        if self.context.cancel().is_cancelled() || self.cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        self.budget.check_available().map_err(|error| ToolError::Denied(error.to_string()))?;
+        self.tool.prepare(args, context).await
+    }
+    async fn execute(
+        &self,
+        params: &Value,
+        context: &ToolContext,
+        cancel: &CancellationToken,
+    ) -> Result<Value, ToolError> {
+        if self.context.cancel().is_cancelled() || self.cancel.is_cancelled() || cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        self.budget.reserve().map_err(|error| ToolError::Denied(error.to_string()))?;
+        self.tool.execute(params, context, cancel).await
+    }
+    fn outcome_error(&self, result: &Value) -> Option<String> {
+        self.tool.outcome_error(result)
+    }
+}
+impl AgentTool for HostTool {
+    fn name(&self) -> &str {
+        match &self.target {
+            Target::Native(tool) => tool.name(),
+            Target::Frontend(spec) => &spec.name,
+        }
+    }
+    fn description(&self) -> &str {
+        match &self.target {
+            Target::Native(tool) => tool.description(),
+            Target::Frontend(spec) => &spec.description,
+        }
+    }
+    fn parameters(&self) -> &Value {
+        match &self.target {
+            Target::Native(tool) => &tool.spec().input_schema,
+            Target::Frontend(spec) => &spec.parameters,
+        }
+    }
+    fn execution_mode(&self) -> Option<ToolExecutionMode> {
+        Some(ToolExecutionMode::Sequential)
+    }
+    fn execute(
+        self: Arc<Self>,
+        id: String,
+        params: Value,
+        signal: AbortSignal,
+        _: AgentToolUpdateCallback,
+    ) -> BoxFut<'static, anyhow::Result<AgentToolResult>> {
+        let id = match host_call_id(self.namespace.as_deref(), &id) {
+            Ok(id) => id,
+            Err(error) => return Box::pin(async move { Err(error) }),
+        };
+        let inner = match &self.target {
+            Target::Native(tool) => tool.cancellation(),
+            Target::Frontend(_) => None,
+        };
+        let scope = CallScope::new(self.context.cancel(), signal, inner);
+        let pending = match &self.target {
+            Target::Native(tool) => self.shared.start_native_tool(
+                id,
+                Arc::new(ScopedNative {
+                    tool: tool.clone(),
+                    cancel: scope.cancel.clone(),
+                    context: self.context.clone(),
+                    budget: self.budget.clone(),
+                }),
+                self.name().into(),
+                params,
+            ),
+            Target::Frontend(_) => {
+                if scope.cancel.is_cancelled() {
+                    return Box::pin(async { anyhow::bail!("The originating Prime action ended") });
+                }
+                if let Err(error) = self.budget.reserve() {
+                    return Box::pin(async move { Err(error) });
+                }
+                self.shared.start_frontend_tool(id, self.name().into(), params, Some(scope.cancel.clone()))
+            }
+        };
+        Box::pin(async move {
+            let _scope = scope;
+            let value = pending
+                .await
+                .map_err(|_| anyhow::anyhow!("Host tool ended before its result was recorded."))?
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            let is_error = match &self.target {
+                Target::Native(tool) => tool.outcome_error(&value).is_some(),
+                Target::Frontend(_) => false,
+            };
+            Ok(AgentToolResult { is_error, details: value.clone(), ..AgentToolResult::text(value.to_string()) })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct PartialTool(ToolSpec, Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl Tool for PartialTool {
+        fn spec(&self) -> &ToolSpec {
+            &self.0
+        }
+        async fn prepare(&self, args: &Value, _: &ToolContext) -> Result<Prepared, ToolError> {
+            Ok(Prepared { params: args.clone(), gate: Gate::Allow, audit_summary: "Partial fixture".into() })
+        }
+        async fn execute(&self, _: &Value, _: &ToolContext, _: &CancellationToken) -> Result<Value, ToolError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok(json!({"stdout":"actual partial output","exitCode":1}))
+        }
+        fn outcome_error(&self, _: &Value) -> Option<String> {
+            Some("The command failed".into())
+        }
+    }
+    fn fixture() -> (tempfile::TempDir, tempfile::TempDir, Arc<RunShared>, Arc<HostTool>, Arc<AtomicUsize>) {
+        let (assets, scratch, context, _) = crate::agent::prime::host_tests::owner(
+            crate::agent::prime::host::ExecutionBudget::new("budget".into(), 1),
+            false,
+        );
+        let shared = super::super::super::broker_tests::shared();
+        let effects = Arc::new(AtomicUsize::new(0));
+        let tool = Arc::new(HostTool {
+            shared: shared.clone(),
+            context,
+            budget: crate::agent::prime::host::ExecutionBudget::new("budget".into(), 1),
+            namespace: None,
+            target: Target::Native(Arc::new(PartialTool(
+                ToolSpec {
+                    name: "partial_fixture",
+                    description: "Fixture",
+                    input_schema: json!({"type":"object"}),
+                    output_schema: json!({}),
+                    permission: PermissionLevel::Read,
+                },
+                effects.clone(),
+            ))),
+        });
+        (assets, scratch, shared, tool, effects)
+    }
+    #[tokio::test]
+    async fn native_adapter_preserves_partial_failure_and_cannot_replay_a_call() {
+        let (_assets, _scratch, shared, tool, effects) = fixture();
+        let result =
+            tool.clone().execute("original".into(), json!({}), AbortSignal::never(), Arc::new(|_| {})).await.unwrap();
+        assert!(result.is_error);
+        assert_eq!(result.details["stdout"], "actual partial output");
+        assert!(tool
+            .clone()
+            .execute("original".into(), json!({}), AbortSignal::never(), Arc::new(|_| {}))
+            .await
+            .is_err());
+        assert!(
+            tool.execute("second".into(), json!({}), AbortSignal::never(), Arc::new(|_| {})).await.is_err(),
+            "native tools share the execution allowance"
+        );
+        shared.drain_native_work().await;
+        assert_eq!(effects.load(Ordering::SeqCst), 1);
+        assert!(shared.parts().iter().any(
+            |part| matches!(part,MessagePart::ToolCall {tool_call_id,is_error:true,..} if tool_call_id=="original")
+        ));
+    }
+    #[tokio::test]
+    async fn cancelled_prime_action_cannot_execute_or_cancel_the_parent() {
+        let (_assets, _scratch, shared, tool, effects) = fixture();
+        let controller = pa_agent::abort::AbortController::new();
+        controller.abort();
+        assert!(tool.execute("cancelled".into(), json!({}), controller.signal(), Arc::new(|_| {})).await.is_err());
+        shared.drain_native_work().await;
+        assert_eq!(effects.load(Ordering::SeqCst), 0);
+        assert!(!shared.token.is_cancelled());
+    }
+    #[tokio::test]
+    async fn revoked_child_native_call_cannot_borrow_the_live_parent_scope() {
+        let (_assets, scratch, shared, parent, effects) = fixture();
+        let path = scratch.path().join("child");
+        std::fs::create_dir(&path).unwrap();
+        let context = parent.context.child_session("child-prime".into(), &path).unwrap();
+        let child = Arc::new(HostTool {
+            shared: shared.clone(),
+            target: parent.target.clone(),
+            context: context.clone(),
+            budget: parent.budget.clone(),
+            namespace: Some("child".into()),
+        });
+        context.revoke();
+        assert!(child.execute("same".into(), json!({}), AbortSignal::never(), Arc::new(|_| {})).await.is_err());
+        assert!(!parent.context.cancel().is_cancelled());
+        assert!(parent.execute("same".into(), json!({}), AbortSignal::never(), Arc::new(|_| {})).await.is_ok());
+        shared.drain_native_work().await;
+        assert_eq!(effects.load(Ordering::SeqCst), 1);
+        assert!(!shared.token.is_cancelled());
+    }
+}

@@ -32,6 +32,9 @@ vi.mock("@/lib/tauri", () => ({
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));
 vi.mock("@assistant-ui/react", () => ({
+  useAui: () => ({
+    threadListItem: () => ({ initialize: async () => ({ remoteId: "initialized-draft" }) }),
+  }),
   useAuiState: (select: (s: unknown) => unknown) =>
     select({
       threadListItem: { remoteId: h.aui.remoteId },
@@ -222,18 +225,20 @@ describe("ModelSelector", () => {
     );
   });
 
-  it("sets the default for the next conversation when this one does not exist yet", async () => {
+  it("initializes the draft before saving its explicit model choice", async () => {
     h.aui.remoteId = undefined;
     render(<ModelSelector />);
     await openPicker();
     await userEvent.click(await screen.findByRole("option", { name: /gpt-test/ }));
     await waitFor(() =>
-      expect(h.api.updateSettings).toHaveBeenCalledWith({
-        defaultProvider: "openai",
-        defaultModel: "gpt-test",
-      }),
+      expect(h.api.setConversationModel).toHaveBeenCalledWith(
+        "initialized-draft",
+        "openai",
+        "gpt-test",
+        expect.anything(),
+      ),
     );
-    expect(h.api.setConversationModel).not.toHaveBeenCalled();
+    expect(h.api.updateSettings).not.toHaveBeenCalled();
   });
 
   it("points to Settings instead of listing models when the provider has no key", async () => {

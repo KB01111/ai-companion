@@ -104,6 +104,7 @@ mod tests {
             source: "test".into(),
             updated_at_ms: at,
             deleted,
+            memory: None,
         }
     }
 

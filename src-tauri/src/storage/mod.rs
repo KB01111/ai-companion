@@ -1,18 +1,24 @@
 //! SQLite persistence. The Rust core is the only code that touches the database; the frontend
 //! can only call narrow, typed commands.
 
+pub mod agent_profiles;
 pub mod artifacts;
 pub mod asset_preview;
 pub mod assets;
 pub mod audit;
 pub mod backup;
+pub(crate) mod cloud_memories;
+pub mod coding_workspaces;
 pub mod context;
 pub mod conversations;
 pub mod diagnostics;
 pub mod ephemeral;
 pub mod kv;
+pub mod memory_transfers;
+pub mod memory_vectors;
 pub mod messages;
 pub mod models;
+pub mod prime_sessions;
 pub mod recovery;
 
 use std::{
@@ -59,6 +65,29 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0010_integrations_schedules.sql"),
     },
     Migration { version: 11, name: "vectors", sql: include_str!("../../migrations/0011_vectors.sql") },
+    Migration { version: 12, name: "prime_sessions", sql: include_str!("../../migrations/0012_prime_sessions.sql") },
+    Migration { version: 13, name: "agent_profiles", sql: include_str!("../../migrations/0013_agent_profiles.sql") },
+    Migration { version: 14, name: "memory_vectors", sql: include_str!("../../migrations/0014_memory_vectors.sql") },
+    Migration {
+        version: 15,
+        name: "memory_transfer_consent",
+        sql: include_str!("../../migrations/0015_memory_transfer_consent.sql"),
+    },
+    Migration {
+        version: 16,
+        name: "cloud_memory_proposals",
+        sql: include_str!("../../migrations/0016_cloud_memory_proposals.sql"),
+    },
+    Migration {
+        version: 17,
+        name: "coding_workspaces",
+        sql: include_str!("../../migrations/0017_coding_workspaces.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "coding_branch_states",
+        sql: include_str!("../../migrations/0018_coding_branch_states.sql"),
+    },
 ];
 
 pub fn now_ms() -> i64 {
@@ -161,7 +190,7 @@ mod tests {
         let old = Db::open_with_migrations(&path, &MIGRATIONS[..10]).unwrap();
         drop(old);
         let db = Db::open(&path).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 11);
+        assert_eq!(db.schema_version().unwrap(), MIGRATIONS.last().unwrap().version);
         db.with(|c| {
             assert!(c
                 .execute("INSERT INTO vector_outbox(op,payload,created_ms,attempts) VALUES('bad','{}',1,0)", [])
@@ -179,7 +208,7 @@ mod tests {
         })
         .unwrap();
         drop(db);
-        assert_eq!(Db::open(&path).unwrap().schema_version().unwrap(), 11);
+        assert_eq!(Db::open(&path).unwrap().schema_version().unwrap(), MIGRATIONS.last().unwrap().version);
     }
 
     #[test]

@@ -14,6 +14,7 @@ const snapshot = (lastSeq = 1, text = "a"): ActiveRunSnapshot => ({
   parts: [{ type: "text", text }],
   approvals: [],
   context: null,
+  runtime: null,
   usage: null,
   terminal: null,
 });
@@ -30,6 +31,36 @@ const delta = (seq: number, text: string): AgentObservation => ({
 });
 
 describe("passive run attachment", () => {
+  it("retains runtime and subagent progress without replacing message content", async () => {
+    let listener!: (event: AgentObservation) => void;
+    const publish = vi.fn();
+    const attachment = new RunAttachment(async () => snapshot(), publish);
+    await attachment.start(async (receive) => {
+      listener = receive;
+      return () => {};
+    });
+    const runtime = {
+      engine: "prime",
+      profileId: "coding",
+      phase: "running" as const,
+      subagents: [
+        {
+          id: "child",
+          parentId: null,
+          name: "Tests",
+          status: "running",
+          note: "Running tests",
+          durationMs: null,
+        },
+      ],
+    };
+    listener({
+      ...delta(2, ""),
+      event: { ...delta(2, "").event, payload: { type: "runtime.updated", runtime } },
+    });
+    expect(publish).toHaveBeenLastCalledWith({ ...snapshot(), lastSeq: 2, runtime });
+    attachment.dispose();
+  });
   it("retries a rejected subscription on refresh and coalesces concurrent retries", async () => {
     const unlisten = vi.fn();
     const subscribe = vi

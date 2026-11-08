@@ -1,6 +1,7 @@
 //! Offline-first vectors: SQLite durability, LanceDB search and optional Qdrant Cloud sync.
 pub mod embed;
 pub mod local;
+pub(crate) mod memory;
 mod outbox;
 pub mod remote;
 pub mod sync;
@@ -137,10 +138,25 @@ impl VectorStore {
             source: request.source,
             updated_at_ms: request.updated_at_ms.unwrap_or(now),
             deleted: false,
+            memory: None,
         };
         record.validate(&config)?;
         let _guard = self.writes.lock().await;
         let existing = self.db.call(|c| outbox::config(c)).await?;
+        let target = id.clone();
+        if self
+            .db
+            .call(move |conn| {
+                Ok(conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memory_vector_bindings WHERE vector_id=?1)",
+                    [target],
+                    |row| row.get::<_, bool>(0),
+                )?)
+            })
+            .await?
+        {
+            return Err(AppError::Security("Use reviewed memory controls to change an approved memory vector.".into()));
+        }
         if let Some(existing) = existing {
             if config_omitted {
                 // Cloud may have been attached while this request awaited an embedding.
@@ -211,6 +227,7 @@ impl VectorStore {
                     source: String::new(),
                     updated_at_ms: updated,
                     deleted: true,
+                    memory: previous.as_ref().and_then(|record| record.memory.clone()),
                 };
                 let applied = outbox::put(&tx, &record, true, now_ms())?;
                 let updated = outbox::get(&tx, &record.id)?.map(|r| r.updated_at_ms).unwrap_or(updated);

@@ -53,6 +53,7 @@ it("preserves the original composer draft while passive text streams and only en
     parts: [{ type: "text", text: "observed response" }],
     approvals: [],
     context: null,
+    runtime: null,
     usage: null,
     terminal: null,
   };

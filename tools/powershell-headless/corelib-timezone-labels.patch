@@ -1,0 +1,23 @@
+diff --git a/src/libraries/System.Private.CoreLib/src/System/TimeZoneInfo.Win32.cs b/src/libraries/System.Private.CoreLib/src/System/TimeZoneInfo.Win32.cs
+index ac0a656e5..4d5372dbf 100644
+--- a/src/libraries/System.Private.CoreLib/src/System/TimeZoneInfo.Win32.cs
++++ b/src/libraries/System.Private.CoreLib/src/System/TimeZoneInfo.Win32.cs
+@@ -821,7 +821,17 @@ private static unsafe string GetLocalizedNameByNativeResource(string filePath, i
+                     const int LoadStringMaxLength = 500;
+                     char* localizedResource = stackalloc char[LoadStringMaxLength];
+ 
+-                    int charsWritten = Interop.User32.LoadString(handle, (uint)resource, localizedResource, LoadStringMaxLength);
++                    int charsWritten;
++                    try
++                    {
++                        charsWritten = Interop.User32.LoadString(handle, (uint)resource, localizedResource, LoadStringMaxLength);
++                    }
++                    catch (DllNotFoundException)
++                    {
++                        // A headless Windows environment has no UI resource loader.
++                        // Keep the existing registry/invariant display-name fallback.
++                        return string.Empty;
++                    }
+                     if (charsWritten != 0)
+                     {
+                         return new string(localizedResource, 0, charsWritten);

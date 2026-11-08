@@ -1,7 +1,7 @@
 {
   "name": "helios-ai",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.3",
   "type": "module",
   "packageManager": "pnpm@11.15.1",
   "engines": {
@@ -18,9 +18,12 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "tauri:dev": "tauri dev --features devtools,mcp-bridge",
-    "bindings": "cargo test --manifest-path src-tauri/Cargo.toml export_bindings",
+    "bindings": "cargo +1.95.0 test --manifest-path src-tauri/Cargo.toml export_bindings",
+    "prime:prepare": "python tools/prime-compatibility/prepare_runtime.py",
+    "prime:config": "node scripts/prime-preview-config.mjs",
+    "prime:qualify": "powershell -NoProfile -File scripts/test-prime-runtime.ps1",
     "knip": "knip",
-    "test:rust": "cargo nextest run --manifest-path src-tauri/Cargo.toml",
+    "test:rust": "cargo +1.95.0 nextest run --manifest-path src-tauri/Cargo.toml",
     "deny": "cargo deny --manifest-path src-tauri/Cargo.toml check",
     "e2e": "node e2e/run.mjs",
     "test:release": "node --test scripts/*.test.mjs",
@@ -102,7 +105,8 @@
       "prettier --write"
     ],
     "*.{json,css,md,yml,yaml,html}": "prettier --write",
-    "src-tauri/**/*.rs": "rustfmt --edition 2021"
+    "src-tauri/{src,tests,examples}/**/*.rs": "rustfmt +1.95.0 --edition 2021",
+    "src-tauri/build.rs": "rustfmt +1.95.0 --edition 2021"
   },
   "license": "MIT"
 }

@@ -3,6 +3,8 @@
 
 pub mod events;
 pub mod permissions;
+#[cfg(all(windows, feature = "prime-runtime-preview"))]
+pub(crate) mod prime;
 pub mod providers;
 pub mod runtime;
 pub mod tools;

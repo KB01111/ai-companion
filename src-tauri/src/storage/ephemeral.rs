@@ -104,6 +104,7 @@ impl Db {
     }
 
     pub fn copy_configuration(&self, target: &Db) -> AppResult<()> {
+        let profiles = self.with(|c| super::agent_profiles::list(c))?;
         let settings = self.with(|c| {
             let mut s = c.prepare("SELECT key,value_json FROM settings")?;
             let rows = s
@@ -119,19 +120,26 @@ impl Db {
             Ok(rows)
         })?;
         target.with(|c| {
+            let tx = c.transaction()?;
+            // Configuration only: no memory, journal, vector or checkpoint rows cross this boundary.
+            for profile in profiles {
+                tx.execute("UPDATE agent_profiles SET name=?2,instructions=?3,tools_json=?4,approval_mode=?5,provider=?6,model=?7,remote_embeddings_enabled=?8,sync_enabled=?9,revision=?10,updated_at=?11 WHERE id=?1",
+                    rusqlite::params![profile.id.as_str(),profile.name,profile.instructions,serde_json::to_string(&profile.tools)?,profile.approval_mode.as_str(),profile.provider,profile.model,profile.remote_embeddings_enabled,profile.sync_enabled,profile.revision,super::now_ms()])?;
+            }
             for (k, v) in settings {
-                c.execute(
+                tx.execute(
                     "INSERT OR REPLACE INTO settings(key,value_json,updated_at) VALUES(?1,?2,?3)",
                     rusqlite::params![k, v, super::now_ms()],
                 )?;
             }
-            c.execute("DELETE FROM model_cache", [])?;
+            tx.execute("DELETE FROM model_cache", [])?;
             for (provider, at, json) in catalogue {
-                c.execute(
+                tx.execute(
                     "INSERT INTO model_cache(provider,fetched_at,models_json) VALUES(?1,?2,?3)",
                     rusqlite::params![provider, at, json],
                 )?;
             }
+            tx.commit()?;
             Ok(())
         })
     }

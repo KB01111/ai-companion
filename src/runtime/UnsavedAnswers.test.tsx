@@ -10,8 +10,10 @@ vi.mock("@/lib/tauri", () => ({
 import { UnsavedAnswers } from "./UnsavedAnswers";
 import { unsavedRevision } from "./shared-state";
 import { forgetTemporaryChat } from "./temporary-lifecycle";
+import { runtimeProgress } from "./context-notices";
 
 beforeEach(() => {
+  runtimeProgress.set({});
   visibilityStore.set(false);
   h.list.mockReset().mockResolvedValue([
     {
@@ -48,6 +50,9 @@ it("purges retained temporary text in hidden windows and rejects late snapshots"
 });
 
 it("refreshes a hidden window immediately when another window resolves an unsaved answer", async () => {
+  runtimeProgress.set({
+    c1: { engine: "prime", profileId: "personal", phase: "unsaved", subagents: [] },
+  });
   render(<UnsavedAnswers />);
   expect(await screen.findByDisplayValue("Retained answer")).toBeInTheDocument();
   h.list.mockResolvedValue([]);
@@ -55,6 +60,35 @@ it("refreshes a hidden window immediately when another window resolves an unsave
   await waitFor(() => expect(screen.queryByText("Answer not saved")).not.toBeInTheDocument());
   expect(h.retry).not.toHaveBeenCalled();
   expect(h.discard).not.toHaveBeenCalled();
+  expect(runtimeProgress.get().c1).toBeNull();
+});
+
+it("does not clear unsaved progress on refresh failure or when a newer run updates during refresh", async () => {
+  const old = { engine: "prime", profileId: "personal", phase: "unsaved" as const, subagents: [] };
+  runtimeProgress.set({ c1: old });
+  h.list.mockRejectedValueOnce(new Error("Recovery offline"));
+  const first = render(<UnsavedAnswers />);
+  expect(await screen.findByText("Recovery offline")).toBeInTheDocument();
+  expect(runtimeProgress.get().c1).toBe(old);
+  first.unmount();
+  let finish!: (pending: never[]) => void;
+  h.list.mockImplementationOnce(
+    () =>
+      new Promise<never[]>((done) => {
+        finish = done;
+      }),
+  );
+  render(<UnsavedAnswers />);
+  const newer = { ...old };
+  act(() => {
+    runtimeProgress.set({ c1: newer });
+    finish([]);
+  });
+  await waitFor(() => expect(h.list).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(runtimeProgress.get().c1).toBe(newer);
 });
 
 it("recovers retained answers after mounting and only retries persistence", async () => {

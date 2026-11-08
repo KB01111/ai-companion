@@ -122,6 +122,21 @@ describe("RunContent", () => {
     });
   });
 
+  it("keeps the actual partial output when a completed execution reports failure", () => {
+    const result = { stdout: "printed before failure", stderr: "test failed", exitCode: 1 };
+    const { content } = fold([
+      {
+        type: "tool.proposed",
+        toolCallId: "partial",
+        toolName: "python_repl",
+        args: {},
+        argsText: "{}",
+      },
+      { type: "tool.failed", toolCallId: "partial", kind: "error", message: "test failed", result },
+    ]);
+    expect(content.snapshot()[0]).toMatchObject({ isError: true, result });
+  });
+
   it("does not treat approvals or usage as visible content changes", () => {
     const content = new RunContent();
     const translator = new AgUiTranslator("t", "run1");

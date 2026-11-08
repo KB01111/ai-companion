@@ -1,0 +1,141 @@
+--- a/prime-agent-runtime/src/rlm/bash.py
++++ b/prime-agent-runtime/src/rlm/bash.py
+@@ -454,7 +454,7 @@
+                 )
+             else:
+                 self._proc = _winjob.spawn_in_job(
+-                    self._job, [_shell(), "-c", script], cwd=os.getcwd(), env=_child_env()
++                    self._job, _windows_shell_args(script), cwd=os.getcwd(), env=_child_env()
+                 )
+         except BaseException:
+             for fd in (self._status_read, self._wake_read, self._wake_write):
+@@ -1331,6 +1331,8 @@
+     """
+     if not isinstance(command, str) or not command:
+         raise TypeError("command must be a non-empty str")
++    if persistent and os.environ.get("HELIOS_PRIME_NATIVE_POWERSHELL") == "1":
++        raise RuntimeError("Persistent shells are disabled for contained Helios sessions")
+     if persistent:
+         handle: BashHandle = _spawn_persistent(command)
+     else:
+@@ -1347,6 +1349,12 @@
+         }
+     )
+     return handle
++
++
++def _windows_shell_args(script: str) -> list[str]:
++    if os.environ.get("HELIOS_PRIME_NATIVE_POWERSHELL") == "1":
++        return [_shell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Mta", "-Command", script]
++    return [_shell(), "-c", script]
+ 
+ 
+ def _shell() -> str:
+--- a/prime-agent-runtime/src/rlm/repl.py
++++ b/prime-agent-runtime/src/rlm/repl.py
+@@ -181,7 +181,7 @@
+     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
+     _pending_host[rid] = future
+     try:
+-        _send({"event": "host_request", "id": rid, "data": data})
++        _send({"event": "host_request", "id": rid, "execution_id": _current_cell.get(), "data": data})
+         return await future
+     finally:
+         _pending_host.pop(rid, None)
+@@ -1400,7 +1400,9 @@
+     task.add_done_callback(_mcp_status_tasks.discard)
+ 
+ 
+-async def _serve(queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any]) -> None:
++async def _serve(
++    queue: asyncio.Queue[dict[str, Any]], ns: dict[str, Any], *, external_lifecycle: bool = False
++) -> None:
+     while True:
+         req = await queue.get()
+         # A cell (or a snapshot-restored prior handler) may have rebound SIGINT; the
+@@ -1410,7 +1412,7 @@
+         rtype = req.get("type")
+         if rtype == "shutdown":
+             rid = req.get("id")
+-            if req.get("eof"):
++            if req.get("eof") and not external_lifecycle:
+                 # Host stdin closed without a shutdown request: the host
+                 # process is gone, so this is the last chance to persist.
+                 _flush_final_snapshot(ns)
+@@ -1751,10 +1753,13 @@
+     return stdin_fd
+ 
+ 
+-def main() -> None:
++def main(*, external_lifecycle: bool = False) -> None:
+     global _loop, _serve_task
+     stdin_fd = _setup_fds()
+-    _start_owner_watchdog()
++    # Contained embeddings own kill-on-close process jobs; their restricted
++    # token cannot open a host-process handle for the CLI owner watchdog.
++    if not external_lifecycle:
++        _start_owner_watchdog()
+ 
+     # Alias the executing module so an in-cell `from rlm.repl import emit`
+     # binds the live module, not a second copy.
+@@ -1772,7 +1777,9 @@
+ 
+     _send({"event": "ready", "protocol": PROTOCOL_VERSION, "python": platform.python_version()})
+ 
+-    _serve_task = _loop.create_task(_serve(queue, user_module.__dict__))
++    _serve_task = _loop.create_task(
++        _serve(queue, user_module.__dict__, external_lifecycle=external_lifecycle)
++    )
+     # On the loop, so re-attached shells can deliver their completion notices.
+     _loop.call_soon(_rehydrate_persistent_shells)
+     # A KeyboardInterrupt escaping a cell or background task stops
+--- a/prime-agent-runtime/test/test_repl.py
++++ b/prime-agent-runtime/test/test_repl.py
+@@ -3302,5 +3302,47 @@
+         sleep.assert_called_once()
+ 
+ 
++class ExternalLifecycleEofTest(unittest.TestCase):
++    def setUp(self):
++        sys.path.insert(0, SRC)
++        self.addCleanup(sys.path.remove, SRC)
++        import rlm.repl as repl_module
++        self.repl = repl_module
++
++    def run_eof(self, *, external):
++        with tempfile.TemporaryDirectory() as folder:
++            marker = os.path.join(folder, "user-reducer-ran")
++            target = {"path": os.path.join(folder, "state.dill"), "manifest_path": os.path.join(folder, "state.json"), "max_bytes": 4096, "max_variable_bytes": 4096}
++
++            class Probe:
++                def __reduce__(self):
++                    with open(marker, "w") as output:
++                        output.write("user serialization executed")
++                    return int, (1,)
++
++            async def eof():
++                requests = asyncio.Queue()
++                await requests.put({"type": "shutdown", "eof": True})
++                await self.repl._serve(requests, {"probe": Probe()}, external_lifecycle=external)
++
++            previous_signal = signal.getsignal(signal.SIGINT)
++            try:
++                with mock.patch.object(self.repl, "_last_snapshot_target", target):
++                    asyncio.run(eof())
++            finally:
++                signal.signal(signal.SIGINT, previous_signal)
++            return os.path.exists(marker), os.path.exists(target["path"])
++
++    def test_external_eof_does_not_execute_user_serialization(self):
++        reduced, checkpoint = self.run_eof(external=True)
++        self.assertFalse(reduced, "EOF cannot execute a user reducer after external authority is gone")
++        self.assertFalse(checkpoint, "the host owns authorized checkpoint timing")
++
++    def test_standalone_eof_keeps_existing_final_checkpoint(self):
++        reduced, checkpoint = self.run_eof(external=False)
++        self.assertTrue(reduced)
++        self.assertTrue(checkpoint)
++
++
+ if __name__ == "__main__":
+     unittest.main()

@@ -1,0 +1,1046 @@
+--- a/crates/pa-core/src/session_engine/auto_retry.rs
++++ b/crates/pa-core/src/session_engine/auto_retry.rs
+@@ -8,13 +8,13 @@
+ use pa_agent::abort::AbortSignal;
+ use pa_agent::types::{AssistantMessage, StopReason};
+ 
+-use super::provider_park::{is_quota_block_failure, ParkDecisionCallback};
++use super::provider_park::{ParkDecisionCallback, is_quota_block_failure};
+ use super::provider_retry::{
+-    has_provider_stream_failure, is_agent_lifecycle_failure, is_context_overflow_failure,
+-    is_faux_provider_queue_exhausted, is_permanent_provider_failure_kind,
+-    is_unsupported_tool_failure, jittered_delay_ms, provider_retry_delay,
+-    provider_stream_failure_kind, provider_stream_failure_retry_after_ms,
+-    provider_stream_failure_status, retry_jitter_rand01, ProviderRetryDelay, ProviderRetryPolicy,
++    ProviderRetryDelay, ProviderRetryPolicy, has_provider_stream_failure,
++    is_agent_lifecycle_failure, is_context_overflow_failure, is_faux_provider_queue_exhausted,
++    is_permanent_provider_failure_kind, is_unsupported_tool_failure, jittered_delay_ms,
++    provider_retry_delay, provider_stream_failure_kind, provider_stream_failure_retry_after_ms,
++    provider_stream_failure_status, retry_jitter_rand01,
+ };
+ 
+ /// Why one `auto_retry_start` fired (the TS wire `reason` field).
+@@ -78,6 +78,12 @@
+     W: FnMut(std::time::Duration) -> WF,
+     WF: Future<Output = bool>,
+ {
++    #[cfg(feature = "embedded-host")]
++    let policy = &ProviderRetryPolicy {
++        enabled: false,
++        max_retries: 0,
++        ..policy.clone()
++    };
+     let mut retries_performed = 0u32;
+     loop {
+         let message = attempt().await?;
+--- a/crates/pa-core/src/session_engine/auxiliary_model.rs
++++ b/crates/pa-core/src/session_engine/auxiliary_model.rs
+@@ -9,27 +9,50 @@
+ 
+ /// The directories the settings (`auxiliaryModel`, `allowedModels`) and the
+ /// model registry resolve against; `None` keeps the session model.
+-#[derive(Debug, Clone)]
++#[derive(Clone)]
+ pub struct AuxiliaryModelContext {
+     pub cwd: PathBuf,
+     pub agent_dir: PathBuf,
++    pub host_provider: Option<std::sync::Arc<dyn super::host_provider::HostProvider>>,
++}
++impl std::fmt::Debug for AuxiliaryModelContext {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("AuxiliaryModelContext")
++            .field("cwd", &self.cwd)
++            .field("agent_dir", &self.agent_dir)
++            .field("host_provider", &self.host_provider.is_some())
++            .finish()
++    }
+ }
+ 
+ /// The session fallback for a summarizer call, WITH its merged request
+ /// headers — the registry's single team header, shipped like the session's own requests.
++#[cfg_attr(feature = "embedded-host", allow(unused_variables))]
+ pub(crate) fn session_fallback_with_headers(
+     context: &AuxiliaryModelContext,
+     session_model: &Model,
+     session_api_key: Option<String>,
+ ) -> ResolvedAuxiliaryModel {
+-    let auth = crate::auth::AuthStorage::create(&context.agent_dir);
+-    let mut registry =
+-        crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
+-    let resolved = registry.get_api_key_and_headers(session_model, session_model.headers.as_ref());
+-    ResolvedAuxiliaryModel {
+-        model: session_model.clone(),
+-        api_key: session_api_key,
+-        headers: resolved.headers,
++    #[cfg(feature = "embedded-host")]
++    {
++        return ResolvedAuxiliaryModel {
++            model: session_model.clone(),
++            api_key: None,
++            headers: None,
++        };
++    }
++    #[cfg(not(feature = "embedded-host"))]
++    {
++        let auth = crate::auth::AuthStorage::create(&context.agent_dir);
++        let mut registry =
++            crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
++        let resolved =
++            registry.get_api_key_and_headers(session_model, session_model.headers.as_ref());
++        ResolvedAuxiliaryModel {
++            model: session_model.clone(),
++            api_key: session_api_key,
++            headers: resolved.headers,
++        }
+     }
+ }
+ 
+@@ -44,6 +67,7 @@
+ 
+ /// The fallback warning: the selector is logged, never the auth-stack
+ /// error details (those can embed credential material).
++#[cfg(not(feature = "embedded-host"))]
+ fn warn_fallback(selector: &str, purpose: &str) {
+     eprintln!(
+         "Warning: auxiliaryModel \"{selector}\" unusable for {purpose}; using the session model."
+@@ -55,6 +79,7 @@
+ /// `required_context_tokens` is the pass's request size (None when unknown):
+ /// a smaller known auxiliary window falls back instead of failing on the wire.
+ #[must_use]
++#[cfg_attr(feature = "embedded-host", allow(unused_variables))]
+ pub fn resolve_auxiliary_model(
+     context: &AuxiliaryModelContext,
+     purpose: &str,
+@@ -62,60 +87,75 @@
+     session_api_key: Option<&str>,
+     required_context_tokens: Option<u64>,
+ ) -> ResolvedAuxiliaryModel {
+-    let fallback = || {
+-        session_fallback_with_headers(context, session_model, session_api_key.map(str::to_string))
+-    };
+-    let settings = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
+-    // A malformed or whitespace value behaves as unset.
+-    let selector = settings
+-        .get_auxiliary_model()
+-        .map(|selector| selector.trim().to_lowercase())
+-        .filter(|selector| !selector.is_empty());
+-    let Some(selector) = selector else {
+-        return fallback();
+-    };
+-    if format!("{}/{}", session_model.provider, session_model.id).to_lowercase() == selector {
+-        return fallback();
+-    }
+-    // The daemon's `allowedModels` pin (rust-only guardrail, no TS
+-    // equivalent) covers every pass model: a selector outside the pin
+-    // falls back to the session model.
+-    if let Some(allowlist) = settings.get_allowed_models() {
+-        if !crate::models::model_allowed(&selector, &allowlist) {
++    #[cfg(feature = "embedded-host")]
++    {
++        return ResolvedAuxiliaryModel {
++            model: session_model.clone(),
++            api_key: None,
++            headers: None,
++        };
++    }
++    #[cfg(not(feature = "embedded-host"))]
++    {
++        let fallback = || {
++            session_fallback_with_headers(
++                context,
++                session_model,
++                session_api_key.map(str::to_string),
++            )
++        };
++        let settings = crate::settings::SettingsManager::create(&context.cwd, &context.agent_dir);
++        // A malformed or whitespace value behaves as unset.
++        let selector = settings
++            .get_auxiliary_model()
++            .map(|selector| selector.trim().to_lowercase())
++            .filter(|selector| !selector.is_empty());
++        let Some(selector) = selector else {
++            return fallback();
++        };
++        if format!("{}/{}", session_model.provider, session_model.id).to_lowercase() == selector {
++            return fallback();
++        }
++        // The daemon's `allowedModels` pin (rust-only guardrail, no TS
++        // equivalent) covers every pass model: a selector outside the pin
++        // falls back to the session model.
++        if let Some(allowlist) = settings.get_allowed_models() {
++            if !crate::models::model_allowed(&selector, &allowlist) {
++                warn_fallback(&selector, purpose);
++                return fallback();
++            }
++        }
++        // The TS find runs over the authenticated, non-stale catalog
++        // (`_authenticatedRlmModels`); the registry's set is the same filter.
++        let auth = crate::auth::AuthStorage::create(&context.agent_dir);
++        let mut registry =
++            crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
++        registry.load_private_authorization_from_cache();
++        let model = registry
++            .get_rlm_searchable_models()
++            .into_iter()
++            .find(|model| format!("{}/{}", model.provider, model.id).to_lowercase() == selector)
++            .cloned();
++        let Some(model) = model else {
+             warn_fallback(&selector, purpose);
+             return fallback();
+-        }
+-    }
+-    // The TS find runs over the authenticated, non-stale catalog
+-    // (`_authenticatedRlmModels`); the registry's set is the same filter.
+-    let auth = crate::auth::AuthStorage::create(&context.agent_dir);
+-    let mut registry =
+-        crate::models::ModelRegistry::create(auth, context.agent_dir.join("models.json"));
+-    registry.load_private_authorization_from_cache();
+-    let model = registry
+-        .get_rlm_searchable_models()
+-        .into_iter()
+-        .find(|model| format!("{}/{}", model.provider, model.id).to_lowercase() == selector)
+-        .cloned();
+-    let Some(model) = model else {
+-        warn_fallback(&selector, purpose);
+-        return fallback();
+-    };
+-    let resolved = registry.get_api_key_and_headers(&model, model.headers.as_ref());
+-    if !resolved.ok {
+-        warn_fallback(&selector, purpose);
+-        return fallback();
+-    }
+-    if let Some(required) = required_context_tokens {
+-        if model.context_window > 0 && model.context_window < required {
++        };
++        let resolved = registry.get_api_key_and_headers(&model, model.headers.as_ref());
++        if !resolved.ok {
+             warn_fallback(&selector, purpose);
+             return fallback();
+         }
+-    }
+-    ResolvedAuxiliaryModel {
+-        model,
+-        api_key: resolved.api_key,
+-        headers: resolved.headers,
++        if let Some(required) = required_context_tokens {
++            if model.context_window > 0 && model.context_window < required {
++                warn_fallback(&selector, purpose);
++                return fallback();
++            }
++        }
++        ResolvedAuxiliaryModel {
++            model,
++            api_key: resolved.api_key,
++            headers: resolved.headers,
++        }
+     }
+ }
+ 
+@@ -161,6 +201,7 @@
+         let context = AuxiliaryModelContext {
+             cwd: dir.path().to_path_buf(),
+             agent_dir: dir.path().to_path_buf(),
++            host_provider: None,
+         };
+         (dir, context)
+     }
+--- a/crates/pa-core/src/session_engine/branch_summarization.rs
++++ b/crates/pa-core/src/session_engine/branch_summarization.rs
+@@ -6,10 +6,10 @@
+ 
+ use super::compaction::estimate_tokens;
+ use super::compaction_utils::{
+-    compute_file_lists, extract_file_ops_from_message, format_file_operations,
+-    serialize_conversation, FileOperations,
++    FileOperations, compute_file_lists, extract_file_ops_from_message, format_file_operations,
++    serialize_conversation,
+ };
+-use super::messages::{convert_to_llm, BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX};
++use super::messages::{BRANCH_SUMMARY_PREFIX, BRANCH_SUMMARY_SUFFIX, convert_to_llm};
+ 
+ /// Details stored on a branch summary entry.
+ #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+@@ -470,7 +470,22 @@
+             ..Default::default()
+         });
+     stream_options.reasoning = pa_types::ai::minimum_reasoning(model);
+-    let response = match pa_ai::complete_simple(model, &context, Some(stream_options)).await {
++    let host_provider = auxiliary.and_then(|context| context.host_provider.as_ref());
++    let response = match if host_provider.is_some() || cfg!(feature = "embedded-host") {
++        super::host_provider::complete(
++            host_provider,
++            super::host_provider::CallPurpose::BranchSummary,
++            model,
++            context,
++            stream_options,
++            None,
++        )
++        .await
++    } else {
++        pa_ai::complete_simple(model, &context, Some(stream_options))
++            .await
++            .map_err(anyhow::Error::from)
++    } {
+         Ok(response) => response,
+         Err(error) => {
+             return BranchSummaryResult {
+@@ -804,6 +819,7 @@
+             let aux = super::super::auxiliary_model::AuxiliaryModelContext {
+                 cwd: tmp.path().to_path_buf(),
+                 agent_dir: tmp.path().to_path_buf(),
++                host_provider: None,
+             };
+             let seen_models =
+                 std::sync::Arc::new(std::sync::Mutex::new(
+--- a/crates/pa-core/src/session_engine/compact_session/tests/auxiliary_model.rs
++++ b/crates/pa-core/src/session_engine/compact_session/tests/auxiliary_model.rs
+@@ -19,6 +19,7 @@
+     crate::session_engine::auxiliary_model::AuxiliaryModelContext {
+         cwd: dir.to_path_buf(),
+         agent_dir: dir.to_path_buf(),
++        host_provider: None,
+     }
+ }
+ 
+--- a/crates/pa-core/src/session_engine/compact_session.rs
++++ b/crates/pa-core/src/session_engine/compact_session.rs
+@@ -4,13 +4,13 @@
+ use pa_types::ai::{TextContent, UserContent, UserContentBlock};
+ use pa_types::session::{AgentMessage, FileEntry};
+ 
+-use super::compaction::{estimate_context_tokens, find_cut_point, CutPointResult};
++use super::compaction::{CutPointResult, estimate_context_tokens, find_cut_point};
+ use super::compaction_exec;
+ use super::compaction_exec::{
++    CompactionDetails, CompactionResult, NO_PRIOR_HISTORY, SummaryDeltaSink, SummarySlice,
+     add_assistant_usage, build_summarization_request, build_turn_prefix_request,
+-    compaction_entry_for, complete_summary_call, details_for, file_ops_block, split_summary,
+-    summed_usage, CompactionDetails, CompactionResult, SummaryDeltaSink, SummarySlice,
+-    NO_PRIOR_HISTORY,
++    compaction_entry_for, complete_summary_call_with_host, details_for, file_ops_block,
++    split_summary, summed_usage,
+ };
+ use super::compaction_utils;
+ use crate::session::manager::SessionManager;
+@@ -28,7 +28,7 @@
+ 
+ // The re-exports keep every `compact_session::` path stable.
+ mod prepare;
+-pub use prepare::{compute_cut, prepare_compaction, CompactSkip, CompactionPreparation};
++pub use prepare::{CompactSkip, CompactionPreparation, compute_cut, prepare_compaction};
+ 
+ #[cfg(test)]
+ use super::{compaction, harness_digest, messages, session_message_to_loop};
+@@ -280,10 +280,11 @@
+     mut request: Vec<AgentMessage>,
+     on_delta: Option<SummaryDeltaSink>,
+     failure: &'static str,
++    host_provider: Option<&std::sync::Arc<dyn super::host_provider::HostProvider>>,
+ ) -> anyhow::Result<SummarySlice> {
+     let first =
+         super::semantic_edges::summary_slice_call(compaction, summary_headers.clone(), |headers| {
+-            complete_summary_call(
++            complete_summary_call_with_host(
+                 model,
+                 session_id,
+                 api_key.clone(),
+@@ -292,6 +293,7 @@
+                 request.clone(),
+                 on_delta.clone(),
+                 failure,
++                host_provider,
+             )
+         })
+         .await?;
+@@ -312,8 +314,16 @@
+         }
+     }
+     let retry = super::semantic_edges::summary_slice_call(compaction, summary_headers, |headers| {
+-        complete_summary_call(
+-            model, session_id, api_key, headers, max_tokens, request, None, failure,
++        complete_summary_call_with_host(
++            model,
++            session_id,
++            api_key,
++            headers,
++            max_tokens,
++            request,
++            None,
++            failure,
++            host_provider,
+         )
+     })
+     .await?;
+@@ -442,6 +452,9 @@
+             request,
+             options.summary_delta.clone(),
+             "Summarization failed",
++            options
++                .auxiliary
++                .and_then(|context| context.host_provider.as_ref()),
+         )
+         .await
+     };
+@@ -467,6 +480,9 @@
+             request,
+             None,
+             "Turn prefix summarization failed",
++            options
++                .auxiliary
++                .and_then(|context| context.host_provider.as_ref()),
+         )
+         .await?;
+         Ok(Some(slice))
+--- a/crates/pa-core/src/session_engine/compaction_exec.rs
++++ b/crates/pa-core/src/session_engine/compaction_exec.rs
+@@ -1,14 +1,44 @@
+ //! The compaction executor: assemble and run the summarization request
+ //! (via pa-ai's completion facade).
+ 
+-use super::compaction::{build_summarization_prompt, CutPointResult};
++use super::compaction::{CutPointResult, build_summarization_prompt};
+ use super::compaction_utils::{
+-    compute_file_lists, extract_file_ops_from_message, format_file_operations, FileOperations,
++    FileOperations, compute_file_lists, extract_file_ops_from_message, format_file_operations,
+ };
+ use super::messages::convert_to_llm;
+ use pa_types::ai::{AssistantMessage, TextContent, UserContent, UserContentBlock, UserMessage};
+ use pa_types::session::{AgentMessage, CompactionEntry, FileEntry};
+ use std::fmt::Write as _;
++
++#[cfg(all(test, feature = "embedded-host"))]
++mod embedded_provider_tests {
++    #[tokio::test]
++    async fn embedded_summary_requires_host_provider_without_transport_fallback() {
++        let model = serde_json::from_value(serde_json::json!({
++            "id": "unapproved", "name": "unapproved", "api": "host-test", "provider": "host-test",
++            "baseUrl": "http://127.0.0.1:9", "reasoning": false, "input": ["text"],
++            "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
++            "contextWindow": 1024, "maxTokens": 20
++        }))
++        .unwrap();
++        let error = super::complete_summary_call(
++            &model,
++            "session",
++            None,
++            None,
++            20,
++            vec![],
++            None,
++            "summary",
++        )
++        .await
++        .expect_err("embedded provider must be injected");
++        assert!(
++            error.to_string().contains("host provider is required"),
++            "{error:#}"
++        );
++    }
++}
+ 
+ /// Details stored on the compaction entry for file tracking.
+ #[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+@@ -149,6 +179,32 @@
+     request_messages: Vec<AgentMessage>,
+     on_delta: Option<SummaryDeltaSink>,
+     failure: &'static str,
++) -> anyhow::Result<SummarySlice> {
++    complete_summary_call_with_host(
++        model,
++        session_id,
++        api_key,
++        headers,
++        max_tokens,
++        request_messages,
++        on_delta,
++        failure,
++        None,
++    )
++    .await
++}
++
++#[allow(clippy::too_many_arguments)]
++pub async fn complete_summary_call_with_host(
++    model: &pa_types::ai::Model,
++    session_id: &str,
++    api_key: Option<String>,
++    headers: Option<std::collections::BTreeMap<String, String>>,
++    max_tokens: u64,
++    request_messages: Vec<AgentMessage>,
++    on_delta: Option<SummaryDeltaSink>,
++    failure: &'static str,
++    host_provider: Option<&std::sync::Arc<dyn super::host_provider::HostProvider>>,
+ ) -> anyhow::Result<SummarySlice> {
+     let messages = request_messages
+         .into_iter()
+@@ -180,32 +236,46 @@
+             ..Default::default()
+         });
+     stream_options.reasoning = pa_types::ai::minimum_reasoning(model);
+-    let assistant = match on_delta {
+-        None => pa_ai::complete_simple(model, &context, Some(stream_options)).await?,
+-        Some(on_delta) => {
+-            // The live path rides the same provider stream: every text delta
+-            // forwards to the sink, and the terminal event's message is the
+-            // summary; thinking deltas stay off the sink.
+-            let mut stream = pa_ai::stream_simple(model, &context, Some(stream_options))?;
+-            while let Some(event) = stream.next_event().await {
+-                if let pa_types::ai::AssistantMessageEvent::TextDelta { delta, .. } = &event {
+-                    on_delta(delta);
++    let assistant = if host_provider.is_some() || cfg!(feature = "embedded-host") {
++        super::host_provider::complete(
++            host_provider,
++            super::host_provider::CallPurpose::Compaction,
++            model,
++            context,
++            stream_options,
++            on_delta,
++        )
++        .await?
++    } else {
++        match on_delta {
++            None => pa_ai::complete_simple(model, &context, Some(stream_options)).await?,
++            Some(on_delta) => {
++                // The live path rides the same provider stream: every text delta
++                // forwards to the sink, and the terminal event's message is the
++                // summary; thinking deltas stay off the sink.
++                let mut stream = pa_ai::stream_simple(model, &context, Some(stream_options))?;
++                while let Some(event) = stream.next_event().await {
++                    if let pa_types::ai::AssistantMessageEvent::TextDelta { delta, .. } = &event {
++                        on_delta(delta);
++                    }
+                 }
++                stream.result().await
+             }
+-            stream.result().await
+         }
+     };
+     let stop_reason = assistant.stop_reason;
+     let truncated = match stop_reason {
+         pa_types::ai::StopReason::Stop => false,
+         pa_types::ai::StopReason::Length => true,
+-        pa_types::ai::StopReason::Error => anyhow::bail!(
+-            "{failure}: {}",
+-            assistant
+-                .error_message
+-                .as_deref()
+-                .unwrap_or("Unknown error")
+-        ),
++        pa_types::ai::StopReason::Error => {
++            anyhow::bail!(
++                "{failure}: {}",
++                assistant
++                    .error_message
++                    .as_deref()
++                    .unwrap_or("Unknown error")
++            )
++        }
+         // A tool-call or aborted reply is not a usable summary: committing it
+         // as the compaction row would irreversibly replace the transcript
+         // with a fragment.
+@@ -638,7 +708,9 @@
+             "<conversation>\n[User]: big turn\n\n[User]: more of the turn\n</conversation>\n\n"
+         ));
+         assert!(text.contains("This is the PREFIX of a turn that was too large to keep."));
+-        assert!(text.ends_with("Be concise. Focus on what's needed to understand the kept suffix."));
++        assert!(
++            text.ends_with("Be concise. Focus on what's needed to understand the kept suffix.")
++        );
+         assert!(!text.contains("Create a structured context checkpoint summary"));
+         assert!(!text.contains("<previous-summary>"));
+         assert!(!text.contains("the Python kernel keeps running"));
+--- a/crates/pa-core/src/session_engine/compaction_outcome_tests.rs
++++ b/crates/pa-core/src/session_engine/compaction_outcome_tests.rs
+@@ -1,7 +1,7 @@
+ use super::*;
+ use crate::session_engine::messages::{
+-    convert_to_llm, create_compaction_outcome_message, CompactionOutcomeKind,
+-    CompactionOutcomeReason,
++    CompactionOutcomeKind, CompactionOutcomeReason, convert_to_llm,
++    create_compaction_outcome_message,
+ };
+ use pa_agent::agent::{AgentInitialState, AgentOptions};
+ use pa_agent::scripted::ScriptedProvider;
+@@ -410,9 +410,11 @@
+         custom_types(&candidate[candidate.len() - 2..]),
+         vec!["refinement_outcome", "refinement_notice"]
+     );
+-    assert!(custom_types(&candidate)
+-        .iter()
+-        .all(|custom_type| custom_type != "prime-agent.refinement"));
++    assert!(
++        custom_types(&candidate)
++            .iter()
++            .all(|custom_type| custom_type != "prime-agent.refinement")
++    );
+ }
+ 
+ #[tokio::test]
+@@ -670,6 +672,7 @@
+         crate::session_engine::auxiliary_model::AuxiliaryModelContext {
+             cwd: tmp.path().to_path_buf(),
+             agent_dir: tmp.path().to_path_buf(),
++            host_provider: None,
+         },
+     );
+     let expected = session.session_id().await;
+--- a/crates/pa-core/src/session_engine/compaction_threshold_tests.rs
++++ b/crates/pa-core/src/session_engine/compaction_threshold_tests.rs
+@@ -92,6 +92,7 @@
+     session.set_auxiliary_model_context(super::super::auxiliary_model::AuxiliaryModelContext {
+         cwd: dir.path().to_path_buf(),
+         agent_dir: agent_dir.clone(),
++        host_provider: None,
+     });
+     let mut settings = crate::settings::SettingsManager::create(dir.path(), &agent_dir);
+     assert_eq!(session.compaction_settings().threshold_percent, 95.0);
+--- a/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
++++ b/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
+@@ -29,6 +29,7 @@
+     let cwd = tmp.path().join("project");
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
++        host_provider: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+--- a/crates/pa-core/src/session_engine/engine/tests.rs
++++ b/crates/pa-core/src/session_engine/engine/tests.rs
+@@ -2,7 +2,7 @@
+ //! stamp, the MCP-gating unlock, and the goal/heartbeat handler
+ //! registration.
+ use super::*;
+-use crate::session_engine::tool_bridge::{bridge_tool, ToolDefinitionBridge};
++use crate::session_engine::tool_bridge::{ToolDefinitionBridge, bridge_tool};
+ use crate::tools::tool_definition::{ExecutionMode, ToolDefinition, ToolExecutionResult};
+ use pa_agent::scripted::ScriptedProvider;
+ 
+@@ -103,6 +103,7 @@
+         inner_stream(model, context, options)
+     });
+     let engine = create_session(SessionEngineConfig {
++        host_provider: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -149,9 +150,11 @@
+     // The system prompt is the layered assembly: static core layer
+     // first, dynamic tail after.
+     assert!(engine.system_prompt.starts_with("# prime-agent harness"));
+-    assert!(engine
+-        .system_prompt
+-        .contains("Recursive agent depth: 0 (root)"));
++    assert!(
++        engine
++            .system_prompt
++            .contains("Recursive agent depth: 0 (root)")
++    );
+ 
+     let outcome = engine
+         .prompt("run the echo tool", PromptOptions::default())
+@@ -215,6 +218,7 @@
+     let cwd = tmp.path().join("project");
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
++        host_provider: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -258,9 +262,11 @@
+     .await
+     .unwrap();
+ 
+-    assert!(engine
+-        .system_prompt
+-        .contains("Recursive agent depth: 2 (not root)"));
++    assert!(
++        engine
++            .system_prompt
++            .contains("Recursive agent depth: 2 (not root)")
++    );
+     assert!(!engine.system_prompt.contains("depth: 0 (root)"));
+ }
+ 
+@@ -290,6 +296,7 @@
+         stream_fn: pa_agent::stream::StreamFn,
+     ) -> SessionEngineConfig {
+         SessionEngineConfig {
++            host_provider: None,
+             on_late_sent_agent_message: None,
+             semantic_edges: None,
+             cron_store: None,
+@@ -482,6 +489,7 @@
+         ))
+         .unwrap();
+     let engine = create_session(SessionEngineConfig {
++        host_provider: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -867,6 +875,7 @@
+         }),
+     };
+     let engine = create_session(SessionEngineConfig {
++        host_provider: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+--- a/crates/pa-core/src/session_engine/engine.rs
++++ b/crates/pa-core/src/session_engine/engine.rs
+@@ -10,7 +10,7 @@
+ use pa_agent::types::{Model, ThinkingLevel};
+ use pa_types::ai::PYTHON_TOOL_NAME;
+ 
+-use crate::resources::{load_resources, ResourceLoaderOptions};
++use crate::resources::{ResourceLoaderOptions, load_resources};
+ use crate::session::manager::SessionManager;
+ use crate::skills::PromptTemplate;
+ 
+@@ -33,6 +33,8 @@
+     pub model: Option<Model>,
+     pub thinking_level: Option<ThinkingLevel>,
+     pub stream_fn: Option<StreamFn>,
++    /// Required for every model call in embedded-host; captures one immutable host run.
++    pub host_provider: Option<Arc<dyn super::host_provider::HostProvider>>,
+     pub tools: Vec<Arc<dyn pa_agent::types::AgentTool>>,
+     pub custom_system_prompt: Option<String>,
+     /// Explicit append-system-prompt sources from the host; overrides file discovery.
+@@ -204,6 +206,9 @@
+ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<SessionEngine> {
+     #[cfg(feature = "embedded-host")]
+     {
++        if config.host_provider.is_none() {
++            anyhow::bail!("host provider is required");
++        }
+         let launcher = config
+             .kernel_launcher
+             .as_ref()
+@@ -329,6 +334,17 @@
+     let model = config
+         .model
+         .ok_or_else(|| anyhow::anyhow!("a resolved model is required"))?;
++    #[cfg(feature = "embedded-host")]
++    let host_provider = config
++        .host_provider
++        .clone()
++        .ok_or_else(|| anyhow::anyhow!("host provider is required"))?;
++    #[cfg(feature = "embedded-host")]
++    let stream_fn = super::host_provider::stream_fn(
++        host_provider.clone(),
++        super::host_provider::CallPurpose::Main,
++    );
++    #[cfg(not(feature = "embedded-host"))]
+     let stream_fn = config
+         .stream_fn
+         .ok_or_else(|| anyhow::anyhow!("a provider stream_fn is required"))?;
+@@ -716,7 +732,13 @@
+         std::sync::Arc::clone(&request_timing_wiring),
+         stream_fn,
+     );
++    #[cfg(not(feature = "embedded-host"))]
+     let side_question_stream_fn = std::sync::Arc::clone(&timing_stream_fn);
++    #[cfg(feature = "embedded-host")]
++    let side_question_stream_fn = super::host_provider::stream_fn(
++        host_provider,
++        super::host_provider::CallPurpose::SideQuestion,
++    );
+     let semantic_recorder = config.semantic_edges.take().map(|identity| {
+         std::sync::Arc::new(super::semantic_edges::SemanticEdgeRecorder::open(identity))
+     });
+@@ -846,6 +868,7 @@
+         crate::session_engine::auxiliary_model::AuxiliaryModelContext {
+             cwd,
+             agent_dir: config.agent_dir.clone(),
++            host_provider: config.host_provider.clone(),
+         },
+     );
+     // The probe holds a WEAK reference: the engine owns the provisioner,
+--- /dev/null
++++ b/crates/pa-core/src/session_engine/host_provider.rs
+@@ -0,0 +1,86 @@
++//! An execution-owned host boundary below every embedded model call. No global registry.
++use pa_agent::stream::{LlmContext, ModelStream, StreamFn, StreamRequestOptions};
++use std::sync::Arc;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum CallPurpose {
++    Main,
++    SideQuestion,
++    Compaction,
++    BranchSummary,
++    Refinement,
++    Auxiliary,
++}
++
++pub trait HostProvider: Send + Sync {
++    fn stream(
++        &self,
++        purpose: CallPurpose,
++        model: pa_agent::types::Model,
++        context: LlmContext,
++        options: StreamRequestOptions,
++    ) -> pa_agent::BoxFut<'static, anyhow::Result<Box<dyn ModelStream>>>;
++}
++
++pub fn stream_fn(provider: Arc<dyn HostProvider>, purpose: CallPurpose) -> StreamFn {
++    Arc::new(move |model, context, options| provider.stream(purpose, model, context, options))
++}
++
++/// Auxiliary calls use the same stream as the main loop, retaining the authoritative terminal
++/// message and live summary deltas. Dropping this future drops the host stream as well.
++pub async fn complete(
++    provider: Option<&Arc<dyn HostProvider>>,
++    purpose: CallPurpose,
++    model: &pa_types::ai::Model,
++    context: pa_types::ai::Context,
++    options: pa_ai::types::SimpleStreamOptions,
++    on_delta: Option<super::compaction_exec::SummaryDeltaSink>,
++) -> anyhow::Result<pa_types::ai::AssistantMessage> {
++    let provider = provider.ok_or_else(|| anyhow::anyhow!("host provider is required"))?;
++    let convert =
++        |value: serde_json::Value| serde_json::from_value(value).map_err(anyhow::Error::from);
++    let model = serde_json::from_value(serde_json::to_value(model)?)?;
++    let context = LlmContext {
++        system_prompt: context.system_prompt,
++        messages: context
++            .messages
++            .into_iter()
++            .map(|m| convert(serde_json::to_value(m)?))
++            .collect::<anyhow::Result<_>>()?,
++        tools: context
++            .tools
++            .unwrap_or_default()
++            .into_iter()
++            .map(|t| serde_json::from_value(serde_json::to_value(t)?).map_err(anyhow::Error::from))
++            .collect::<anyhow::Result<_>>()?,
++    };
++    let cancel = options.base.signal.clone().unwrap_or_default();
++    let request = StreamRequestOptions {
++        max_tokens: options.base.max_tokens,
++        temperature: options.base.temperature,
++        // Keys, endpoint headers, payload hooks, and model routing are never borrowed from Prime.
++        ..Default::default()
++    };
++    let mut stream = tokio::select! {
++        biased;
++        _ = cancel.cancelled() => anyhow::bail!("host provider request cancelled"),
++        stream = provider.stream(purpose, model, context, request) => stream?,
++    };
++    loop {
++        let event = tokio::select! {
++            biased;
++            _ = cancel.cancelled() => { stream.close(); anyhow::bail!("host provider request cancelled"); },
++            event = stream.next_event() => event,
++        };
++        let Some(event) = event else { break };
++        if let pa_agent::stream::AssistantMessageEvent::TextDelta { delta, .. } = &event {
++            if let Some(sink) = &on_delta {
++                sink(delta);
++            }
++        }
++        if let Some(message) = event.terminal_message() {
++            return Ok(serde_json::from_value(serde_json::to_value(message)?)?);
++        }
++    }
++    anyhow::bail!("host provider stream ended without an authoritative terminal message")
++}
+--- a/crates/pa-core/src/session_engine/mod.rs
++++ b/crates/pa-core/src/session_engine/mod.rs
+@@ -20,6 +20,7 @@
+ pub mod goal_driver;
+ pub mod harness_digest;
+ pub mod headless;
++pub mod host_provider;
+ pub mod host_requests;
+ pub mod image_model_routing;
+ pub mod ipython_state;
+@@ -60,7 +61,7 @@
+ use pa_types::session::AgentMessage as SessionAgentMessage;
+ use pa_types::session::FileEntry;
+ 
+-use crate::session::manager::{capture_git_context, SessionManager};
++use crate::session::manager::{SessionManager, capture_git_context};
+ use crate::skills::PromptTemplate;
+ use slash_commands::{SessionSlashCommand, SlashCommandRegistry};
+ 
+--- a/crates/pa-core/src/session_engine/provider_retry.rs
++++ b/crates/pa-core/src/session_engine/provider_retry.rs
+@@ -285,7 +285,9 @@
+     W: FnMut(std::time::Duration) -> WF,
+     WF: std::future::Future<Output = bool>,
+ {
+-    let max_retries = if policy.enabled {
++    let max_retries = if cfg!(feature = "embedded-host") {
++        0
++    } else if policy.enabled {
+         policy.max_retries
+     } else {
+         0
+--- a/crates/pa-core/src/session_engine/refine.rs
++++ b/crates/pa-core/src/session_engine/refine.rs
+@@ -7,16 +7,16 @@
+ use pa_types::session::{AgentMessage, CustomMessage, FileEntry};
+ use serde_json::json;
+ 
++use super::AgentSession;
+ use super::model_usage::ModelUsage;
+-use super::AgentSession;
+ use crate::refinement::executor::{
+-    apply_refinement_plan, plan_refinement, review_auto_refine, AutoRefineReview,
+-    AutoRefineReviewContext, RefineOptions as CoreRefineOptions, RefinementPlan,
++    AutoRefineReview, AutoRefineReviewContext, RefineOptions as CoreRefineOptions, RefinementPlan,
++    apply_refinement_plan, plan_refinement, review_auto_refine,
+ };
+ use crate::refinement::{
+-    append_global_refinement, format_refinement_notice_body, load_global_refinement_history,
+-    load_harness_state, merge_harness_states, try_update_harness_state, HarnessScope,
+-    RefinementResult,
++    HarnessScope, RefinementResult, append_global_refinement, format_refinement_notice_body,
++    load_global_refinement_history, load_harness_state, merge_harness_states,
++    try_update_harness_state,
+ };
+ use crate::session::manager::SessionManager;
+ 
+@@ -507,10 +507,13 @@
+             }
+             None => (api_key, None),
+         };
+-        Ok(default_refiner_call(
++        Ok(refiner_call_with_host(
+             api_key,
+             headers,
+             self.session_id().await,
++            self.auxiliary_model
++                .as_ref()
++                .and_then(|context| context.host_provider.clone()),
+         ))
+     }
+ 
+@@ -675,6 +678,14 @@
+     headers: Option<std::collections::BTreeMap<String, String>>,
+     session_id: String,
+ ) -> crate::refinement::executor::RefinerFn {
++    refiner_call_with_host(api_key, headers, session_id, None)
++}
++fn refiner_call_with_host(
++    api_key: Option<String>,
++    headers: Option<std::collections::BTreeMap<String, String>>,
++    session_id: String,
++    host_provider: Option<std::sync::Arc<dyn super::host_provider::HostProvider>>,
++) -> crate::refinement::executor::RefinerFn {
+     Box::new(move |model, system_prompt, prompt| {
+         Box::pin(async move {
+             let context = pa_types::ai::Context {
+@@ -698,7 +709,19 @@
+                     ..Default::default()
+                 });
+             stream_options.reasoning = pa_types::ai::minimum_reasoning(&model);
+-            Ok(pa_ai::complete_simple(&model, &context, Some(stream_options)).await?)
++            if host_provider.is_some() || cfg!(feature = "embedded-host") {
++                super::host_provider::complete(
++                    host_provider.as_ref(),
++                    super::host_provider::CallPurpose::Refinement,
++                    &model,
++                    context,
++                    stream_options,
++                    None,
++                )
++                .await
++            } else {
++                Ok(pa_ai::complete_simple(&model, &context, Some(stream_options)).await?)
++            }
+         })
+     })
+ }
+@@ -828,9 +851,11 @@
+         ).await.unwrap_err();
+         assert!(error.to_string().contains("discarded"));
+         assert_eq!(session.retained_entries(), entries_before.as_slice());
+-        assert!(!local_harness_state_dir(&session)
+-            .join("harness_state.json")
+-            .exists());
++        assert!(
++            !local_harness_state_dir(&session)
++                .join("harness_state.json")
++                .exists()
++        );
+         assert!(!global_dir.exists());
+     }
+ 
+@@ -870,7 +895,7 @@
+                 enabled: true,
+                 turn_interval: 25,
+                 compact: true,
+-                cooldown_ms: 20 * 60 * 1000,
++                cooldown_ms: 20 * 60 * 1000
+             }
+         );
+         let raw = crate::settings::AutoRefineSettings {
+@@ -885,7 +910,7 @@
+                 enabled: false,
+                 turn_interval: 1,
+                 compact: false,
+-                cooldown_ms: 5,
++                cooldown_ms: 5
+             }
+         );
+     }
+--- a/crates/pa-core/src/session_engine/side_question.rs
++++ b/crates/pa-core/src/session_engine/side_question.rs
+@@ -3,10 +3,10 @@
+ //! (KV-cacheable prefix preserved); earlier side turns replay after the clone, tools are
+ //! blocked (`before_tool_call`), a turn cap is the backstop; results never enter history.
+ 
++use std::sync::Arc;
+ use std::sync::atomic::{AtomicU32, Ordering};
+-use std::sync::Arc;
+-
+-use pa_agent::abort::{race_with_abort, AbortSignal};
++
++use pa_agent::abort::{AbortSignal, race_with_abort};
+ use pa_agent::agent::{Agent, AgentInitialState, AgentOptions};
+ use pa_agent::agent_loop::{BeforeToolCallFn, ShouldStopAfterTurnFn};
+ use pa_agent::types::{
+@@ -16,10 +16,10 @@
+ 
+ use super::model_usage::ModelUsage;
+ use super::provider_retry::{
+-    is_agent_lifecycle_failure, is_faux_provider_queue_exhausted,
+-    is_permanent_provider_failure_kind, provider_retry_delay, provider_stream_failure_kind,
+-    provider_stream_failure_retry_after_ms, provider_stream_failure_status, ProviderRetryDelay,
+-    ProviderRetryPolicy,
++    ProviderRetryDelay, ProviderRetryPolicy, is_agent_lifecycle_failure,
++    is_faux_provider_queue_exhausted, is_permanent_provider_failure_kind, provider_retry_delay,
++    provider_stream_failure_kind, provider_stream_failure_retry_after_ms,
++    provider_stream_failure_status,
+ };
+ 
+ /// Sink receiving partial side-question answers while the run streams.
+@@ -292,7 +292,9 @@
+     if signal.is_aborted() {
+         return SideQuestionResult::cancelled(answer);
+     }
+-    let max_retries = if retry_policy.enabled {
++    let max_retries = if cfg!(feature = "embedded-host") {
++        0
++    } else if retry_policy.enabled {
+         retry_policy.max_retries
+     } else {
+         0
+@@ -745,10 +747,12 @@
+         // failure (never retried) and the run fails with.
+         assert_eq!(result.status, SideQuestionStatus::Error);
+         assert_eq!(provider.calls().len(), 3);
+-        assert!(result
+-            .error_message
+-            .as_deref()
+-            .is_some_and(|message| message.contains("ScriptedProvider exhausted")));
++        assert!(
++            result
++                .error_message
++                .as_deref()
++                .is_some_and(|message| message.contains("ScriptedProvider exhausted"))
++        );
+     }
+ 
+     #[tokio::test]

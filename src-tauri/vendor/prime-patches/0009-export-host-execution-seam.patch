@@ -1,0 +1,11 @@
+--- a/crates/pa-core/src/lib.rs
++++ b/crates/pa-core/src/lib.rs
+@@ -42,6 +42,8 @@
+     KernelBusyAfterInterruptError, KernelErrorInfo, KernelExecError, KernelExecutor,
+     LateSentAgentMessageHandler,
+ };
++#[cfg(feature = "embedded-host")]
++pub use tools::ipython::{ipython_tool_schema, PythonExecutionBody, PythonToolHost};
+ // RLM kernel subsystem: persistent IPython kernel lifecycle.
+ pub mod agent_traces;
+ pub mod auth;

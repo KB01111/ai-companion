@@ -23,7 +23,7 @@ interface HarnessCapabilities {
  * * Aborting the signal, or abandoning the iteration, cancels the run.
  */
 export interface HarnessTransport {
-  readonly id: AgentHarness;
+  readonly id: AgentHarness | "prime";
   readonly label: string;
   readonly capabilities: HarnessCapabilities;
   run(request: StartRunRequest, signal?: AbortSignal): AsyncGenerator<AgentEvent, void>;

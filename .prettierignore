@@ -4,7 +4,10 @@ coverage
 pnpm-lock.yaml
 src-tauri
 src/bindings.ts
+tools/**/nuget-locks
+tools/**/*.lock.json
 src/components/ui
 src/components/assistant-ui
 .husky
 .superpowers
+.claude/worktrees

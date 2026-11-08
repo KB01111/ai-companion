@@ -121,13 +121,14 @@ export class AgUiTranslator {
       case "tool.failed":
         return [
           custom(CUSTOM.toolFailed, { toolCallId: p.toolCallId, kind: p.kind, message: p.message }),
-          this.toolResult(p.toolCallId, { error: p.message }),
+          this.toolResult(p.toolCallId, p.result === undefined ? { error: p.message } : p.result),
         ];
 
       case "usage.updated":
         return [custom(CUSTOM.usage, p.usage)];
 
       case "context.updated":
+      case "runtime.updated":
         return [];
 
       case "run.unsaved":

@@ -6,6 +6,7 @@ vi.mock("@/runtime/rust-run", () => ({ streamRun: vi.fn() }));
 
 import { registerHarness, registeredHarnesses, resolveHarness, rigTransport } from "./registry";
 import type { HarnessTransport } from "./types";
+import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
 const pi: HarnessTransport = {
   id: "piDurable",
@@ -36,5 +37,20 @@ describe("harness registry", () => {
   it("never lets the rig runtime be unregistered", () => {
     expect(() => registerHarness({ ...rigTransport, label: "Impostor" })).toThrow(/built in/);
     expect(resolveHarness("rig")).toMatchObject({ transport: rigTransport, fellBack: false });
+  });
+
+  it("uses native Prime for both saved legacy choices without consulting their transports", () => {
+    cleanups.push(registerHarness(pi));
+    nativePrimeRuntime.set(true);
+    try {
+      expect(resolveHarness("piDurable")).toMatchObject({
+        transport: { id: "prime", label: "Prime (Rust)" },
+        fellBack: false,
+      });
+      expect(resolveHarness("rig").transport.id).toBe("prime");
+      expect(registeredHarnesses().map((transport) => transport.id)).toEqual(["prime"]);
+    } finally {
+      nativePrimeRuntime.set(false);
+    }
   });
 });

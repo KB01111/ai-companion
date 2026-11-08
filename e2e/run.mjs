@@ -1,9 +1,9 @@
 // This launcher owns the profile, credential namespace and exact process identities for one run.
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compatibleEnvironment } from "../scripts/environment.mjs";
 import { descendants, desktopBusy } from "../scripts/owned-processes.mjs";
@@ -11,7 +11,14 @@ import { descendants, desktopBusy } from "../scripts/owned-processes.mjs";
 if (process.platform !== "win32") throw new Error("Release desktop E2E requires Windows");
 const environment = compatibleEnvironment(process.env);
 const nativeOnly = process.argv.includes("--native");
-if (process.argv.slice(2).some((arg) => arg !== "--native"))
+const prime = process.argv.includes("--prime");
+const buildProfile = process.argv.includes("--debug") ? "debug" : "release";
+const binary = resolve(
+  process.env.CARGO_TARGET_DIR ?? "src-tauri/target",
+  buildProfile,
+  "helios-ai.exe",
+);
+if (process.argv.slice(2).some((arg) => !["--native", "--prime", "--debug"].includes(arg)))
   throw new Error("Unknown E2E launcher argument");
 function inventory() {
   return JSON.parse(
@@ -36,6 +43,7 @@ if (desktopBusy(inventory())) {
 execFileSync(
   "cargo",
   [
+    "+1.95.0",
     "build",
     "--manifest-path",
     "src-tauri/Cargo.toml",
@@ -43,6 +51,12 @@ execFileSync(
     "cleanup-profile",
     "--example",
     "seed-e2e-approval",
+    "--example",
+    "seed-e2e-prime",
+    "--locked",
+    "--offline",
+    "-j",
+    "1",
   ],
   { stdio: "inherit", windowsHide: true },
 );
@@ -53,12 +67,36 @@ if (desktopBusy(inventory()))
 const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
 const profile = mkdtempSync(join(tmpdir(), "helios-ai-e2e-"));
 const namespace = `e2e-${randomUUID()}`;
+const isolatedEnvironment = compatibleEnvironment({
+  ...environment,
+  HELIOS_AI_E2E_DIR: profile,
+  AI_COMPANION_E2E_DIR: profile,
+  HELIOS_AI_DATA_DIR: profile,
+  AI_COMPANION_DATA_DIR: profile,
+  HELIOS_AI_CREDENTIAL_NAMESPACE: namespace,
+  AI_COMPANION_CREDENTIAL_NAMESPACE: namespace,
+  HELIOS_AI_E2E_BUILD_PROFILE: buildProfile,
+  HELIOS_AI_E2E_PRIME: prime ? "1" : "0",
+  // WebView2's documented process override also isolates IndexedDB/localStorage.
+  WEBVIEW2_USER_DATA_FOLDER: join(profile, "webview"),
+});
+if (prime) {
+  try {
+    execFileSync(join(target, "debug/examples/seed-e2e-prime.exe"), ["seed", dirname(binary)], {
+      env: isolatedEnvironment,
+      stdio: "inherit",
+      windowsHide: true,
+    });
+  } catch (error) {
+    // Seeding never stores a credential or starts the desktop app.
+    removeOwnedProfile();
+    throw error;
+  }
+}
 process.stdout.write(`Isolated E2E profile: ${profile}; credential namespace: ${namespace}\n`);
 const tracked = new Map();
 const child = spawn(
-  nativeOnly
-    ? resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe")
-    : process.execPath,
+  nativeOnly ? binary : process.execPath,
   nativeOnly
     ? []
     : [
@@ -69,17 +107,7 @@ const child = spawn(
   {
     stdio: "inherit",
     windowsHide: true,
-    env: {
-      ...compatibleEnvironment({
-        ...environment,
-        HELIOS_AI_E2E_DIR: profile,
-        AI_COMPANION_E2E_DIR: profile,
-        HELIOS_AI_DATA_DIR: profile,
-        AI_COMPANION_DATA_DIR: profile,
-        HELIOS_AI_CREDENTIAL_NAMESPACE: namespace,
-        AI_COMPANION_CREDENTIAL_NAMESPACE: namespace,
-      }),
-    },
+    env: isolatedEnvironment,
   },
 );
 if (nativeOnly)
@@ -134,10 +162,20 @@ function cleanup() {
     stdio: "inherit",
     windowsHide: true,
   });
-  rmSync(profile, { recursive: true });
+  removeOwnedProfile();
   process.stdout.write(
     `Isolated E2E cleanup verified; namespace removed: ${namespace}; profile removed\n`,
   );
+}
+function removeOwnedProfile() {
+  const ownedProfile = realpathSync(profile);
+  if (
+    lstatSync(profile).isSymbolicLink() ||
+    dirname(ownedProfile) !== realpathSync(tmpdir()) ||
+    !basename(ownedProfile).startsWith("helios-ai-e2e-")
+  )
+    throw new Error("Refusing cleanup outside the launcher's ordinary temporary profile");
+  rmSync(ownedProfile, { recursive: true, maxRetries: 10, retryDelay: 200 });
 }
 if (samplingError) throw samplingError;
 process.exitCode = exitCode;

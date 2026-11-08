@@ -1,0 +1,3081 @@
+--- a/crates/pa-core/Cargo.toml
++++ b/crates/pa-core/Cargo.toml
+@@ -4,6 +4,10 @@
+ edition.workspace = true
+ license.workspace = true
+ description = "Session engine: tools, skills, prompts, kernel, subagents, settings."
++
++[features]
++default = []
++embedded-host = []
+ 
+ [dependencies]
+ anyhow.workspace = true
+--- /dev/null
++++ b/crates/pa-core/src/kernel/bootstrap/embedded.rs
+@@ -0,0 +1,49 @@
++//! Embedded builds contain no interpreter discovery, uv bootstrap, dependency installation,
++//! ambient executable probes, or default-package promises. The host owns the packaged runtime.
++use std::{path::PathBuf, sync::Arc};
++#[path = "runtime_code.rs"]
++mod runtime_code;
++pub use runtime_code::{
++    build_rlm_bootstrap_code, parse_unavailable_python_skills, UnavailablePythonSkills,
++    PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
++};
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct KernelPythonSkill {
++    pub name: String,
++    pub import_name: String,
++    pub package_path: PathBuf,
++    pub pyproject_path: PathBuf,
++}
++pub type KernelBootstrapProgressHandler = Arc<dyn Fn(&str) + Send + Sync>;
++#[derive(Default)]
++pub struct EnsureKernelPythonOptions {
++    pub python_skills: Vec<KernelPythonSkill>,
++    pub on_progress: Option<KernelBootstrapProgressHandler>,
++}
++pub const DEFAULT_RLM_EXTRA_PACKAGES: [(&str, &str, &str); 0] = [];
++pub fn default_rlm_extra_import_labels() -> Vec<&'static str> {
++    Vec::new()
++}
++pub fn default_rlm_extra_import_names() -> Vec<&'static str> {
++    Vec::new()
++}
++pub fn default_rlm_extra_uv_args() -> Vec<&'static str> {
++    Vec::new()
++}
++pub fn invalidate_runtime_probe_cache() {}
++pub async fn ensure_kernel_python(_: EnsureKernelPythonOptions) -> anyhow::Result<PathBuf> {
++    anyhow::bail!("Embedded Prime forbids host Python discovery and runtime provisioning; install the verified packaged runtime")
++}
++
++#[cfg(test)]
++mod tests {
++    #[tokio::test]
++    async fn embedded_bootstrap_cannot_discover_or_provision_host_python() {
++        let error = super::ensure_kernel_python(super::EnsureKernelPythonOptions::default())
++            .await
++            .unwrap_err();
++        assert!(error.to_string().contains("forbids host Python"));
++        assert!(super::default_rlm_extra_import_labels().is_empty());
++    }
++}
+--- /dev/null
++++ b/crates/pa-core/src/kernel/manager/contained_tests.rs
+@@ -0,0 +1,563 @@
++//! Exercises the real manager state machine and pipes without invoking an ambient interpreter.
++use super::*;
++use crate::kernel::process::*;
++use std::sync::atomic::AtomicUsize;
++use tokio::io::AsyncBufReadExt;
++use tokio_util::sync::CancellationToken;
++
++#[derive(Clone, Copy)]
++pub(super) enum Behavior {
++    Normal,
++    BadFrame,
++    Oversized,
++    Closed,
++    Blocked,
++    MissingPipe,
++    StaleIdentity,
++    Slow,
++    NearLimitAdjacent,
++}
++pub(super) struct TestLauncher {
++    behavior: Behavior,
++    launches: AtomicUsize,
++    killed: Arc<AtomicUsize>,
++    revoked: AtomicBool,
++    requests: Arc<Mutex<Vec<Value>>>,
++}
++struct TestControl {
++    identity: KernelProcessIdentity,
++    stop: CancellationToken,
++    killed: Arc<AtomicUsize>,
++    terminated: AtomicBool,
++}
++impl KernelProcessControl for TestControl {
++    fn identity(&self) -> &KernelProcessIdentity {
++        &self.identity
++    }
++    fn diagnostic_pid(&self) -> Option<u32> {
++        None
++    }
++    fn interrupt(&self) -> anyhow::Result<()> {
++        Ok(())
++    }
++    fn terminate_tree(&self) {
++        if !self.terminated.swap(true, Ordering::SeqCst) {
++            self.killed.fetch_add(1, Ordering::SeqCst);
++            self.stop.cancel();
++        }
++    }
++    fn wait(self: Arc<Self>) -> ProcessFuture<KernelProcessExit> {
++        Box::pin(async move {
++            self.stop.cancelled().await;
++            Ok(KernelProcessExit {
++                code: Some(0),
++                signal: None,
++            })
++        })
++    }
++}
++impl KernelProcessLauncher for TestLauncher {
++    fn authorize(&self, _: Option<&str>, _: Option<&Request>) -> anyhow::Result<()> {
++        if self.revoked.load(Ordering::SeqCst) {
++            anyhow::bail!("lease revoked");
++        }
++        Ok(())
++    }
++    fn launch(&self, request: KernelLaunchRequest) -> ProcessFuture<KernelProcess> {
++        self.launches.fetch_add(1, Ordering::SeqCst);
++        let behavior = self.behavior;
++        let killed = self.killed.clone();
++        let requests = self.requests.clone();
++        Box::pin(async move {
++            if matches!(behavior, Behavior::Slow) {
++                tokio::time::sleep(Duration::from_millis(100)).await;
++            }
++            let stop = CancellationToken::new();
++            let control = Arc::new(TestControl {
++                identity: KernelProcessIdentity {
++                    generation: request.generation
++                        + u64::from(matches!(behavior, Behavior::StaleIdentity)),
++                    nonce: uuid::Uuid::new_v4().to_string(),
++                },
++                stop: stop.clone(),
++                killed,
++                terminated: AtomicBool::new(false),
++            });
++            let (input, output) = tokio::io::duplex(4096);
++            let (reader, mut writer) =
++                tokio::io::duplex(if matches!(behavior, Behavior::NearLimitAdjacent) {
++                    MAX_PROTOCOL_LINE_BYTES * 2
++                } else {
++                    4096
++                });
++            let (stderr, stderr_writer) = tokio::io::duplex(4096);
++            tokio::spawn(async move {
++                let _stderr_writer = stderr_writer;
++                if writer
++                    .write_all(b"{\"event\":\"ready\",\"protocol\":3}\n")
++                    .await
++                    .is_err()
++                {
++                    return;
++                }
++                if matches!(behavior, Behavior::Closed) {
++                    return;
++                }
++                let mut input = BufReader::new(output).lines();
++                loop {
++                    let line = tokio::select! { _ = stop.cancelled() => break, line = input.next_line() => line };
++                    let Ok(Some(line)) = line else {
++                        break;
++                    };
++                    let frame: Value = serde_json::from_str(&line).unwrap();
++                    lock(&requests).push(frame.clone());
++                    if frame["type"] == "interrupt" || frame["type"] == "host_reply" {
++                        continue;
++                    }
++                    if frame["type"] == "shutdown" {
++                        stop.cancel();
++                        break;
++                    }
++                    if matches!(behavior, Behavior::Blocked) {
++                        continue;
++                    }
++                    if matches!(behavior, Behavior::BadFrame) {
++                        let _ = writer.write_all(b"not-json\n").await;
++                        continue;
++                    }
++                    if matches!(behavior, Behavior::Oversized) {
++                        let _ = writer
++                            .write_all(&vec![b'x'; MAX_PROTOCOL_LINE_BYTES + 1])
++                            .await;
++                        continue;
++                    }
++                    let done = json!({"event":"done", "id":frame["id"], "status":"ok", "restored":[], "skipped":[]});
++                    if matches!(behavior, Behavior::NearLimitAdjacent) {
++                        let mut stream = json!({"event":"stdout", "id":frame["id"], "text":""});
++                        let overhead = stream.to_string().len() + 1;
++                        stream["text"] = json!("x".repeat(MAX_PROTOCOL_LINE_BYTES - 1 - overhead));
++                        let prefix = json!({"event":"stdout","id":frame["id"],"text":"prefix"});
++                        let both = format!("{prefix}\n{stream}\n{done}\n");
++                        let _ = writer.write_all(both.as_bytes()).await;
++                        continue;
++                    }
++                    if writer
++                        .write_all(format!("{done}\n").as_bytes())
++                        .await
++                        .is_err()
++                    {
++                        break;
++                    }
++                }
++            });
++            Ok(KernelProcess {
++                stdin: Some(Box::new(input)),
++                stdout: (!matches!(behavior, Behavior::MissingPipe))
++                    .then(|| Box::new(reader) as KernelReader),
++                stderr: Some(Box::new(stderr)),
++                control,
++            })
++        })
++    }
++}
++pub(super) fn fixture(behavior: Behavior) -> (ReplKernelManager, Arc<TestLauncher>) {
++    let launcher = Arc::new(TestLauncher {
++        behavior,
++        launches: AtomicUsize::new(0),
++        killed: Arc::new(AtomicUsize::new(0)),
++        revoked: AtomicBool::new(false),
++        requests: Arc::new(Mutex::new(Vec::new())),
++    });
++    let manager = ReplKernelManager::new(KernelManagerOptions {
++        launcher: Some(launcher.clone()),
++        ..Default::default()
++    });
++    (manager, launcher)
++}
++
++#[tokio::test]
++async fn embedded_near_limit_frame_with_adjacent_valid_frame_is_accepted() {
++    let (manager, _) = fixture(Behavior::NearLimitAdjacent);
++    let result = tokio::time::timeout(
++        Duration::from_secs(2),
++        manager.execute("1", ExecuteOptions::default()),
++    )
++    .await
++    .unwrap();
++    let running = manager.is_running();
++    manager.kill();
++    assert!(
++        result.is_ok(),
++        "valid adjacent frames must not be counted as one oversized frame: {result:?}"
++    );
++    assert!(running);
++}
++
++#[tokio::test]
++async fn embedded_restart_uses_launcher_and_retires_owned_generation() {
++    let (manager, launcher) = fixture(Behavior::Normal);
++    manager.start(KernelStartOptions::default()).await.unwrap();
++    let first = lock(&manager.inner.child)
++        .as_ref()
++        .unwrap()
++        .control
++        .identity()
++        .clone();
++    manager.restart().await.unwrap();
++    let second = lock(&manager.inner.child)
++        .as_ref()
++        .unwrap()
++        .control
++        .identity()
++        .clone();
++    assert_ne!(first, second);
++    assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
++    assert!(launcher.killed.load(Ordering::SeqCst) >= 1);
++    manager.kill();
++}
++#[tokio::test]
++async fn embedded_lost_pipes_and_stale_launch_ownership_fail_closed() {
++    for behavior in [Behavior::MissingPipe, Behavior::StaleIdentity] {
++        let (manager, launcher) = fixture(behavior);
++        assert!(manager.start(KernelStartOptions::default()).await.is_err());
++        assert!(launcher.killed.load(Ordering::SeqCst) >= 1);
++        assert!(lock(&manager.inner.child).is_none());
++    }
++}
++#[tokio::test]
++async fn embedded_corruption_and_oversized_frames_are_terminal_without_restore_replay() {
++    for behavior in [Behavior::BadFrame, Behavior::Oversized] {
++        let (manager, launcher) = fixture(behavior);
++        let result = tokio::time::timeout(
++            Duration::from_secs(2),
++            manager.execute("1", ExecuteOptions::default()),
++        )
++        .await
++        .unwrap();
++        assert!(result.is_err());
++        assert!(manager.is_defunct());
++        assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
++        assert!(launcher.killed.load(Ordering::SeqCst) >= 1);
++    }
++}
++#[tokio::test]
++async fn embedded_closed_protocol_pipe_terminates_the_session() {
++    let (manager, launcher) = fixture(Behavior::Closed);
++    let _ = tokio::time::timeout(
++        Duration::from_secs(2),
++        manager.start(KernelStartOptions::default()),
++    )
++    .await
++    .unwrap();
++    tokio::task::yield_now().await;
++    // EOF may race ready. Either start fails or the first execute must observe terminal failure.
++    let _ = tokio::time::timeout(
++        Duration::from_secs(2),
++        manager.execute("1", ExecuteOptions::default()),
++    )
++    .await
++    .unwrap();
++    assert!(manager.is_defunct());
++    assert!(launcher.killed.load(Ordering::SeqCst) >= 1);
++}
++#[tokio::test]
++async fn embedded_sync_blocked_cell_is_hard_stopped_after_interrupt_grace() {
++    let (manager, launcher) = fixture(Behavior::Blocked);
++    let result = tokio::time::timeout(
++        Duration::from_secs(3),
++        manager.execute(
++            "while True: pass",
++            ExecuteOptions {
++                cell_timeout_ms: Some(10),
++                ..Default::default()
++            },
++        ),
++    )
++    .await
++    .unwrap()
++    .unwrap();
++    assert_eq!(result.status, ExecuteStatus::Aborted);
++    assert!(manager.is_defunct());
++    assert!(launcher.killed.load(Ordering::SeqCst) >= 1);
++}
++#[tokio::test]
++async fn embedded_cancelled_start_never_publishes_the_late_process() {
++    let (manager, launcher) = fixture(Behavior::Slow);
++    let signal = AbortSignal::new();
++    let cancellation = signal.clone();
++    tokio::spawn(async move {
++        tokio::time::sleep(Duration::from_millis(10)).await;
++        cancellation.abort();
++    });
++    assert!(manager
++        .start(KernelStartOptions {
++            signal: Some(signal),
++            ..Default::default()
++        })
++        .await
++        .is_err());
++    tokio::time::sleep(Duration::from_millis(150)).await;
++    assert!(lock(&manager.inner.child).is_none());
++    assert_eq!(launcher.killed.load(Ordering::SeqCst), 1);
++}
++#[tokio::test]
++async fn embedded_restore_rechecks_lease_and_does_not_write_when_revoked() {
++    let (manager, launcher) = fixture(Behavior::Normal);
++    manager.start(KernelStartOptions::default()).await.unwrap();
++    launcher.revoked.store(true, Ordering::SeqCst);
++    let restore = Request::Restore {
++        path: "private.dill".into(),
++        max_bytes: 1024,
++        max_variable_bytes: 1024,
++    };
++    assert!(manager
++        .enqueue_request(
++            restore,
++            ExecuteOptions {
++                internal: true,
++                ..Default::default()
++            },
++            Some(100)
++        )
++        .await
++        .is_err());
++    assert!(lock(&launcher.requests).is_empty());
++    manager.kill();
++}
++
++struct OriginGate {
++    observed: Arc<Mutex<Vec<KernelHostRequestContext>>>,
++}
++impl KernelHostRequestAuthorizer for OriginGate {
++    fn authorize(&self, context: &KernelHostRequestContext, _: &Value) -> anyhow::Result<()> {
++        lock(&self.observed).push(context.clone());
++        if context.execution_id.as_deref() != Some("permitted-origin") {
++            anyhow::bail!("unknown or stale origin execution");
++        }
++        Ok(())
++    }
++}
++#[tokio::test]
++async fn embedded_final_host_guard_preserves_origin_and_runs_before_registered_handlers() {
++    let (mut manager, _) = fixture(Behavior::Normal);
++    let observed = Arc::new(Mutex::new(Vec::new()));
++    let called = Arc::new(AtomicUsize::new(0));
++    let options = &mut Arc::get_mut(&mut manager.inner).unwrap().options;
++    options.host_request_authorizer = Some(Arc::new(OriginGate {
++        observed: observed.clone(),
++    }));
++    let counter = called.clone();
++    options.host_handlers.register(
++        "test.action",
++        crate::kernel::shared::host_handler(move |_| {
++            counter.fetch_add(1, Ordering::SeqCst);
++            async { Ok(Value::Null) }
++        }),
++    );
++    manager.start(KernelStartOptions::default()).await.unwrap();
++    let identity = lock(&manager.inner.child)
++        .as_ref()
++        .unwrap()
++        .control
++        .identity()
++        .clone();
++    manager.inner.start_host_request(
++        &identity,
++        "old",
++        Some("stale-origin".into()),
++        json!({"type":"test.action"}),
++    );
++    manager
++        .inner
++        .start_host_request(&identity, "unknown", None, json!({"type":"test.action"}));
++    manager.inner.start_host_request(
++        &identity,
++        "current",
++        Some("permitted-origin".into()),
++        json!({"type":"test.action"}),
++    );
++    tokio::time::timeout(Duration::from_secs(1), async {
++        while lock(&observed).len() != 3 {
++            tokio::task::yield_now().await;
++        }
++    })
++    .await
++    .unwrap();
++    assert_eq!(called.load(Ordering::SeqCst), 1);
++    let contexts = lock(&observed);
++    assert!(contexts.iter().all(|context| context.process == identity));
++    assert!(contexts
++        .iter()
++        .any(|context| context.execution_id.is_none()));
++    assert!(contexts
++        .iter()
++        .any(|context| context.execution_id.as_deref() == Some("stale-origin")));
++    drop(contexts);
++    manager.kill();
++}
++
++#[tokio::test]
++async fn embedded_retired_emitter_cannot_acquire_restarted_process_identity() {
++    let (mut manager, _) = fixture(Behavior::Normal);
++    let observed = Arc::new(Mutex::new(Vec::new()));
++    Arc::get_mut(&mut manager.inner)
++        .unwrap()
++        .options
++        .host_request_authorizer = Some(Arc::new(OriginGate {
++        observed: observed.clone(),
++    }));
++    manager.start(KernelStartOptions::default()).await.unwrap();
++    let retired_emitter = lock(&manager.inner.child)
++        .as_ref()
++        .unwrap()
++        .control
++        .identity()
++        .clone();
++    manager.restart().await.unwrap();
++    // A reader may have parsed an old frame before teardown and resume dispatch afterwards.
++    manager.inner.handle_event_from(
++        &retired_emitter,
++        Event::HostRequest {
++            id: "retired-source".into(),
++            execution_id: Some("permitted-origin".into()),
++            data: json!({"type":"test.action"}),
++        },
++    );
++    let mut forged = retired_emitter.clone();
++    forged.generation = manager.inner.current_generation();
++    manager.inner.handle_event_from(
++        &forged,
++        Event::HostRequest {
++            id: "wrong-nonce".into(),
++            execution_id: Some("permitted-origin".into()),
++            data: json!({"type":"test.action"}),
++        },
++    );
++    tokio::time::sleep(Duration::from_millis(20)).await;
++    manager.kill();
++    assert!(lock(&observed).is_empty(), "old emitter must be rejected before admission or final authorization, never relabeled as current");
++}
++
++#[tokio::test]
++async fn embedded_host_request_count_and_payload_budgets_invalidate_before_extra_dispatch() {
++    for oversized_payload in [false, true] {
++        let (mut manager, _) = fixture(Behavior::Normal);
++        let observed = Arc::new(Mutex::new(Vec::new()));
++        let options = &mut Arc::get_mut(&mut manager.inner).unwrap().options;
++        options.host_request_authorizer = Some(Arc::new(OriginGate {
++            observed: observed.clone(),
++        }));
++        options.host_handlers.register(
++            "test.action",
++            crate::kernel::shared::host_handler(|_| std::future::pending()),
++        );
++        manager.start(KernelStartOptions::default()).await.unwrap();
++        let identity = lock(&manager.inner.child)
++            .as_ref()
++            .unwrap()
++            .control
++            .identity()
++            .clone();
++        let admitted = if oversized_payload {
++            2
++        } else {
++            MAX_HOST_INFLIGHT
++        };
++        let padding = if oversized_payload {
++            "x".repeat(240 * 1024)
++        } else {
++            String::new()
++        };
++        for index in 0..admitted {
++            manager.inner.start_host_request(
++                &identity,
++                &format!("r-{index}"),
++                Some("permitted-origin".into()),
++                json!({"type":"test.action","padding":padding}),
++            );
++        }
++        tokio::time::timeout(Duration::from_secs(1), async {
++            while lock(&observed).len() != admitted {
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .unwrap();
++        manager.inner.start_host_request(
++            &identity,
++            "over-limit",
++            Some("permitted-origin".into()),
++            json!({"type":"test.action","padding":padding}),
++        );
++        assert!(manager.is_defunct());
++        assert_eq!(lock(&observed).len(), admitted);
++        assert!(lock(&manager.inner.guarded).host_inflight.is_empty());
++    }
++}
++
++#[tokio::test]
++async fn embedded_provisioner_prewarm_and_lazy_ensure_share_the_required_launcher() {
++    use crate::kernel::provisioner::{IpythonKernelProvisioner, IpythonKernelProvisionerOptions};
++    let (_, launcher) = fixture(Behavior::Normal);
++    let directory = tempfile::tempdir().unwrap();
++    let provisioner = IpythonKernelProvisioner::new(
++        directory.path(),
++        IpythonKernelProvisionerOptions {
++            launcher: Some(launcher.clone()),
++            ..Default::default()
++        },
++    );
++    provisioner.prewarm();
++    let manager = tokio::time::timeout(Duration::from_secs(2), provisioner.ensure(None, None))
++        .await
++        .unwrap()
++        .unwrap();
++    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
++    assert!(manager.is_running());
++    provisioner.kill();
++    tokio::time::timeout(Duration::from_secs(2), async {
++        while launcher.killed.load(Ordering::SeqCst) == 0 {
++            tokio::task::yield_now().await;
++        }
++    })
++    .await
++    .unwrap();
++    let (_, revoked) = fixture(Behavior::Normal);
++    revoked.revoked.store(true, Ordering::SeqCst);
++    let denied = IpythonKernelProvisioner::new(
++        directory.path(),
++        IpythonKernelProvisionerOptions {
++            launcher: Some(revoked.clone()),
++            ..Default::default()
++        },
++    );
++    denied.prewarm();
++    assert!(
++        tokio::time::timeout(Duration::from_secs(2), denied.ensure(None, None))
++            .await
++            .unwrap()
++            .is_err()
++    );
++    assert_eq!(revoked.launches.load(Ordering::SeqCst), 0);
++    denied.kill();
++}
++
++#[tokio::test]
++async fn embedded_child_engine_missing_launcher_fails_before_setup_or_prewarm() {
++    let directory = tempfile::tempdir().unwrap();
++    let config = crate::session_engine::engine::SessionEngineConfig {
++        cwd: directory.path().into(),
++        agent_dir: directory.path().into(),
++        rlm_depth: Some(1),
++        prewarm_ipython_kernel: Some(true),
++        ..Default::default()
++    };
++    let error = match crate::session_engine::engine::create_session(config).await {
++        Ok(_) => panic!("an embedded child cannot obtain ambient authority"),
++        Err(error) => error,
++    };
++    assert!(error
++        .to_string()
++        .contains("requires a host kernel launcher"));
++    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
++}
+--- a/crates/pa-core/src/kernel/manager/events.rs
++++ b/crates/pa-core/src/kernel/manager/events.rs
+@@ -10,7 +10,42 @@
+ };
+ 
+ impl Inner {
+-    pub(crate) fn handle_event(self: &Arc<Self>, event: Event) {
++    fn lock_event_source(
++        &self,
++        source: Option<&crate::kernel::process::KernelProcessIdentity>,
++    ) -> Option<std::sync::MutexGuard<'_, Guarded>> {
++        let g = lock(&self.guarded);
++        if let Some(source) = source {
++            if g.start_generation != source.generation || g.state == super::KernelState::Shutdown {
++                return None;
++            }
++            let child = lock(&self.child);
++            if child
++                .as_ref()
++                .is_none_or(|child| child.control.identity() != source)
++            {
++                return None;
++            }
++        }
++        Some(g)
++    }
++
++    pub(crate) fn handle_event_from(
++        self: &Arc<Self>,
++        source: &crate::kernel::process::KernelProcessIdentity,
++        event: Event,
++    ) {
++        self.handle_event_impl(Some(source), event);
++    }
++
++    fn handle_event_impl(
++        self: &Arc<Self>,
++        source: Option<&crate::kernel::process::KernelProcessIdentity>,
++        event: Event,
++    ) {
++        if self.lock_event_source(source).is_none() {
++            return;
++        }
+         match event {
+             Event::Display { id, ref data } => {
+                 if let Some(activity) = data.get(BASH_ACTIVITY_DISPLAY_MIME) {
+@@ -27,8 +62,23 @@
+                     {
+                         let mut settled = false;
+                         {
+-                            let mut g = lock(&self.guarded);
++                            let Some(mut g) = self.lock_event_source(source) else {
++                                return;
++                            };
+                             if active == Some(true) {
++                                if g.background_bash_handles.len() >= 64
++                                    && !g.background_bash_handles.contains_key(activity_id)
++                                {
++                                    drop(g);
++                                    self.fail_protocol_frame(
++                                        source.map_or_else(
++                                            || self.current_generation(),
++                                            |source| source.generation,
++                                        ),
++                                        "background activity retention budget exceeded",
++                                    );
++                                    return;
++                                }
+                                 g.background_bash_handles
+                                     .entry(activity_id.to_string())
+                                     .or_insert(pid as i32);
+@@ -47,22 +97,35 @@
+                     }
+                     return;
+                 }
+-                self.dispatch_display(id.as_deref(), data);
++                self.dispatch_display(source, id.as_deref(), data);
+             }
+             Event::Ready { protocol } => {
+-                if let Some(tx) = lock(&self.guarded).ready_tx.take() {
++                if let Some(tx) = self
++                    .lock_event_source(source)
++                    .and_then(|mut g| g.ready_tx.take())
++                {
+                     let _ = tx.send(Ok(protocol));
+                 }
+             }
+-            Event::HostRequest { id, data } => self.start_host_request(&id, data),
++            Event::HostRequest {
++                id,
++                execution_id,
++                data,
++            } => {
++                if let Some(source) = source {
++                    self.start_host_request(source, &id, execution_id, data);
++                }
++            }
+             Event::Stdout { id, text } => {
+-                self.route_stream(id.as_deref(), StreamName::Stdout, &text);
++                self.route_stream(source, id.as_deref(), StreamName::Stdout, &text);
+             }
+             Event::Stderr { id, text } => {
+-                self.route_stream(id.as_deref(), StreamName::Stderr, &text);
++                self.route_stream(source, id.as_deref(), StreamName::Stderr, &text);
+             }
+             Event::Result { id, text } => {
+-                let execution = lock(&self.guarded).active_execution.clone();
++                let execution = self
++                    .lock_event_source(source)
++                    .and_then(|g| g.active_execution.clone());
+                 if let Some(execution) = execution.filter(|e| e.request_id == id) {
+                     lock(&execution.buffers).result = Some(text);
+                 }
+@@ -73,7 +136,9 @@
+                 evalue,
+                 traceback,
+             } => {
+-                let execution = lock(&self.guarded).active_execution.clone();
++                let execution = self
++                    .lock_event_source(source)
++                    .and_then(|g| g.active_execution.clone());
+                 match (execution.filter(|e| Some(&e.request_id) == id.as_ref()), id) {
+                     (Some(execution), _) => {
+                         let mut buffers = lock(&execution.buffers);
+@@ -92,13 +157,19 @@
+                 }
+             }
+             Event::Done { id, fields } => {
+-                if let Some(waiter) = lock(&self.guarded).bash_activity_waiters.remove(&id) {
++                if let Some(waiter) = self
++                    .lock_event_source(source)
++                    .and_then(|mut g| g.bash_activity_waiters.remove(&id))
++                {
+                     let _ = waiter.send(fields);
+                     return;
+                 }
+                 // The factory bridge's lane shares the done routing: its
+                 // ids are fresh UUIDs, never a cell request id.
+-                if let Some(waiter) = lock(&self.guarded).factory_activity_waiters.remove(&id) {
++                if let Some(waiter) = self
++                    .lock_event_source(source)
++                    .and_then(|mut g| g.factory_activity_waiters.remove(&id))
++                {
+                     let _ = waiter.send(fields);
+                     return;
+                 }
+@@ -106,7 +177,10 @@
+                 // view) resolves the same way: its ids are fresh UUIDs, so
+                 // the done event settles the listing without ever touching
+                 // the active execution's slot.
+-                if let Some(waiter) = lock(&self.guarded).mcp_status_waiters.remove(&id) {
++                if let Some(waiter) = self
++                    .lock_event_source(source)
++                    .and_then(|mut g| g.mcp_status_waiters.remove(&id))
++                {
+                     let _ = waiter.send(fields);
+                     return;
+                 }
+@@ -114,7 +188,9 @@
+                     .get("status")
+                     .and_then(Value::as_str)
+                     .unwrap_or("error");
+-                let execution = lock(&self.guarded).active_execution.clone();
++                let execution = self
++                    .lock_event_source(source)
++                    .and_then(|g| g.active_execution.clone());
+                 if let Some(execution) = execution.filter(|e| e.request_id == id) {
+                     {
+                         let mut buffers = lock(&execution.buffers);
+@@ -138,7 +214,9 @@
+                     return;
+                 }
+                 // A done outside the active execution settles its waiter.
+-                let waiter = lock(&self.guarded).pending_done_waiters.remove(&id);
++                let waiter = self
++                    .lock_event_source(source)
++                    .and_then(|mut g| g.pending_done_waiters.remove(&id));
+                 if let Some(tx) = waiter {
+                     let _ = tx.send(());
+                 }
+@@ -148,12 +226,20 @@
+ 
+     /// stdout/stderr events: attributed to the active execution when the id
+     /// matches, otherwise buffered as background output.
+-    fn route_stream(&self, id: Option<&str>, stream: StreamName, text: &str) {
+-        let execution = lock(&self.guarded).active_execution.clone();
++    fn route_stream(
++        &self,
++        source: Option<&crate::kernel::process::KernelProcessIdentity>,
++        id: Option<&str>,
++        stream: StreamName,
++        text: &str,
++    ) {
++        let execution = self
++            .lock_event_source(source)
++            .and_then(|g| g.active_execution.clone());
+         let Some(execution) = execution.filter(|e| Some(e.request_id.as_str()) == id) else {
+             // Unowned output (null id, or another cell's id): never merge it
+             // into the active cell's streams; buffer it as background output.
+-            self.append_background_output(text);
++            self.append_background_output_from(source, text);
+             return;
+         };
+         let mut buffers = lock(&execution.buffers);
+@@ -168,8 +254,15 @@
+     }
+ 
+     /// display events: diffs, attachments, sent agent messages, late or live.
+-    fn dispatch_display(&self, id: Option<&str>, data: &Value) {
+-        let execution = lock(&self.guarded).active_execution.clone();
++    fn dispatch_display(
++        &self,
++        source: Option<&crate::kernel::process::KernelProcessIdentity>,
++        id: Option<&str>,
++        data: &Value,
++    ) {
++        let execution = self
++            .lock_event_source(source)
++            .and_then(|g| g.active_execution.clone());
+         let matching = execution
+             .as_ref()
+             .filter(|e| Some(e.request_id.as_str()) == id);
+@@ -186,6 +279,17 @@
+             return;
+         }
+         let mut buffers = lock(&execution.buffers);
++        // Display records are retained, unlike drained streaming output. Bound their aggregate.
++        let bytes = data.to_string().len();
++        buffers.retained_payload_bytes = buffers.retained_payload_bytes.saturating_add(bytes);
++        if buffers.retained_payload_bytes > super::MAX_PENDING_PAYLOAD_BYTES {
++            drop(buffers);
++            self.cleanup_resources_for_generation(
++                source.map(|source| source.generation),
++                super::Signal::Kill,
++            );
++            return;
++        }
+         if let Some(payload) = data.get(DIFF_DISPLAY_MIME) {
+             if let Some(diff) = parse_diff_display(payload) {
+                 buffers.diffs.push(diff);
+@@ -243,11 +347,17 @@
+ 
+     /// Unattributed stream text: attached to the active cell's background
+     /// buffer, or held for the next cell when the kernel is idle.
+-    fn append_background_output(&self, text: &str) {
++    fn append_background_output_from(
++        &self,
++        source: Option<&crate::kernel::process::KernelProcessIdentity>,
++        text: &str,
++    ) {
+         if text.is_empty() {
+             return;
+         }
+-        let execution = lock(&self.guarded).active_execution.clone();
++        let execution = self
++            .lock_event_source(source)
++            .and_then(|g| g.active_execution.clone());
+         if let Some(execution) = execution {
+             let mut buffers = lock(&execution.buffers);
+             if buffers.background_output_chars >= MAX_BACKGROUND_OUTPUT_CHARS {
+@@ -269,7 +379,9 @@
+             );
+             return;
+         }
+-        let mut g = lock(&self.guarded);
++        let Some(mut g) = self.lock_event_source(source) else {
++            return;
++        };
+         if g.pending_background_output_chars >= MAX_BACKGROUND_OUTPUT_CHARS {
+             g.pending_background_output_truncated = true;
+             return;
+@@ -306,9 +418,9 @@
+         let manager = ReplKernelManager::new(KernelManagerOptions::default());
+         manager
+             .inner
+-            .append_background_output(&"é".repeat(MAX_BACKGROUND_OUTPUT_CHARS));
++            .append_background_output_from(None, &"é".repeat(MAX_BACKGROUND_OUTPUT_CHARS));
+         manager.inner.cleanup_resources(Signal::Term);
+-        manager.inner.append_background_output("new🍁");
++        manager.inner.append_background_output_from(None, "new🍁");
+         let pending = lock(&manager.inner.guarded);
+         assert_eq!(pending.pending_background_output, "new🍁");
+         assert_eq!(pending.pending_background_output_chars, 4);
+@@ -320,10 +432,13 @@
+     fn deliver_activity(manager: &ReplKernelManager, activity: serde_json::Value) {
+         let mut data = serde_json::Map::new();
+         data.insert(BASH_ACTIVITY_DISPLAY_MIME.to_string(), activity);
+-        manager.inner.handle_event(Event::Display {
+-            id: None,
+-            data: Value::Object(data),
+-        });
++        manager.inner.handle_event_impl(
++            None,
++            Event::Display {
++                id: None,
++                data: Value::Object(data),
++            },
++        );
+     }
+ 
+     /// One settlement counter wired as the manager's
+@@ -363,10 +478,13 @@
+             assert!(manager.has_background_work());
+             assert_eq!(fired.load(Ordering::SeqCst), 0);
+         }
+-        manager.inner.handle_event(Event::Display {
+-            id: None,
+-            data: json!({ "application/vnd.prime-agent.diff+json": { "path": "p" } }),
+-        });
++        manager.inner.handle_event_impl(
++            None,
++            Event::Display {
++                id: None,
++                data: json!({ "application/vnd.prime-agent.diff+json": { "path": "p" } }),
++            },
++        );
+         assert!(manager.has_background_work());
+         // The matching release settles the track exactly once.
+         deliver_activity(
+--- a/crates/pa-core/src/kernel/manager/execution.rs
++++ b/crates/pa-core/src/kernel/manager/execution.rs
+@@ -10,11 +10,56 @@
+ };
+ use std::fmt::Write as _;
+ 
++pub(super) fn encode_frame(frame: &Value) -> anyhow::Result<Vec<u8>> {
++    struct Bounded(Vec<u8>);
++    impl std::io::Write for Bounded {
++        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
++            if bytes.len() > super::MAX_PROTOCOL_LINE_BYTES.saturating_sub(self.0.len()) {
++                return Err(std::io::Error::other(
++                    "Kernel request exceeds the frame budget",
++                ));
++            }
++            self.0.extend_from_slice(bytes);
++            Ok(bytes.len())
++        }
++        fn flush(&mut self) -> std::io::Result<()> {
++            Ok(())
++        }
++    }
++    let mut encoded = Bounded(Vec::new());
++    serde_json::to_writer(&mut encoded, frame)?;
++    encoded.0.push(b'\n');
++    Ok(encoded.0)
++}
++
+ impl Inner {
+     /// Write one JSON-lines request frame; completes when the OS accepted the bytes.
+     pub(crate) async fn write_line(&self, frame: &Value) -> anyhow::Result<()> {
++        self.write_line_owned(frame, None).await
++    }
++
++    pub(super) async fn write_line_owned(
++        &self,
++        frame: &Value,
++        expected: Option<&crate::kernel::process::KernelProcessIdentity>,
++    ) -> anyhow::Result<()> {
++        let encoded = match encode_frame(frame) {
++            Ok(encoded) => encoded,
++            Err(error) => {
++                lock(&self.guarded).state = KernelState::Shutdown;
++                self.cleanup_resources(super::Signal::Kill);
++                return Err(error);
++            }
++        };
+         let stdin = {
+             let child = lock(&self.child);
++            if expected.is_some_and(|expected| {
++                child
++                    .as_ref()
++                    .is_none_or(|child| child.control.identity() != expected)
++            }) {
++                anyhow::bail!("Host reply belongs to a retired kernel generation");
++            }
+             child
+                 .as_ref()
+                 .map(|c| c.stdin.clone())
+@@ -24,14 +69,18 @@
+         let Some(stdin) = guard.as_mut() else {
+             return Err(anyhow!("Kernel stdin is not connected"));
+         };
+-        let mut line = frame.to_string();
+-        line.push('\n');
+-        stdin.write_all(line.as_bytes()).await?;
++        stdin.write_all(&encoded).await?;
+         stdin.flush().await?;
+         Ok(())
+     }
+ 
+     pub(crate) async fn interrupt(&self, id: Option<&str>) -> anyhow::Result<()> {
++        let control = lock(&self.child)
++            .as_ref()
++            .map(|child| child.control.clone());
++        if let Some(control) = control {
++            control.interrupt()?;
++        }
+         let mut frame = json!({ "type": "interrupt" });
+         if let Some(id) = id {
+             frame["id"] = json!(id);
+@@ -40,15 +89,27 @@
+     }
+ 
+     pub(crate) fn force_abort(&self, execution: &Arc<ActiveExecution>) {
+-        {
+-            let g = lock(&self.guarded);
++        let generation = {
++            let mut g = lock(&self.guarded);
+             let is_active = matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, execution));
+             if !is_active {
+                 return;
+             }
+-        }
++            #[cfg(feature = "embedded-host")]
++            {
++                g.state = KernelState::Shutdown;
++            }
++            g.start_generation
++        };
+         lock(&execution.buffers).status = ExecuteStatus::Aborted;
+         self.resolve_execution(execution, false);
++        // Synchronous Python may never service the interrupt frame. After grace the owned
++        // Job must stop every descendant; an aborted result alone is not cancellation.
++        #[cfg(feature = "embedded-host")]
++        {
++            self.cleanup_resources_for_generation(Some(generation), super::Signal::Kill);
++        }
++        let _ = generation;
+     }
+ 
+     /// Wait until no execution is active, interrupting a busy cell, bounded by
+@@ -110,6 +171,7 @@
+         self.busy_notify.notify_waiters();
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     pub(crate) fn reject_active_execution(&self, message: &str) {
+         let execution = {
+             let mut g = lock(&self.guarded);
+--- a/crates/pa-core/src/kernel/manager/host_requests.rs
++++ b/crates/pa-core/src/kernel/manager/host_requests.rs
+@@ -5,18 +5,66 @@
+     anyhow, json, lock, Arc, Duration, HostRequestPayload, Inner, Value, END_TURN_REQUEST_TYPE,
+     MAX_HANDLED_HOST_REQUEST_IDS,
+ };
++use crate::kernel::process::KernelHostRequestContext;
++
++struct PendingBytes {
++    inner: std::sync::Weak<Inner>,
++    bytes: usize,
++}
++impl Drop for PendingBytes {
++    fn drop(&mut self) {
++        if let Some(inner) = self.inner.upgrade() {
++            let mut g = lock(&inner.guarded);
++            g.host_pending_bytes = g.host_pending_bytes.saturating_sub(self.bytes);
++        }
++    }
++}
+ 
+ impl Inner {
+     /// Dispatch one typed request from kernel code and reply over the
+     /// protocol: the manager answers `rlm.end_turn` itself, registered
+     /// handlers answer the rest, and unhandled requests answer with an error.
+-    pub(crate) fn start_host_request(self: &Arc<Self>, request_id: &str, data: Value) {
+-        {
+-            let mut g = lock(&self.guarded);
++    pub(crate) fn start_host_request(
++        self: &Arc<Self>,
++        source: &crate::kernel::process::KernelProcessIdentity,
++        request_id: &str,
++        execution_id: Option<String>,
++        data: Value,
++    ) {
++        let bytes = data.to_string().len();
++        // Admission, source validation and task ownership are one transaction with teardown.
++        // Never reconstruct authority from whichever child happens to be current now.
++        let mut g = lock(&self.guarded);
++        if g.start_generation != source.generation || g.state != super::KernelState::Running {
++            return;
++        }
++        {
++            let child = lock(&self.child);
++            if child
++                .as_ref()
++                .is_none_or(|child| child.control.identity() != source)
++            {
++                return;
++            }
++        }
++        if g.handled_host_request_ids.0.contains(request_id) {
++            return;
++        }
++        g.host_inflight.retain(|task| !task.is_finished());
++        if g.host_inflight.len() >= super::MAX_HOST_INFLIGHT
++            || g.host_pending_bytes.saturating_add(bytes) > super::MAX_PENDING_PAYLOAD_BYTES
++        {
++            drop(g);
++            self.fail_protocol_frame(source.generation, "host request pending budget exceeded");
++            return;
++        }
++        let context = Some(KernelHostRequestContext {
++            process: source.clone(),
++            execution_id,
++            request_id: request_id.to_owned(),
++        });
++        {
+             let (seen, order) = &mut g.handled_host_request_ids;
+-            if seen.contains(request_id) {
+-                return;
+-            }
+             seen.insert(request_id.to_string());
+             order.push_back(request_id.to_string());
+             while seen.len() > MAX_HANDLED_HOST_REQUEST_IDS {
+@@ -26,11 +74,17 @@
+                     break;
+                 }
+             }
++            g.host_pending_bytes += bytes;
+         }
+         let inner = Arc::clone(self);
+         let request_id = request_id.to_string();
++        let pending = PendingBytes {
++            inner: Arc::downgrade(self),
++            bytes,
++        };
+         let task = tokio::spawn(async move {
+-            let result = inner.handle_host_request(&data).await;
++            let _pending = pending;
++            let result = inner.handle_host_request(context.as_ref(), &data).await;
+             let reply = match result {
+                 Ok(result) => json!({ "status": "ok", "result": result }),
+                 Err(error) => {
+@@ -41,19 +95,41 @@
+                 }
+             };
+             let frame = json!({ "type": "host_reply", "id": request_id, "data": reply });
+-            if let Err(error) = inner.write_line(&frame).await {
++            if context
++                .as_ref()
++                .is_some_and(|context| inner.start_stale(context.process.generation))
++            {
++                return;
++            }
++            if let Err(error) = inner
++                .write_line_owned(&frame, context.as_ref().map(|context| &context.process))
++                .await
++            {
+                 inner.append_diagnostic(&format!(
+                     "failed to send host request reply for {request_id}: {error:#}"
+                 ));
+             }
+         });
+-        let mut g = lock(&self.guarded);
+         // Completed task handles are dropped so the inflight set stays bounded.
+         g.host_inflight.retain(|handle| !handle.is_finished());
+         g.host_inflight.push(task);
+     }
+ 
+-    async fn handle_host_request(&self, data: &Value) -> anyhow::Result<Value> {
++    async fn handle_host_request(
++        &self,
++        context: Option<&KernelHostRequestContext>,
++        data: &Value,
++    ) -> anyhow::Result<Value> {
++        if let Some(authorizer) = &self.options.host_request_authorizer {
++            let context =
++                context.ok_or_else(|| anyhow!("host request has no owned kernel generation"))?;
++            if self.start_stale(context.process.generation) {
++                anyhow::bail!("host request belongs to a retired kernel");
++            }
++            authorizer.authorize(context, data)?;
++        } else if cfg!(feature = "embedded-host") {
++            anyhow::bail!("Embedded Prime requires final host-request authorization");
++        }
+         let Some(obj) = data.as_object() else {
+             return Err(anyhow!("host request payload must be an object"));
+         };
+@@ -96,6 +172,10 @@
+         tasks: Vec<tokio::task::JoinHandle<()>>,
+         timeout_ms: u64,
+     ) {
++        let aborts: Vec<_> = tasks
++            .iter()
++            .map(tokio::task::JoinHandle::abort_handle)
++            .collect();
+         let all = async {
+             for task in tasks {
+                 let _ = task.await;
+@@ -105,6 +185,9 @@
+             .await
+             .is_err()
+         {
++            for task in aborts {
++                task.abort();
++            }
+             self.append_diagnostic(&format!(
+                 "timed out waiting {timeout_ms}ms for host request task(s) during shutdown"
+             ));
+--- a/crates/pa-core/src/kernel/manager/mod.rs
++++ b/crates/pa-core/src/kernel/manager/mod.rs
+@@ -17,6 +17,7 @@
+ 
+ use crate::kernel::cancellation::{merge_signals, AbortSignal};
+ use crate::kernel::live_kernels;
++#[cfg(not(feature = "embedded-host"))]
+ use crate::kernel::orphan_journal;
+ use crate::kernel::protocol::{parse_event, Event, Request, REPL_PROTOCOL_VERSION};
+ use crate::kernel::shared::FACTORY_ACTIVITY_ACTIONS;
+@@ -48,7 +49,12 @@
+ const MCP_STATUS_SETTLE_MARGIN_MS: u64 = 5_000;
+ /// Largest legit frame is an attachment display event, base64 capped at
+ /// `MAX_ATTACHMENT_DATA_CHARS`; a longer line is corruption the protocol repair owns.
++#[cfg(feature = "embedded-host")]
++const MAX_PROTOCOL_LINE_BYTES: usize = 256 * 1024;
++#[cfg(not(feature = "embedded-host"))]
+ const MAX_PROTOCOL_LINE_BYTES: usize = 32 * 1024 * 1024;
++const MAX_PENDING_PAYLOAD_BYTES: usize = 512 * 1024;
++const MAX_HOST_INFLIGHT: usize = 4;
+ /// Runtime-minted host-request ids never repeat; the bound only guards a
+ /// misbehaving runtime from growing the dedup set forever.
+ const MAX_HANDLED_HOST_REQUEST_IDS: usize = 1024;
+@@ -85,6 +91,7 @@
+ #[allow(clippy::struct_excessive_bools)] // independent settlement flags, not a state machine
+ #[derive(Default)]
+ struct ExecBuffers {
++    retained_payload_bytes: usize,
+     stdout: HeadTailBuffer,
+     stderr: HeadTailBuffer,
+     result: Option<String>,
+@@ -324,13 +331,15 @@
+     /// never hold the execution queue a python cell needs).
+     mcp_status_waiters: HashMap<String, oneshot::Sender<Value>>,
+     host_inflight: Vec<tokio::task::JoinHandle<()>>,
++    host_pending_bytes: usize,
+     active_execution: Option<Arc<ActiveExecution>>,
+     ready_tx: Option<oneshot::Sender<anyhow::Result<i64>>>,
+ }
+ 
+ struct ChildHandle {
+     pid: i32,
+-    stdin: Arc<tokio::sync::Mutex<Option<tokio::process::ChildStdin>>>,
++    control: Arc<dyn crate::kernel::process::KernelProcessControl>,
++    stdin: Arc<tokio::sync::Mutex<Option<crate::kernel::process::KernelWriter>>>,
+     exit_rx: tokio::sync::watch::Receiver<Option<ExitInfo>>,
+ }
+ 
+@@ -354,6 +363,7 @@
+ pub(crate) struct Inner {
+     options: KernelManagerOptions,
+     freshness_stat_probe: std::sync::atomic::AtomicBool,
++    #[cfg(not(feature = "embedded-host"))]
+     resolved_python: Mutex<Option<std::path::PathBuf>>,
+     guarded: Mutex<Guarded>,
+     child: Mutex<Option<ChildHandle>>,
+@@ -377,6 +387,17 @@
+ }
+ 
+ impl Inner {
++    fn authorize(&self, request: Option<&Request>) -> anyhow::Result<()> {
++        if let Some(launcher) = &self.options.launcher {
++            return launcher.authorize(self.options.session_id.as_deref(), request);
++        }
++        #[cfg(feature = "embedded-host")]
++        anyhow::bail!(
++            "Embedded Prime requires a host kernel launcher and an active execution lease"
++        );
++        #[cfg(not(feature = "embedded-host"))]
++        Ok(())
++    }
+     /// Fire the embedding's background-work settlement notice: the settlement is already recorded,
+     /// so a host-callback panic neither breaks the kernel event path nor aborts the teardown.
+     fn notify_background_work_settled(&self) {
+@@ -408,6 +429,8 @@
+ 
+ // The manager's sections live in child modules; all sections operate on the
+ // same [`Inner`] state defined here, so private fields stay in this module.
++#[cfg(all(test, feature = "embedded-host"))]
++mod contained_tests;
+ mod delegations;
+ mod events;
+ mod execution;
+@@ -428,6 +451,7 @@
+         let inner = Arc::new(Inner {
+             options,
+             freshness_stat_probe: std::sync::atomic::AtomicBool::new(false),
++            #[cfg(not(feature = "embedded-host"))]
+             resolved_python: Mutex::new(None),
+             guarded: Mutex::new(Guarded {
+                 state: KernelState::Idle,
+@@ -460,6 +484,7 @@
+                 factory_activity_waiters: HashMap::new(),
+                 mcp_status_waiters: HashMap::new(),
+                 host_inflight: Vec::new(),
++                host_pending_bytes: 0,
+                 active_execution: None,
+                 ready_tx: None,
+             }),
+@@ -519,6 +544,7 @@
+     ///
+     /// Returns an error when the abort signal fires or the kernel fails to spawn or bootstrap.
+     pub async fn start(&self, options: KernelStartOptions) -> anyhow::Result<()> {
++        self.inner.authorize(None)?;
+         if let Some(signal) = &options.signal {
+             if signal.is_aborted() {
+                 return Err(anyhow!("Kernel startup aborted"));
+@@ -528,9 +554,14 @@
+         // MutexGuard would make the whole future non-Send.
+         let existing = lock(&self.inner.start_memo).as_ref().cloned();
+         if let Some(existing) = existing {
+-            return existing
++            let result = existing
+                 .wait_or_abort(options.signal.as_ref(), "Kernel startup aborted")
+                 .await;
++            #[cfg(feature = "embedded-host")]
++            if options.signal.as_ref().is_some_and(AbortSignal::is_aborted) {
++                self.kill();
++            }
++            return result;
+         }
+         let slot = {
+             let mut memo = lock(&self.inner.start_memo);
+@@ -572,7 +603,8 @@
+                         r
+                     }
+                     () = signal.cancelled() => {
+-                        // The startup keeps running for other callers.
++                        #[cfg(feature = "embedded-host")]
++                        self.kill();
+                         Err(anyhow!("Kernel startup aborted"))
+                     }
+                 }
+--- a/crates/pa-core/src/kernel/manager/repair.rs
++++ b/crates/pa-core/src/kernel/manager/repair.rs
+@@ -2,89 +2,104 @@
+ //! supersession/awaiting.
+ 
+ use super::{
+-    anyhow, live_kernels, lock, AbortSignal, Arc, AtomicBool, ExecuteOptions, ExecuteStatus, Inner,
+-    KernelStartOptions, KernelState, MemoSlot, Ordering, RepairHandle, RepairOwner, Request,
+-    Signal, REPAIR_STEP_TIMEOUT_MS,
++    anyhow, live_kernels, lock, AbortSignal, Arc, ExecuteOptions, ExecuteStatus, Inner,
++    KernelState, MemoSlot, Ordering, Request, Signal, REPAIR_STEP_TIMEOUT_MS,
+ };
++
++#[cfg(not(feature = "embedded-host"))]
++use super::{AtomicBool, KernelStartOptions, RepairHandle, RepairOwner};
+ 
+ impl Inner {
+     /// A JSON object that was not a valid protocol frame: fail the in-flight
+     /// request and replace the child, since its stream framing is corrupted.
+     pub(crate) fn fail_protocol_frame(self: &Arc<Self>, generation: u64, diagnostic: &str) {
+-        if self.start_stale(generation) {
+-            return;
+-        }
+-        self.append_diagnostic(diagnostic);
+         let error = format!("Kernel protocol error: {diagnostic}");
+         {
+             let mut g = lock(&self.guarded);
++            if g.start_generation != generation {
++                return;
++            }
+             if g.state == KernelState::Starting {
+                 g.startup_protocol_error = Some(error.clone());
+             }
+-        }
+-        if let Some(tx) = lock(&self.guarded).ready_tx.take() {
+-            let _ = tx.send(Err(anyhow!("{error}")));
+-        }
+-        self.reject_active_execution(&error);
+-        {
+-            let g = lock(&self.guarded);
+-            if g.teardown_in_flight > 0 || g.state != KernelState::Running {
++            if let Some(tx) = g.ready_tx.take() {
++                let _ = tx.send(Err(anyhow!("{error}")));
++            }
++        }
++        self.append_diagnostic(diagnostic);
++        // An untrusted malformed/oversized stream invalidates this session. Restoring dill
++        // or replaying bootstrap automatically would execute code after a framing failure.
++        #[cfg(feature = "embedded-host")]
++        {
++            if self.cleanup_resources_for_generation(Some(generation), Signal::Kill) {
++                live_kernels::remove(self);
++            }
++            return;
++        }
++        #[cfg(not(feature = "embedded-host"))]
++        {
++            self.reject_active_execution(&error);
++            {
++                let g = lock(&self.guarded);
++                if g.teardown_in_flight > 0 || g.state != KernelState::Running {
++                    return;
++                }
++            }
++            let existing = lock(&self.guarded).protocol_repair.clone();
++            if let Some(existing) = existing {
++                // A repair's own replacement child corrupted: discard it instead
++                // of respawn-looping.
++                self.append_diagnostic(
++                    "replacement kernel corrupted during protocol repair; giving up",
++                );
++                existing.owner.superseded.store(true, Ordering::SeqCst);
++                // performRestore clears pendingRestore, so it still being set means the corruption
++                // struck at or before the restore phase: the snapshot stays the prime suspect.
++                let snapshot_suspect = lock(&self.guarded).pending_restore;
++                self.kill_child_to_idle();
++                if snapshot_suspect {
++                    // Same declared-culprit ruling as the repair-restore failure:
++                    // the dispose flush should replace the suspect payload.
++                    let mut g = lock(&self.guarded);
++                    g.pending_restore = false;
++                    g.restore_incomplete = false;
++                }
+                 return;
+             }
+-        }
+-        let existing = lock(&self.guarded).protocol_repair.clone();
+-        if let Some(existing) = existing {
+-            // A repair's own replacement child corrupted: discard it instead
+-            // of respawn-looping.
+-            self.append_diagnostic(
+-                "replacement kernel corrupted during protocol repair; giving up",
+-            );
+-            existing.owner.superseded.store(true, Ordering::SeqCst);
+-            // performRestore clears pendingRestore, so it still being set means the corruption
+-            // struck at or before the restore phase: the snapshot stays the prime suspect.
+-            let snapshot_suspect = lock(&self.guarded).pending_restore;
+-            self.kill_child_to_idle();
+-            if snapshot_suspect {
+-                // Same declared-culprit ruling as the repair-restore failure:
+-                // the dispose flush should replace the suspect payload.
+-                let mut g = lock(&self.guarded);
+-                g.pending_restore = false;
+-                g.restore_incomplete = false;
+-            }
+-            return;
+-        }
+-        let owner = Arc::new(RepairOwner {
+-            superseded: AtomicBool::new(false),
+-        });
+-        let handle = Arc::new(RepairHandle {
+-            owner: owner.clone(),
+-            slot: MemoSlot::new(),
+-        });
+-        lock(&self.guarded).protocol_repair = Some(handle.clone());
+-        let inner = Arc::clone(self);
+-        tokio::spawn(async move {
+-            inner.repair_protocol_child(generation, owner.clone()).await;
+-            let superseded = handle.owner.superseded.load(Ordering::SeqCst);
+-            let current = lock(&inner.guarded).protocol_repair.clone();
+-            if matches!(&current, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
+-                && !superseded
+-            {
+-                handle.slot.finish(None);
+-            } else {
+-                handle
+-                    .slot
+-                    .finish(Some(anyhow!("protocol repair superseded")));
+-            }
+-            let mut g = lock(&inner.guarded);
+-            if matches!(&g.protocol_repair, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
+-            {
+-                g.protocol_repair = None;
+-            }
+-        });
++            let owner = Arc::new(RepairOwner {
++                superseded: AtomicBool::new(false),
++            });
++            let handle = Arc::new(RepairHandle {
++                owner: owner.clone(),
++                slot: MemoSlot::new(),
++            });
++            lock(&self.guarded).protocol_repair = Some(handle.clone());
++            let inner = Arc::clone(self);
++            tokio::spawn(async move {
++                inner.repair_protocol_child(generation, owner.clone()).await;
++                let superseded = handle.owner.superseded.load(Ordering::SeqCst);
++                let current = lock(&inner.guarded).protocol_repair.clone();
++                if matches!(&current, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
++                    && !superseded
++                {
++                    handle.slot.finish(None);
++                } else {
++                    handle
++                        .slot
++                        .finish(Some(anyhow!("protocol repair superseded")));
++                }
++                let mut g = lock(&inner.guarded);
++                if matches!(&g.protocol_repair, Some(current) if Arc::ptr_eq(&current.owner, &handle.owner))
++                {
++                    g.protocol_repair = None;
++                }
++            });
++        }
+     }
+ 
+     /// Replace the corrupted child: fresh spawn, restore the saved namespace,
+     /// re-run the runtime bootstrap. Never lets a failure wedge the kernel.
++    #[cfg(not(feature = "embedded-host"))]
+     async fn repair_protocol_child(self: &Arc<Self>, generation: u64, owner: Arc<RepairOwner>) {
+         if self.start_stale(generation) || lock(&self.guarded).state == KernelState::Shutdown {
+             return;
+@@ -141,6 +156,7 @@
+         }
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     fn repair_superseded(&self, owner: &Arc<RepairOwner>) -> bool {
+         if owner.superseded.load(Ordering::SeqCst) {
+             return true;
+@@ -280,6 +296,7 @@
+         lock(&self.guarded).state = KernelState::Idle;
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     fn finish_failed_protocol_repair(&self, owner: &Arc<RepairOwner>, error: Option<String>) {
+         if let Some(error) = error {
+             self.append_diagnostic(&format!("protocol repair start failed: {error}"));
+@@ -292,6 +309,7 @@
+         }
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     fn repair_owner_is(&self, owner: &Arc<RepairOwner>) -> bool {
+         let current = lock(&self.guarded).protocol_repair.clone();
+         matches!(&current, Some(handle) if Arc::ptr_eq(&handle.owner, owner))
+--- a/crates/pa-core/src/kernel/manager/requests.rs
++++ b/crates/pa-core/src/kernel/manager/requests.rs
+@@ -264,7 +264,12 @@
+         opts: ExecuteOptions,
+         started: Instant,
+     ) -> anyhow::Result<InternalExecuteResult> {
+-        let max_chars = opts.max_output_chars.unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
++        // Recheck at the final write boundary, after queue/restore/recovery awaits.
++        self.inner.authorize(Some(&request))?;
++        let max_chars = opts
++            .max_output_chars
++            .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS)
++            .min(DEFAULT_MAX_OUTPUT_CHARS);
+         let request_id = uuid::Uuid::new_v4().to_string();
+ 
+         if let Some(signal) = &opts.signal {
+@@ -368,6 +373,13 @@
+ 
+         let mut frame = request.to_json();
+         frame["id"] = json!(request_id);
++        let line = match super::execution::encode_frame(&frame) {
++            Ok(line) => line,
++            Err(error) => {
++                self.kill();
++                return Err(error);
++            }
++        };
+ 
+         let (mut send_task, stdin_retire) = {
+             let writer = lock(&self.inner.child).as_ref().map(|c| c.stdin.clone());
+@@ -378,8 +390,6 @@
+                 }
+                 return Err(anyhow!("Kernel stdin is not connected"));
+             };
+-            let mut line = frame.to_string();
+-            line.push('\n');
+             // The retire handle below must name this exact kernel's stream;
+             // re-deriving it from `child` later could reach a restarted
+             // kernel's stdin.
+@@ -389,7 +399,7 @@
+                 let Some(stdin) = guard.as_mut() else {
+                     return Err(anyhow!("Kernel stdin is not connected"));
+                 };
+-                stdin.write_all(line.as_bytes()).await?;
++                stdin.write_all(&line).await?;
+                 stdin.flush().await?;
+                 Ok(())
+             });
+@@ -449,6 +459,8 @@
+                             g.active_execution = None;
+                         }
+                     }
++                    #[cfg(feature = "embedded-host")]
++                    self.kill();
+                     Err(error)
+                 }
+                 Ok(()) => match result_rx.await {
+--- a/crates/pa-core/src/kernel/manager/snapshot.rs
++++ b/crates/pa-core/src/kernel/manager/snapshot.rs
+@@ -25,6 +25,8 @@
+         execution_timeout_ms: Option<u64>,
+         prune_oversized: bool,
+     ) -> Option<SnapshotResult> {
++        // A revoked run cannot start serialization or report a fresh checkpoint from its memo.
++        self.authorize(None).ok()?;
+         let cfg = self.options.snapshot.clone()?;
+         if !self.is_running_state() {
+             return None;
+@@ -205,6 +207,8 @@
+         self: &Arc<Self>,
+         protocol_repair: bool,
+     ) -> Option<RestoreResult> {
++        // Dill restoration executes code and is never a prewarm/setup operation without a lease.
++        self.authorize(None).ok()?;
+         let cfg = self.options.snapshot.clone()?;
+         // Before the attempt, so a failed restore still arms the skip;
+         // repair retries keep the non-repair stat.
+--- a/crates/pa-core/src/kernel/manager/startup.rs
++++ b/crates/pa-core/src/kernel/manager/startup.rs
+@@ -1,12 +1,13 @@
+ //! Startup and child wiring: kernel process spawn, python resolution, stderr
+ //! capture, and readiness handshake.
+ 
++#[cfg(not(feature = "embedded-host"))]
++use super::orphan_journal;
+ use super::{
+-    anyhow, live_kernels, lock, oneshot, orphan_journal, parse_event, Arc, AsyncReadExt, BufReader,
+-    ChildHandle, Duration, ExitInfo, HashMap, Inner, KernelShutdownOptions, KernelStartOptions,
+-    KernelState, Mutex, Ordering, Signal, StderrLog, Write, KERNEL_STDERR_LOG_BUDGET_MARKER,
+-    MAX_KERNEL_STDERR_CHARS, MAX_KERNEL_STDERR_LOG_BYTES, MAX_PROTOCOL_LINE_BYTES,
+-    READY_TIMEOUT_MS, REPL_PROTOCOL_VERSION,
++    anyhow, live_kernels, lock, oneshot, parse_event, Arc, AsyncReadExt, BufReader, ChildHandle,
++    Duration, ExitInfo, HashMap, Inner, KernelStartOptions, KernelState, Mutex, Ordering, Signal,
++    StderrLog, Write, KERNEL_STDERR_LOG_BUDGET_MARKER, MAX_KERNEL_STDERR_CHARS,
++    MAX_KERNEL_STDERR_LOG_BYTES, MAX_PROTOCOL_LINE_BYTES, READY_TIMEOUT_MS, REPL_PROTOCOL_VERSION,
+ };
+ 
+ impl Inner {
+@@ -103,23 +104,34 @@
+         self: &Arc<Self>,
+         options: &KernelStartOptions,
+     ) -> anyhow::Result<std::path::PathBuf> {
+-        if let Some(python) = &self.options.python {
+-            return Ok(python.clone());
+-        }
+-        if let Some(cached) = lock(&self.resolved_python).clone() {
+-            return Ok(cached);
+-        }
+-        let progress = options.on_bootstrap_progress.clone();
+-        let skills = self.options.python_skills.clone();
+-        let python = crate::kernel::bootstrap::ensure_kernel_python(
+-            crate::kernel::bootstrap::EnsureKernelPythonOptions {
+-                python_skills: skills,
+-                on_progress: progress,
+-            },
+-        )
+-        .await?;
+-        *lock(&self.resolved_python) = Some(python.clone());
+-        Ok(python)
++        // A launcher resolves its own packaged interpreter; options and ambient Python never
++        // become a second process-creation path.
++        let _ = options;
++        if self.options.launcher.is_some() {
++            return Ok(self.options.python.clone().unwrap_or_default());
++        }
++        #[cfg(feature = "embedded-host")]
++        anyhow::bail!("Embedded Prime requires a host kernel launcher");
++        #[cfg(not(feature = "embedded-host"))]
++        {
++            if let Some(python) = &self.options.python {
++                return Ok(python.clone());
++            }
++            if let Some(cached) = lock(&self.resolved_python).clone() {
++                return Ok(cached);
++            }
++            let progress = options.on_bootstrap_progress.clone();
++            let skills = self.options.python_skills.clone();
++            let python = crate::kernel::bootstrap::ensure_kernel_python(
++                crate::kernel::bootstrap::EnsureKernelPythonOptions {
++                    python_skills: skills,
++                    on_progress: progress,
++                },
++            )
++            .await?;
++            *lock(&self.resolved_python) = Some(python.clone());
++            Ok(python)
++        }
+     }
+ 
+     /// Perform the startup: resolve the interpreter, spawn `python -m rlm.repl`,
+@@ -128,14 +140,16 @@
+         self: &Arc<Self>,
+         options: &KernelStartOptions,
+     ) -> anyhow::Result<()> {
+-        {
++        self.authorize(None)?;
++        let generation = {
+             let mut g = lock(&self.guarded);
+             if g.state != KernelState::Idle {
+                 return Ok(());
+             }
+             g.start_generation += 1;
+             g.state = KernelState::Starting;
+-        }
++            g.start_generation
++        };
+         // Tracked from the moment startup begins so cleanup can dispose a
+         // kernel that is still booting.
+         live_kernels::add(self);
+@@ -143,7 +157,7 @@
+         let python = match self.resolve_python(options).await {
+             Ok(python) => python,
+             Err(error) => {
+-                if self.start_stale(self.current_generation()) {
++                if self.start_stale(generation) {
+                     // Never touch a newer start's state.
+                     return Err(error);
+                 }
+@@ -155,7 +169,6 @@
+                 return Err(error);
+             }
+         };
+-        let generation = self.current_generation();
+         if self.start_stale(generation) {
+             return Err(anyhow!("Kernel start superseded"));
+         }
+@@ -163,53 +176,72 @@
+             return Err(anyhow!("Kernel was disposed during startup"));
+         }
+ 
+-        let env = kernel_spawn_env(&self.options.env);
+-        let cwd = self.options.cwd.clone();
+-        let mut command = tokio::process::Command::new(&python);
+-        command
+-            .args(["-m", "rlm.repl"])
+-            .stdin(std::process::Stdio::piped())
+-            .stdout(std::process::Stdio::piped())
+-            .stderr(std::process::Stdio::piped());
+-        // Hidden window on Windows (TS `spawnHidden`); the kernel stays in
+-        // this process's group - its lifecycle is supervised directly.
+-        crate::platform::process::set_no_window(command.as_std_mut());
+-        if let Some(cwd) = &cwd {
+-            command.current_dir(cwd);
+-        }
+-        command.env_clear().envs(env);
+-        let child = match command.spawn() {
+-            Ok(child) => child,
+-            Err(error) => {
+-                // Fail a pending start promptly instead of riding out the ready timeout. The
+-                // interpreter itself failed to launch, so the memoized runtime-ready result
+-                // is stale.
+-                crate::kernel::bootstrap::invalidate_runtime_probe_cache();
+-                self.append_diagnostic(&format!("spawn error: {error}"));
+-                {
+-                    let mut g = lock(&self.guarded);
+-                    g.state = KernelState::Shutdown;
+-                }
+-                live_kernels::remove(self);
+-                if let Some(tx) = lock(&self.guarded).ready_tx.take() {
+-                    let _ = tx.send(Err(anyhow!("spawn error: {error}")));
+-                }
+-                self.cleanup_resources(Signal::Term);
+-                return Err(anyhow!(
+-                    "failed to spawn kernel python {}: {error}",
+-                    python.display()
+-                ));
+-            }
++        let launcher = match self.options.launcher.clone() {
++            Some(launcher) => launcher,
++            #[cfg(not(feature = "embedded-host"))]
++            None => Arc::new(crate::kernel::process::standalone::HostKernelLauncher),
++            #[cfg(feature = "embedded-host")]
++            None => anyhow::bail!("Embedded Prime requires a host kernel launcher"),
+         };
+-        let pid = child.id().map_or(-1, |p| p as i32);
+-        orphan_journal::record_orphan_process_state(pid, true);
++        let launch = launcher.launch(crate::kernel::process::KernelLaunchRequest {
++            generation,
++            session_id: self.options.session_id.clone(),
++            python: (!python.as_os_str().is_empty()).then_some(python.clone()),
++            cwd: self.options.cwd.clone(),
++            env: kernel_spawn_env(&self.options.env),
++            snapshot: self.options.snapshot.clone(),
++            signal: options.signal.clone(),
++        });
++        let child =
++            match tokio::time::timeout(Duration::from_millis(READY_TIMEOUT_MS), launch).await {
++                Ok(Ok(child)) => child,
++                outcome => {
++                    let error = match outcome {
++                        Ok(Err(error)) => error,
++                        Err(_) => anyhow!("host kernel launch timed out"),
++                        Ok(Ok(_)) => unreachable!(),
++                    };
++                    // Fail a pending start promptly instead of riding out the ready timeout. The
++                    // interpreter itself failed to launch, so the memoized runtime-ready result
++                    // is stale.
++                    crate::kernel::bootstrap::invalidate_runtime_probe_cache();
++                    self.append_diagnostic(&format!("spawn error: {error}"));
++                    if self.cleanup_resources_for_generation(Some(generation), Signal::Term) {
++                        live_kernels::remove(self);
++                    }
++                    return Err(anyhow!(
++                        "failed to spawn kernel python {}: {error}",
++                        python.display()
++                    ));
++                }
++            };
++        if self.start_stale(generation)
++            || options
++                .signal
++                .as_ref()
++                .is_some_and(|signal| signal.is_aborted())
++        {
++            drop(child);
++            return Err(anyhow!("Kernel startup superseded or aborted"));
++        }
++        if child.control.identity().generation != generation
++            || child.stdin.is_none()
++            || child.stdout.is_none()
++            || child.stderr.is_none()
++        {
++            drop(child);
++            self.cleanup_resources_for_generation(Some(generation), Signal::Kill);
++            return Err(anyhow!(
++                "Host kernel launcher returned stale ownership or missing pipes"
++            ));
++        }
++        #[cfg(not(feature = "embedded-host"))]
++        orphan_journal::record_orphan_process_state(
++            child.control.diagnostic_pid().map_or(-1, |p| p as i32),
++            true,
++        );
+         let (ready_tx, ready_rx) = oneshot::channel::<anyhow::Result<i64>>();
+-        {
+-            let mut g = lock(&self.guarded);
+-            g.startup_protocol_error = None;
+-            g.ready_tx = Some(ready_tx);
+-        }
+-        self.wire_child(child, generation);
++        self.wire_child(child, generation, ready_tx)?;
+ 
+         let protocol = match self.wait_for_ready(ready_rx, generation).await {
+             Ok(protocol) => protocol,
+@@ -224,38 +256,41 @@
+                 let can_retry_startup = lock(&self.guarded).state != KernelState::Shutdown;
+                 // Only the call that performed the cleanup may resurrect to
+                 // idle; a concurrent kill()/teardown owns the state otherwise.
+-                let performed = self
+-                    .perform_shutdown(KernelShutdownOptions::default())
+-                    .await;
++                let performed =
++                    self.cleanup_resources_for_generation(Some(generation), Signal::Kill);
+                 if performed && can_retry_startup {
+-                    lock(&self.guarded).state = KernelState::Idle;
++                    let mut g = lock(&self.guarded);
++                    if g.start_generation == generation + 1 && g.state == KernelState::Shutdown {
++                        g.state = KernelState::Idle;
++                    }
+                 }
+                 return Err(error);
+             }
+         };
+-        if self.start_stale(generation) {
+-            return Err(anyhow!("Kernel start superseded"));
+-        }
+-        if let Some(startup_error) = lock(&self.guarded).startup_protocol_error.clone() {
+-            return Err(anyhow!("{startup_error}"));
+-        }
+         if protocol != REPL_PROTOCOL_VERSION as i64 {
+             // A stale runtime passed a memoized probe's key but speaks the
+             // wrong protocol: the memo is stale, so a retry re-probes.
+             crate::kernel::bootstrap::invalidate_runtime_probe_cache();
++            self.cleanup_resources_for_generation(Some(generation), Signal::Kill);
+             return Err(anyhow!(
+                 "Kernel runtime speaks protocol {protocol}, expected {REPL_PROTOCOL_VERSION}. \
+                  Update prime-agent-runtime in the kernel Python (PRIME_AGENT_KERNEL_PYTHON) to match this prime-agent."
+             ));
+         }
+-        {
+-            let mut g = lock(&self.guarded);
+-            g.state = KernelState::Running;
+-            // The freshness memo describes the namespace of the kernel that committed it: a freshly
+-            // started kernel has no committed description yet.
+-            g.capture_freshness = None;
+-            g.freshness_epoch += 1;
+-        }
++        self.commit_running_generation(generation)
++    }
++
++    fn commit_running_generation(&self, generation: u64) -> anyhow::Result<()> {
++        let mut g = lock(&self.guarded);
++        if g.start_generation != generation || g.state != KernelState::Starting {
++            return Err(anyhow!("Kernel start superseded before ready commit"));
++        }
++        if let Some(startup_error) = &g.startup_protocol_error {
++            return Err(anyhow!("{startup_error}"));
++        }
++        g.state = KernelState::Running;
++        g.capture_freshness = None;
++        g.freshness_epoch += 1;
+         Ok(())
+     }
+ 
+@@ -265,18 +300,42 @@
+ 
+     /// Wire the spawned child: protocol reader, stderr tail + log, and the
+     /// exit watcher that settles the manager when the process dies.
+-    fn wire_child(self: &Arc<Self>, mut child: tokio::process::Child, generation: u64) {
+-        let pid = child.id().map_or(-1, |p| p as i32);
++    fn wire_child(
++        self: &Arc<Self>,
++        mut child: crate::kernel::process::KernelProcess,
++        generation: u64,
++        ready_tx: oneshot::Sender<anyhow::Result<i64>>,
++    ) -> anyhow::Result<()> {
++        let pid = child.control.diagnostic_pid().map_or(-1, |p| p as i32);
++        let emitter = child.control.identity().clone();
+         let stdin = child.stdin.take();
+         let stdout = child.stdout.take();
+         let stderr = child.stderr.take();
+         let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+         let (exit_tx, exit_rx) = tokio::sync::watch::channel::<Option<ExitInfo>>(None);
+-        *lock(&self.child) = Some(ChildHandle {
+-            pid,
+-            stdin: stdin.clone(),
+-            exit_rx,
+-        });
++        {
++            // Teardown takes the exact child under this same guard. A launch that completed
++            // after kill/restart cannot publish a ready sender or replace the current owner.
++            let mut g = lock(&self.guarded);
++            if g.start_generation != generation || g.state != KernelState::Starting {
++                return Err(anyhow!(
++                    "Kernel start superseded before process publication"
++                ));
++            }
++            let mut owner = lock(&self.child);
++            if owner.is_some() {
++                return Err(anyhow!("Kernel generation already has an owned process"));
++            }
++            g.startup_protocol_error = None;
++            g.ready_tx = Some(ready_tx);
++            *owner = Some(ChildHandle {
++                pid,
++                control: child.control.clone(),
++                stdin: stdin.clone(),
++                exit_rx,
++            });
++            self.stderr_closed_flag.store(false, Ordering::SeqCst);
++        }
+ 
+         if let Some(stdout) = stdout {
+             // Weak,: the readers stay blocked on the child's pipes, so a strong handle would
+@@ -301,20 +360,6 @@
+                             // the new bytes can hold a newline.
+                             let mut scan_from = buffered.len();
+                             buffered.extend_from_slice(&chunk[..n]);
+-                            if buffered.len() > MAX_PROTOCOL_LINE_BYTES {
+-                                poisoned = true;
+-                                buffered.clear();
+-                                let Some(inner) = inner.upgrade() else {
+-                                    break;
+-                                };
+-                                inner.fail_protocol_frame(
+-                                    generation,
+-                                    &format!(
+-                                        "oversized protocol line: exceeds {MAX_PROTOCOL_LINE_BYTES} bytes"
+-                                    ),
+-                                );
+-                                continue;
+-                            }
+                             // Consume by offset and drain the prefix once per read: per-frame
+                             // drains would shift the tail each iteration (quadratic copying).
+                             let mut consumed = 0;
+@@ -322,10 +367,26 @@
+                                 buffered[scan_from..].iter().position(|&b| b == b'\n')
+                             {
+                                 let end = scan_from + rel;
++                                if end - consumed > MAX_PROTOCOL_LINE_BYTES {
++                                    poisoned = true;
++                                    if let Some(inner) = inner.upgrade() {
++                                        inner.fail_protocol_frame(
++                                            generation,
++                                            "oversized protocol frame",
++                                        );
++                                    }
++                                    break;
++                                }
+                                 // An invalid-UTF-8 stream ends the reader, like
+                                 // read_line's decode error did before.
+                                 let Ok(trimmed) = std::str::from_utf8(&buffered[consumed..end])
+                                 else {
++                                    if let Some(inner) = inner.upgrade() {
++                                        inner.fail_protocol_frame(
++                                            generation,
++                                            "protocol contains invalid UTF-8",
++                                        );
++                                    }
+                                     return;
+                                 };
+                                 consumed = end + 1;
+@@ -340,15 +401,38 @@
+                                     return;
+                                 };
+                                 match parse_event(trimmed) {
+-                                    Ok(event) => inner.handle_event(event),
++                                    Ok(event) => {
++                                        inner.handle_event_from(&emitter, event);
++                                    }
+                                     Err(reason) => {
+                                         let _ = stdin_for_error;
+                                         inner.fail_protocol_frame(generation, &reason);
++                                        poisoned = true;
++                                        break;
+                                     }
+                                 }
+                             }
+                             buffered.drain(..consumed);
++                            if !poisoned && buffered.len() > MAX_PROTOCOL_LINE_BYTES {
++                                poisoned = true;
++                                if let Some(inner) = inner.upgrade() {
++                                    inner.fail_protocol_frame(
++                                        generation,
++                                        "oversized unterminated protocol frame",
++                                    );
++                                }
++                            }
++                            if poisoned {
++                                buffered.clear();
++                            }
+                         }
++                    }
++                }
++                if let Some(inner) = inner.upgrade() {
++                    if !inner.start_stale(generation)
++                        && lock(&inner.guarded).state != KernelState::Shutdown
++                    {
++                        inner.fail_protocol_frame(generation, "protocol stdout pipe closed");
+                     }
+                 }
+             });
+@@ -417,13 +501,10 @@
+         // whole life.
+         let inner = Arc::downgrade(self);
+         tokio::spawn(async move {
+-            let exit = match child.wait().await {
++            let exit = match child.control.clone().wait().await {
+                 Ok(status) => ExitInfo {
+-                    code: status.code(),
+-                    #[cfg(unix)]
+-                    signal: unix_signal_of(status),
+-                    #[cfg(not(unix))]
+-                    signal: None,
++                    code: status.code,
++                    signal: status.signal,
+                 },
+                 Err(_) => ExitInfo {
+                     code: None,
+@@ -434,13 +515,13 @@
+             let Some(inner) = inner.upgrade() else {
+                 return;
+             };
+-            if inner.start_stale(generation) {
+-                return;
+-            }
+             // append_diagnostic re-locks `guarded`, so it must run OUTSIDE
+             // this lock scope (a std Mutex is not reentrant).
+             let was_live = {
+                 let mut g = lock(&inner.guarded);
++                if g.start_generation != generation {
++                    return;
++                }
+                 let was_live = g.state != KernelState::Shutdown;
+                 g.state = KernelState::Shutdown;
+                 was_live
+@@ -464,8 +545,9 @@
+             if graceful_in_flight {
+                 return;
+             }
+-            inner.cleanup_resources(Signal::Term);
++            inner.cleanup_resources_for_generation(Some(generation), Signal::Term);
+         });
++        Ok(())
+     }
+ 
+     /// The protocol handshake: the runtime's `ready` frame, the child dying
+@@ -530,18 +612,26 @@
+ /// provisioner-provided `PYTHONUTF8`) and the owner pid the runtime journals
+ /// its process groups under.
+ fn kernel_spawn_env(options_env: &HashMap<String, String>) -> HashMap<String, String> {
+-    let mut env: HashMap<String, String> = std::env::vars().collect();
+-    for (key, value) in options_env {
+-        env.insert(key.clone(), value.clone());
+-    }
+-    if cfg!(windows) {
+-        env.insert("PYTHONUTF8".to_string(), "1".to_string());
+-    }
+-    env.insert(
+-        "PRIME_AGENT_KERNEL_OWNER_PID".to_string(),
+-        std::process::id().to_string(),
+-    );
+-    env
++    #[cfg(feature = "embedded-host")]
++    {
++        let _ = options_env;
++        HashMap::new()
++    }
++    #[cfg(not(feature = "embedded-host"))]
++    {
++        let mut env: HashMap<String, String> = std::env::vars().collect();
++        for (key, value) in options_env {
++            env.insert(key.clone(), value.clone());
++        }
++        if cfg!(windows) {
++            env.insert("PYTHONUTF8".to_string(), "1".to_string());
++        }
++        env.insert(
++            "PRIME_AGENT_KERNEL_OWNER_PID".to_string(),
++            std::process::id().to_string(),
++        );
++        env
++    }
+ }
+ 
+ #[cfg(unix)]
+@@ -554,6 +644,83 @@
+     use super::*;
+     use crate::kernel::manager::ReplKernelManager;
+     use crate::kernel::shared::KernelManagerOptions;
++
++    #[cfg(feature = "embedded-host")]
++    #[tokio::test]
++    async fn embedded_late_wire_after_teardown_does_not_publish_owned_process() {
++        use super::super::contained_tests::{fixture, Behavior};
++        use crate::kernel::process::{KernelLaunchRequest, KernelProcessLauncher};
++        let (manager, launcher) = fixture(Behavior::Normal);
++        {
++            let mut g = lock(&manager.inner.guarded);
++            g.state = KernelState::Starting;
++            g.start_generation = 1;
++        }
++        let child = launcher
++            .launch(KernelLaunchRequest {
++                generation: 1,
++                session_id: None,
++                python: None,
++                cwd: None,
++                env: HashMap::new(),
++                snapshot: None,
++                signal: None,
++            })
++            .await
++            .unwrap();
++        manager.kill();
++        // Reproduce the gap between an earlier generation check and late pipe publication.
++        let (ready, _) = oneshot::channel();
++        let _ = manager.inner.wire_child(child, 1, ready);
++        let published = lock(&manager.inner.child).is_some();
++        manager.kill();
++        assert!(
++            !published,
++            "a completed teardown must reject and kill a late process publication"
++        );
++    }
++
++    #[cfg(feature = "embedded-host")]
++    #[test]
++    fn embedded_late_ready_commit_cannot_resurrect_terminated_generation() {
++        let manager = manager();
++        {
++            let mut g = lock(&manager.inner.guarded);
++            g.state = KernelState::Starting;
++            g.start_generation = 1;
++        }
++        manager.kill();
++        assert!(manager.inner.commit_running_generation(1).is_err());
++        assert!(manager.is_defunct());
++    }
++
++    #[cfg(feature = "embedded-host")]
++    #[test]
++    fn embedded_frame_budget_bounds_untrusted_json_allocation() {
++        assert!(MAX_PROTOCOL_LINE_BYTES <= 256 * 1024);
++    }
++
++    #[cfg(feature = "embedded-host")]
++    #[tokio::test]
++    async fn embedded_start_rejects_missing_launcher_before_interpreter_selection() {
++        let manager = ReplKernelManager::new(KernelManagerOptions {
++            python: Some(std::path::PathBuf::from(
++                "missing-explicit-python-must-not-run.exe",
++            )),
++            ..Default::default()
++        });
++        let error = manager
++            .start(KernelStartOptions::default())
++            .await
++            .unwrap_err();
++        assert!(
++            error
++                .to_string()
++                .contains("requires a host kernel launcher"),
++            "{error:#}"
++        );
++        assert!(lock(&manager.inner.child).is_none());
++    }
+ 
+     fn manager() -> ReplKernelManager {
+         ReplKernelManager::new(KernelManagerOptions::default())
+--- a/crates/pa-core/src/kernel/manager/teardown.rs
++++ b/crates/pa-core/src/kernel/manager/teardown.rs
+@@ -1,8 +1,10 @@
+ //! Teardown: graceful shutdown, resource cleanup, and process killing.
+ 
++#[cfg(not(feature = "embedded-host"))]
++use super::orphan_journal;
+ use super::{
+-    json, live_kernels, lock, oneshot, orphan_journal, Arc, Duration, Inner, KernelShutdownOptions,
+-    KernelState, MemoSlot, Signal, HOST_REQUEST_SHUTDOWN_TIMEOUT_MS, KERNEL_SHUTDOWN_TIMEOUT_MS,
++    json, live_kernels, lock, oneshot, Arc, Duration, Inner, KernelShutdownOptions, KernelState,
++    MemoSlot, Signal, HOST_REQUEST_SHUTDOWN_TIMEOUT_MS, KERNEL_SHUTDOWN_TIMEOUT_MS,
+ };
+ 
+ impl Inner {
+@@ -38,21 +40,22 @@
+     }
+ 
+     pub(crate) async fn perform_shutdown(self: &Arc<Self>, opts: KernelShutdownOptions) -> bool {
+-        if lock(&self.guarded).state == KernelState::Shutdown {
++        let (generation, already_shutdown, graceful_in_flight) = {
++            let g = lock(&self.guarded);
++            (
++                g.start_generation,
++                g.state == KernelState::Shutdown,
++                g.graceful_shutdown_generation == Some(g.start_generation),
++            )
++        };
++        if already_shutdown {
+             live_kernels::remove(self);
+-            // Scoped read: re-locking inside the comparison self-deadlocks.
+-            let graceful_in_flight = {
+-                let g = lock(&self.guarded);
+-                g.graceful_shutdown_generation == Some(g.start_generation)
+-            };
+             if graceful_in_flight {
+                 return false;
+             }
+-            self.cleanup_resources(Signal::Term);
+-            return true;
++            return self.cleanup_resources_for_generation(Some(generation), Signal::Term);
+         }
+         // Captured before any await: teardowns and newer starts bump the counter.
+-        let generation = lock(&self.guarded).start_generation;
+         if opts.snapshot {
+             self.flush_snapshot_for_dispose().await;
+             if self.start_stale(generation) {
+@@ -61,12 +64,21 @@
+         }
+         // Protocol shutdown first: the runtime closes MCP servers and kills
+         // live bash() process groups a bare hard-kill would leak.
+-        let protocol_shutdown_available = lock(&self.guarded).state == KernelState::Running;
+-        {
++        let (protocol_shutdown_available, owned_identity) = {
+             let mut g = lock(&self.guarded);
++            if g.start_generation != generation {
++                return false;
++            }
++            let available = g.state == KernelState::Running;
+             g.state = KernelState::Shutdown;
+             g.graceful_shutdown_generation = Some(generation);
+-        }
++            (
++                available,
++                lock(&self.child)
++                    .as_ref()
++                    .map(|child| child.control.identity().clone()),
++            )
++        };
+         live_kernels::remove(self);
+ 
+         let mut performed_cleanup = false;
+@@ -94,7 +106,7 @@
+             let frame = json!({ "type": "shutdown", "id": id });
+             let send_result = tokio::time::timeout(
+                 Duration::from_millis(KERNEL_SHUTDOWN_TIMEOUT_MS),
+-                self.write_line(&frame),
++                self.write_line_owned(&frame, owned_identity.as_ref()),
+             )
+             .await;
+             let sent = match send_result {
+@@ -144,8 +156,7 @@
+                 g.graceful_shutdown_generation = None;
+             }
+         }
+-        if !self.start_stale(generation) {
+-            self.cleanup_resources(Signal::Term);
++        if self.cleanup_resources_for_generation(Some(generation), Signal::Term) {
+             performed_cleanup = true;
+         }
+         performed_cleanup
+@@ -154,14 +165,32 @@
+     /// Tear the child down: stop timers, fail pending work, close pipes, kill
+     /// the process, and reap any `bash()` process groups it journaled.
+     pub(crate) fn cleanup_resources(&self, kill_signal: Signal) {
+-        let had_background_work = {
++        self.cleanup_resources_for_generation(None, kill_signal);
++    }
++
++    pub(crate) fn cleanup_resources_for_generation(
++        &self,
++        generation: Option<u64>,
++        kill_signal: Signal,
++    ) -> bool {
++        let (had_background_work, child, execution) = {
+             let mut g = lock(&self.guarded);
++            if generation.is_some_and(|generation| g.start_generation != generation) {
++                return false;
++            }
+             // Any teardown invalidates in-flight starts.
+             g.start_generation += 1;
++            g.state = KernelState::Shutdown;
++            let child = lock(&self.child).take();
++            g.ready_tx.take();
++            let execution = g.active_execution.take();
+             if let Some(timer) = lock(&self.snapshot_timer).take() {
+                 timer.abort();
+             }
+             g.late_handlers.clear();
++            for task in g.host_inflight.drain(..) {
++                task.abort();
++            }
+             g.pending_done_waiters.clear();
+             g.bash_activity_waiters.clear();
+             g.factory_activity_waiters.clear();
+@@ -172,39 +201,38 @@
+             g.pending_background_output.clear();
+             g.pending_background_output_chars = 0;
+             g.pending_background_output_truncated = false;
+-            had_background_work
++            *lock(&self.start_memo) = None;
++            (had_background_work, child, execution)
+         };
+         // Teardown kills the handles with the kernel, so owed continuations
+         // waiting on them must hear the settlement once before it is lost.
+         if had_background_work {
+             self.notify_background_work_settled();
+         }
+-        self.reject_active_execution("Kernel has been shut down");
++        if let Some(execution) = execution {
++            if let Some(tx) = lock(&execution.result_tx).take() {
++                let _ = tx.send(Err(anyhow::anyhow!("Kernel has been shut down")));
++            }
++            self.busy_notify.notify_waiters();
++        }
+         *lock(&self.stderr_log) = None;
+-        let child = lock(&self.child).take();
+-        lock(&self.guarded).ready_tx.take();
+         if let Some(child) = child {
++            child.control.terminate_tree();
+             // Dropping the write pipe signals EOF to the child's stdin reader;
+             // closing stdin is equivalent to a shutdown request.
+             if let Ok(mut stdin) = child.stdin.try_lock() {
+                 *stdin = None;
+             }
+-            let pid = child.pid;
+-            let signaled = kill_process(pid, kill_signal);
+-            // Inactive only when the signal proved the pid still named our child.
+-            if pid > 0 && signaled {
+-                orphan_journal::record_orphan_process_state(pid, false);
+-            }
+-            // A killed/crashed kernel cannot run its own shutdown hook, so the
+-            // host reaps the bash() process groups it journaled under this pid.
+-            if pid > 0 {
+-                orphan_journal::reap_kernel_orphan_processes(pid);
+-            }
+-        }
+-        *lock(&self.start_memo) = None;
++            #[cfg(not(feature = "embedded-host"))]
++            {
++                let pid = child.pid;
++                if pid > 0 {
++                    orphan_journal::record_orphan_process_state(pid, false);
++                    orphan_journal::reap_kernel_orphan_processes(pid);
++                }
++            }
++        }
++        let _ = kill_signal;
++        true
+     }
+ }
+-
+-fn kill_process(pid: i32, signal: Signal) -> bool {
+-    crate::platform::process::kill_pid(pid, signal)
+-}
+--- a/crates/pa-core/src/kernel/mod.rs
++++ b/crates/pa-core/src/kernel/mod.rs
+@@ -4,19 +4,27 @@
+ //! events on stdout, stderr kept as a diagnostics tail. The protocol is documented in
+ //! `prime-agent-runtime/src/rlm/repl.md` (protocol version 3).
+ 
++#[cfg(not(feature = "embedded-host"))]
++pub mod bootstrap;
++#[cfg(feature = "embedded-host")]
++#[path = "bootstrap/embedded.rs"]
+ pub mod bootstrap;
+ pub mod cancellation;
+ pub mod live_kernels;
+ pub mod manager;
++#[cfg(not(feature = "embedded-host"))]
+ pub mod orphan_journal;
++pub mod process;
+ pub mod protocol;
+ pub mod provisioner;
+ pub mod rlm_runtime;
+ pub mod shared;
+ pub mod state_snapshot;
+ 
++#[cfg(not(feature = "embedded-host"))]
++pub use bootstrap::kernel_venv_dir;
+ pub use bootstrap::{
+-    build_rlm_bootstrap_code, ensure_kernel_python, kernel_venv_dir, EnsureKernelPythonOptions,
++    build_rlm_bootstrap_code, ensure_kernel_python, EnsureKernelPythonOptions,
+     KernelBootstrapProgressHandler, KernelPythonSkill, PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
+ };
+ pub use cancellation::AbortSignal;
+--- /dev/null
++++ b/crates/pa-core/src/kernel/process.rs
+@@ -0,0 +1,171 @@
++//! Required host process boundary. PIDs are diagnostic; only owned controls carry authority.
++use super::{cancellation::AbortSignal, protocol::Request, shared::KernelSnapshotConfig};
++use std::{collections::HashMap, future::Future, path::PathBuf, pin::Pin, sync::Arc};
++use tokio::io::{AsyncRead, AsyncWrite};
++
++pub type ProcessFuture<T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'static>>;
++pub type KernelReader = Box<dyn AsyncRead + Unpin + Send>;
++pub type KernelWriter = Box<dyn AsyncWrite + Unpin + Send>;
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct KernelProcessIdentity {
++    pub generation: u64,
++    /// A fresh host-generated identity, never an OS PID or a model-provided value.
++    pub nonce: String,
++}
++
++#[derive(Clone, Copy, Debug)]
++pub struct KernelProcessExit {
++    pub code: Option<i32>,
++    pub signal: Option<i32>,
++}
++
++pub trait KernelProcessControl: Send + Sync {
++    fn identity(&self) -> &KernelProcessIdentity;
++    fn diagnostic_pid(&self) -> Option<u32>;
++    /// Optional owned-handle interrupt. Protocol interruption is also sent by the manager.
++    fn interrupt(&self) -> anyhow::Result<()>;
++    /// Synchronous, idempotent whole-tree stop, including pipe cancellation.
++    fn terminate_tree(&self);
++    /// Completion includes bounded pipe cleanup. Implementations retain all asset leases until then.
++    fn wait(self: Arc<Self>) -> ProcessFuture<KernelProcessExit>;
++}
++
++pub struct KernelLaunchRequest {
++    pub generation: u64,
++    pub session_id: Option<String>,
++    pub python: Option<PathBuf>,
++    pub cwd: Option<PathBuf>,
++    pub env: HashMap<String, String>,
++    pub snapshot: Option<KernelSnapshotConfig>,
++    pub signal: Option<AbortSignal>,
++}
++
++/// Dropping a launch result, including a cancelled launch future's unclaimed result, tears it down.
++pub struct KernelProcess {
++    pub stdin: Option<KernelWriter>,
++    pub stdout: Option<KernelReader>,
++    pub stderr: Option<KernelReader>,
++    pub control: Arc<dyn KernelProcessControl>,
++}
++impl Drop for KernelProcess {
++    fn drop(&mut self) {
++        self.control.terminate_tree();
++    }
++}
++
++pub trait KernelProcessLauncher: Send + Sync {
++    /// Consult the immutable host lease on every start/reuse, immediately before execution/restore.
++    fn authorize(&self, session_id: Option<&str>, request: Option<&Request>) -> anyhow::Result<()>;
++    fn launch(&self, request: KernelLaunchRequest) -> ProcessFuture<KernelProcess>;
++}
++
++/// Final host dispatch gate, after every handler registration. The captured execution identity
++/// belongs to the request's arrival; an asynchronous request cannot borrow a later turn's lease.
++#[derive(Clone, Debug)]
++pub struct KernelHostRequestContext {
++    pub process: KernelProcessIdentity,
++    pub execution_id: Option<String>,
++    pub request_id: String,
++}
++pub trait KernelHostRequestAuthorizer: Send + Sync {
++    fn authorize(
++        &self,
++        context: &KernelHostRequestContext,
++        data: &serde_json::Value,
++    ) -> anyhow::Result<()>;
++}
++
++/// The standalone implementation is absent from an embedded-host build.
++#[cfg(not(feature = "embedded-host"))]
++pub(crate) mod standalone {
++    use super::*;
++    use std::{sync::Mutex, time::Duration};
++    pub struct HostKernelLauncher;
++    struct Control {
++        identity: KernelProcessIdentity,
++        pid: Option<u32>,
++        child: Mutex<tokio::process::Child>,
++    }
++    impl KernelProcessControl for Control {
++        fn identity(&self) -> &KernelProcessIdentity {
++            &self.identity
++        }
++        fn diagnostic_pid(&self) -> Option<u32> {
++            self.pid
++        }
++        fn interrupt(&self) -> anyhow::Result<()> {
++            Ok(())
++        }
++        fn terminate_tree(&self) {
++            let _ = self
++                .child
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner)
++                .start_kill();
++        }
++        fn wait(self: Arc<Self>) -> ProcessFuture<KernelProcessExit> {
++            Box::pin(async move {
++                loop {
++                    let status = self
++                        .child
++                        .lock()
++                        .unwrap_or_else(std::sync::PoisonError::into_inner)
++                        .try_wait()?;
++                    if let Some(status) = status {
++                        return Ok(KernelProcessExit {
++                            code: status.code(),
++                            #[cfg(unix)]
++                            signal: crate::platform::process::termination_signal(&status),
++                            #[cfg(not(unix))]
++                            signal: None,
++                        });
++                    }
++                    tokio::time::sleep(Duration::from_millis(10)).await;
++                }
++            })
++        }
++    }
++    impl KernelProcessLauncher for HostKernelLauncher {
++        fn authorize(&self, _: Option<&str>, _: Option<&Request>) -> anyhow::Result<()> {
++            Ok(())
++        }
++        fn launch(&self, request: KernelLaunchRequest) -> ProcessFuture<KernelProcess> {
++            Box::pin(async move {
++                let python = request
++                    .python
++                    .ok_or_else(|| anyhow::anyhow!("Python unresolved"))?;
++                let mut command = tokio::process::Command::new(python);
++                command
++                    .args(["-m", "rlm.repl"])
++                    .kill_on_drop(true)
++                    .stdin(std::process::Stdio::piped())
++                    .stdout(std::process::Stdio::piped())
++                    .stderr(std::process::Stdio::piped());
++                crate::platform::process::set_no_window(command.as_std_mut());
++                if let Some(cwd) = request.cwd {
++                    command.current_dir(cwd);
++                }
++                command.env_clear().envs(request.env);
++                let mut child = command.spawn()?;
++                let stdin = child.stdin.take().map(|p| Box::new(p) as KernelWriter);
++                let stdout = child.stdout.take().map(|p| Box::new(p) as KernelReader);
++                let stderr = child.stderr.take().map(|p| Box::new(p) as KernelReader);
++                let control = Arc::new(Control {
++                    identity: KernelProcessIdentity {
++                        generation: request.generation,
++                        nonce: uuid::Uuid::new_v4().to_string(),
++                    },
++                    pid: child.id(),
++                    child: Mutex::new(child),
++                });
++                Ok(KernelProcess {
++                    stdin,
++                    stdout,
++                    stderr,
++                    control,
++                })
++            })
++        }
++    }
++}
+--- a/crates/pa-core/src/kernel/protocol.rs
++++ b/crates/pa-core/src/kernel/protocol.rs
+@@ -128,6 +128,7 @@
+     },
+     HostRequest {
+         id: String,
++        execution_id: Option<String>,
+         data: Value,
+     },
+     Error {
+@@ -198,8 +199,12 @@
+     if !known {
+         return Err(format!("unknown protocol event: {}", clip(line)));
+     }
+-    let id =
+-        |key: &str| -> Option<String> { obj.get(key).and_then(Value::as_str).map(str::to_string) };
++    let id = |key: &str| -> Option<String> {
++        obj.get(key)
++            .and_then(Value::as_str)
++            .filter(|id| !id.is_empty() && id.len() <= 128)
++            .map(str::to_string)
++    };
+     match kind {
+         "ready" => Ok(Event::Ready {
+             protocol: obj.get("protocol").and_then(Value::as_i64).unwrap_or(-1),
+@@ -230,7 +235,11 @@
+         "host_request" => {
+             let rid =
+                 id("id").ok_or_else(|| format!("host_request frame without id: {}", clip(line)))?;
+-            Ok(Event::HostRequest { id: rid, data })
++            Ok(Event::HostRequest {
++                id: rid,
++                execution_id: id("execution_id"),
++                data,
++            })
+         }
+         "error" => Ok(Event::Error {
+             id: id("id"),
+@@ -474,6 +483,7 @@
+         assert_eq!(
+             parse_event(r#"{"event":"host_request","id":"hr1"}"#).unwrap(),
+             Event::HostRequest {
++                execution_id: None,
+                 id: "hr1".into(),
+                 data: Value::Null
+             }
+@@ -484,6 +494,7 @@
+             )
+             .unwrap(),
+             Event::HostRequest {
++                execution_id: None,
+                 id: "hr1".into(),
+                 data: json!({"reason": "agent_message.send"}),
+             }
+--- a/crates/pa-core/src/kernel/provisioner.rs
++++ b/crates/pa-core/src/kernel/provisioner.rs
+@@ -102,6 +102,9 @@
+ 
+ #[derive(Default, Clone)]
+ pub struct IpythonKernelProvisionerOptions {
++    pub launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
++    pub host_request_authorizer:
++        Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+     /// Python override. Must have prime-agent-runtime installed.
+     pub python: Option<PathBuf>,
+     /// Default time limit for user `python_repl` cells, in milliseconds
+@@ -1088,6 +1091,8 @@
+         .as_ref()
+         .map(|dir| dir.join("kernel-stderr.log"));
+     let manager = ReplKernelManager::new(KernelManagerOptions {
++        launcher: options.launcher.clone(),
++        host_request_authorizer: options.host_request_authorizer.clone(),
+         python: options.python.clone(),
+         cwd: Some(cwd),
+         env,
+--- a/crates/pa-core/src/kernel/shared.rs
++++ b/crates/pa-core/src/kernel/shared.rs
+@@ -357,6 +357,9 @@
+ /// Options for constructing a [`ReplKernelManager`].
+ #[derive(Clone, Default)]
+ pub struct KernelManagerOptions {
++    pub launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
++    pub host_request_authorizer:
++        Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+     /// Python interpreter with the kernel runtime available. Defaults to the auto-bootstrapped kernel.
+     pub python: Option<std::path::PathBuf>,
+     pub cwd: Option<std::path::PathBuf>,
+--- a/crates/pa-core/src/resources/resolution.rs
++++ b/crates/pa-core/src/resources/resolution.rs
+@@ -3,27 +3,31 @@
+ //! consumes the enabled paths (skills and prompts join the session). Theme
+ //! loading is a downstream seam.
+ 
++#[cfg(not(feature = "embedded-host"))]
+ use std::collections::HashSet;
+-use std::path::{Path, PathBuf};
++use std::path::Path;
++#[cfg(not(feature = "embedded-host"))]
++use std::path::PathBuf;
+ 
+ use anyhow::Result;
+ 
+ use crate::resources::ResourceLoaderOptions;
+ use crate::settings::SettingsManager;
+ 
++#[cfg(not(feature = "embedded-host"))]
+ use crate::packages::PathMetadata;
+-use crate::packages::{
+-    MetadataSource, PackageManager, PackageManagerOptions, ResolvedPaths, ResolvedResource,
+-};
+-use crate::skills::{
+-    SourceInfo as SkillSourceInfo, SourceOrigin as SkillSourceOrigin,
+-    SourceScope as SkillSourceScope,
+-};
++use crate::packages::ResolvedPaths;
++#[cfg(not(feature = "embedded-host"))]
++use crate::packages::{MetadataSource, PackageManager, PackageManagerOptions, ResolvedResource};
++use crate::skills::SourceInfo as SkillSourceInfo;
++#[cfg(not(feature = "embedded-host"))]
++use crate::skills::{SourceOrigin as SkillSourceOrigin, SourceScope as SkillSourceScope};
+ 
+ /// Session-facing provenance for resolved paths, keyed by resolved path
+ /// (ordered: first entry wins, matching the TS metadata map).
+ pub(crate) type SourceInfoIndex = Vec<(String, SkillSourceInfo)>;
+ 
++#[cfg(not(feature = "embedded-host"))]
+ fn metadata_source_info(metadata: &PathMetadata, path: &Path) -> SkillSourceInfo {
+     SkillSourceInfo {
+         path: path.display().to_string(),
+@@ -45,6 +49,7 @@
+ }
+ 
+ /// Record provenance for every resolved resource path (first wins).
++#[cfg(not(feature = "embedded-host"))]
+ pub(crate) fn index_source_infos(index: &mut SourceInfoIndex, resources: &[ResolvedResource]) {
+     for resource in resources {
+         let key = resource.path.display().to_string();
+@@ -85,6 +90,7 @@
+ 
+ /// Auto-discovered and package skill resources that point at a directory
+ /// resolve to its `SKILL.md` when present.
++#[cfg(not(feature = "embedded-host"))]
+ fn map_skill_path(resource: &ResolvedResource) -> PathBuf {
+     let is_mappable = resource.metadata.source == MetadataSource::Auto
+         || resource.metadata.origin == crate::packages::ResourceOrigin::Package;
+@@ -104,6 +110,7 @@
+     resource.path.clone()
+ }
+ 
++#[cfg(not(feature = "embedded-host"))]
+ pub(crate) fn enabled_paths(resources: &[ResolvedResource]) -> Vec<PathBuf> {
+     resources
+         .iter()
+@@ -113,6 +120,7 @@
+ }
+ 
+ /// Deduplicate by canonicalized path, preserving first-seen order.
++#[cfg(not(feature = "embedded-host"))]
+ pub(crate) fn merge_paths(primary: &[String], additional: &[String], cwd: &Path) -> Vec<String> {
+     let mut merged: Vec<String> = Vec::new();
+     let mut seen: HashSet<PathBuf> = HashSet::new();
+@@ -128,6 +136,7 @@
+ 
+ /// Resolve a resource path: tilde expansion, then cwd-relative
+ /// absolutization.
++#[cfg(not(feature = "embedded-host"))]
+ fn resolve_resource_path(input: &str, cwd: &Path) -> PathBuf {
+     let trimmed = input.trim();
+     if trimmed == "~" {
+@@ -145,6 +154,7 @@
+     cwd.join(trimmed)
+ }
+ 
++#[cfg(not(feature = "embedded-host"))]
+ fn home_dir() -> PathBuf {
+     pa_types::platform::home_dir().unwrap_or_else(|| PathBuf::from("."))
+ }
+@@ -159,6 +169,7 @@
+     pub source_infos: SourceInfoIndex,
+ }
+ 
++#[cfg(not(feature = "embedded-host"))]
+ fn as_strings(paths: &[PathBuf]) -> Vec<String> {
+     paths
+         .iter()
+@@ -170,50 +181,65 @@
+     options: &ResourceLoaderOptions,
+     settings: SettingsManager,
+ ) -> Result<ResolutionOutput> {
+-    let mut manager = PackageManager::with_options(PackageManagerOptions {
+-        cwd: options.cwd.clone(),
+-        agent_dir: options.agent_dir.clone(),
+-        settings,
+-        bundled_skills_dir: options.bundled_skills_dir.clone(),
+-        extra_builtin_skill_overrides: options.extra_builtin_skill_overrides.clone(),
+-    });
+-    let resolved = manager.resolve()?;
+-
+-    let mut source_infos: SourceInfoIndex = Vec::new();
+-    index_source_infos(&mut source_infos, &resolved.skills);
+-    index_source_infos(&mut source_infos, &resolved.prompts);
+-    index_source_infos(&mut source_infos, &resolved.themes);
+-
+-    let enabled_prompts = as_strings(&enabled_paths(&resolved.prompts));
+-    let enabled_skills: Vec<String> = resolved
+-        .skills
+-        .iter()
+-        .filter(|resource| resource.enabled)
+-        .map(map_skill_path)
+-        .map(|path| path.display().to_string())
+-        .collect();
+-
+-    let prompt_paths = if options.no_prompt_templates {
+-        merge_paths(&[], &options.additional_prompt_paths, &options.cwd)
+-    } else {
+-        merge_paths(
+-            &enabled_prompts,
+-            &options.additional_prompt_paths,
+-            &options.cwd,
+-        )
+-    };
+-
+-    let skill_paths = if options.no_skills {
+-        merge_paths(&[], &options.additional_skill_paths, &options.cwd)
+-    } else {
+-        let primary = [options.additional_skill_paths.clone(), enabled_skills].concat();
+-        merge_paths(&primary, &[], &options.cwd)
+-    };
+-
+-    Ok(ResolutionOutput {
+-        resolved,
+-        skill_paths,
+-        prompt_paths,
+-        source_infos,
+-    })
+-}
++    #[cfg(feature = "embedded-host")]
++    {
++        // Embedded sessions load explicit host-selected resources. Configured package sources
++        // cannot start git/npm/uv or perform installation/probes during engine creation.
++        let _ = settings;
++        return Ok(ResolutionOutput {
++            resolved: ResolvedPaths::default(),
++            skill_paths: options.additional_skill_paths.clone(),
++            prompt_paths: options.additional_prompt_paths.clone(),
++            source_infos: Vec::new(),
++        });
++    }
++    #[cfg(not(feature = "embedded-host"))]
++    {
++        let mut manager = PackageManager::with_options(PackageManagerOptions {
++            cwd: options.cwd.clone(),
++            agent_dir: options.agent_dir.clone(),
++            settings,
++            bundled_skills_dir: options.bundled_skills_dir.clone(),
++            extra_builtin_skill_overrides: options.extra_builtin_skill_overrides.clone(),
++        });
++        let resolved = manager.resolve()?;
++
++        let mut source_infos: SourceInfoIndex = Vec::new();
++        index_source_infos(&mut source_infos, &resolved.skills);
++        index_source_infos(&mut source_infos, &resolved.prompts);
++        index_source_infos(&mut source_infos, &resolved.themes);
++
++        let enabled_prompts = as_strings(&enabled_paths(&resolved.prompts));
++        let enabled_skills: Vec<String> = resolved
++            .skills
++            .iter()
++            .filter(|resource| resource.enabled)
++            .map(map_skill_path)
++            .map(|path| path.display().to_string())
++            .collect();
++
++        let prompt_paths = if options.no_prompt_templates {
++            merge_paths(&[], &options.additional_prompt_paths, &options.cwd)
++        } else {
++            merge_paths(
++                &enabled_prompts,
++                &options.additional_prompt_paths,
++                &options.cwd,
++            )
++        };
++
++        let skill_paths = if options.no_skills {
++            merge_paths(&[], &options.additional_skill_paths, &options.cwd)
++        } else {
++            let primary = [options.additional_skill_paths.clone(), enabled_skills].concat();
++            merge_paths(&primary, &[], &options.cwd)
++        };
++
++        Ok(ResolutionOutput {
++            resolved,
++            skill_paths,
++            prompt_paths,
++            source_infos,
++        })
++    }
++}
+--- a/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
++++ b/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
+@@ -64,6 +64,8 @@
+         model_info: None,
+         on_background_work_settled: None,
+         bash_notice_wake: None,
++        kernel_launcher: None,
++        kernel_host_request_authorizer: None,
+         prewarm_ipython_kernel: None,
+         queued_goal_context_purge: None,
+     })
+--- a/crates/pa-core/src/session_engine/engine/tests.rs
++++ b/crates/pa-core/src/session_engine/engine/tests.rs
+@@ -138,6 +138,8 @@
+         model_info: None,
+         on_background_work_settled: None,
+         bash_notice_wake: None,
++        kernel_launcher: None,
++        kernel_host_request_authorizer: None,
+         prewarm_ipython_kernel: None,
+         queued_goal_context_purge: None,
+     })
+@@ -248,6 +250,8 @@
+         model_info: None,
+         on_background_work_settled: None,
+         bash_notice_wake: None,
++        kernel_launcher: None,
++        kernel_host_request_authorizer: None,
+         prewarm_ipython_kernel: None,
+         queued_goal_context_purge: None,
+     })
+@@ -321,6 +325,8 @@
+             model_info: None,
+             on_background_work_settled: None,
+             bash_notice_wake: None,
++            kernel_launcher: None,
++            kernel_host_request_authorizer: None,
+             prewarm_ipython_kernel: None,
+             queued_goal_context_purge: None,
+         }
+@@ -511,6 +517,8 @@
+         model_info: None,
+         on_background_work_settled: None,
+         bash_notice_wake: None,
++        kernel_launcher: None,
++        kernel_host_request_authorizer: None,
+         prewarm_ipython_kernel: None,
+         queued_goal_context_purge: None,
+     })
+@@ -894,6 +902,8 @@
+         model_info: None,
+         on_background_work_settled: None,
+         bash_notice_wake: None,
++        kernel_launcher: None,
++        kernel_host_request_authorizer: None,
+         prewarm_ipython_kernel: None,
+         queued_goal_context_purge: None,
+     })
+--- a/crates/pa-core/src/session_engine/engine.rs
++++ b/crates/pa-core/src/session_engine/engine.rs
+@@ -25,6 +25,9 @@
+ /// Everything needed to assemble a session.
+ #[derive(Default)]
+ pub struct SessionEngineConfig {
++    pub kernel_launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
++    pub kernel_host_request_authorizer:
++        Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+     pub cwd: PathBuf,
+     pub agent_dir: PathBuf,
+     pub model: Option<Model>,
+@@ -199,6 +202,17 @@
+ /// Panics if the MCP manager mutex is poisoned while wiring telemetry
+ /// reporting.
+ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<SessionEngine> {
++    #[cfg(feature = "embedded-host")]
++    {
++        let launcher = config
++            .kernel_launcher
++            .as_ref()
++            .ok_or_else(|| anyhow::anyhow!("Embedded Prime requires a host kernel launcher"))?;
++        launcher.authorize(None, None)?;
++        if config.kernel_host_request_authorizer.is_none() {
++            anyhow::bail!("Embedded Prime requires final host-request authorization");
++        }
++    }
+     let cwd = config.cwd.clone();
+     // Session persistence first: the conversation-log path and the resume
+     // context both come from the session manager.
+@@ -222,16 +236,22 @@
+     // Resolve the kernel shell once, before any side effects: an invalid
+     // `shellPath` must fail session creation with a clear config error
+     // naming the setting, not every kernel `bash()` call later.
++    #[cfg(not(feature = "embedded-host"))]
+     let kernel_shell_path = crate::platform::shell::resolve_kernel_bash_shell(
+         settings.settings().shell_path.as_deref(),
+     )?
+     .map(std::path::PathBuf::from);
++    #[cfg(feature = "embedded-host")]
++    let kernel_shell_path = None;
+     // TS injects the prefix only when truthy (an empty string stays unset).
++    #[cfg(not(feature = "embedded-host"))]
+     let kernel_command_prefix = settings
+         .settings()
+         .shell_command_prefix
+         .clone()
+         .filter(|prefix| !prefix.is_empty());
++    #[cfg(feature = "embedded-host")]
++    let kernel_command_prefix = None;
+     let traces = session_manager
+         .is_persisted()
+         .then(|| {
+@@ -478,6 +498,7 @@
+     // literals and env-var names, not commands). The credential is read
+     // under the auth lock, then resolved off the async runtime (a `!command`
+     // key can block).
++    #[cfg(not(feature = "embedded-host"))]
+     let serper_api_key = {
+         let credential = {
+             let auth = mcp_manager.lock().unwrap().auth_storage_handle();
+@@ -493,12 +514,16 @@
+         .await
+         .map_err(|join| anyhow::anyhow!("websearch key resolve join failed: {join}"))?
+     };
++    #[cfg(feature = "embedded-host")]
++    let serper_api_key = None;
+     // The cell time limit: daemon-backed sessions arm the settings default
+     // (60s, `0` disables); daemonless sessions keep `await bash()`
+     // unbounded by design (#3523), so their cells are never interrupted.
+     let cell_timeout_ms =
+         super::runtime_wiring::arm_cell_timeout_ms(config.daemonless, python_cell_timeout_ms);
+     let provisioner = super::runtime_wiring::kernel_provisioner(
++        config.kernel_launcher.clone(),
++        config.kernel_host_request_authorizer.clone(),
+         session_id.clone(),
+         handlers,
+         python_skills.clone(),
+--- a/crates/pa-core/src/session_engine/runtime_wiring.rs
++++ b/crates/pa-core/src/session_engine/runtime_wiring.rs
+@@ -244,6 +244,8 @@
+ #[allow(clippy::too_many_arguments)] // one wiring funnel, same style as AgentSession::from_session_arc
+ #[must_use]
+ pub fn kernel_provisioner(
++    launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
++    host_request_authorizer: Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+     session_id: String,
+     handlers: HostRequestHandlers,
+     python_skills: Vec<KernelPythonSkill>,
+@@ -289,6 +291,8 @@
+     Arc::new(KernelProvisioner::new(
+         cwd,
+         IpythonKernelProvisionerOptions {
++            launcher,
++            host_request_authorizer,
+             python: None,
+             env,
+             command_prefix,
+@@ -319,6 +323,7 @@
+ /// caller reads the credential and runs this off the async runtime, because
+ /// a `!command` key can block.
+ #[must_use]
++#[cfg(not(feature = "embedded-host"))]
+ pub(crate) fn websearch_api_key(
+     skills: &[Skill],
+     credential: Option<crate::auth::AuthCredential>,

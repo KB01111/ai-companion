@@ -7,6 +7,7 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     ignores: [
+      ".claude/worktrees/**",
       "dist",
       "node_modules",
       "src-tauri",

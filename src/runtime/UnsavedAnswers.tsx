@@ -7,9 +7,29 @@ import { useWindowVisible } from "@/features/window-controls/window-state";
 import { useStore } from "@/lib/store";
 import { unsavedRevision } from "./shared-state";
 import { closedTemporaryChats } from "./temporary-lifecycle";
+import { runtimeProgress } from "./context-notices";
 
 const visibleAnswer = (answer: UnsavedRun) =>
   !closedTemporaryChats.get().has(answer.message.conversationId);
+
+async function pendingAnswers() {
+  const before = runtimeProgress.get();
+  const pending = (await api.listUnsavedRuns()).filter(visibleAnswer);
+  // Only an authoritative successful refresh can retire an unsaved projection.
+  // Object identity fences out progress published while the IPC was in flight.
+  runtimeProgress.update((current) => {
+    const resolved = Object.entries(before).filter(
+      ([id, progress]) =>
+        progress?.phase === "unsaved" &&
+        current[id] === progress &&
+        !pending.some((answer) => answer.message.conversationId === id),
+    );
+    return resolved.length
+      ? { ...current, ...Object.fromEntries(resolved.map(([id]) => [id, null])) }
+      : current;
+  });
+  return pending;
+}
 
 /** Kept outside individual threads so retained answers survive navigation and webview reloads. */
 export function UnsavedAnswers({
@@ -24,7 +44,7 @@ export function UnsavedAnswers({
   const visible = useWindowVisible();
   const revision = useStore(unsavedRevision);
   const refresh = useCallback(async () => {
-    setAnswers((await api.listUnsavedRuns()).filter(visibleAnswer));
+    setAnswers(await pendingAnswers());
   }, []);
 
   useEffect(() => {
@@ -33,8 +53,7 @@ export function UnsavedAnswers({
       setAnswers((previous) => previous.filter(visibleAnswer)),
     );
     const load = () => {
-      void api
-        .listUnsavedRuns()
+      void pendingAnswers()
         .then((pending) => {
           if (mounted) {
             setAnswers(pending.filter(visibleAnswer));

@@ -1,0 +1,403 @@
+--- a/crates/pa-core/src/mcp/mod.rs
++++ b/crates/pa-core/src/mcp/mod.rs
+@@ -313,6 +313,20 @@
+ }
+ 
+ impl McpManager {
++    /// Compatibility handle for embedded engines. No disk, environment credentials or login.
++    pub fn for_host() -> Self {
++        Self::new(McpManagerOptions {
++            auth_storage: crate::auth::AuthStorage::in_memory_without_env(
++                &crate::auth::AuthStorageData::default(), Arc::new(crate::auth::NoOAuth)),
++            get_user_servers: Box::new(|| None),
++            begin_login: None,
++            agent_dir: None,
++            get_catalog_sources: None,
++            remote_source: None,
++            probe_override: None,
++        })
++    }
++
+     /// Set the telemetry usage reporter. Must run before
+     /// [`McpManager::register_host_handlers`] so the handlers capture it.
+     pub fn set_usage_report(&mut self, reporter: Option<McpUsageReporter>) {
+--- a/crates/pa-core/src/models/registry.rs
++++ b/crates/pa-core/src/models/registry.rs
+@@ -167,6 +167,15 @@
+ 
+     pub fn in_memory(auth: AuthStorage) -> Self {
+         Self::new(auth, None)
++    }
++
++    /// Only the embedding's resolved models are visible. Never discover Prime credentials.
++    pub fn for_host(models: Vec<Model>) -> Self {
++        let auth = AuthStorage::in_memory_without_env(
++            &crate::auth::AuthStorageData::default(), std::sync::Arc::new(crate::auth::NoOAuth));
++        let mut registry = Self::in_memory(auth);
++        registry.models = models;
++        registry
+     }
+ 
+     fn new(auth: AuthStorage, models_json_path: Option<PathBuf>) -> Self {
+--- a/crates/pa-core/src/prompts/model_prompts.rs
++++ b/crates/pa-core/src/prompts/model_prompts.rs
+@@ -251,6 +251,27 @@
+ #[must_use]
+ pub fn load_model_prompts(selector: Option<&str>, agent_dir: &Path) -> ModelPromptResolution {
+     resolve_model_prompts(selector, MODEL_PROMPTS_TOML, MODEL_PROMPT_FILES, agent_dir)
++}
++
++/// Embedded hosts preserve shipped guidance without reading an ambient prompt directory.
++#[must_use]
++pub fn load_shipped_model_prompts(selector: Option<&str>) -> ModelPromptResolution {
++    let (rules, mut errors) = parse_layer(MODEL_PROMPTS_TOML, SHIPPED_SOURCE);
++    let segments = selector.map(selector_segments);
++    let mut names = Vec::new();
++    let mut content = Vec::new();
++    for rule in rules {
++        if segments.as_deref().is_some_and(|segments| rule_applies(&rule, segments)) {
++            for name in rule.files {
++                if names.contains(&name) { continue; }
++                match MODEL_PROMPT_FILES.iter().find(|(file, _)| *file == name) {
++                    Some((_, text)) => { content.push(text.trim()); names.push(name); }
++                    None => errors.push(format!("{SHIPPED_SOURCE}: missing compiled prompt {name}")),
++                }
++            }
++        }
++    }
++    ModelPromptResolution { extras: (errors.is_empty() && !content.is_empty()).then(|| content.join("\n\n")), errors }
+ }
+ 
+ #[must_use]
+--- a/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
++++ b/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
+@@ -30,6 +30,8 @@
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+--- /dev/null
++++ b/crates/pa-core/src/session_engine/engine/embedded_resources_tests.rs
+@@ -0,0 +1,68 @@
++use super::*;
++use crate::kernel::process::*;
++use crate::session_engine::host_provider::{CallPurpose, HostProvider};
++use pa_agent::stream::{LlmContext, ModelStream, StreamRequestOptions};
++
++struct NoExecution;
++impl KernelProcessLauncher for NoExecution {
++    fn authorize(&self, _: Option<&str>, _: Option<&crate::kernel::protocol::Request>) -> anyhow::Result<()> {
++        Ok(())
++    }
++    fn launch(&self, _: KernelLaunchRequest) -> ProcessFuture<KernelProcess> {
++        Box::pin(async { anyhow::bail!("resource assembly must never start a process") })
++    }
++}
++impl KernelHostRequestAuthorizer for NoExecution {
++    fn authorize(&self, _: &KernelHostRequestContext, _: &serde_json::Value) -> anyhow::Result<()> {
++        anyhow::bail!("no host operation was admitted")
++    }
++}
++impl HostProvider for NoExecution {
++    fn stream(&self, _: CallPurpose, _: Model, _: LlmContext, _: StreamRequestOptions)
++        -> pa_agent::BoxFut<'static, anyhow::Result<Box<dyn ModelStream>>> {
++        Box::pin(async { anyhow::bail!("resource assembly must never call a model") })
++    }
++}
++
++#[tokio::test]
++async fn embedded_resources_do_not_discover_ambient_instructions_or_replace_runtime_contract() {
++    let tmp = tempfile::tempdir().unwrap();
++    let cwd = tmp.path().join("private");
++    let agent_dir = tmp.path().join("session");
++    std::fs::create_dir_all(cwd.join(".prime/agent")).unwrap();
++    std::fs::create_dir_all(&agent_dir).unwrap();
++    std::fs::write(tmp.path().join("AGENTS.md"), "UNAUTHORIZED_ANCESTOR_INSTRUCTIONS").unwrap();
++    std::fs::write(cwd.join("AGENTS.md"), "UNRESOLVED_PROJECT_INSTRUCTIONS").unwrap();
++    std::fs::write(agent_dir.join("APPEND_SYSTEM.md"), "AMBIENT_PROFILE_PROMPT").unwrap();
++    std::fs::write(cwd.join(".prime/agent/settings.json"), r#"{"shellPath":"C:/never-run.exe","autoRefine":{"enabled":true}}"#).unwrap();
++    let engine = create_session(SessionEngineConfig {
++        cwd,
++        agent_dir: agent_dir.clone(),
++        model: Some(Model { context_window: 100_000, max_tokens: 100, ..Model::unknown() }),
++        host_provider: Some(Arc::new(NoExecution)),
++        kernel_launcher: Some(Arc::new(NoExecution)),
++        kernel_host_request_authorizer: Some(Arc::new(NoExecution)),
++        custom_system_prompt: Some("HOST_APPROVED_PROFILE_CONTEXT".into()),
++        host_resources: Some(crate::resources::LoadedResources {
++            agents_files: vec![crate::resources::ContextFile {
++                path: "host-resolved-project-instructions".into(),
++                content: "EXPLICIT_HOST_PROJECT_CONTEXT".into(),
++            }],
++            system_prompt: Some("HOST_CUSTOM_CONTEXT".into()),
++            ..Default::default()
++        }),
++        daemonless: true,
++        prewarm_ipython_kernel: Some(false),
++        ..Default::default()
++    }).await.unwrap();
++    for unauthorized in ["UNAUTHORIZED_ANCESTOR_INSTRUCTIONS", "UNRESOLVED_PROJECT_INSTRUCTIONS", "AMBIENT_PROFILE_PROMPT"] {
++        assert!(!engine.system_prompt.contains(unauthorized), "loaded {unauthorized} outside explicit host resources");
++    }
++    assert!(engine.system_prompt.starts_with("# prime-agent harness"), "profile context must preserve Prime's runtime contract");
++    assert!(engine.system_prompt.contains("HOST_APPROVED_PROFILE_CONTEXT"));
++    assert!(engine.system_prompt.contains("EXPLICIT_HOST_PROJECT_CONTEXT"));
++    assert!(engine.system_prompt.contains("HOST_CUSTOM_CONTEXT"));
++    assert!(!engine.session.auto_refine_allowed());
++    assert!(!agent_dir.join("auth.json").exists(), "embedding must never create Prime credential storage");
++    assert!(!agent_dir.join("mcp-connections.json").exists());
++}
+--- a/crates/pa-core/src/session_engine/engine/tests.rs
++++ b/crates/pa-core/src/session_engine/engine/tests.rs
+@@ -104,6 +104,8 @@
+     });
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -219,6 +221,8 @@
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -297,6 +301,8 @@
+     ) -> SessionEngineConfig {
+         SessionEngineConfig {
+             host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+             on_late_sent_agent_message: None,
+             semantic_edges: None,
+             cron_store: None,
+@@ -490,6 +496,8 @@
+         .unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+@@ -876,6 +884,8 @@
+     };
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        #[cfg(feature = "embedded-host")]
++        host_resources: None,
+         on_late_sent_agent_message: None,
+         semantic_edges: None,
+         cron_store: None,
+--- a/crates/pa-core/src/session_engine/engine.rs
++++ b/crates/pa-core/src/session_engine/engine.rs
+@@ -10,6 +10,7 @@
+ use pa_agent::types::{Model, ThinkingLevel};
+ use pa_types::ai::PYTHON_TOOL_NAME;
+ 
++#[cfg(not(feature = "embedded-host"))]
+ use crate::resources::{ResourceLoaderOptions, load_resources};
+ use crate::session::manager::SessionManager;
+ use crate::skills::PromptTemplate;
+@@ -35,6 +36,9 @@
+     pub stream_fn: Option<StreamFn>,
+     /// Required for every model call in embedded-host; captures one immutable host run.
+     pub host_provider: Option<Arc<dyn super::host_provider::HostProvider>>,
++    /// Explicit, pre-resolved host context. No automatic file or package discovery.
++    #[cfg(feature = "embedded-host")]
++    pub host_resources: Option<crate::resources::LoadedResources>,
+     pub tools: Vec<Arc<dyn pa_agent::types::AgentTool>>,
+     pub custom_system_prompt: Option<String>,
+     /// Explicit append-system-prompt sources from the host; overrides file discovery.
+@@ -160,6 +164,7 @@
+ 
+ /// Skill overrides for built-in integrations the user is not logged into,
+ /// plus the enabled persistent generic servers.
++#[cfg(any(not(feature = "embedded-host"), test))]
+ async fn mcp_gating(
+     settings: &crate::settings::SettingsManager,
+     agent_dir: std::path::PathBuf,
+@@ -184,6 +189,7 @@
+         .map_err(|error| anyhow::anyhow!("MCP gating task failed: {error}"))
+ }
+ 
++#[cfg(any(not(feature = "embedded-host"), test))]
+ fn mcp_gating_blocking(
+     user_servers: std::collections::HashMap<String, crate::mcp::McpServerConfig>,
+     agent_dir: &std::path::Path,
+@@ -217,13 +223,23 @@
+         if config.kernel_host_request_authorizer.is_none() {
+             anyhow::bail!("Embedded Prime requires final host-request authorization");
+         }
++        if !config.daemonless || config.telemetry.is_some() || config.cron_store.is_some()
++            || config.semantic_edges.is_some() || config.mcp_manager.is_some()
++            || !config.generic_mcp_servers.is_empty() || !config.additional_skill_paths.is_empty()
++            || !config.additional_prompt_paths.is_empty()
++            || config.session_manager.as_ref().is_some_and(SessionManager::is_persisted)
++        {
++            anyhow::bail!("Embedded Prime requires host-owned resources, history and scheduling");
++        }
+     }
+     let cwd = config.cwd.clone();
+     // Session persistence first: the conversation-log path and the resume
+     // context both come from the session manager.
+-    let mut session_manager = config
++    let session_manager = config
+         .session_manager
+         .unwrap_or_else(|| SessionManager::in_memory(&cwd));
++    #[cfg(not(feature = "embedded-host"))]
++    let mut session_manager = session_manager;
+     let conversation_log = {
+         let session = &session_manager;
+         session
+@@ -236,8 +252,16 @@
+                     .map(|path| path.display().to_string())
+             })
+     };
++    #[cfg(not(feature = "embedded-host"))]
+     let (settings, trace_consent) =
+         crate::agent_traces::ContinuousTraceUpload::load_settings(&cwd, &config.agent_dir);
++    #[cfg(feature = "embedded-host")]
++    let settings = crate::settings::SettingsManager::in_memory(&crate::settings::Settings {
++        harness_refinements: Some(false),
++        auto_refine: Some(crate::settings::AutoRefineSettings { enabled: Some(false), ..Default::default() }),
++        request_timing: Some(false),
++        ..Default::default()
++    });
+     // Resolve the kernel shell once, before any side effects: an invalid
+     // `shellPath` must fail session creation with a clear config error
+     // naming the setting, not every kernel `bash()` call later.
+@@ -257,6 +281,7 @@
+         .filter(|prefix| !prefix.is_empty());
+     #[cfg(feature = "embedded-host")]
+     let kernel_command_prefix = None;
++    #[cfg(not(feature = "embedded-host"))]
+     let traces = session_manager
+         .is_persisted()
+         .then(|| {
+@@ -268,6 +293,7 @@
+             )
+         })
+         .flatten();
++    #[cfg(not(feature = "embedded-host"))]
+     if let Some(traces) = traces {
+         session_manager.on_persist(Box::new(move |path| traces.persisted(path)));
+     }
+@@ -275,7 +301,12 @@
+         session_manager,
+         &config.agent_dir,
+         super::runtime_wiring::RlmWiring {
+-            model_registry: None,
++            model_registry: {
++                #[cfg(feature = "embedded-host")]
++                { Some(Arc::new(crate::models::registry::ModelRegistry::for_host(config.model_info.clone().into_iter().collect()))) }
++                #[cfg(not(feature = "embedded-host"))]
++                { None }
++            },
+             subagent_host: config.rlm_subagent_host.clone(),
+             usage_store: config.rlm_usage_store.clone(),
+             progress_note_emit: config.progress_note_emit.clone(),
+@@ -302,8 +333,12 @@
+     // Captured before `settings` moves into the resource loader: the
+     // default cell time limit (default 60s, `0` disables).
+     let python_cell_timeout_ms = settings.get_python_cell_timeout_ms();
++    #[cfg(not(feature = "embedded-host"))]
+     let (mcp_skill_overrides, mcp_generic_servers, built_manager) =
+         mcp_gating(&settings, config.agent_dir.clone()).await?;
++    #[cfg(feature = "embedded-host")]
++    let (mcp_skill_overrides, mcp_generic_servers, built_manager) =
++        (Vec::<String>::new(), Vec::<String>::new(), crate::mcp::McpManager::for_host());
+     let mcp_manager = config
+         .mcp_manager
+         .take()
+@@ -316,6 +351,7 @@
+             generic_mcp_servers.push(server);
+         }
+     }
++    #[cfg(not(feature = "embedded-host"))]
+     let resources = load_resources(ResourceLoaderOptions {
+         cwd: cwd.clone(),
+         agent_dir: config.agent_dir.clone(),
+@@ -330,6 +366,16 @@
+         append_system_prompt: config.prompt_guidelines.clone(),
+         ..Default::default()
+     })?;
++
++    #[cfg(feature = "embedded-host")]
++    let resources = {
++        let mut resources = config.host_resources.take().unwrap_or_default();
++        resources.append_system_prompt.extend(config.prompt_guidelines.clone());
++        resources.append_system_prompt.extend(config.custom_system_prompt.clone());
++        // Host context supplements the required Prime runtime instructions.
++        resources.append_system_prompt.extend(resources.system_prompt.take());
++        resources
++    };
+ 
+     let model = config
+         .model
+@@ -400,6 +446,7 @@
+     }
+     // The registration takes the shared manager: the inventory handlers
+     // serve live views per request.
++    #[cfg(not(feature = "embedded-host"))]
+     crate::mcp::McpManager::register_host_handlers(&mcp_manager, &mut handlers);
+     let turn_boundary = Arc::new(super::turn_boundary::TurnBoundaryRequests::new());
+     let _ = turn_boundary
+@@ -429,7 +476,8 @@
+         crate::refinement::get_local_harness_state_dir(session_artifact_dir.as_deref());
+     // The only sessions whose `refine.*` host requests register and the
+     // compact-trigger auto-refine may run for.
+-    let auto_refine_allowed = config.rlm_depth.unwrap_or(0) == 0 && local_harness_dir.is_some();
++    let auto_refine_allowed = !cfg!(feature = "embedded-host")
++        && config.rlm_depth.unwrap_or(0) == 0 && local_harness_dir.is_some();
+     if auto_refine_allowed {
+         turn_boundary.register_refine_handlers(&mut handlers);
+     }
+@@ -536,7 +584,7 @@
+     // (60s, `0` disables); daemonless sessions keep `await bash()`
+     // unbounded by design (#3523), so their cells are never interrupted.
+     let cell_timeout_ms =
+-        super::runtime_wiring::arm_cell_timeout_ms(config.daemonless, python_cell_timeout_ms);
++        super::runtime_wiring::arm_cell_timeout_ms(config.daemonless && !cfg!(feature = "embedded-host"), python_cell_timeout_ms);
+     let provisioner = super::runtime_wiring::kernel_provisioner(
+         config.kernel_launcher.clone(),
+         config.kernel_host_request_authorizer.clone(),
+@@ -605,10 +653,13 @@
+ 
+     let prompt_model_selector = format!("{}/{}", model_info.provider, model_info.id);
+     let prompt_vision_capable = Some(model_info.input.contains(&pa_types::ai::ModelInput::Image));
++    #[cfg(not(feature = "embedded-host"))]
+     let model_prompts = crate::prompts::model_prompts::load_model_prompts(
+         Some(&prompt_model_selector),
+         &config.agent_dir,
+     );
++    #[cfg(feature = "embedded-host")]
++    let model_prompts = crate::prompts::model_prompts::load_shipped_model_prompts(Some(&prompt_model_selector));
+     if !model_prompts.errors.is_empty() {
+         boot_notice_rows
+             .lock()
+@@ -715,7 +766,7 @@
+     let request_timing_wiring = std::sync::Arc::new(
+         super::request_timing::RequestTimingWiring::new(
+             std::sync::Arc::new(move || {
+-                super::request_timing::is_request_timing_enabled(request_timing_settings)
++                !cfg!(feature = "embedded-host") && super::request_timing::is_request_timing_enabled(request_timing_settings)
+             }),
+             super::request_timing::RequestTimingLog::new(&config.agent_dir),
+         )
+@@ -1199,3 +1250,6 @@
+ 
+ #[cfg(test)]
+ mod billed_row_tests;
++
++#[cfg(all(test, feature = "embedded-host"))]
++mod embedded_resources_tests;

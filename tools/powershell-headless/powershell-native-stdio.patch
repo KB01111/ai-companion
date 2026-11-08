@@ -1,0 +1,126 @@
+--- a/src/System.Management.Automation/engine/NativeCommandProcessor.cs
++++ b/src/System.Management.Automation/engine/NativeCommandProcessor.cs
+@@ -196,6 +196,20 @@
+     /// </summary>
+     internal class NativeCommandProcessor : CommandProcessorBase
+     {
++        // This source build is for a contained stdio host. It does not alter
++        // platform detection, language policy, AppLocker, Safer or AMSI.
++        private static bool IsContainedHeadless
++        {
++            get
++            {
++#if HELIOS_CONTAINED_HEADLESS
++                return true;
++#else
++                return false;
++#endif
++            }
++        }
++
+         /// <summary>
+         /// This is the list of files which will trigger Legacy behavior if 'PSNativeCommandArgumentPassing' is set to "Windows".
+         /// </summary>
+@@ -807,7 +821,7 @@
+                         throw;
+ #else
+                         // On headless Windows SKUs, there is no shell to fall back to, so just throw
+-                        if (!Platform.IsWindowsDesktop)
++                        if (!Platform.IsWindowsDesktop || IsContainedHeadless)
+                         {
+                             throw;
+                         }
+@@ -1417,6 +1431,45 @@
+                 return false;
+             }
+ 
++            if (IsContainedHeadless)
++            {
++                // Inspect only the fixed PE headers; never load Shell32 or an
++                // executable for classification. Reject non-console images.
++                // https://learn.microsoft.com/windows/win32/debug/pe-format
++                using var stream = File.Open(fileName, FileMode.Open, FileAccess.Read, FileShare.Read);
++                using var reader = new BinaryReader(stream);
++                if (stream.Length < 64 || reader.ReadUInt16() != 0x5a4d)
++                {
++                    throw new PlatformNotSupportedException("The contained shell requires a Windows console executable.");
++                }
++
++                stream.Position = 0x3c;
++                long header = reader.ReadUInt32();
++                if (header < 64 || header > stream.Length - 94)
++                {
++                    throw new BadImageFormatException("Invalid console executable header.");
++                }
++
++                stream.Position = header;
++                if (reader.ReadUInt32() != 0x00004550)
++                {
++                    throw new BadImageFormatException("Invalid console executable signature.");
++                }
++
++                stream.Position = header + 20;
++                ushort optionalBytes = reader.ReadUInt16();
++                ushort characteristics = reader.ReadUInt16();
++                ushort magic = reader.ReadUInt16();
++                stream.Position = header + 24 + 68;
++                if (optionalBytes < 70 || (characteristics & 0x2000) != 0
++                    || (magic != 0x10b && magic != 0x20b) || reader.ReadUInt16() != 3)
++                {
++                    throw new PlatformNotSupportedException("The contained shell requires a Windows console executable.");
++                }
++
++                return false;
++            }
++
+             int type = Interop.Windows.SHGetFileInfo(fileName);
+ 
+             switch (type)
+@@ -1613,7 +1666,7 @@
+ 
+             if (!IsExecutable(this.Path))
+             {
+-                if (Platform.IsNanoServer || Platform.IsIoT)
++                if (Platform.IsNanoServer || Platform.IsIoT || IsContainedHeadless)
+                 {
+                     // Shell doesn't exist on headless SKUs, so documents cannot be associated with an application.
+                     // Therefore, we cannot run document in this case.
+@@ -1658,6 +1711,11 @@
+                 }
+             }
+ 
++            if (IsContainedHeadless)
++            {
++                startInfo.CreateNoWindow = true;
++            }
++
+             // For minishell value of -outoutFormat parameter depends on value of redirectOutput.
+             // So we delay the parameter binding. Do parameter binding for minishell now.
+             if (_isMiniShell)
+@@ -1761,6 +1819,15 @@
+         /// <param name="redirectInput"></param>
+         private void CalculateIORedirection(bool isWindowsApplication, out bool redirectOutput, out bool redirectError, out bool redirectInput)
+         {
++            if (IsContainedHeadless)
++            {
++                redirectInput = true;
++                redirectOutput = true;
++                redirectError = true;
++                _runStandAlone = false;
++                return;
++            }
++
+             redirectInput = this.Command.MyInvocation.ExpectingInput;
+             redirectOutput = true;
+             redirectError = true;
+--- a/src/System.Management.Automation/System.Management.Automation.csproj
++++ b/src/System.Management.Automation/System.Management.Automation.csproj
+@@ -1,5 +1,8 @@
+ <Project Sdk="Microsoft.NET.Sdk" ToolsVersion="15.0">
+   <Import Project="..\..\PowerShell.Common.props" />
++  <PropertyGroup Condition=" '$(HeliosContainedHeadless)' == 'true' And '$(IsWindows)' == 'true' ">
++    <DefineConstants>$(DefineConstants);HELIOS_CONTAINED_HEADLESS</DefineConstants>
++  </PropertyGroup>
+   <PropertyGroup>
+     <Description>PowerShell's System.Management.Automation project</Description>
+     <NoWarn>$(NoWarn);CS1570;CS1734;CA1416;CA2022</NoWarn>

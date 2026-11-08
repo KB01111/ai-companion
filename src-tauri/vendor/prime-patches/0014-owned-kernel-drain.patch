@@ -1,0 +1,24 @@
+--- a/crates/pa-core/src/kernel/manager/mod.rs
++++ b/crates/pa-core/src/kernel/manager/mod.rs
+@@ -1021,6 +1021,21 @@
+         self.start(KernelStartOptions::default()).await
+     }
+ 
++    /// Stop this exact owned process without running Python shutdown callbacks.
++    /// Completion includes the launcher's whole-tree and pipe cleanup contract.
++    /// Hosts must serialize this with provisioning and execution.
++    pub async fn terminate_and_drain(&self) -> anyhow::Result<()> {
++        let control = lock(&self.inner.child)
++            .as_ref()
++            .map(|child| child.control.clone())
++            .ok_or_else(|| anyhow!("Kernel has no owned process to drain"))?;
++        self.kill();
++        tokio::time::timeout(Duration::from_secs(4), control.wait())
++            .await
++            .map_err(|_| anyhow!("Owned kernel did not drain within four seconds"))??;
++        Ok(())
++    }
++
+     pub fn kill(&self) {
+         self.supersede_protocol_repair();
+         {

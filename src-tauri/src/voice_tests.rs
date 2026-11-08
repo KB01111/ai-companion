@@ -14,6 +14,9 @@ use crate::{
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+#[cfg(all(windows, feature = "prime-runtime-mxc-tests"))]
+#[path = "voice_tests/prime.rs"]
+mod prime;
 fn reply(delta: Value, finish: &str) -> String {
     format!(
         "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
@@ -998,6 +1001,9 @@ async fn unknown_model_with_configured_image_tools_keeps_4096_fallback_and_real_
     let db = Db::open(&dir.path().join("companion.db")).unwrap();
     db.with(|c| {
         conversations::create(c, "unknown", Some("openrouter"), Some("fixture-unknown"), None)?;
+        // Keep this near-capacity fixture focused on the tool-schema/fallback calculation.
+        // Profile instruction composition and its charged bytes have separate coverage.
+        c.execute("UPDATE agent_profiles SET instructions='' WHERE id='personal'", [])?;
         Ok(())
     })
     .unwrap();

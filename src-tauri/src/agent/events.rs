@@ -43,13 +43,54 @@ pub enum ToolFailureKind {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum RuntimePhase {
+    Preparing,
+    Running,
+    Draining,
+    Completed,
+    Incomplete,
+    Cancelled,
+    Failed,
+    Unsaved,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentProgress {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub status: String,
+    pub note: Option<String>,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeProgress {
+    pub engine: String,
+    pub profile_id: String,
+    pub phase: RuntimePhase,
+    pub subagents: Vec<SubagentProgress>,
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 pub enum AgentEventPayload {
     #[serde(rename = "run.started")]
     RunStarted { assistant_message_id: String, user_message_id: String, provider: String, model: String },
     #[serde(rename = "context.updated")]
-    ContextUpdated { context_window: u64, fallback: bool, omitted_messages: usize },
+    ContextUpdated {
+        context_window: u64,
+        fallback: bool,
+        omitted_messages: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        runtime_notice: Option<String>,
+    },
+    #[serde(rename = "runtime.updated")]
+    RuntimeUpdated { runtime: RuntimeProgress },
     /// An incremental text chunk. Chunks are deltas; the UI accumulates them.
     #[serde(rename = "message.delta")]
     MessageDelta { text: String },
@@ -75,7 +116,13 @@ pub enum AgentEventPayload {
     #[serde(rename = "tool.completed")]
     ToolCompleted { tool_call_id: String, result: JsonValue },
     #[serde(rename = "tool.failed")]
-    ToolFailed { tool_call_id: String, kind: ToolFailureKind, message: String },
+    ToolFailed {
+        tool_call_id: String,
+        kind: ToolFailureKind,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<JsonValue>,
+    },
     #[serde(rename = "usage.updated")]
     UsageUpdated { usage: Usage },
     #[serde(rename = "run.completed")]
@@ -94,6 +141,7 @@ impl AgentEventPayload {
         match self {
             Self::RunStarted { .. } => "run.started",
             Self::ContextUpdated { .. } => "context.updated",
+            Self::RuntimeUpdated { .. } => "runtime.updated",
             Self::MessageDelta { .. } => "message.delta",
             Self::MessageCompleted { .. } => "message.completed",
             Self::ToolProposed { .. } => "tool.proposed",
@@ -162,6 +210,7 @@ mod tests {
             conversation_id: "c".into(),
             at: 1,
             payload: AgentEventPayload::ToolFailed {
+                result: None,
                 tool_call_id: "t1".into(),
                 kind: ToolFailureKind::Rejected,
                 message: "no".into(),

@@ -1,0 +1,45 @@
+//! RLM kernel layer: persistent Python REPL lifecycle.
+//!
+//! The kernel is a JSON-lines subprocess (`python -m rlm.repl`): requests on stdin,
+//! events on stdout, stderr kept as a diagnostics tail. The protocol is documented in
+//! `prime-agent-runtime/src/rlm/repl.md` (protocol version 3).
+
+#[cfg(not(feature = "embedded-host"))]
+pub mod bootstrap;
+#[cfg(feature = "embedded-host")]
+#[path = "bootstrap/embedded.rs"]
+pub mod bootstrap;
+pub mod cancellation;
+pub mod live_kernels;
+pub mod manager;
+#[cfg(not(feature = "embedded-host"))]
+pub mod orphan_journal;
+pub mod process;
+pub mod protocol;
+pub mod provisioner;
+pub mod rlm_runtime;
+pub mod shared;
+pub mod state_snapshot;
+
+#[cfg(not(feature = "embedded-host"))]
+pub use bootstrap::kernel_venv_dir;
+pub use bootstrap::{
+    build_rlm_bootstrap_code, ensure_kernel_python, EnsureKernelPythonOptions,
+    KernelBootstrapProgressHandler, KernelPythonSkill, PYTHON_SKILL_IMPORT_ERROR_REPORT_MARKER,
+};
+pub use cancellation::AbortSignal;
+pub use manager::ReplKernelManager;
+pub use provisioner::IpythonKernelProvisioner;
+pub use rlm_runtime::{
+    create_default_rlm_subagent_session_name, find_rlm_model_matches,
+    find_unique_rlm_short_form_model_match, format_rlm_model_unavailable_error,
+    normalize_requested_rlm_subagent_model, normalize_requested_rlm_subagent_session_name,
+    normalize_requested_rlm_subagent_thinking_level, RlmModelInfo, RlmModelMatch, THINKING_LEVELS,
+};
+pub use shared::{
+    HostRequestHandler, HostRequestHandlers, HostRequestPayload, KernelBusyAfterInterruptError,
+    KernelDiffDisplay, KernelManagerOptions, KernelSentAgentMessage, KernelShutdownOptions,
+    KernelSnapshotConfig, StreamName, EXECUTE_STATUS_ABORTED, EXECUTE_STATUS_ERROR,
+    EXECUTE_STATUS_OK,
+};
+pub use state_snapshot::{manifest_path_in, snapshot_path_in, RestoreResult, SnapshotResult};

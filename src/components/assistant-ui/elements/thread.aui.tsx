@@ -4,6 +4,7 @@ import type { MessagePart } from "@/bindings";
 
 import { BranchNavigation } from "@/features/conversations/BranchNavigation";
 import { ContextNotice } from "@/runtime/ContextNotice";
+import { RuntimeStatus } from "@/runtime/RuntimeStatus";
 import { ConversationRunProvider, PassiveMessages } from "@/runtime/PassiveMessages";
 import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { useWindowVisible } from "@/features/window-controls/window-state";
@@ -235,6 +236,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           </AuiIf>
 
           <ContextNotice />
+          <RuntimeStatus />
           <BranchNavigation />
 
           <div data-slot="aui_message-group" className="mb-14 flex flex-col gap-y-6 empty:hidden">

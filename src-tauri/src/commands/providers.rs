@@ -72,16 +72,15 @@ pub async fn list_providers(db: State<'_, Db>, secrets: State<'_, Secrets>) -> C
 #[specta::specta]
 pub async fn save_api_key(
     app: AppHandle,
-    db: State<'_, Db>,
+    runtime: State<'_, crate::agent::runtime::AgentRuntime>,
     secrets: State<'_, Secrets>,
     provider: ProviderId,
     key: String,
 ) -> CmdResult<()> {
-    let key = validate_key(&key)?;
-    secrets.0.set(&provider_account(provider.as_str()), key)?;
-    let cleared = db.call(move |c| kv::clear_models(c, provider.as_str())).await;
+    let key = validate_key(&key)?.to_string();
+    let secrets = secrets.0.clone();
+    runtime.profile_operation(move |c| replace_key(c, secrets.as_ref(), provider, Some(&key))).await?;
     crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
-    cleared?;
     Ok(())
 }
 
@@ -89,15 +88,34 @@ pub async fn save_api_key(
 #[specta::specta]
 pub async fn remove_api_key(
     app: AppHandle,
-    db: State<'_, Db>,
+    runtime: State<'_, crate::agent::runtime::AgentRuntime>,
     secrets: State<'_, Secrets>,
     provider: ProviderId,
 ) -> CmdResult<()> {
-    secrets.0.delete(&provider_account(provider.as_str()))?;
-    let cleared = db.call(move |c| kv::clear_models(c, provider.as_str())).await;
+    let secrets = secrets.0.clone();
+    runtime.profile_operation(move |c| replace_key(c, secrets.as_ref(), provider, None)).await?;
     crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
-    cleared?;
     Ok(())
+}
+
+/// A random, non-secret generation separates opaque provider context across accounts. Commit it
+/// before touching the credential store: a failed credential write must also invalidate old state.
+fn replace_key(
+    conn: &mut rusqlite::Connection,
+    secrets: &dyn crate::security::secrets::SecretStore,
+    provider: ProviderId,
+    key: Option<&str>,
+) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    let mut epochs = kv::get::<HashMap<String, String>>(&tx, "providerCredentialEpochs")?.unwrap_or_default();
+    epochs.insert(provider.as_str().into(), uuid::Uuid::new_v4().to_string());
+    kv::set(&tx, "providerCredentialEpochs", &epochs)?;
+    kv::clear_models(&tx, provider.as_str())?;
+    tx.commit()?;
+    match key {
+        Some(key) => secrets.set(&provider_account(provider.as_str()), key),
+        None => secrets.delete(&provider_account(provider.as_str())),
+    }
 }
 
 /// Verify a key with the provider. A key typed in Settings can be tested before it is saved.
@@ -167,7 +185,7 @@ pub async fn list_models(
 #[specta::specta]
 pub async fn set_provider_endpoint(
     app: AppHandle,
-    db: State<'_, Db>,
+    runtime: State<'_, crate::agent::runtime::AgentRuntime>,
     provider: ProviderId,
     endpoint: Option<String>,
 ) -> CmdResult<()> {
@@ -175,19 +193,20 @@ pub async fn set_provider_endpoint(
     if let Some(e) = &cleaned {
         validate_endpoint(e)?;
     }
-    db.call(move |c| {
-        let tx = c.transaction()?;
-        let mut map = kv::get::<HashMap<String, String>>(&tx, ENDPOINTS_KEY)?.unwrap_or_default();
-        match cleaned {
-            Some(e) => map.insert(provider.as_str().to_string(), e),
-            None => map.remove(provider.as_str()),
-        };
-        kv::set(&tx, ENDPOINTS_KEY, &map)?;
-        kv::clear_models(&tx, provider.as_str())?;
-        tx.commit()?;
-        Ok(())
-    })
-    .await?;
+    runtime
+        .profile_operation(move |c| {
+            let tx = c.transaction()?;
+            let mut map = kv::get::<HashMap<String, String>>(&tx, ENDPOINTS_KEY)?.unwrap_or_default();
+            match cleaned {
+                Some(e) => map.insert(provider.as_str().to_string(), e),
+                None => map.remove(provider.as_str()),
+            };
+            kv::set(&tx, ENDPOINTS_KEY, &map)?;
+            kv::clear_models(&tx, provider.as_str())?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await?;
     crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
     Ok(())
 }
@@ -195,6 +214,46 @@ pub async fn set_provider_endpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credential_changes_rotate_a_nonsecret_epoch_before_the_vault_mutation() {
+        use crate::security::secrets::{MemoryStore, SecretStore};
+        let db = Db::open_in_memory().unwrap();
+        let vault = MemoryStore::default();
+        db.with(|conn| {
+            kv::set(conn, "providerCredentialEpochs", &serde_json::json!({"anthropic":"other-account"}))?;
+            kv::store_models(conn, "openai", "[]")?;
+            replace_key(conn, &vault, ProviderId::OpenAi, Some("private-fixture-key"))?;
+            let first = kv::get::<HashMap<String, String>>(conn, "providerCredentialEpochs")?.unwrap();
+            assert!(uuid::Uuid::parse_str(&first["openai"]).is_ok());
+            assert_eq!(first["anthropic"], "other-account");
+            assert!(kv::cached_models(conn, "openai")?.is_none());
+            assert_eq!(vault.get(&provider_account("openai"))?.as_deref(), Some("private-fixture-key"));
+            replace_key(conn, &vault, ProviderId::OpenAi, None)?;
+            let second = kv::get::<HashMap<String, String>>(conn, "providerCredentialEpochs")?.unwrap();
+            assert_ne!(first["openai"], second["openai"]);
+            assert!(!serde_json::to_string(&second)?.contains("private-fixture-key"));
+            assert!(!vault.has(&provider_account("openai"))?);
+
+            struct FailedVault;
+            impl SecretStore for FailedVault {
+                fn set(&self, _: &str, _: &str) -> AppResult<()> {
+                    Err(AppError::Security("fixture unavailable vault".into()))
+                }
+                fn get(&self, _: &str) -> AppResult<Option<String>> {
+                    Ok(None)
+                }
+                fn delete(&self, _: &str) -> AppResult<()> {
+                    Err(AppError::Security("fixture unavailable vault".into()))
+                }
+            }
+            assert!(replace_key(conn, &FailedVault, ProviderId::OpenAi, Some("never-stored")).is_err());
+            let failed = kv::get::<HashMap<String, String>>(conn, "providerCredentialEpochs")?.unwrap();
+            assert_ne!(second["openai"], failed["openai"], "a failed vault write cannot leave old state eligible");
+            Ok(())
+        })
+        .unwrap();
+    }
 
     #[test]
     fn key_validation() {

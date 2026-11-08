@@ -2,7 +2,7 @@ import { Channel } from "@tauri-apps/api/core";
 
 import type { AgentEvent, StartRunRequest } from "@/bindings";
 import { api } from "@/lib/tauri";
-import { contextNotices } from "./context-notices";
+import { contextNotices, runtimeProgress } from "./context-notices";
 import { localRunIds } from "./conversation-run";
 import { closedTemporaryChats } from "./temporary-lifecycle";
 
@@ -62,6 +62,12 @@ export async function* streamRun(
   localRunIds.update((ids) => new Set([...ids, request.runId]));
   channel.onmessage = (event) => {
     if (closed) return;
+    if (event.payload.type === "run.started")
+      runtimeProgress.update((all) => ({ ...all, [event.conversationId]: null }));
+    if (event.payload.type === "runtime.updated") {
+      const progress = event.payload.runtime;
+      runtimeProgress.update((all) => ({ ...all, [event.conversationId]: progress }));
+    }
     if (event.payload.type === "context.updated") {
       const notice = event.payload;
       contextNotices.update((all) => ({ ...all, [event.conversationId]: notice }));

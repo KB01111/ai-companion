@@ -23,6 +23,7 @@ function reduceObservation(
       parts: [],
       approvals: [],
       context: null,
+      runtime: null,
       usage: null,
       terminal: null,
     };
@@ -69,12 +70,19 @@ function reduceObservation(
         if (part.type !== "tool-call" || part.toolCallId !== p.toolCallId) return part;
         if (p.type === "tool.completed") return { ...part, result: p.result };
         if (p.type === "tool.failed")
-          return { ...part, isError: true, result: { error: p.message } };
+          return {
+            ...part,
+            isError: true,
+            result: p.result === undefined ? { error: p.message } : p.result,
+          };
         return part;
       });
       break;
     case "context.updated":
       next.context = p;
+      break;
+    case "runtime.updated":
+      next.runtime = p.runtime;
       break;
     case "usage.updated":
       next.usage = p.usage;

@@ -13,6 +13,12 @@
 //!
 //! A run keeps going, and persists its result, when the window is hidden or reloaded.
 
+mod approval_policy;
+mod broker;
+#[cfg(test)]
+mod broker_tests;
+#[cfg(all(windows, feature = "prime-runtime-preview"))]
+mod coding;
 pub mod context_budget;
 mod external;
 pub mod frontend;
@@ -21,6 +27,9 @@ pub mod jobs;
 pub mod observation;
 #[cfg(all(test, windows))]
 mod pdf_tests;
+#[cfg(all(windows, feature = "prime-runtime-preview"))]
+mod prime;
+mod profiles;
 pub mod reasoning;
 
 use std::{
@@ -43,6 +52,7 @@ use rig_agent::{
 };
 use rig_core::{
     completion::FinishReason as RigFinish,
+    effect::{EffectId, EffectKind},
     message::{AssistantContent, Message, ToolName},
     operation::Completion,
     streaming::{Item, StreamEvent},
@@ -54,6 +64,7 @@ use specta::Type;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+use self::broker::BrokerError;
 pub use self::external::{
     HarnessOutcome, HarnessOutcomeKind, HarnessRunInfo, HarnessToolCall, HarnessToolResult, HarnessToolSpec,
     HarnessTurn,
@@ -185,6 +196,8 @@ mod cancellation_tests {
                 },
                 run_status: "completed".into(),
                 user_text: "hi".into(),
+                coding_execution_drained: false,
+                coding_state: None,
             };
             inner
                 .db
@@ -244,14 +257,15 @@ mod cancellation_tests {
             workspace: None,
             workspace_access: Arc::new(tokio::sync::RwLock::new(0)),
             workspace_generation: 0,
+            approval_policy: approval_policy::RunApprovalPolicy::review_each_action(),
             token: CancellationToken::new(),
             persistence_error: Arc::new(Mutex::new(None)),
             tool_active: Arc::new(AtomicUsize::new(0)),
             native_work: Mutex::new(Vec::new()),
             image_work: tokio::sync::Mutex::new(()),
-            state: Mutex::new(RunState { current_call: Some("call_ui".into()), ..Default::default() }),
+            state: Mutex::new(RunState::default()),
         };
-        let mut action = Box::pin(shared.run_frontend_tool("app_set_theme", json!({"theme":"light"})));
+        let mut action = Box::pin(shared.run_frontend_tool("call_ui", "app_set_theme", json!({"theme":"light"})));
         // Poll the real future until dispatch, keeping ownership here rather than in the scheduler.
         tokio::time::timeout(
             Duration::from_secs(2),
@@ -399,6 +413,8 @@ mod cancellation_tests {
             result: UnsavedRun { run_id: "r1".into(), message, error: String::new() },
             run_status: "completed".into(),
             user_text: "hi".into(),
+            coding_execution_drained: false,
+            coding_state: None,
         };
         let (locked_tx, locked_rx) = oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -568,6 +584,8 @@ struct PendingSave {
     result: UnsavedRun,
     run_status: String,
     user_text: String,
+    coding_execution_drained: bool,
+    coding_state: Option<crate::storage::coding_workspaces::CodingSnapshot>,
 }
 
 async fn persist_final(db: &Db, pending: PendingSave) -> AppResult<Option<String>> {
@@ -576,6 +594,10 @@ async fn persist_final(db: &Db, pending: PendingSave) -> AppResult<Option<String
         let msg = &pending.result.message;
         messages::upsert(&tx, msg)?;
         audit::run_finished(&tx, &pending.result.run_id, &pending.run_status, msg.error.as_deref())?;
+        crate::storage::coding_workspaces::finalize_run(&tx, &pending.result.run_id, pending.coding_execution_drained)?;
+        if let Some(state) = &pending.coding_state {
+            crate::storage::coding_workspaces::record_snapshot(&tx, state)?;
+        }
         // The new run sets the head at creation. An older run must never reclaim it.
         let head: Option<String> =
             tx.query_row("SELECT head_message_id FROM conversations WHERE id = ?1", [&msg.conversation_id], |r| {
@@ -612,7 +634,7 @@ struct Inner {
     tools: Arc<ToolRegistry>,
     approvals: Arc<ApprovalManager>,
     observer: Option<Observer>,
-    guard: ProviderGuard,
+    guard: Arc<ProviderGuard>,
     config: RuntimeConfig,
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
@@ -626,6 +648,10 @@ struct Inner {
     #[cfg(test)]
     parent_admission_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     closing_temporary: Mutex<HashSet<String>>,
+    changing_profiles: Mutex<HashSet<crate::storage::agent_profiles::AgentProfileId>>,
+    vectors: Mutex<Option<Arc<crate::vector::VectorStore>>>,
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    prime_installation: Mutex<Option<Arc<coding::PrimeInstallation>>>,
     lifecycle: tokio::sync::Mutex<()>,
     workspace_access: Mutex<HashMap<String, Arc<tokio::sync::RwLock<u64>>>>,
     stopping: AtomicBool,
@@ -682,6 +708,7 @@ impl AgentRuntime {
                     "Stop the current operation before editing this chat's context.".into(),
                 ));
             }
+            runtime.check_profile_admission(&id)?;
             runtime
                 .inner
                 .db
@@ -758,7 +785,7 @@ impl AgentRuntime {
         config: RuntimeConfig,
     ) -> Self {
         let approvals = Arc::new(ApprovalManager::new(config.approval_ttl));
-        let guard = ProviderGuard::new(config.guard.clone());
+        let guard = Arc::new(ProviderGuard::new(config.guard.clone()));
         Self {
             inner: Arc::new(Inner {
                 db,
@@ -780,6 +807,10 @@ impl AgentRuntime {
                 #[cfg(test)]
                 parent_admission_pause: Mutex::new(None),
                 closing_temporary: Mutex::new(HashSet::new()),
+                changing_profiles: Mutex::new(HashSet::new()),
+                vectors: Mutex::new(None),
+                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                prime_installation: Mutex::new(None),
                 lifecycle: tokio::sync::Mutex::new(()),
                 workspace_access: Mutex::new(HashMap::new()),
                 stopping: AtomicBool::new(false),
@@ -984,17 +1015,42 @@ impl AgentRuntime {
 
     pub async fn discard_unsaved(&self, run_id: &str) -> AppResult<()> {
         let _guard = self.inner.lifecycle.lock().await;
+        let pending = self
+            .inner
+            .pending
+            .lock()
+            .unwrap()
+            .get(run_id)
+            .cloned()
+            .ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
+        let run = run_id.to_string();
+        self.inner
+            .db
+            .for_conversation(&pending.result.message.conversation_id)?
+            .call(move |conn| crate::storage::coding_workspaces::finalize_run(conn, &run, false))
+            .await?;
         let mut pending = self.inner.pending.lock().unwrap();
         pending.remove(run_id).ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
         Ok(())
     }
 
     pub async fn delete_conversation(&self, id: &str) -> AppResult<()> {
+        let runtime = self.clone();
+        let id = id.to_string();
+        // The lifecycle fence survives a webview dropping its IPC future.
+        tokio::spawn(async move { runtime.delete_conversation_owned(&id).await })
+            .await
+            .map_err(|_| AppError::Internal("Conversation deletion stopped unexpectedly.".into()))?
+    }
+    async fn delete_conversation_owned(&self, id: &str) -> AppResult<()> {
         if self.inner.db.is_temporary(id) {
             self.close_temporary_ids(vec![id.into()]).await?;
             return Ok(());
         }
         let _guard = self.inner.lifecycle.lock().await;
+        if self.inner.stopping.load(Ordering::SeqCst) {
+            return Err(AppError::InvalidInput("The app is preparing to restart.".into()));
+        }
         if self.is_running(id) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == id) {
             return Err(AppError::InvalidInput(
                 "Stop the assistant and save or discard its answer before deleting this conversation.".into(),
@@ -1006,11 +1062,38 @@ impl AgentRuntime {
         self.inner
             .db
             .call(move |c| {
+                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                let checkpoints = crate::storage::prime_sessions::conversation_checkpoint_ids(c, &id)?;
+                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                let mut coding_removals = Vec::new();
+                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                if let Some(profile) = c.path().and_then(|path| std::path::Path::new(path).parent()) {
+                    let parent = profile.join("coding-workspaces");
+                    if parent.try_exists()? {
+                        for workspace in crate::storage::coding_workspaces::owned_ids(c, &id)? {
+                            let workspace = uuid::Uuid::parse_str(&workspace)
+                                .map_err(|_| AppError::Security("Coding cleanup identity is invalid.".into()))?;
+                            if let Some(removal) =
+                                crate::agent::prime::checkout_lifecycle::stage_removal(&parent, workspace, Some(&id))
+                                    .map_err(|error| AppError::Internal(format!("Coding cleanup failed: {error}")))?
+                            {
+                                coding_removals.push(removal);
+                            }
+                        }
+                    }
+                }
                 conversations::delete(c, &id)?;
+                #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                for removal in coding_removals {
+                    removal.commit().map_err(|error| AppError::Internal(format!("Coding cleanup failed: {error}")))?;
+                }
                 if let Some(profile) =
                     c.path().and_then(|p| std::path::Path::new(p).parent()).map(std::path::Path::to_path_buf)
                 {
                     crate::storage::assets::cleanup(c, &profile)?;
+                    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                    crate::agent::prime::checkpoint_lifecycle::remove_deleted(c, &profile, checkpoints)
+                        .map_err(|error| AppError::Internal(format!("Prime checkpoint cleanup failed: {error}")))?;
                 }
                 Ok(())
             })
@@ -1032,7 +1115,8 @@ impl AgentRuntime {
             .unwrap()
             .values()
             .filter(|job| {
-                job.snapshot.capability == "python-analysis" && job.snapshot.conversation_id.as_deref() == Some(id)
+                matches!(job.snapshot.capability.as_str(), "python-analysis" | "coding-checkout" | "coding-apply")
+                    && job.snapshot.conversation_id.as_deref() == Some(id)
             })
             .map(|job| job.snapshot.id.clone())
             .collect();
@@ -1256,7 +1340,13 @@ impl AgentRuntime {
     }
 
     pub async fn start_run_owned(&self, req: StartRunRequest, sink: Arc<dyn EventSink>, owner: &str) -> AppResult<()> {
-        self.start_run_admitted(req, sink, owner, None).await
+        let runtime = self.clone();
+        let owner = owner.to_string();
+        // Admission includes blocking persistence and managed setup. A closed
+        // receiving window cannot detach those from their lifecycle fence.
+        tokio::spawn(async move { runtime.start_run_admitted(req, sink, &owner, None).await })
+            .await
+            .map_err(|_| AppError::Internal("Run admission stopped unexpectedly.".into()))?
     }
     async fn start_run_admitted(
         &self,
@@ -1265,18 +1355,23 @@ impl AgentRuntime {
         owner: &str,
         parent: Option<&jobs::JobContext>,
     ) -> AppResult<()> {
-        self.start_run_inner(req, sink, owner, parent, None).await
+        let driver = RunDriver::Rig;
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let driver = if self.native_prime_available() { RunDriver::InstalledPrime } else { driver };
+        self.start_run_inner(req, sink, owner, parent, driver).await
     }
 
-    /// `external` is `Some(seed parts)` when a harness drives the loop instead of Rig.
+    /// Every driver uses the same admission, ownership, broker and save pipeline.
     async fn start_run_inner(
         &self,
         mut req: StartRunRequest,
         sink: Arc<dyn EventSink>,
         owner: &str,
         parent: Option<&jobs::JobContext>,
-        external: Option<Vec<MessagePart>>,
+        driver: RunDriver,
     ) -> AppResult<()> {
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let mut driver = driver;
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
         if inner.closing_temporary.lock().unwrap().contains(&req.conversation_id) {
@@ -1343,28 +1438,43 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let coding_workspace_lease = if matches!(&driver, RunDriver::InstalledPrime) {
+            let (config, checkout) = self.installed_prime_turn(&req, parent).await?;
+            driver = RunDriver::Prime(config);
+            checkout
+        } else {
+            None
+        };
         let mcp_tools = self.integration_tools();
         let mut native: Vec<&str> = inner.tools.all().iter().chain(mcp_tools.iter()).map(|t| t.name()).collect();
         native.push("propose_memory");
         native.extend(["generate_image", "edit_image", "run_python_analysis"]);
         native.extend(super::tools::automation::NAMES);
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        if matches!(&driver, RunDriver::Prime(_)) {
+            native.push(pa_types::ai::PYTHON_TOOL_NAME);
+        }
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
 
         let conv_id = req.conversation_id.clone();
         let store = inner.db.for_conversation(&conv_id)?;
+        self.check_profile_admission(&conv_id)?;
         if inner.db.is_temporary(&conv_id) {
             inner.db.copy_configuration(&store)?;
         }
         let text_for_context = text.clone();
-        let (conversation, assembly, endpoints) = store
+        let (conversation, assembly, endpoints, _profile_policy, credential_epochs) = store
             .call(move |c| {
                 let conv = conversations::get(c, &conv_id)?;
                 if crate::storage::context::is_library(c, &conv_id)? {
                     return Err(AppError::Security("Project libraries cannot run chat or tools.".into()));
                 }
                 let assembly = crate::storage::context::assemble(c, &conv_id, &text_for_context)?;
-                Ok((conv, assembly, endpoint_overrides(c)?))
+                let profile = crate::storage::agent_profiles::get(c, conv.profile_id)?;
+                let epochs = kv::get::<HashMap<String, String>>(c, "providerCredentialEpochs")?.unwrap_or_default();
+                Ok((conv, assembly, endpoint_overrides(c)?, profile, epochs))
             })
             .await?;
 
@@ -1385,6 +1495,15 @@ impl AgentRuntime {
         let model =
             ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
                 .completion_model(&model_name);
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let prime_provider_route = super::tools::hash_params(&serde_json::json!({
+            "provider": provider_id.as_str(),
+            "model": model_name,
+            "endpoint": endpoints.get(provider_id.as_str()).map(String::as_str).unwrap_or_else(|| provider_id.default_endpoint()),
+            "credentialEpoch": credential_epochs.get(provider_id.as_str()),
+        }));
+        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        let _ = credential_epochs;
         let native_audio = crate::audio_input::native_route(
             provider_id,
             &model_name,
@@ -1399,6 +1518,18 @@ impl AgentRuntime {
                 .or_else(|| super::providers::known_context(provider_id, &model_name)))
         })?;
 
+        let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let workspace = match &mut driver {
+            RunDriver::Prime(config) => {
+                config.profile_id = _profile_policy.id.as_str().into();
+                config.grants_revision = u64::try_from(_profile_policy.revision)
+                    .map_err(|_| AppError::Security("Invalid profile policy revision.".into()))?;
+                config.original_repository = workspace.as_ref().map(|workspace| workspace.root().to_path_buf());
+                config.private_checkout.as_ref().map(Workspace::open).transpose()?
+            }
+            _ => workspace,
+        };
         // Admission is held through registration and persistence; a second caller cannot supersede it.
         if inner.runs.lock().unwrap().contains_key(&req.run_id) {
             return Err(AppError::InvalidInput("run id is already in use".into()));
@@ -1474,8 +1605,12 @@ impl AgentRuntime {
                             created_at: 0,
                         },
                     )?;
-                    conversations::set_head(&tx, &conv_id, &assistant_id)?;
                     audit::run_started(&tx, &run_id, &conv_id, &assistant_id, &provider_name, &model_label)?;
+                    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+                    if let Some(checkout) = coding_workspace_lease {
+                        crate::storage::coding_workspaces::attach_run(&tx,&checkout,&run_id)?;
+                    }
+                    conversations::set_head(&tx, &conv_id, &assistant_id)?;
                     tx.execute("INSERT INTO run_context(message_id,memory_ids_json,citations_json,memory_uses_json) VALUES(?1,?2,?3,?4)",rusqlite::params![assistant_id,serde_json::to_string(&used_memories)?,serde_json::to_string(&citations)?,serde_json::to_string(&memory_provenance)?])?;
                     let branch = messages::branch(&tx, &conv_id, &user_id)?;
                     let model_messages = history::to_messages_with_assets(&tx, profile.as_deref(), &branch)?;
@@ -1497,27 +1632,48 @@ impl AgentRuntime {
         let mut conversation_messages = branch;
         let prompt = conversation_messages.pop().unwrap_or_else(|| Message::user(text.clone()));
 
-        let workspace = conversation.workspace_path.as_deref().and_then(|p| Workspace::open(p).ok());
         let workspace_display = workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned());
+        let advertise_file_tools = !inner.tools.all().is_empty();
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let advertise_file_tools = advertise_file_tools && !matches!(&driver, RunDriver::Prime(_));
         let mut system_tokens = context_budget::system_tokens(
             Some(assembly.instructions.as_str()),
             workspace_display.as_deref(),
-            !inner.tools.all().is_empty(),
+            advertise_file_tools,
         );
         let mut system = history::system_prompt(
             Some(assembly.instructions.as_str()),
             workspace_display.as_deref(),
-            !inner.tools.all().is_empty(),
+            advertise_file_tools,
         );
-        for section in
-            [frontend::context_prompt(&req.context), frontend::tools_prompt(&req.frontend_tools)].into_iter().flatten()
-        {
+        let app_sections = [frontend::context_prompt(&req.context), frontend::tools_prompt(&req.frontend_tools)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        for section in &app_sections {
             system_tokens += context_budget::app_section_tokens(&section) + 2;
             system.push_str("\n\n");
             system.push_str(&section);
         }
         let workspace_access = self.workspace_access(&conversation.id);
         let workspace_generation = *workspace_access.read().await;
+        let approval_policy = approval_policy::RunApprovalPolicy::review_each_action();
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let approval_policy = match &driver {
+            RunDriver::Prime(config) => approval_policy::RunApprovalPolicy::contained(
+                _profile_policy.approval_mode,
+                json!({
+                    "runId":req.run_id,"conversationId":conversation.id,"profileId":_profile_policy.id,
+                    "profileRevision":_profile_policy.revision,"branchId":config.branch_id,"workspaceId":config.workspace_id,
+                    "privateCheckout":config.private_checkout,"scratch":config.scratch,
+                    "tools":native.iter().filter(|name| assembly.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == **name))).collect::<Vec<_>>(),
+                    "maximumActions":inner.config.max_steps,
+                    "executionPolicy":"mxc-child-process-job-v1",
+                    "pythonStatePolicy":"mxc-python-state-v1","maximumStateBytes":8388608,"maximumStateOperationsPerAction":2,
+                }),
+            ),
+            _ => approval_policy,
+        };
         let sink = Arc::new(observation::ObservationSink::new(&req, owner, sink, inner.observations.clone()));
         let shared = Arc::new(RunShared {
             db: store.clone(),
@@ -1532,6 +1688,7 @@ impl AgentRuntime {
             workspace,
             workspace_access,
             workspace_generation,
+            approval_policy,
             token,
             persistence_error,
             tool_active: Arc::new(AtomicUsize::new(0)),
@@ -1544,6 +1701,14 @@ impl AgentRuntime {
         });
         let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         let task = RunTask {
+            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            prime_provider_route,
+            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            prime_prompt_context: prime::PromptContext {
+                workspace: workspace_display,
+                file_tools: advertise_file_tools,
+                app_sections,
+            },
             reasoning,
             summarized_messages: 0,
             shared,
@@ -1565,14 +1730,20 @@ impl AgentRuntime {
             cached_capacity,
             native_audio,
         };
-        match external {
-            None => {
+        match driver {
+            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            RunDriver::InstalledPrime => unreachable!("Installed Prime is resolved before run registration"),
+            RunDriver::Rig => {
                 tokio::spawn(task.execute());
             }
-            Some(seed) => {
+            RunDriver::Pi(seed) => {
                 let run = external::ExternalRun::new();
                 inner.external.lock().unwrap().insert(task.shared.run_id.clone(), run.clone());
                 tokio::spawn(task.execute_external(run, seed, "piDurable"));
+            }
+            #[cfg(all(windows, feature = "prime-runtime-preview"))]
+            RunDriver::Prime(config) => {
+                tokio::spawn(task.execute_prime(config));
             }
         }
         Ok(())
@@ -1590,10 +1761,51 @@ struct RunState {
     usage: Usage,
     output_tokens: u32,
     proposed: HashSet<String>,
-    /// The id of the tool call Rig is dispatching right now (set by [`RunHook`]).
-    current_call: Option<String>,
+    claimed_calls: HashSet<String>,
     produced_output: bool,
     last_checkpoint: Option<Instant>,
+}
+
+impl RunState {
+    fn propose(&mut self, id: &str, name: &str, args: &Value) -> bool {
+        if !self.proposed.insert(id.to_string()) {
+            return false;
+        }
+        self.produced_output = true;
+        self.parts.push(MessagePart::ToolCall {
+            tool_call_id: id.to_string(),
+            tool_name: name.to_string(),
+            args: args.clone(),
+            args_text: args.to_string(),
+            result: None,
+            is_error: false,
+        });
+        true
+    }
+}
+
+struct RigDispatchCall {
+    call_id: String,
+    name: String,
+    args_hash: String,
+}
+
+/// One legacy driver attempt owns its mapping, so a retired bus cannot claim
+/// an equal numeric effect ID minted by a later attempt.
+#[derive(Default)]
+struct RigCallMap(Mutex<HashMap<EffectId, RigDispatchCall>>);
+
+impl From<BrokerError> for ToolExecutionError {
+    fn from(error: BrokerError) -> Self {
+        match error {
+            BrokerError::Cancelled(message) => Self::cancelled(message),
+            BrokerError::InvalidArguments(message) => Self::invalid_args(message),
+            BrokerError::Denied(message) => Self::permission_denied(message),
+            BrokerError::Rejected(message) => Self::refused(message),
+            BrokerError::Expired(message) => Self::timeout(message),
+            BrokerError::Failed(message) => Self::other(message),
+        }
+    }
 }
 
 struct RunShared {
@@ -1609,6 +1821,7 @@ struct RunShared {
     workspace: Option<Workspace>,
     workspace_access: Arc<tokio::sync::RwLock<u64>>,
     workspace_generation: u64,
+    approval_policy: approval_policy::RunApprovalPolicy,
     token: CancellationToken,
     persistence_error: Arc<Mutex<Option<String>>>,
     /// Tools in flight: a stream that is quiet while a tool waits for approval is not stalled.
@@ -1647,39 +1860,55 @@ impl Drop for ActiveToolGuard {
     }
 }
 
+impl RigCallMap {
+    fn record(&self, effect: EffectId, id: &str, name: &str, args: &str) -> Result<(), String> {
+        if id.is_empty() || id.len() > 200 {
+            return Err("Invalid originating tool call ID".into());
+        }
+        let args: Value = serde_json::from_str(args).map_err(|_| "Invalid tool arguments".to_string())?;
+        let mut calls = self.0.lock().unwrap();
+        if calls.len() >= 256 || calls.contains_key(&effect) {
+            return Err("Tool dispatch identity is duplicated or exceeds its pending limit".into());
+        }
+        calls.insert(
+            effect,
+            RigDispatchCall {
+                call_id: id.to_string(),
+                name: name.to_string(),
+                args_hash: super::tools::hash_params(&args),
+            },
+        );
+        Ok(())
+    }
+
+    fn take(&self, effect: EffectId, name: &str, args: &Value) -> Result<String, BrokerError> {
+        let call = self
+            .0
+            .lock()
+            .unwrap()
+            .remove(&effect)
+            .ok_or_else(|| BrokerError::permission_denied("Missing originating dispatch identity"))?;
+        if call.name != name || call.args_hash != super::tools::hash_params(args) {
+            return Err(BrokerError::permission_denied("Dispatch identity does not match its tool and arguments"));
+        }
+        Ok(call.call_id)
+    }
+
+    fn from_context(
+        &self,
+        ctx: &rig_agent::tool::ToolContext,
+        name: &str,
+        args: &Value,
+    ) -> Result<String, BrokerError> {
+        let effect = ctx
+            .scope::<rig_agent::bus::Dispatcher>()
+            .and_then(|dispatcher| dispatcher.parent())
+            .ok_or_else(|| BrokerError::permission_denied("Tool dispatch has no originating runtime scope"))?;
+        self.take(effect, name, args)
+    }
+}
+
 impl RunShared {
-    /// Dispatch owns the guard and task before Rig can poll or drop its receiving future.
-    fn start_native_tool(
-        self: &Arc<Self>,
-        tool: Arc<dyn Tool>,
-        name: String,
-        args: Value,
-    ) -> oneshot::Receiver<Result<ToolOutput, ToolExecutionError>> {
-        let (tx, rx) = oneshot::channel();
-        if self.token.is_cancelled() {
-            let _ = tx.send(Err(ToolExecutionError::cancelled("Run stopped")));
-            return rx;
-        }
-        let mut work = self.native_work.lock().unwrap();
-        let active = ActiveToolGuard::new(&self.tool_active);
-        let shared = self.clone();
-        work.push(tokio::spawn(async move {
-            let _active = active;
-            let outcome = shared.run_tool(tool, &name, args).await;
-            let _ = tx.send(outcome);
-        }));
-        rx
-    }
-
-    async fn drain_native_work(&self) {
-        let work = std::mem::take(&mut *self.native_work.lock().unwrap());
-        for task in work {
-            if let Err(e) = task.await {
-                self.persistence_failed(AppError::Internal(format!("Native tool task failed: {e}")), true);
-            }
-        }
-    }
-
     fn emit(&self, payload: AgentEventPayload) {
         let event = {
             let mut st = self.state.lock().unwrap();
@@ -1712,21 +1941,13 @@ impl RunShared {
 
     /// Record a tool call as proposed (once) and tell the UI.
     fn ensure_proposed(&self, id: &str, name: &str, args: &Value) {
-        {
-            let mut st = self.state.lock().unwrap();
-            if !st.proposed.insert(id.to_string()) {
-                return;
-            }
-            st.produced_output = true;
-            st.parts.push(MessagePart::ToolCall {
-                tool_call_id: id.to_string(),
-                tool_name: name.to_string(),
-                args: args.clone(),
-                args_text: args.to_string(),
-                result: None,
-                is_error: false,
-            });
+        let proposed = self.state.lock().unwrap().propose(id, name, args);
+        if proposed {
+            self.emit_proposed(id, name, args);
         }
+    }
+
+    fn emit_proposed(&self, id: &str, name: &str, args: &Value) {
         self.emit(AgentEventPayload::ToolProposed {
             tool_call_id: id.to_string(),
             tool_name: name.to_string(),
@@ -1780,14 +2001,14 @@ impl RunShared {
     }
 
     /// Persist partial progress at a meaningful boundary (not per token).
-    async fn checkpoint(&self) -> Result<(), ToolExecutionError> {
+    async fn checkpoint(&self) -> Result<(), BrokerError> {
         let msg = self.assistant_message(MessageStatus::Running, None, None);
         self.db.call(move |c| messages::upsert(c, &msg)).await.map_err(|e| self.persistence_failed(e, false))?;
         self.state.lock().unwrap().last_checkpoint = Some(Instant::now());
         Ok(())
     }
 
-    fn persistence_failed(&self, error: AppError, uncertain: bool) -> ToolExecutionError {
+    fn persistence_failed(&self, error: AppError, uncertain: bool) -> BrokerError {
         let message = if uncertain {
             format!(
                 "The action may have completed, but its result could not be recorded. Do not repeat it. {}",
@@ -1798,368 +2019,14 @@ impl RunShared {
         };
         *self.persistence_error.lock().unwrap() = Some(message.clone());
         self.token.cancel();
-        ToolExecutionError::other(message)
-    }
-
-    async fn record_approval_state(&self, approval_id: &str, state: ApprovalState) -> Result<(), ToolExecutionError> {
-        let (id, st) = (approval_id.to_string(), state.as_str());
-        self.db.call(move |c| audit::approval_state(c, &id, st)).await.map_err(|e| self.persistence_failed(e, false))
-    }
-
-    /// Fail a tool call: record the error as its result, tell the UI, and hand Rig the error so
-    /// the model sees why.
-    fn fail_tool(
-        &self,
-        id: &str,
-        kind: ToolFailureKind,
-        message: String,
-        error: ToolExecutionError,
-    ) -> ToolExecutionError {
-        self.set_tool_result(id, json!({ "error": message }), true);
-        self.emit(AgentEventPayload::ToolFailed { tool_call_id: id.to_string(), kind, message });
-        error
-    }
-
-    /// The body of every tool Rig dispatches: validate, gate on approval, execute, record.
-    async fn run_tool(&self, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
-        // Keep version allocation, publication and its checkpoint in one ordered image action.
-        let _image = if matches!(name, "generate_image" | "edit_image" | "run_python_analysis") {
-            Some(self.image_work.lock().await)
-        } else {
-            None
-        };
-        let id = self
-            .state
-            .lock()
-            .unwrap()
-            .current_call
-            .take()
-            .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
-        self.ensure_proposed(&id, name, &args);
-        if self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Run stopped"));
-        }
-        self.checkpoint().await?;
-        let ctx = ToolContext { workspace: self.workspace.clone() };
-
-        let preparation_access = self.workspace_access.read().await;
-        if *preparation_access != self.workspace_generation || self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Workspace access changed"));
-        }
-        let prepared = tool.prepare(&args, &ctx).await;
-        let Prepared { params, gate, audit_summary } = match prepared {
-            Ok(p) => p,
-            Err(e) => {
-                let (kind, err) = classify(&e);
-                return Err(self.fail_tool(&id, kind, e.to_string(), err));
-            }
-        };
-
-        if self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Workspace access changed"));
-        }
-
-        if let Gate::RequireApproval(preview) = gate {
-            let hash = super::tools::hash_params(&params);
-            let pending = self.inner.approvals.request(&self.run_id, &id, &hash);
-            drop(preparation_access);
-            let approval_id = pending.id.clone();
-            {
-                let (aid, run, conv, tcid, tname, h) = (
-                    approval_id.clone(),
-                    self.run_id.clone(),
-                    self.conversation_id.clone(),
-                    id.clone(),
-                    name.to_string(),
-                    hash.clone(),
-                );
-                let summary = format!("{}: {}", preview.action, preview.target);
-                let expires = pending.expires_at_ms;
-                self.db
-                    .call(move |c| {
-                        audit::approval_requested(
-                            c,
-                            &audit::ApprovalRequest {
-                                id: &aid,
-                                run_id: &run,
-                                conversation_id: &conv,
-                                tool_call_id: &tcid,
-                                tool_name: &tname,
-                                params_hash: &h,
-                                summary: &summary,
-                                expires_at: expires,
-                            },
-                        )?;
-                        audit::log(
-                            c,
-                            "approval.requested",
-                            Some(&run),
-                            Some(&tcid),
-                            json!({ "approvalId": aid, "tool": tname }),
-                        )
-                    })
-                    .await
-                    .map_err(|e| self.persistence_failed(e, false))?;
-            }
-            self.emit(AgentEventPayload::ToolApprovalRequired {
-                tool_call_id: id.clone(),
-                approval_id: approval_id.clone(),
-                params_hash: hash.clone(),
-                preview,
-                expires_at: pending.expires_at_ms,
-            });
-
-            let token = self.token.clone();
-            let ttl = self.inner.approvals.ttl();
-            let waited = tokio::select! {
-                biased;
-                _ = token.cancelled() => None,
-                r = tokio::time::timeout(ttl, pending.decision) => Some(r),
-            };
-            let decision = match waited {
-                None => {
-                    self.inner.approvals.cancel_run(&self.run_id);
-                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await?;
-                    let msg = "The run was cancelled while waiting for approval.".to_string();
-                    return Err(self.fail_tool(
-                        &id,
-                        ToolFailureKind::Cancelled,
-                        msg.clone(),
-                        ToolExecutionError::cancelled(msg),
-                    ));
-                }
-                Some(Ok(Ok(d))) => d,
-                Some(Ok(Err(_))) | Some(Err(_)) => {
-                    self.inner.approvals.expire(&approval_id);
-                    self.record_approval_state(&approval_id, ApprovalState::Expired).await?;
-                    let msg = "The approval request expired before the user answered. The action was not performed."
-                        .to_string();
-                    return Err(self.fail_tool(
-                        &id,
-                        ToolFailureKind::Expired,
-                        msg.clone(),
-                        ToolExecutionError::timeout(msg),
-                    ));
-                }
-            };
-            match decision {
-                Decision::Reject => {
-                    let msg =
-                        "The user rejected this action. It was not performed. Do not retry it unless the user asks."
-                            .to_string();
-                    return Err(self.fail_tool(
-                        &id,
-                        ToolFailureKind::Rejected,
-                        msg.clone(),
-                        ToolExecutionError::refused(msg),
-                    ));
-                }
-                Decision::Approve => {
-                    if let Err(e) = self.inner.approvals.consume(&approval_id, &self.run_id, &id, &hash) {
-                        let msg = approval_error_text(&e);
-                        return Err(self.fail_tool(
-                            &id,
-                            ToolFailureKind::Denied,
-                            msg.clone(),
-                            ToolExecutionError::permission_denied(msg),
-                        ));
-                    }
-                    self.record_approval_state(&approval_id, ApprovalState::Consumed).await?;
-                }
-            }
-        } else {
-            drop(preparation_access);
-        }
-
-        let execution_access = self.workspace_access.read().await;
-        if *execution_access != self.workspace_generation || self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Workspace access changed"));
-        }
-        self.emit(AgentEventPayload::ToolStarted { tool_call_id: id.clone() });
-        let exec_id = uuid::Uuid::new_v4().to_string();
-        {
-            let (eid, run, conv, tcid, tname, summary) = (
-                exec_id.clone(),
-                self.run_id.clone(),
-                self.conversation_id.clone(),
-                id.clone(),
-                name.to_string(),
-                audit_summary.clone(),
-            );
-            self.db
-                .call(move |c| audit::tool_started(c, &eid, &run, &conv, &tcid, &tname, &summary))
-                .await
-                .map_err(|e| self.persistence_failed(e, false))?;
-        }
-
-        if self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Run stopped"));
-        }
-        let result = tool.execute(&params, &ctx, &self.token).await;
-        drop(execution_access);
-        let (status, error_text) = match &result {
-            Ok(_) => ("completed", None),
-            Err(ToolError::Cancelled) => ("cancelled", None),
-            Err(e) => ("failed", Some(redact(&e.to_string()))),
-        };
-        {
-            let (eid, run, tcid, st, err, summary) =
-                (exec_id, self.run_id.clone(), id.clone(), status.to_string(), error_text, audit_summary);
-            let recorded = self
-                .db
-                .call(move |c| {
-                    audit::tool_finished(c, &eid, &st, err.as_deref())?;
-                    audit::log(c, &format!("tool.{st}"), Some(&run), Some(&tcid), json!({ "summary": summary }))
-                })
-                .await;
-            if let Err(e) = recorded {
-                let err = self.persistence_failed(e, true);
-                return Err(self.fail_tool(&id, ToolFailureKind::Error, err.to_string(), err));
-            }
-        }
-
-        let outcome = match result {
-            Ok(value) => {
-                if name == "run_python_analysis" {
-                    if let Some(parts) =
-                        value.get("parts").cloned().and_then(|v| serde_json::from_value::<Vec<MessagePart>>(v).ok())
-                    {
-                        self.state.lock().unwrap().parts.extend(parts);
-                    }
-                }
-                if matches!(name, "generate_image" | "edit_image") {
-                    if let Some(artifact) = value
-                        .get("artifact")
-                        .cloned()
-                        .and_then(|v| serde_json::from_value::<crate::storage::models::ArtifactVersion>(v).ok())
-                    {
-                        self.state.lock().unwrap().parts.push(MessagePart::Artifact { artifact });
-                    }
-                }
-                self.set_tool_result(&id, value.clone(), false);
-                self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
-                Ok(ToolOutput::json(value))
-            }
-            Err(e) => {
-                let (kind, err) = classify(&e);
-                Err(self.fail_tool(&id, kind, e.to_string(), err))
-            }
-        };
-        self.checkpoint().await?;
-        outcome
+        BrokerError::other(message)
     }
 }
 
-impl RunShared {
-    /// The body of a frontend (interface) tool: hand the call to the webview and wait for its
-    /// answer, bounded by a timeout and the run's cancellation.
-    async fn run_frontend_tool(&self, name: &str, args: Value) -> Result<ToolOutput, ToolExecutionError> {
-        let _active = ActiveToolGuard::new(&self.tool_active);
-        let id = self
-            .state
-            .lock()
-            .unwrap()
-            .current_call
-            .take()
-            .unwrap_or_else(|| format!("call_{}", uuid::Uuid::new_v4().simple()));
-        self.ensure_proposed(&id, name, &args);
-        if self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Run stopped"));
-        }
-        self.checkpoint().await?;
-        let (run, tcid, tname) = (self.run_id.clone(), id.clone(), name.to_string());
-        self.db
-            .call(move |c| audit::log(c, "frontend_tool.started", Some(&run), Some(&tcid), json!({ "tool": tname })))
-            .await
-            .map_err(|e| self.persistence_failed(e, false))?;
-
-        if self.token.is_cancelled() {
-            return Err(ToolExecutionError::cancelled("Run stopped"));
-        }
-        let key: FrontendKey = (self.run_id.clone(), id.clone());
-        let (tx, rx) = oneshot::channel();
-        self.inner.frontend_waiters.lock().unwrap().insert(key.clone(), tx);
-        let mut action_guard = FrontendActionGuard(Some(self));
-        self.emit(AgentEventPayload::ToolFrontendCall {
-            tool_call_id: id.clone(),
-            tool_name: name.to_string(),
-            args: args.clone(),
-        });
-
-        let token = self.token.clone();
-        let waited = tokio::select! {
-            biased;
-            _ = token.cancelled() => None,
-            r = tokio::time::timeout(Duration::from_secs(frontend::FRONTEND_TOOL_TIMEOUT_SECS), rx) => Some(r),
-        };
-        self.inner.frontend_waiters.lock().unwrap().remove(&key);
-
-        let outcome = match waited {
-            None => {
-                let msg = "The run was cancelled before the app answered.".to_string();
-                return Err(self.fail_tool(
-                    &id,
-                    ToolFailureKind::Cancelled,
-                    msg.clone(),
-                    ToolExecutionError::cancelled(msg),
-                ));
-            }
-            Some(Err(_)) | Some(Ok(Err(_))) => {
-                let msg = "The app did not respond to this interface action in time.".to_string();
-                return Err(self.fail_tool(&id, ToolFailureKind::Error, msg.clone(), ToolExecutionError::timeout(msg)));
-            }
-            Some(Ok(Ok(outcome))) => outcome,
-        };
-
-        let (run, tcid, tname, ok) = (self.run_id.clone(), id.clone(), name.to_string(), outcome.ok);
-        let recorded = self
-            .db
-            .call(move |c| {
-                audit::log(
-                    c,
-                    if ok { "frontend_tool.completed" } else { "frontend_tool.failed" },
-                    Some(&run),
-                    Some(&tcid),
-                    json!({ "tool": tname }),
-                )
-            })
-            .await;
-        action_guard.0 = None;
-        recorded.map_err(|e| self.persistence_failed(e, true))?;
-
-        let result = if outcome.ok {
-            let value = frontend::bound_result(outcome.value.unwrap_or_else(|| json!({ "ok": true })));
-            self.set_tool_result(&id, value.clone(), false);
-            self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
-            Ok(ToolOutput::json(value))
-        } else {
-            let msg: String = outcome.error.unwrap_or_else(|| "The action failed.".into()).chars().take(500).collect();
-            Err(self.fail_tool(&id, ToolFailureKind::Error, msg.clone(), ToolExecutionError::other(msg)))
-        };
-        self.checkpoint().await?;
-        result
-    }
-}
-
-fn classify(e: &ToolError) -> (ToolFailureKind, ToolExecutionError) {
-    let msg = e.to_string();
-    match e {
-        ToolError::Denied(_) => (ToolFailureKind::Denied, ToolExecutionError::permission_denied(msg)),
-        ToolError::InvalidArgs(_) => (ToolFailureKind::Error, ToolExecutionError::invalid_args(msg)),
-        ToolError::Failed(_) => (ToolFailureKind::Error, ToolExecutionError::other(msg)),
-        ToolError::Cancelled => (ToolFailureKind::Cancelled, ToolExecutionError::cancelled(msg)),
-    }
-}
-
-fn approval_error_text(e: &ApprovalError) -> String {
-    format!("The approval could not be used: {e}. The action was not performed.")
-}
-
-/// Tells the run which tool call Rig is about to dispatch, so the tool body (which only receives
-/// the call's arguments) can correlate its events with the model's call id. Tools run one at a
-/// time, so a single slot is enough.
+/// Binds Rig's exact served effect to its originating tool call before dispatch.
 struct RunHook {
     shared: Arc<RunShared>,
+    rig_calls: Arc<RigCallMap>,
     original_history: usize,
     original_omitted: usize,
     fixed_tokens: u64,
@@ -2185,6 +2052,7 @@ impl AgentHook for RunHook {
                     context_window: self.capacity,
                     fallback: self.fallback,
                     omitted_messages: self.original_omitted + omitted,
+                    runtime_notice: None,
                 });
                 CompletionCallAction::patch(RequestPatch::new().history(history).max_tokens(self.output))
             }
@@ -2195,9 +2063,16 @@ impl AgentHook for RunHook {
         }
     }
     async fn on_dispatch(&self, _ctx: &HookContext, event: DispatchEvent<'_>) -> DispatchAction {
-        if event.tool_name().is_some() {
-            if let Some(call_id) = event.call_id {
-                self.shared.state.lock().unwrap().current_call = Some(call_id.wire().into_owned());
+        if let EffectKind::ToolCall { name, args } = event.kind {
+            let result = event
+                .call_id
+                .ok_or_else(|| "Missing originating tool call ID".to_string())
+                .and_then(|call| self.rig_calls.record(event.id, &call.wire(), name, args));
+            if let Err(error) = result {
+                return DispatchAction::Deny(rig_core::error::ErrorReport::new(
+                    rig_core::error::ErrorKind::Other,
+                    error,
+                ));
             }
         }
         DispatchAction::Proceed
@@ -2214,12 +2089,25 @@ enum Outcome {
     Failed(AppError),
 }
 
+enum RunDriver {
+    Rig,
+    Pi(Vec<MessagePart>),
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    Prime(prime::PrimePreviewConfig),
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    InstalledPrime,
+}
+
 enum Attempt {
     Done(Outcome),
     Failed(AppError),
 }
 
 struct RunTask {
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    prime_provider_route: String,
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    prime_prompt_context: prime::PromptContext,
     summarized_messages: usize,
     reasoning: Option<String>,
     allowed_tools: Option<Vec<String>>,
@@ -2334,6 +2222,7 @@ impl RunTask {
                     context_window: capacity,
                     fallback: self.budget_capacity().1,
                     omitted_messages: omitted,
+                    runtime_notice: None,
                 });
                 return Ok(());
             }
@@ -2346,6 +2235,13 @@ impl RunTask {
     }
 
     async fn prepare_visual_context(&mut self) -> AppResult<()> {
+        self.prepare_visual_context_with(None).await
+    }
+
+    async fn prepare_visual_context_with(
+        &mut self,
+        owned: Option<&dyn crate::vision::ObservationProvider>,
+    ) -> AppResult<()> {
         use crate::storage::assets;
         let native = crate::vision::native_images(&self.shared.provider, &self.shared.model_name);
         let db = self.shared.db.clone();
@@ -2442,7 +2338,11 @@ impl RunTask {
                 continue;
             }
             let (key, model) = configuration.unwrap();
-            let text = crate::vision::describe_inputs(&key, &model, images, &self.shared.token).await?;
+            let text = if let Some(owned) = owned {
+                owned.describe(&key, &model, images, &self.shared.token).await?
+            } else {
+                crate::vision::describe_inputs(&key, &model, images, &self.shared.token).await?
+            };
             if self.shared.token.is_cancelled() {
                 return Err(AppError::InvalidInput("Vision cancelled.".into()));
             }
@@ -2500,6 +2400,7 @@ impl RunTask {
             context_window: capacity,
             fallback,
             omitted_messages: self.summarized_messages,
+            runtime_notice: None,
         });
         let estimate = match context_budget::bounded_for_model(
             &self.history,
@@ -2637,20 +2538,26 @@ impl RunTask {
         });
         tools
     }
-    fn build_tools(&self) -> Vec<DynamicTool> {
+    fn build_tools(&self, rig_calls: &Arc<RigCallMap>) -> Vec<DynamicTool> {
         let available = &self.registered_tools;
         let native = available.iter().filter_map(|tool| {
             let spec = tool.spec();
             let name = ToolName::new(tool.name().to_string()).ok()?;
             let description = tool.description().to_string();
             let (shared, tool, tool_name) = (self.shared.clone(), tool.clone(), tool.name().to_string());
-            Some(DynamicTool::new_with_context(name, description, spec.input_schema.clone(), move |_ctx, args| {
+            let rig_calls = rig_calls.clone();
+            Some(DynamicTool::new_with_context(name, description, spec.input_schema.clone(), move |ctx, args| {
                 let (shared, tool, tool_name) = (shared.clone(), tool.clone(), tool_name.clone());
-                let result = shared.start_native_tool(tool, tool_name, args);
+                let result = rig_calls
+                    .from_context(ctx, &tool_name, &args)
+                    .map(|id| shared.start_native_tool(id, tool, tool_name, args));
                 Box::pin(async move {
                     result
+                        .map_err(ToolExecutionError::from)?
                         .await
-                        .unwrap_or_else(|_| Err(ToolExecutionError::other("Native tool task ended unexpectedly")))
+                        .unwrap_or_else(|_| Err(BrokerError::other("Native tool task ended unexpectedly")))
+                        .map(ToolOutput::json)
+                        .map_err(ToolExecutionError::from)
                 })
             }))
         });
@@ -2658,13 +2565,22 @@ impl RunTask {
         let interface = self.frontend_tools.iter().filter_map(|spec| {
             let name = ToolName::new(spec.name.clone()).ok()?;
             let (shared, tool_name) = (self.shared.clone(), spec.name.clone());
+            let rig_calls = rig_calls.clone();
             Some(DynamicTool::new_with_context(
                 name,
                 spec.description.clone(),
                 spec.parameters.clone(),
-                move |_ctx, args| {
+                move |ctx, args| {
                     let (shared, tool_name) = (shared.clone(), tool_name.clone());
-                    Box::pin(async move { shared.run_frontend_tool(&tool_name, args).await })
+                    let id = rig_calls.from_context(ctx, &tool_name, &args);
+                    Box::pin(async move {
+                        let id = id.map_err(ToolExecutionError::from)?;
+                        shared
+                            .run_frontend_tool(&id, &tool_name, args)
+                            .await
+                            .map(ToolOutput::json)
+                            .map_err(ToolExecutionError::from)
+                    })
                 },
             ))
         });
@@ -2693,7 +2609,8 @@ impl RunTask {
         if let Some(m) = self.settings.max_output_tokens {
             builder = builder.max_tokens(u64::from(m));
         }
-        let agent = builder.dynamic_tools(self.build_tools()).build();
+        let rig_calls = Arc::new(RigCallMap::default());
+        let agent = builder.dynamic_tools(self.build_tools(&rig_calls)).build();
         let mut stream = agent
             .prompt(self.prompt.clone())
             .history(self.history.clone())
@@ -2702,6 +2619,7 @@ impl RunTask {
             .max_invalid_tool_call_retries(2)
             .add_hook(RunHook {
                 shared: s.clone(),
+                rig_calls,
                 original_history: self.history.len(),
                 original_omitted: self.summarized_messages,
                 fixed_tokens: self.fixed_tokens(),
@@ -2808,10 +2726,25 @@ impl RunTask {
     }
 
     async fn finish(&self, outcome: Outcome) {
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        self.finish_inner(outcome, None).await;
+        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        self.finish_inner(outcome).await;
+    }
+
+    async fn finish_inner(
+        &self,
+        outcome: Outcome,
+        #[cfg(all(windows, feature = "prime-runtime-preview"))] mut prime: Option<prime::PrimeFinalization>,
+    ) {
         let s = &self.shared;
         s.token.cancel();
         s.inner.approvals.cancel_run(&s.run_id);
         s.drain_native_work().await;
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        if let Some(prime) = prime.as_mut().filter(|prime| prime.execution_drained) {
+            prime.capture_coding(&s.db, &s.run_id).await;
+        }
         let persistence_error = s.persistence_error.lock().unwrap().clone();
         let outcome = persistence_error.map_or(outcome, |e| Outcome::Failed(AppError::Database(e)));
 
@@ -2846,13 +2779,54 @@ impl RunTask {
         };
 
         let msg = s.assistant_message(status, stop_reason, error.clone());
+        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        let coding_execution_drained = false;
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let coding_execution_drained =
+            prime.as_ref().is_some_and(|prime| prime.execution_drained && !prime.coding_state_failed);
+        #[cfg(not(all(windows, feature = "prime-runtime-preview")))]
+        let coding_state = None;
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        let coding_state = prime.as_ref().and_then(|prime| prime.coding_state.clone());
         let pending = PendingSave {
             result: UnsavedRun { run_id: s.run_id.clone(), message: msg, error: String::new() },
             run_status: run_status.into(),
             user_text: self.user_text.clone(),
+            coding_execution_drained,
+            coding_state,
         };
         let saved = retain_final(&s.inner, pending).await;
         let failed_save = saved.is_err();
+        #[cfg(all(windows, feature = "prime-runtime-preview"))]
+        if let Some(prime) = prime {
+            let runtime = prime.runtime.clone();
+            let notice =
+                prime.after_save(!failed_save, status == MessageStatus::Complete && run_status == "completed").await;
+            if let Some(mut runtime) = runtime {
+                runtime.phase = if failed_save {
+                    crate::agent::events::RuntimePhase::Unsaved
+                } else {
+                    match &outcome {
+                        Outcome::Completed { .. } if status == MessageStatus::Complete => {
+                            crate::agent::events::RuntimePhase::Completed
+                        }
+                        Outcome::Completed { .. } => crate::agent::events::RuntimePhase::Incomplete,
+                        Outcome::Cancelled => crate::agent::events::RuntimePhase::Cancelled,
+                        Outcome::Failed(_) => crate::agent::events::RuntimePhase::Failed,
+                    }
+                };
+                s.emit(AgentEventPayload::RuntimeUpdated { runtime });
+            }
+            if !failed_save {
+                let (context_window, fallback) = self.budget_capacity();
+                s.emit(AgentEventPayload::ContextUpdated {
+                    context_window,
+                    fallback,
+                    omitted_messages: 0,
+                    runtime_notice: notice,
+                });
+            }
+        }
         let title = match saved {
             Ok(title) => title,
             Err(_) => {

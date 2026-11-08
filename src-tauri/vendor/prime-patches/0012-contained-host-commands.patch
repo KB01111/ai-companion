@@ -1,0 +1,627 @@
+--- a/crates/pa-core/src/autonomous/gates.rs
++++ b/crates/pa-core/src/autonomous/gates.rs
+@@ -7,8 +7,8 @@
+ use sha2::{Digest, Sha256};
+ 
+ use super::{
+-    now_millis, AgentAutonomousGateFailure, AutonomousDecision, AutonomousDecisionReason,
+-    AutonomousGateResult, AutonomousLimitReason, AutonomousRuntimeState, GitWorktreeSnapshot,
++    AgentAutonomousGateFailure, AutonomousDecision, AutonomousDecisionReason, AutonomousGateResult,
++    AutonomousLimitReason, AutonomousRuntimeState, GitWorktreeSnapshot, now_millis,
+ };
+ 
+ /// Output cap for gate results surfaced in continuation text.
+@@ -40,27 +40,77 @@
+ }
+ 
+ /// The product runner: the platform-selected shell in the session cwd.
+-#[derive(Debug, Clone)]
++#[derive(Clone)]
+ pub struct ShellGateRunner {
++    host: Option<std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
+     cwd: PathBuf,
+ }
+ 
+ impl ShellGateRunner {
+     pub fn new(cwd: impl Into<PathBuf>) -> Self {
+-        Self { cwd: cwd.into() }
+-    }
+-}
+-
++        Self {
++            cwd: cwd.into(),
++            host: None,
++        }
++    }
++}
++
++impl ShellGateRunner {
++    pub fn with_host_runner(
++        cwd: impl Into<PathBuf>,
++        host: std::sync::Arc<dyn crate::host_commands::HostCommandRunner>,
++    ) -> Self {
++        Self {
++            cwd: cwd.into(),
++            host: Some(host),
++        }
++    }
++}
++impl std::fmt::Debug for ShellGateRunner {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("ShellGateRunner")
++            .field("cwd", &self.cwd)
++            .field("host", &self.host.is_some())
++            .finish()
++    }
++}
+ impl GateCommandRunner for ShellGateRunner {
+     fn run_gate(&self, command: &str, timeout_ms: u64) -> GateRunFuture<'_> {
+         let command = command.to_string();
+         let cwd = self.cwd.clone();
+-        Box::pin(async move { run_gate_command(&command, &cwd, timeout_ms).await })
++        let host = self.host.clone();
++        Box::pin(async move {
++            if let Some(host) = host {
++                let output = host
++                    .run(crate::host_commands::HostCommandRequest {
++                        command: crate::host_commands::ManagedCommand::PowerShell { command },
++                        cwd,
++                        timeout_ms,
++                    })
++                    .await?;
++                Ok(ChildProcessResult {
++                    status: output.status,
++                    stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
++                    stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
++                    error: output.error,
++                    timed_out: output.timed_out,
++                    output_truncated: output.output_truncated,
++                })
++            } else {
++                run_gate_command(&command, &cwd, timeout_ms).await
++            }
++        })
+     }
+ 
+     fn capture_snapshot(&self) -> SnapshotFuture<'_> {
+         let cwd = self.cwd.clone();
+-        Box::pin(async move { capture_git_worktree_snapshot(&cwd).await })
++        let host = self.host.clone();
++        Box::pin(async move {
++            match host {
++                Some(host) => host.capture_snapshot(&cwd).await.ok().flatten(),
++                None => capture_git_worktree_snapshot(&cwd).await,
++            }
++        })
+     }
+ }
+ 
+@@ -274,6 +324,12 @@
+ 
+ /// Snapshot the git worktree state: porcelain status, the HEAD diff, and a content
+ /// hash of untracked files. `None` when any capture step fails.
++#[cfg(feature = "embedded-host")]
++pub async fn capture_git_worktree_snapshot(_cwd: &Path) -> Option<GitWorktreeSnapshot> {
++    None
++}
++
++#[cfg(not(feature = "embedded-host"))]
+ pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnapshot> {
+     if !cwd.is_dir() {
+         return None;
+@@ -316,6 +372,7 @@
+ }
+ 
+ /// One git invocation: `None` on any non-zero exit, timeout, or truncation.
++#[cfg(not(feature = "embedded-host"))]
+ async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<String> {
+     let mut args: Vec<String> = prefix
+         .iter()
+@@ -394,6 +451,7 @@
+ 
+ /// Run a child process with a timeout, draining both output pipes
+ /// concurrently (a chatty command cannot wedge the wait on a full pipe).
++#[cfg(not(feature = "embedded-host"))]
+ async fn run_child_process(
+     program: &str,
+     args: &[String],
+@@ -446,6 +504,15 @@
+ }
+ 
+ /// Run a shell gate command with the configured timeout and output caps.
++#[cfg(feature = "embedded-host")]
++pub async fn run_gate_command(
++    _command: &str,
++    _cwd: &Path,
++    _timeout_ms: u64,
++) -> anyhow::Result<ChildProcessResult> {
++    anyhow::bail!("Embedded Prime requires a host command runner")
++}
++#[cfg(not(feature = "embedded-host"))]
+ pub async fn run_gate_command(
+     command: &str,
+     cwd: &Path,
+@@ -494,8 +561,8 @@
+ mod tests {
+     use super::*;
+     use crate::autonomous::{
+-        create_autonomous_runtime_state, AgentAutonomousConfig, AgentAutonomousGateConfig,
+-        AutonomousDecisionReason,
++        AgentAutonomousConfig, AgentAutonomousGateConfig, AutonomousDecisionReason,
++        create_autonomous_runtime_state,
+     };
+     use pa_types::ai::StopReason;
+ 
+@@ -642,15 +709,18 @@
+             failure.exit_text,
+             "not rerun: workspace unchanged since previous failed gate"
+         );
+-        assert!(failure
+-            .output
+-            .starts_with("The autonomous gate was not rerun"));
++        assert!(
++            failure
++                .output
++                .starts_with("The autonomous gate was not rerun")
++        );
+         let exhausted =
+             should_autonomously_continue(&mut state, Some(StopReason::Stop), &runner).await;
+         assert!(!exhausted.should_continue);
+         assert_eq!(exhausted.reason, AutonomousDecisionReason::LimitReached);
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     #[tokio::test]
+     async fn shell_runner_runs_gates_and_snapshots() {
+         let dir = tempfile::TempDir::new().unwrap();
+@@ -671,6 +741,7 @@
+         assert!(runner.capture_snapshot().await.is_none());
+     }
+ 
++    #[cfg(not(feature = "embedded-host"))]
+     #[tokio::test]
+     async fn shell_runner_snapshot_tracks_workspace_changes() {
+         let dir = tempfile::TempDir::new().unwrap();
+--- /dev/null
++++ b/crates/pa-core/src/host_commands.rs
+@@ -0,0 +1,147 @@
++//! Execution-owned host command boundary. Requests carry data, never executable paths,
++//! environment values, credentials or permission grants.
++use crate::kernel::process::ProcessFuture;
++use serde::{Deserialize, Serialize};
++use std::{
++    path::{Path, PathBuf},
++    sync::Arc,
++};
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++pub enum ManagedExecutable {
++    Python,
++    PowerShell,
++    Git,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(tag = "kind")]
++pub enum ManagedCommand {
++    PowerShell {
++        command: String,
++    },
++    Git {
++        args: Vec<String>,
++    },
++    Probe {
++        program: ManagedExecutable,
++        args: Vec<String>,
++    },
++    /// Composite file/Git evidence requires the host's separate state-inspection grant.
++    GitSnapshot,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++pub struct HostCommandRequest {
++    pub command: ManagedCommand,
++    pub cwd: PathBuf,
++    pub timeout_ms: u64,
++}
++
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct HostCommandOutput {
++    pub status: Option<i32>,
++    pub stdout: Vec<u8>,
++    pub stderr: Vec<u8>,
++    pub timed_out: bool,
++    pub output_truncated: bool,
++    pub error: Option<String>,
++}
++
++pub trait HostCommandRunner: Send + Sync {
++    fn run(&self, request: HostCommandRequest) -> ProcessFuture<HostCommandOutput>;
++    /// Snapshot/reducer authority is separate from command execution authority.
++    /// A missing grant produces no subprocess and no implicit state inspection.
++    fn capture_snapshot(
++        &self,
++        _cwd: &Path,
++    ) -> ProcessFuture<Option<crate::autonomous::GitWorktreeSnapshot>> {
++        Box::pin(async { Ok(None) })
++    }
++}
++
++/// Explicit executable probes use the same admission path as arbitrary commands.
++pub async fn probe_managed_executable(
++    runner: Option<&Arc<dyn HostCommandRunner>>,
++    program: ManagedExecutable,
++    args: Vec<String>,
++    cwd: &Path,
++    timeout_ms: u64,
++) -> anyhow::Result<HostCommandOutput> {
++    let runner =
++        runner.ok_or_else(|| anyhow::anyhow!("Embedded Prime requires a host command runner"))?;
++    runner
++        .run(HostCommandRequest {
++            command: ManagedCommand::Probe { program, args },
++            cwd: cwd.into(),
++            timeout_ms,
++        })
++        .await
++}
++
++#[cfg(all(test, feature = "embedded-host"))]
++mod tests {
++    use super::*;
++    use crate::autonomous::{GateCommandRunner, ShellGateRunner};
++    #[tokio::test]
++    async fn contained_command_legacy_paths_require_host_injection() {
++        let error = ShellGateRunner::new("unused-private")
++            .run_gate("must-not-run", 1)
++            .await
++            .unwrap_err();
++        assert!(error.to_string().contains("requires a host command runner"));
++        assert!(
++            probe_managed_executable(
++                None,
++                ManagedExecutable::Git,
++                vec!["--version".into()],
++                Path::new("unused"),
++                1
++            )
++            .await
++            .is_err()
++        );
++        assert!(
++            ShellGateRunner::new("unused-private")
++                .capture_snapshot()
++                .await
++                .is_none()
++        );
++    }
++    struct Fixture(std::sync::Mutex<Vec<HostCommandRequest>>);
++    impl HostCommandRunner for Fixture {
++        fn run(&self, request: HostCommandRequest) -> ProcessFuture<HostCommandOutput> {
++            self.0.lock().unwrap().push(request);
++            Box::pin(async {
++                Ok(HostCommandOutput {
++                    status: Some(7),
++                    stdout: b"actual partial\0".to_vec(),
++                    stderr: b"failure".to_vec(),
++                    ..Default::default()
++                })
++            })
++        }
++    }
++    #[tokio::test]
++    async fn contained_command_gate_and_probe_use_same_explicit_runner() {
++        let fixture = Arc::new(Fixture(Default::default()));
++        let host: Arc<dyn HostCommandRunner> = fixture.clone();
++        let result = ShellGateRunner::with_host_runner("private", host.clone())
++            .run_gate("Write-Output exact", 50)
++            .await
++            .unwrap();
++        assert_eq!(result.status, Some(7));
++        assert_eq!(result.stdout, "actual partial\0");
++        let probe = probe_managed_executable(
++            Some(&host),
++            ManagedExecutable::Python,
++            vec!["--version".into()],
++            Path::new("private"),
++            10,
++        )
++        .await
++        .unwrap();
++        assert_eq!(probe.status, Some(7));
++        assert_eq!(fixture.0.lock().unwrap().len(), 2);
++    }
++}
+--- a/crates/pa-core/src/lib.rs
++++ b/crates/pa-core/src/lib.rs
+@@ -51,6 +51,7 @@
+ pub mod cron;
+ pub mod export_html;
+ pub mod goals;
++pub mod host_commands;
+ pub mod kernel;
+ pub mod mcp;
+ pub mod models;
+--- a/crates/pa-core/src/packages/process.rs
++++ b/crates/pa-core/src/packages/process.rs
+@@ -11,6 +11,7 @@
+ const POLL_INTERVAL: Duration = Duration::from_millis(50);
+ 
+ /// Run a command with inherited stdio, failing on a non-zero exit.
++#[cfg(not(feature = "embedded-host"))]
+ pub fn run_command(
+     program: &str,
+     args: &[&str],
+@@ -35,6 +36,7 @@
+ }
+ 
+ /// Run a command capturing stdout/stderr, trimmed like the TS capture helper.
++#[cfg(not(feature = "embedded-host"))]
+ pub fn run_command_capture(
+     program: &str,
+     args: &[&str],
+@@ -119,7 +121,7 @@
+         .map_or_else(|| "unknown".to_string(), |signal| signal.to_string())
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, not(feature = "embedded-host")))]
+ mod tests {
+     use super::*;
+ 
+@@ -143,3 +145,41 @@
+         assert_eq!(error.to_string(), "sleep 5 timed out after 200ms");
+     }
+ }
++
++#[cfg(feature = "embedded-host")]
++pub fn run_command(
++    _program: &str,
++    _args: &[&str],
++    _cwd: Option<&std::path::Path>,
++) -> anyhow::Result<()> {
++    anyhow::bail!("Embedded package commands require an explicit contained host action")
++}
++#[cfg(feature = "embedded-host")]
++pub fn run_command_capture(
++    _program: &str,
++    _args: &[&str],
++    _cwd: Option<&std::path::Path>,
++    _timeout: Option<Duration>,
++    _env: &[(&str, &str)],
++) -> anyhow::Result<String> {
++    anyhow::bail!("Embedded executable probes require an explicit contained host action")
++}
++
++#[cfg(all(test, feature = "embedded-host"))]
++mod embedded_host_tests {
++    #[test]
++    fn contained_command_package_probes_do_not_fall_back_to_ambient_processes() {
++        assert!(
++            super::run_command("must-not-run", &[], None)
++                .unwrap_err()
++                .to_string()
++                .contains("explicit contained host action")
++        );
++        assert!(
++            super::run_command_capture("must-not-run", &[], None, None, &[])
++                .unwrap_err()
++                .to_string()
++                .contains("explicit contained host action")
++        );
++    }
++}
+--- a/crates/pa-core/src/workspace_snapshot/git.rs
++++ b/crates/pa-core/src/workspace_snapshot/git.rs
+@@ -58,7 +58,16 @@
+     dir: &Path,
+     timeout_ms: u64,
+ ) -> Result<PathBuf, SnapshotError> {
+-    let output = run_git(&["rev-parse", "--show-toplevel"], dir, timeout_ms).await?;
++    resolve_worktree_root_with_runner(dir, timeout_ms, None).await
++}
++
++pub(crate) async fn resolve_worktree_root_with_runner(
++    dir: &Path,
++    timeout_ms: u64,
++    host: Option<&std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
++) -> Result<PathBuf, SnapshotError> {
++    let output =
++        run_git_with_runner(&["rev-parse", "--show-toplevel"], dir, timeout_ms, host).await?;
+     let top = String::from_utf8(output)
+         .map_err(|error| SnapshotError::Git {
+             detail: format!("git rev-parse output is not UTF-8: {error}"),
+@@ -79,7 +88,15 @@
+     root: &Path,
+     timeout_ms: u64,
+ ) -> Result<GitStatus, SnapshotError> {
+-    let output = run_git(
++    read_worktree_status_with_runner(root, timeout_ms, None).await
++}
++
++pub(crate) async fn read_worktree_status_with_runner(
++    root: &Path,
++    timeout_ms: u64,
++    host: Option<&std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
++) -> Result<GitStatus, SnapshotError> {
++    let output = run_git_with_runner(
+         &[
+             "--no-optional-locks",
+             "status",
+@@ -91,6 +108,7 @@
+         ],
+         root,
+         timeout_ms,
++        host,
+     )
+     .await?;
+     parse_status(&output)
+@@ -108,6 +126,7 @@
+ /// or index than `cwd` (`GIT_DIR`/`GIT_WORK_TREE` select the tree the manifest
+ /// claims to describe), so they are scrubbed and the snapshot's git view
+ /// is always `cwd`'s own.
++#[cfg(not(feature = "embedded-host"))]
+ pub(super) fn git_command(args: &[&str], cwd: &Path) -> tokio::process::Command {
+     const GIT_SELECTION_VARS: [&str; 7] = [
+         "GIT_DIR",
+@@ -127,6 +146,57 @@
+ }
+ 
+ async fn run_git(args: &[&str], cwd: &Path, timeout_ms: u64) -> Result<Vec<u8>, SnapshotError> {
++    run_git_with_runner(args, cwd, timeout_ms, None).await
++}
++async fn run_git_with_runner(
++    args: &[&str],
++    cwd: &Path,
++    timeout_ms: u64,
++    host: Option<&std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
++) -> Result<Vec<u8>, SnapshotError> {
++    if let Some(host) = host {
++        let output = host
++            .run(crate::host_commands::HostCommandRequest {
++                command: crate::host_commands::ManagedCommand::Git {
++                    args: args.iter().map(|arg| (*arg).into()).collect(),
++                },
++                cwd: cwd.into(),
++                timeout_ms,
++            })
++            .await
++            .map_err(|error| SnapshotError::Git {
++                detail: error.to_string(),
++            })?;
++        if output.status != Some(0)
++            || output.timed_out
++            || output.output_truncated
++            || output.error.is_some()
++        {
++            return Err(SnapshotError::Git {
++                detail: output.error.unwrap_or_else(|| {
++                    "Contained Git failed, timed out or exceeded its output limit".into()
++                }),
++            });
++        }
++        return Ok(output.stdout);
++    }
++    #[cfg(feature = "embedded-host")]
++    {
++        Err(SnapshotError::Git {
++            detail: "Embedded Prime requires a host command runner".into(),
++        })
++    }
++    #[cfg(not(feature = "embedded-host"))]
++    {
++        run_git_standalone(args, cwd, timeout_ms).await
++    }
++}
++#[cfg(not(feature = "embedded-host"))]
++async fn run_git_standalone(
++    args: &[&str],
++    cwd: &Path,
++    timeout_ms: u64,
++) -> Result<Vec<u8>, SnapshotError> {
+     let mut command = git_command(args, cwd);
+     let mut child = command
+         .stdin(std::process::Stdio::null())
+@@ -247,8 +317,18 @@
+     commit: &str,
+     timeout_ms: u64,
+ ) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
+-    let output = run_git(&["ls-tree", "-r", "-z", commit], root, timeout_ms).await?;
+-    let index = run_git(&["ls-files", "-t", "-z"], root, timeout_ms).await?;
++    read_head_tree_with_runner(root, commit, timeout_ms, None).await
++}
++
++pub(crate) async fn read_head_tree_with_runner(
++    root: &Path,
++    commit: &str,
++    timeout_ms: u64,
++    host: Option<&std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
++) -> Result<Vec<HeadTreeEntry>, SnapshotError> {
++    let output =
++        run_git_with_runner(&["ls-tree", "-r", "-z", commit], root, timeout_ms, host).await?;
++    let index = run_git_with_runner(&["ls-files", "-t", "-z"], root, timeout_ms, host).await?;
+     let text = String::from_utf8(index).map_err(|_| SnapshotError::MalformedStatus {
+         detail: "ls-files output is not UTF-8".to_string(),
+     })?;
+--- a/crates/pa-core/src/workspace_snapshot/mod.rs
++++ b/crates/pa-core/src/workspace_snapshot/mod.rs
+@@ -25,7 +25,7 @@
+ 
+ mod git;
+ mod manifest;
+-#[cfg(test)]
++#[cfg(all(test, not(feature = "embedded-host")))]
+ mod tests;
+ mod verify;
+ 
+@@ -40,7 +40,7 @@
+ 
+ use git::{GitStatus, HeadTreeEntry, StatusEntry};
+ use manifest::{
+-    is_safe_relative_path, symlink_target_stays_inside, BLOBS_DIR, MANIFEST_FILE, MANIFEST_VERSION,
++    BLOBS_DIR, MANIFEST_FILE, MANIFEST_VERSION, is_safe_relative_path, symlink_target_stays_inside,
+ };
+ 
+ /// The hex length of a SHA-256 git object id (the alternate object
+@@ -201,12 +201,29 @@
+     baseline_mode: BaselineMode,
+     limits: &SnapshotLimits,
+ ) -> Result<WorkspaceSnapshot, SnapshotError> {
++    create_workspace_snapshot_with_runner(root, staging_dir, baseline_mode, limits, None).await
++}
++
++pub async fn create_workspace_snapshot_with_runner(
++    root: &Path,
++    staging_dir: &Path,
++    baseline_mode: BaselineMode,
++    limits: &SnapshotLimits,
++    host: Option<&std::sync::Arc<dyn crate::host_commands::HostCommandRunner>>,
++) -> Result<WorkspaceSnapshot, SnapshotError> {
++    if cfg!(feature = "embedded-host") && host.is_none() {
++        return Err(SnapshotError::Git {
++            detail: "Embedded Prime requires a host command runner".into(),
++        });
++    }
+     if !cfg!(unix) {
+         return Err(SnapshotError::UnsupportedPlatform);
+     }
+-    let worktree_root = git::resolve_worktree_root(root, limits.git_timeout_ms).await?;
++    let worktree_root =
++        git::resolve_worktree_root_with_runner(root, limits.git_timeout_ms, host).await?;
+     prepare_staging_dir(staging_dir, &worktree_root)?;
+-    let status = git::read_worktree_status(&worktree_root, limits.git_timeout_ms).await?;
++    let status =
++        git::read_worktree_status_with_runner(&worktree_root, limits.git_timeout_ms, host).await?;
+     // Baseline, in the mode the caller chose. An unborn repository has
+     // no commits and no tracked paths to restore - its delta already is
+     // the whole worktree - so it stages no baseline and the manifest
+@@ -220,7 +237,8 @@
+         // and head commit all describe one revision, and any later
+         // worktree drift fails loudly per path instead.
+         (Some(commit), BaselineMode::HeadTree) => {
+-            git::read_head_tree(&worktree_root, commit, limits.git_timeout_ms).await?
++            git::read_head_tree_with_runner(&worktree_root, commit, limits.git_timeout_ms, host)
++                .await?
+         }
+     };
+     let manifest = build_manifest(
+@@ -449,7 +467,7 @@
+                                 "{:?} vanished from the worktree during capture",
+                                 tree_entry.path
+                             ),
+-                        })
++                        });
+                     }
+                 }
+             }
+@@ -539,8 +557,8 @@
+     max_bytes: usize,
+     classify_only: bool,
+ ) -> std::io::Result<OpenLeaf> {
+-    use nix::fcntl::{openat, AtFlags, OFlag};
+-    use nix::sys::stat::{fstat, fstatat, Mode, SFlag};
++    use nix::fcntl::{AtFlags, OFlag, openat};
++    use nix::sys::stat::{Mode, SFlag, fstat, fstatat};
+     let dir_flags = OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
+     let root = openat(None, root, dir_flags, Mode::empty()).map_err(io_from_errno)?;
+     let mut dir = FdGuard(root);

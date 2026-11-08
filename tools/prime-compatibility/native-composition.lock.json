@@ -1,0 +1,154 @@
+{
+  "git": {
+    "Git-COPYING.txt": {
+      "sha256": "454649ddc02b5cc098513cea28db6592b45ac0a906386287c4d48cf8dbde651c",
+      "size": 19125
+    },
+    "bin/git.exe": {
+      "sha256": "1e897342bcafba494bfeb30b3b1e46ce8540dc818a2e6ef25af66547d10cd3d7",
+      "size": 4086272
+    },
+    "bin/vcruntime140.dll": {
+      "sha256": "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7",
+      "size": 178616
+    },
+    "share/git-core/templates/description": {
+      "sha256": "5da18d80312f4d1c6ce2e48921920c140897a85f411f4c086519b4509857eb25",
+      "size": 74
+    },
+    "share/git-core/templates/hooks/applypatch-msg.sample": {
+      "sha256": "c50df4dbe016f3ed987df2959b0348b673e9b12b7333b510fa87133775c84779",
+      "size": 493
+    },
+    "share/git-core/templates/hooks/commit-msg.sample": {
+      "sha256": "c73de1968b8782cb6c190b6a9f1376e01f4d8582b7fa9c4e8256501763289490",
+      "size": 2046
+    },
+    "share/git-core/templates/hooks/fsmonitor-watchman.sample": {
+      "sha256": "c369bc62b34b4a4122fa97aca44af745d5251e5721b637085da16cdbe54cf692",
+      "size": 4779
+    },
+    "share/git-core/templates/hooks/post-update.sample": {
+      "sha256": "5452334df498f31dbbacc53852f1a227f2e524479c4db4f02a1e6e0d4af14603",
+      "size": 197
+    },
+    "share/git-core/templates/hooks/pre-applypatch.sample": {
+      "sha256": "6ea0a74b5470dce83e55c18dfabe5792f4b192cd66d3ecb4401195764b178b9c",
+      "size": 438
+    },
+    "share/git-core/templates/hooks/pre-commit.sample": {
+      "sha256": "a7dcb08cea344a374d79d080508b41711f2b2a7762454181fa82c9311889932b",
+      "size": 1698
+    },
+    "share/git-core/templates/hooks/pre-merge-commit.sample": {
+      "sha256": "a3fc8cd009e787434925c1de9a81925720ac499f12330e53617597e66789c85d",
+      "size": 429
+    },
+    "share/git-core/templates/hooks/pre-push.sample": {
+      "sha256": "ec67d95bc642bce5aca7fc8108b0839ec61faaeb23fb8e5c07bfc897c7994382",
+      "size": 1427
+    },
+    "share/git-core/templates/hooks/pre-rebase.sample": {
+      "sha256": "c1d1cf231affc219c141125a3635bd2d711d16345d487c2707f0ffd83679c128",
+      "size": 5067
+    },
+    "share/git-core/templates/hooks/pre-receive.sample": {
+      "sha256": "3ed09f30d587e657ec6cb8f7ba9deda706ff7b5fcbbedba315e2b7a204ac83c1",
+      "size": 568
+    },
+    "share/git-core/templates/hooks/prepare-commit-msg.sample": {
+      "sha256": "5ace12aeb706e6c738cce8fabf4de34371f2121669bc164f86f9ba606f78841d",
+      "size": 1534
+    },
+    "share/git-core/templates/hooks/push-to-checkout.sample": {
+      "sha256": "0e817de45c456436b78f798b33058ed8b143013780b36c554f910745f806887d",
+      "size": 2861
+    },
+    "share/git-core/templates/hooks/sendemail-validate.sample": {
+      "sha256": "bb4dd025e8ed6d8edd404e100315276558a75c92bd4b7ae9d83507a4c742df2f",
+      "size": 2385
+    },
+    "share/git-core/templates/hooks/update.sample": {
+      "sha256": "7ccb4e90cae284d4d8c8a0e800182ee0a29811c8c43ad6e48a8f90773f1a49a3",
+      "size": 3778
+    },
+    "share/git-core/templates/info/exclude": {
+      "sha256": "5d90cc320b758f9dfadb7368ae1344b4d43260feec5ab4f6e14396e7181b559b",
+      "size": 246
+    },
+    "zlib-LICENSE.txt": {
+      "sha256": "439c75ab12b340c5362b9d4b08ff05ec3a4d0eb7667a6fff49a9b16d8795c78e",
+      "size": 1024
+    }
+  },
+  "note": "Reviewed native composition candidate; changes require deliberate lock review and fresh MXC qualification. Adjacent target receipts cannot authorize bytes.",
+  "overlays": {
+    "Lib/_cffi_backend.cp313-win_amd64.pyd": {
+      "sha256": "d7f8ead7335b9dfa4cef57a050b1b545474666c443a5af48f863caef6fa89f0a",
+      "size": 178176
+    },
+    "Lib/cryptography/hazmat/bindings/_rust.pyd": {
+      "sha256": "bba98200beae0965bf02ca3a5e8fe7963d88e51ca8a4c2a0aadb618bc0baca1f",
+      "size": 4856832
+    },
+    "_ctypes.pyd": {
+      "sha256": "f18525ff92ca2061cbe147678770885be55be20a21b5f3ffc2df574774f8dce1",
+      "size": 136704
+    },
+    "libcrypto-3.dll": {
+      "sha256": "6538991180ffa86da2e83380c1bfdf9d07cf55714cb8a1ed9ca62835c84c55bb",
+      "size": 5431808
+    },
+    "libssl-3.dll": {
+      "sha256": "f321a49298ec767d0fc9ea0125048e0eb5d43580d4b5a086f7a8d216083a9d45",
+      "size": 1300992
+    },
+    "openssl-modules/legacy.dll": {
+      "sha256": "de578bddb2114e476843f574bd836f78cec388f768e12b64e181addff69b15c6",
+      "size": 159232
+    }
+  },
+  "pywin32": {
+    "_win32sysloader.pyd": {
+      "sha256": "ea964cd89b078860f2adbc26d96cb738ae84c575e286f1870c549ff2b962f5e1",
+      "size": 11264
+    },
+    "pywin32-LICENSE.txt": {
+      "sha256": "a74d826efb242db087b850348e20abbfd591b51e2081f2048735290913872924",
+      "size": 1541
+    },
+    "pywintypes.py": {
+      "sha256": "7d75c04bc69db49bcf69f58bf27fcdcd0942b326f8a21ed937530e31c2be4a41",
+      "size": 6328
+    },
+    "pywintypes313.dll": {
+      "sha256": "0c4ff9a7d364816f8de5b83a997efdb7cc6fb39119f5aa6796357b1df6fc16f4",
+      "size": 121344
+    },
+    "win32api.pyd": {
+      "sha256": "26c93e62bd7a6e7d1b17f73b4e36768b9200dda8e427bae688c30953d4b50751",
+      "size": 130560
+    },
+    "win32con.py": {
+      "sha256": "9f5fd728d5fde234a3d9c0bac893d77958efeb37864b4441ad28c0422a67dad6",
+      "size": 121438
+    },
+    "win32job.pyd": {
+      "sha256": "29b1d5855248464e2be277ea50a97014d9377ec5c8f3f24d892e161a044c46e7",
+      "size": 26624
+    },
+    "win32timezone.py": {
+      "sha256": "74b177e08a161bfb0ea8062e2602d32a48e9c13c94a71703a53fe727ce4de556",
+      "size": 42356
+    }
+  },
+  "sources": {
+    "cffi": "fd33e7700f0ebafe6f30bd5053f13327221b77a2",
+    "cpython": "64e080d38154391ff2d2caa1161c298bb7cd8f30",
+    "cryptography": "4dda5c7fe4ae71b8925f2551910a0ef959df9c7a",
+    "git": "2b8a3ab140826ac423c2845ef81d4c6ac4f7bf3c",
+    "openssl": "45e844fa2a14ec92d146bd8f5778ac130b6625fb",
+    "pywin32": "2a277cb5552756c2b4d42b524dc36d25e0bb6354",
+    "zlib": "99623ef7097352da7993ba614161fd6a311e046e"
+  }
+}

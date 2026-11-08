@@ -6,6 +6,19 @@ use crate::{
 };
 use tokio_util::sync::CancellationToken;
 
+/// A native run may supply its owned request policy for active attachment work.
+/// Credentials/model selection still come from the explicit capability settings.
+#[async_trait::async_trait]
+pub(crate) trait ObservationProvider: Send + Sync {
+    async fn describe(
+        &self,
+        key: &str,
+        model: &str,
+        images: Vec<(String, Vec<u8>)>,
+        cancel: &CancellationToken,
+    ) -> AppResult<String>;
+}
+
 async fn describe_at(key: &str, model: &str, png: &[u8], label: &str, endpoint: &str) -> AppResult<String> {
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD.encode(png);

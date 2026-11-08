@@ -1,5 +1,6 @@
 ﻿import { useAuiState } from "@assistant-ui/react";
 import { CaretDownIcon as ChevronDown } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { useAui } from "@assistant-ui/react";
 import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
@@ -23,7 +24,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 import { openSettings } from "@/features/window-controls/window-state";
-import { loadSettings, updateSettings, useSettings } from "@/features/settings/settings-store";
+import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import {
   PROVIDER_ORDER,
   providerMetadataRevision,
@@ -140,6 +141,7 @@ function PickerBody({
   conversationId: string | undefined;
   provider: ProviderId | null;
 }) {
+  const aui = useAui();
   const hasMessages = useAuiState((s) => s.thread.messages.length > 0);
   const conversation = useConversation(conversationId);
   const providers = useProviders();
@@ -165,31 +167,28 @@ function PickerBody({
     async (nextProvider: ProviderId, nextModel: string) => {
       setError(undefined);
       try {
-        if (conversationId) {
-          const updated = await api.setConversationModel(conversationId, nextProvider, nextModel, {
-            temperature: modelSettings?.temperature ?? null,
-            maxOutputTokens: modelSettings?.maxOutputTokens ?? null,
-            contextWindow:
-              conversation?.provider === nextProvider && conversation?.model === nextModel
-                ? (modelSettings?.contextWindow ?? null)
-                : null,
-            ...(conversation?.provider === nextProvider &&
-            conversation?.model === nextModel &&
-            modelSettings?.nativeAudio
-              ? { nativeAudio: modelSettings.nativeAudio }
-              : {}),
-          });
-          putConversation(updated);
-          await loadSettings(); // the backend remembers the choice for new conversations
-        } else {
-          await updateSettings({ defaultProvider: nextProvider, defaultModel: nextModel });
-        }
+        const owner = conversationId ?? (await aui.threadListItem().initialize()).remoteId;
+        const updated = await api.setConversationModel(owner, nextProvider, nextModel, {
+          temperature: modelSettings?.temperature ?? null,
+          maxOutputTokens: modelSettings?.maxOutputTokens ?? null,
+          contextWindow:
+            conversation?.provider === nextProvider && conversation?.model === nextModel
+              ? (modelSettings?.contextWindow ?? null)
+              : null,
+          ...(conversation?.provider === nextProvider &&
+          conversation?.model === nextModel &&
+          modelSettings?.nativeAudio
+            ? { nativeAudio: modelSettings.nativeAudio }
+            : {}),
+        });
+        putConversation(updated);
+        await loadSettings(); // the backend remembers the choice for new conversations
         openStore.set(false);
       } catch (e) {
         setError(errorMessage(e));
       }
     },
-    [conversationId, conversation, modelSettings],
+    [aui, conversationId, conversation, modelSettings],
   );
 
   const trimmed = typed.trim();

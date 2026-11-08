@@ -1,0 +1,260 @@
+import { $, browser, expect } from "@wdio/globals";
+import { execFile } from "node:child_process";
+import { readFile, readdir, mkdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { PUBLIC_FIXTURE_KEY } from "../mock-provider";
+import { PRIVATE_PREFERENCE, primeProvider } from "../prime-provider";
+
+const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
+const binary = join(
+  target,
+  process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug" ? "debug" : "release",
+  "helios-ai.exe",
+);
+const profile = process.env.HELIOS_AI_DATA_DIR!;
+const screenshots = resolve("src-tauri/target/prime-desktop-evidence");
+const input = () => $("textarea[aria-label='Message input']");
+const handles = new Map<string, string>();
+async function exec(file: string, args: string[]) {
+  return new Promise<string>((done, reject) =>
+    execFile(
+      file,
+      args,
+      { env: process.env, windowsHide: true, timeout: 30_000 },
+      (error, stdout) =>
+        error
+          ? reject(new Error("Owned acceptance helper failed", { cause: error }))
+          : done(stdout),
+    ),
+  );
+}
+async function helper(action: string) {
+  return exec(join(target, "debug/examples/seed-e2e-prime.exe"), [action]);
+}
+async function windows() {
+  handles.clear();
+  for (const handle of await browser.getWindowHandles()) {
+    await browser.switchToWindow(handle);
+    await browser.waitUntil(async () =>
+      Boolean(
+        await browser.execute(() =>
+          document.querySelector("[data-window-role]")?.getAttribute("data-window-role"),
+        ),
+      ),
+    );
+    handles.set(
+      await browser.execute(() =>
+        document.querySelector("[data-window-role]")!.getAttribute("data-window-role")!,
+      ),
+      handle,
+    );
+  }
+  expect([...handles.keys()].sort()).toEqual(["companion", "main"]);
+  await browser.switchToWindow(handles.get("main")!);
+  await exec(binary, []);
+}
+async function chat(title: string) {
+  await $("[data-slot='aui_thread-list-item-trigger']=" + title).click();
+  await input().waitForDisplayed();
+}
+async function send(text: string) {
+  await input().setValue(text);
+  await $("button[aria-label='Send message']").click();
+}
+async function answer(text: string) {
+  await browser.waitUntil(
+    async () =>
+      browser.execute(
+        (expected) =>
+          [...document.querySelectorAll("[data-role='assistant']")].some((element) =>
+            element.textContent?.includes(expected),
+          ),
+        text,
+      ),
+    { timeout: 120_000 },
+  );
+}
+async function finished() {
+  await browser.waitUntil(
+    async () => (await $("section[aria-label='Agent progress']").getText()).includes("Finished"),
+    { timeout: 120_000 },
+  );
+}
+async function context() {
+  await $("button[aria-label='Chat context']").click();
+  return $("[role='dialog']");
+}
+async function closeContext() {
+  await $("[role='dialog'] [data-slot='dialog-close']").click();
+}
+async function snapshot(name: string) {
+  await mkdir(screenshots, { recursive: true });
+  await browser.saveScreenshot(join(screenshots, name + ".png"));
+}
+async function privateFile(name: string) {
+  for (const workspace of await readdir(join(profile, "coding-workspaces"))) {
+    const path = join(profile, "coding-workspaces", workspace, "checkout", name);
+    try {
+      return { path, body: await readFile(path, "utf8") };
+    } catch {
+      /* A retained or preparing workspace has no such file. */
+    }
+  }
+  return undefined;
+}
+
+describe("Prime native acceptance in an isolated Windows profile", () => {
+  let fixture: Awaited<ReturnType<typeof primeProvider>>;
+  before(async () => {
+    fixture = await primeProvider();
+    await windows();
+    await $("button=Settings").click();
+    const settings = $("section[aria-label='Settings']");
+    await settings.$("[role='tab']=Providers").click();
+    let card = settings.$("section[aria-label='OpenAI']");
+    await card.$("summary").click();
+    await card.$("input[aria-label='OpenAI endpoint']").setValue(fixture.endpoint);
+    await card.$("details button=Save").click();
+    await expect($("span=Endpoint saved.")).toExist();
+    card = settings.$("section[aria-label='OpenAI']");
+    await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
+    await card.$("button=Save").click();
+    await expect(card).toHaveText(expect.stringContaining("Key saved"));
+    await $("button=Back to chat").click();
+  });
+  after(async () => {
+    await fixture?.close();
+  });
+
+  it("persists an explicitly approved Personal preference across restart and excludes it from Coding", async () => {
+    await chat("Prime Personal acceptance");
+    await expect($("select[aria-label='Profile']")).toHaveValue("personal");
+    let dialog = await context();
+    await dialog.$("label*=New memory").$("textarea").setValue(PRIVATE_PREFERENCE);
+    await dialog.$("label*=Memory scope").$("select").selectByAttribute("value", "global");
+    await dialog.$("button=Propose memory").click();
+    await dialog.$("button=Approve").click();
+    await expect(dialog.$("[role='group'][aria-label^='Memory ']")).toHaveText(
+      expect.stringContaining("approved"),
+    );
+    await closeContext();
+    await browser.reloadSession();
+    await windows();
+    await chat("Prime Personal acceptance");
+    await send("RECALL_PERSONAL: recall my approved preference");
+    await answer("PERSONAL_RECALL_OK");
+    await finished();
+    await snapshot("personal-recall");
+    await chat("Prime Coding acceptance");
+    await expect($("select[aria-label='Profile']")).toHaveValue("coding");
+    dialog = await context();
+    await dialog.$("button=Prepare private checkout").click();
+    await browser.waitUntil(async () => (await dialog.getText()).includes("Status: ready"), {
+      timeout: 120_000,
+    });
+    await expect(dialog).toHaveText(expect.stringContaining("Base revision:"));
+    await closeContext();
+    await send("RECALL_CODING: use only this profile's approved context");
+    await answer("CODING_ISOLATION_OK");
+    await finished();
+    expect(
+      fixture.requests
+        .filter((row) => row.prompt.includes("RECALL_CODING"))
+        .every((row) => !row.body.includes(PRIVATE_PREFERENCE)),
+    ).toBe(true);
+    await $("button*=Open companion").click();
+    await browser.switchToWindow(handles.get("companion")!);
+    const companionProfile = () => $("select[aria-label='Profile']");
+    await expect(companionProfile()).toHaveValue("personal");
+    await companionProfile().selectByAttribute("value", "coding");
+    await expect(companionProfile()).toHaveValue("coding");
+    await companionProfile().selectByAttribute("value", "personal");
+    await expect(companionProfile()).toHaveValue("personal");
+    await snapshot("companion-profile-selector");
+    await browser.switchToWindow(handles.get("main")!);
+    await expect($("select[aria-label='Profile']")).toHaveValue("coding");
+  });
+
+  it("edits the private committed checkout, runs the actual test in MXC, reviews and explicitly applies the patch", async () => {
+    await send("CODING_EDIT_TEST: change answer() to 42 and run test_value.py");
+    await answer("CODING_DONE");
+    await finished();
+    expect(
+      fixture.requests.some(
+        (row) =>
+          row.prompt.includes("CODING_EDIT_TEST") && row.toolResult.includes("CONTAINED_TEST_PASS"),
+      ),
+    ).toBe(true);
+    expect(await readFile(join(profile, "coding-source/value.py"), "utf8")).toContain("return 41");
+    const dialog = await context();
+    await dialog.$("button=Review changed files").click();
+    await expect(dialog.$("[aria-label='Exact patch review']")).toHaveText(
+      expect.stringContaining("return 42"),
+    );
+    await snapshot("coding-reviewed-diff");
+    await dialog.$("button=Apply reviewed patch to original repository").click();
+    await browser.waitUntil(
+      async () =>
+        (await readFile(join(profile, "coding-source/value.py"), "utf8")).includes("return 42"),
+      { timeout: 30_000 },
+    );
+    await closeContext();
+  });
+
+  it("stops the owned kernel and its shell descendants when the task is cancelled", async () => {
+    await send("CANCEL_DESCENDANTS: start the owned cancellation fixture");
+    await browser.waitUntil(async () => Boolean(await privateFile("owned-pids.json")), {
+      timeout: 120_000,
+    });
+    const pids = JSON.parse((await privateFile("owned-pids.json"))!.body) as number[];
+    expect(pids.length).toBe(2);
+    expect(pids.every((pid) => Number.isSafeInteger(pid) && pid > 0)).toBe(true);
+    const alive = JSON.parse(
+      await exec("powershell.exe", [
+        "-NoProfile",
+        "-Command",
+        `@(Get-Process -Id ${pids.join(",")} -ErrorAction Stop | ForEach-Object { $_.Path }) | ConvertTo-Json -Compress`,
+      ]),
+    ) as string[];
+    expect(alive.length).toBe(2);
+    expect(alive.every((path) => path.toLowerCase().includes("prime-runtime"))).toBe(true);
+    await $("button[aria-label='Stop generating']").click();
+    await browser.waitUntil(
+      async () => {
+        const output = await exec("powershell.exe", [
+          "-NoProfile",
+          "-Command",
+          `@(Get-Process -Id ${pids.join(",")} -ErrorAction SilentlyContinue).Count`,
+        ]);
+        return output.trim() === "0";
+      },
+      { timeout: 30_000 },
+    );
+    await snapshot("cancelled-descendants");
+  });
+
+  it("keeps an injected failed save visibly unsaved and retries without replaying model or tool work", async () => {
+    await chat("Prime Personal acceptance");
+    await helper("fail-save");
+    await send("UNSAVED_E2E: preserve this authoritative answer");
+    await answer("UNSAVED_E2E authoritative answer");
+    await $("button=Retry save").waitForDisplayed({ timeout: 30_000 });
+    await snapshot("unsaved-answer");
+    const requests = fixture.requests.length;
+    await helper("allow-save");
+    await $("button=Retry save").click();
+    await browser.waitUntil(async () => !(await $("button=Retry save").isExisting()));
+    await browser.waitUntil(
+      async () =>
+        !(await $("section[aria-label='Agent progress']").isExisting()) ||
+        !(await $("section[aria-label='Agent progress']").getText()).includes("Answer not saved"),
+    );
+    expect(fixture.requests.length).toBe(requests);
+    const runs = JSON.parse(await helper("inspect")) as {
+      profile: string | null;
+      checkpoint: string | null;
+    }[];
+    expect(runs.some((run) => run.profile === "coding" && run.checkpoint === "ready")).toBe(true);
+    expect(runs.some((run) => run.profile === "personal" && run.checkpoint === "ready")).toBe(true);
+  });
+});

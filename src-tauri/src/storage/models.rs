@@ -236,6 +236,7 @@ impl ModelSettings {
 #[serde(rename_all = "camelCase")]
 pub struct ConversationSummary {
     pub id: String,
+    pub profile_id: super::agent_profiles::AgentProfileId,
     pub title: String,
     pub provider: Option<String>,
     pub model: Option<String>,

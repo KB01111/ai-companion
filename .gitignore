@@ -34,3 +34,6 @@ e2e/logs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Python build-tool bytecode
+scripts/__pycache__/

@@ -1,5 +1,6 @@
 import { Thread, type ThreadComponents } from "@/components/assistant-ui/elements/thread.aui";
 import { ModelSelector } from "@/features/model-selector/ModelSelector";
+import { ProfileSelector } from "@/features/profiles/ProfileSelector";
 import { ContextPanel } from "@/features/conversations/ContextPanel";
 
 import { ToolCard } from "./ToolCard";
@@ -15,6 +16,7 @@ function ComposerExtra() {
   return (
     <>
       <ModelSelector />
+      <ProfileSelector />
       <ContextPanel />
       <WorkspaceButton />
       <AttachButton />

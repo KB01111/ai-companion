@@ -1,0 +1,33 @@
+--- a/prime-agent-runtime/src/rlm/bash.py
++++ b/prime-agent-runtime/src/rlm/bash.py
+@@ -454,7 +454,7 @@
+                 )
+             else:
+                 self._proc = _winjob.spawn_in_job(
+-                    self._job, [_shell(), "-c", script], cwd=os.getcwd(), env=_child_env()
++                    self._job, _windows_shell_args(script), cwd=os.getcwd(), env=_child_env()
+                 )
+         except BaseException:
+             for fd in (self._status_read, self._wake_read, self._wake_write):
+@@ -1331,6 +1331,8 @@
+     """
+     if not isinstance(command, str) or not command:
+         raise TypeError("command must be a non-empty str")
++    if persistent and os.environ.get("HELIOS_PRIME_NATIVE_POWERSHELL") == "1":
++        raise RuntimeError("Persistent shells are disabled for contained Helios sessions")
+     if persistent:
+         handle: BashHandle = _spawn_persistent(command)
+     else:
+@@ -1347,6 +1349,12 @@
+         }
+     )
+     return handle
++
++
++def _windows_shell_args(script: str) -> list[str]:
++    if os.environ.get("HELIOS_PRIME_NATIVE_POWERSHELL") == "1":
++        return [_shell(), "-NoLogo", "-NoProfile", "-NonInteractive", "-Mta", "-Command", script]
++    return [_shell(), "-c", script]
+ 
+ 
+ def _shell() -> str:

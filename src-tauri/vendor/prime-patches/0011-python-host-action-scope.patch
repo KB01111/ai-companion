@@ -1,0 +1,77 @@
+--- a/crates/pa-core/src/tools/ipython/host_tests.rs
++++ b/crates/pa-core/src/tools/ipython/host_tests.rs
+@@ -29,7 +29,7 @@
+ struct RevokedHost;
+ impl PythonToolHost for RevokedHost {
+     fn execute(&self, _: String, _: serde_json::Value, _: Option<AbortSignal>, body: PythonExecutionBody)
+-        -> crate::tools::tool_definition::ExecuteFuture { body(Arc::new(RevokedReceipt)) }
++        -> crate::tools::tool_definition::ExecuteFuture { body(Arc::new(RevokedReceipt), AbortSignal::new()) }
+ }
+ 
+ #[tokio::test]
+@@ -53,3 +53,39 @@
+         }
+     }
+ }
++
++struct AllowedReceipt;
++impl KernelExecutionReceipt for AllowedReceipt {
++    fn validate(&self, _: &Request) -> anyhow::Result<()> { Ok(()) }
++    fn bind(&self, _: KernelExecutionOrigin, _: &Request) -> anyhow::Result<Box<dyn KernelExecutionGuard>> {
++        panic!("signal-only fixture never starts a kernel")
++    }
++}
++struct CancelledHost;
++impl PythonToolHost for CancelledHost {
++    fn execute(&self, _: String, _: serde_json::Value, _: Option<AbortSignal>, body: PythonExecutionBody)
++        -> crate::tools::tool_definition::ExecuteFuture {
++        let signal = AbortSignal::new();
++        signal.cancel();
++        body(Arc::new(AllowedReceipt), signal)
++    }
++}
++struct SignalProbe(Arc<AtomicUsize>);
++impl IpythonKernelProvisioner for SignalProbe {
++    fn ensure(&self, _: Option<BootstrapProgressHandler>, signal: Option<AbortSignal>) -> EnsureFuture {
++        assert!(signal.is_some_and(|signal| signal.is_cancelled()), "use the host's private scope, even when the original caller passed None");
++        self.0.fetch_add(1, Ordering::SeqCst);
++        Box::pin(async { anyhow::bail!("signal fixture never starts a kernel") })
++    }
++    fn kill(&self) -> Pin<Box<dyn Future<Output=()> + Send>> { Box::pin(async {}) }
++}
++#[tokio::test]
++async fn host_action_cancellation_reaches_the_actual_provisioning_body() {
++    let observed = Arc::new(AtomicUsize::new(0));
++    let tool = create_ipython_tool_definition("private", IpythonToolOptions {
++        provisioner: Arc::new(SignalProbe(observed.clone())), host: Some(Arc::new(CancelledHost)),
++        ui: None, on_late_sent_agent_message: None,
++    });
++    let _ = (tool.execute)("original", json!({"code":"must_not_execute()"}), None, None).await;
++    assert_eq!(observed.load(Ordering::SeqCst), 1);
++}
+--- a/crates/pa-core/src/tools/ipython.rs
++++ b/crates/pa-core/src/tools/ipython.rs
+@@ -404,7 +404,8 @@
+     pub on_late_sent_agent_message: Option<LateSentAgentMessageHandler>,
+ }
+ 
+-pub type PythonExecutionBody = Box<dyn FnOnce(Arc<dyn crate::kernel::process::KernelExecutionReceipt>)
++/// The host supplies its original per-call cancellation intersection, including future drop.
++pub type PythonExecutionBody = Box<dyn FnOnce(Arc<dyn crate::kernel::process::KernelExecutionReceipt>, AbortSignal)
+     -> crate::tools::tool_definition::ExecuteFuture + Send>;
+ 
+ /// The host owns preparation, approval, revalidation, execution and audit as one operation.
+@@ -654,11 +655,10 @@
+                     .ok_or_else(|| anyhow::anyhow!("python_repl tool requires a code string"))?
+                     .to_string();
+                 if let Some(host) = options.host.clone() {
+-                    let body_signal = signal.clone();
+                     let timeout_ms = timeout_arg_ms(&params);
+-                    let body = Box::new(move |receipt| {
++                    let body = Box::new(move |receipt, host_signal| {
+                         Box::pin(async move {
+-                            execute_ipython_with_receipt(&options, &code, timeout_ms, body_signal,
++                            execute_ipython_with_receipt(&options, &code, timeout_ms, Some(host_signal),
+                                 on_update, on_late_sent_agent_message, Some(receipt)).await
+                         }) as crate::tools::tool_definition::ExecuteFuture
+                     });

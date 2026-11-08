@@ -5,7 +5,7 @@ import { api, hasNativeBackend } from "@/lib/tauri";
 import { nativeEventWindow, windowRole } from "@/features/window-controls/window-role";
 import { visibilityStore } from "@/features/window-controls/window-state";
 import { awaitApproval, forgetTools, markRunning } from "./approvals-store";
-import { contextNotices } from "./context-notices";
+import { contextNotices, runtimeProgress } from "./context-notices";
 import { RunAttachment } from "./run-observation";
 import { closedTemporaryChats } from "./temporary-lifecycle";
 
@@ -30,6 +30,9 @@ closedTemporaryChats.subscribe(() => {
       Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)),
     );
     contextNotices.update((all) =>
+      Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)),
+    );
+    runtimeProgress.update((all) =>
       Object.fromEntries(Object.entries(all).filter(([key]) => key !== id)),
     );
   }
@@ -79,6 +82,7 @@ function publish(id: string, next: ActiveRunSnapshot | null) {
       >,
     }));
   conversationRuns.update((all) => ({ ...all, [id]: next }));
+  runtimeProgress.update((all) => ({ ...all, [id]: next?.runtime ?? null }));
   const entry = attachments.get(id);
   if (entry && entry.refs === 0 && (!next || next.terminal)) disposeObservation(id);
 }

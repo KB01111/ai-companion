@@ -70,8 +70,8 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, context::*, conversations::*, data::*,
-        integrations::*, media::*, providers::*, research::*, vector::*,
+        analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
+        conversations::*, data::*, integrations::*, media::*, providers::*, research::*, vector::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
@@ -100,6 +100,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             start_voice,
             voice_control,
             get_context,
+            get_coding_workspace_state,
+            prepare_coding_workspace,
+            preview_coding_patch,
+            apply_coding_patch,
+            preview_memory_transfer,
             edit_context,
             create_temporary_chat,
             close_temporary_chats,
@@ -160,6 +165,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             reset_data,
             export_diagnostics,
             create_conversation,
+            select_profile_conversation,
             rename_conversation,
             delete_conversation,
             load_thread,
@@ -343,7 +349,18 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     if interrupted > 0 {
         tracing::warn!(interrupted, "recovered runs that were interrupted by the previous shutdown");
     }
+    db.with(|conn| storage::prime_sessions::reconcile_interrupted(conn))?;
+    db.with(|conn| storage::coding_workspaces::reconcile_interrupted(conn))?;
     db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    db.with(|conn| {
+        agent::prime::checkout_lifecycle::collect_at_startup(conn, &data_dir)
+            .map_err(|error| crate::error::AppError::Internal(format!("Coding cleanup failed: {error}")))?;
+        agent::prime::checkout_lifecycle::collect_scratch_at_startup(&data_dir)
+            .map_err(|error| crate::error::AppError::Internal(format!("Prime scratch cleanup failed: {error}")))?;
+        agent::prime::checkpoint_lifecycle::collect_at_startup(conn, &data_dir)
+            .map_err(|error| crate::error::AppError::Internal(format!("Prime checkpoint cleanup failed: {error}")))
+    })?;
     db.with(|c| storage::assets::cleanup(c, &data_dir))?;
     tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
 
@@ -397,10 +414,13 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     );
 
     let current = settings.get();
+    #[cfg(all(windows, feature = "prime-runtime-preview"))]
+    runtime.configure_prime_installation(app.path().resource_dir()?.join("prime-runtime"))?;
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
     let vectors = Arc::new(vector::VectorStore::new(db.clone(), data_dir.join("vectors"), secrets.clone()));
+    runtime.set_vector_store(vectors.clone())?;
     vectors.start();
     app.manage(vectors);
     app.manage(db);

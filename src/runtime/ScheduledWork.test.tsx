@@ -51,6 +51,7 @@ it("renders and resolves the exact scheduled approval in either window", async (
         lastSeq: 2,
         parts: [],
         context: null,
+        runtime: null,
         usage: null,
         terminal: null,
         approvals: [
@@ -115,6 +116,7 @@ it.each([
         lastSeq: 2,
         parts: [],
         context: null,
+        runtime: null,
         usage: null,
         terminal: null,
         approvals: [

@@ -1,6 +1,6 @@
 [package]
 name = "helios-ai"
-version = "0.2.1"
+version = "0.2.3"
 description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.95"
@@ -15,6 +15,11 @@ crate-type = ["rlib"]
 tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
+pa-core = { path = "vendor/prime/crates/pa-core", optional = true, default-features = false, features = ["embedded-host"] }
+pa-agent = { path = "vendor/prime/crates/pa-agent", optional = true }
+pa-ai = { path = "vendor/prime/crates/pa-ai", optional = true }
+pa-types = { path = "vendor/prime/crates/pa-types", optional = true }
+anyhow = { version = "1", optional = true }
 tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2.4"
 tauri-plugin-autostart = "2.7"
@@ -86,6 +91,9 @@ windows = { version = "0.62", features = ["Win32_Storage_Xps", "Win32_UI_Accessi
 mxc-sdk = { version = "1.0.0", features = ["isolation_session"] }
 
 [features]
+prime-runtime-preview = ["dep:pa-core", "dep:pa-agent", "dep:pa-ai", "dep:pa-types", "dep:anyhow"]
+# Qualification-only tests embed the pinned packaged-runtime manifest.
+prime-runtime-mxc-tests = ["prime-runtime-preview"]
 default = ["updater"]
 # Normal builds can check and install verified updates using the committed public key.
 # Custom offline builds may opt out with --no-default-features.
