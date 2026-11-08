@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAgentVisual } from "./agent-state";
 import { GraphicsController } from "./controller";
 import { useForcedColors, useIdle, usePrefersReducedMotion, useResolvedTheme } from "./hooks";
+import { useAuroraPalette } from "./palette";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
 import { graphicsStatusStore, useGraphicsStatus, type GraphicsStatus } from "./status";
@@ -57,6 +58,7 @@ function CssBackdrop({ animated }: { animated: boolean }) {
  */
 export function AuroraBackground() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const fxContainerRef = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<GraphicsController | null>(null);
 
   const settings = useSettings();
@@ -66,6 +68,7 @@ export function AuroraBackground() {
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
   const theme = useResolvedTheme(settings.theme);
+  const palette = useAuroraPalette();
   const inactive = useIdle(IDLE_AFTER_MS);
   // Agent activity (streaming, tools, approvals) keeps the full rate even without user input.
   const idle = inactive && visual === "idle";
@@ -79,6 +82,7 @@ export function AuroraBackground() {
         intensity: settings.auroraIntensity,
         reducedMotion,
         light: theme === "light",
+        palette,
       }),
     [
       settings.graphicsProfile,
@@ -87,6 +91,7 @@ export function AuroraBackground() {
       idle,
       reducedMotion,
       theme,
+      palette,
     ],
   );
 
@@ -104,7 +109,8 @@ export function AuroraBackground() {
       return;
     }
     const { config: initial, visual: state, visible: shown } = latest.current;
-    const controller = new GraphicsController(container, initial, patchStatus);
+    const fxContainer = settings.uiEffects ? fxContainerRef.current : null;
+    const controller = new GraphicsController(container, initial, patchStatus, fxContainer);
     controllerRef.current = controller;
     controller.setVisual(state);
     controller.setSuspended(!shown);
@@ -113,7 +119,7 @@ export function AuroraBackground() {
       controller.destroy();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [settings.graphicsEnabled, forcedColors]);
+  }, [settings.graphicsEnabled, settings.uiEffects, forcedColors]);
 
   useEffect(() => {
     controllerRef.current?.setConfig(config);
@@ -124,16 +130,25 @@ export function AuroraBackground() {
 
   const gpuActive = status.mode === "webgpu-worker" || status.mode === "webgpu-main";
   return (
-    <div
-      ref={containerRef}
-      aria-hidden
-      className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
-    >
-      {!forcedColors && !gpuActive && status.mode !== "off" && (
-        <CssBackdrop animated={!reducedMotion && visible} />
-      )}
-      {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}
-      <PerfOverlay />
-    </div>
+    <>
+      <div
+        ref={containerRef}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+      >
+        {!forcedColors && !gpuActive && status.mode !== "off" && (
+          <CssBackdrop animated={!reducedMotion && visible} />
+        )}
+        {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}
+        <PerfOverlay />
+      </div>
+      {/* Above the content, never in the way: element effects (rims, halos, orbs) are drawn here. */}
+      <div
+        ref={fxContainerRef}
+        aria-hidden
+        data-fx-overlay
+        className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+      />
+    </>
   );
 }

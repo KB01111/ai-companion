@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+import {
+  BRAND,
+  CENTER,
+  GRADIENT,
+  GRID,
+  MARK,
+  TILE,
+  arcPath,
+  gradientAt,
+  hexToRgb,
+  markSvg,
+  polar,
+  sparkCenter,
+  sparkPath,
+} from "./mark-geometry.mjs";
+
+/** OKLCH to sRGB hex (Bjorn Ottosson's matrices), the conversion the brand hex values come from. */
+function oklchToHex(l: number, c: number, hue: number): string {
+  const h = (hue * Math.PI) / 180;
+  const a = c * Math.cos(h);
+  const b = c * Math.sin(h);
+  const l3 = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m3 = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s3 = (l - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const linear = [
+    4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+    -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+    -0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3,
+  ];
+  return (
+    "#" +
+    linear
+      .map((v) => {
+        const x = Math.min(1, Math.max(0, v));
+        const g = x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055;
+        return Math.round(g * 255)
+          .toString(16)
+          .padStart(2, "0");
+      })
+      .join("")
+  );
+}
+
+const channelDistance = (a: string, b: string) =>
+  Math.max(...hexToRgb(a).map((v, i) => Math.abs(v - (hexToRgb(b)[i] ?? 0))));
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+it("keeps the brand hex values in step with the aurora tokens", () => {
+  const tokens = readFileSync("src/styles/tokens.css", "utf8");
+  const aurora = (n: number) => {
+    const match = new RegExp(
+      `--aurora-${n}:\\s*oklch\\(([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)\\)`,
+    ).exec(tokens);
+    if (!match) throw new Error(`--aurora-${n} is not an oklch() token`);
+    return oklchToHex(Number(match[1]), Number(match[2]), Number(match[3]));
+  };
+  for (const [name, token] of [
+    ["teal", aurora(1)],
+    ["indigo", aurora(2)],
+    ["orchid", aurora(3)],
+  ] as const) {
+    expect(
+      channelDistance(BRAND[name], token),
+      `${name} drifted from its token`,
+    ).toBeLessThanOrEqual(1);
+  }
+  expect(GRADIENT.stops.map(([, hex]) => hex)).toEqual([BRAND.teal, BRAND.indigo, BRAND.orchid]);
+});
+
+it("keeps the small variant legible at 16px: a heavy ribbon, a big core, no fine detail", () => {
+  const small = MARK.small;
+  expect(small.spark).toBeNull();
+  expect(small.arcs).toHaveLength(1);
+  for (const arc of small.arcs) expect(arc.width / GRID).toBeGreaterThanOrEqual(0.09);
+  // The full mark keeps its detail: both ribbons and the spark.
+  expect(MARK.full.arcs.map((a) => a.id)).toEqual(["arc-inner", "arc-outer"]);
+  expect(MARK.full.spark).not.toBeNull();
+});
+
+it("fits every part inside the declared extent and leaves the tile its safe margin", () => {
+  for (const shape of Object.values(MARK)) {
+    for (const arc of shape.arcs) expect(arc.r + arc.width / 2).toBeLessThanOrEqual(shape.extent);
+    if (shape.spark) {
+      const c = sparkCenter(shape.spark);
+      expect(Math.hypot(c.x - CENTER, c.y - CENTER) + shape.spark.r).toBeLessThanOrEqual(
+        shape.extent + 1e-9,
+      );
+    }
+  }
+  expect(TILE.margin.full).toBeGreaterThanOrEqual(0.08);
+  expect(TILE.margin.full).toBeLessThanOrEqual(0.12);
+});
+
+it("builds arcs that start and end on their radius, and a four-point spark", () => {
+  const arc = MARK.full.arcs[1]!;
+  const d = arcPath(arc);
+  const start = polar(arc.r, arc.from);
+  const end = polar(arc.r, arc.to);
+  expect(d.startsWith(`M${round2(start.x)} ${round2(start.y)}A${arc.r}`)).toBe(true);
+  expect(d.endsWith(`${round2(end.x)} ${round2(end.y)}`)).toBe(true);
+  // The spark is an absolute path around its own centre, so it shares the mark's gradient space.
+  const spark = MARK.full.spark!;
+  const centre = sparkCenter(spark);
+  expect(sparkPath(spark).startsWith(`M${round2(centre.x + spark.r)} ${round2(centre.y)}L`)).toBe(
+    true,
+  );
+});
+
+it("samples the gradient between its stops", () => {
+  expect(gradientAt(GRADIENT.x1, GRADIENT.y1)).toEqual(hexToRgb(BRAND.teal));
+  expect(gradientAt(GRADIENT.x2, GRADIENT.y2)).toEqual(hexToRgb(BRAND.orchid));
+});
+
+it("generates a standalone SVG from the same geometry (the favicon)", () => {
+  const svg = markSvg("small", { tile: true });
+  expect(svg).toContain(BRAND.teal);
+  expect(svg).toContain(arcPath(MARK.small.arcs[0]!));
+  expect(svg).toContain("<rect");
+  expect(markSvg("full")).toContain(arcPath(MARK.full.arcs[0]!));
+});

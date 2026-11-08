@@ -1,4 +1,5 @@
-import type { GraphicsProfileName, RendererConfig } from "../protocol";
+import { DEFAULT_PALETTE } from "../../lib/color";
+import type { GraphicsProfileName, Palette, RendererConfig } from "../protocol";
 
 /** Frame-rate target and render scale per profile. Targets, not guarantees. */
 export const PROFILES: Record<GraphicsProfileName, { fps: number; scale: number }> = {
@@ -31,11 +32,14 @@ export function rendererConfig(args: {
   intensity: number;
   reducedMotion: boolean;
   light: boolean;
+  /** Theme colours; the built-in aurora ramp when omitted. */
+  palette?: Palette;
 }): RendererConfig & { appliedProfile: GraphicsProfileName } {
   const appliedProfile = args.profile;
   const { fps, scale } = PROFILES[appliedProfile];
   return {
     appliedProfile,
+    palette: args.palette ?? DEFAULT_PALETTE,
     intensity: Math.min(1, Math.max(0, args.intensity)),
     targetFps: args.reducedMotion ? 1 : effectiveFps(fps, args.maxFps ?? 0, args.idle ?? false),
     resolutionScale: scale,

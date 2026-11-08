@@ -1,15 +1,10 @@
-import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ClockCounterClockwiseIcon as History } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
-import { CornersOutIcon as Maximize2 } from "@phosphor-icons/react/dist/csr/CornersOut";
-import { CopySimpleIcon as Minimize } from "@phosphor-icons/react/dist/csr/CopySimple";
-import { MinusIcon as Minus } from "@phosphor-icons/react/dist/csr/Minus";
 import { PushPinIcon as Pin } from "@phosphor-icons/react/dist/csr/PushPin";
 import { PushPinSlashIcon as PinOff } from "@phosphor-icons/react/dist/csr/PushPinSlash";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { NotePencilIcon as SquarePen } from "@phosphor-icons/react/dist/csr/NotePencil";
-import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
+import { LogoTile } from "@/components/brand/Logo";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { useSettings } from "@/features/settings/settings-store";
 import {
@@ -22,9 +17,8 @@ import {
 } from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
 import { notify } from "@/features/notices/notice-store";
-import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
+import { api, errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
-import appIcon from "../../../src-tauri/app-icon.png";
 
 interface TitlebarProps {
   title: string;
@@ -32,10 +26,36 @@ interface TitlebarProps {
   onToggleHistory: () => void;
   onNewConversation: () => void;
   navigationOpen?: boolean;
+  maximized?: boolean;
 }
-const iconButton = "no-drag size-8 rounded-lg text-muted-foreground hover:text-accent-foreground";
+const iconButton = "no-drag chrome-button";
 const safe = (action: Promise<unknown>) =>
   void action.catch((e: unknown) => notify("error", errorMessage(e)));
+
+function CaptionGlyph({ kind }: { kind: "minimize" | "maximize" | "restore" | "close" }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1"
+      className="size-3"
+    >
+      {kind === "minimize" && <path d="M1 6.5h10" />}
+      {kind === "maximize" && <rect x="1.5" y="1.5" width="9" height="9" />}
+      {kind === "restore" && (
+        <>
+          <path d="M3.5 3.5v-2h7v7h-2" />
+          <rect x="1.5" y="3.5" width="7" height="7" />
+        </>
+      )}
+      {kind === "close" && <path d="m1.5 1.5 9 9m0-9-9 9" />}
+    </svg>
+  );
+}
 
 export function Titlebar({
   title,
@@ -43,45 +63,18 @@ export function Titlebar({
   onToggleHistory,
   onNewConversation,
   navigationOpen,
+  maximized = false,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
   const { alwaysOnTop } = useSettings();
-  const [maximized, setMaximized] = useState(false);
-  useEffect(() => {
-    if (companion || !hasNativeBackend()) return;
-    let disposed = false;
-    let off: (() => void) | undefined;
-    const native = getCurrentWindow();
-    const sync = () =>
-      void native
-        .isMaximized()
-        .then((value) => {
-          if (!disposed) setMaximized(value);
-        })
-        .catch(() => undefined);
-    sync();
-    void native
-      .onResized(sync)
-      .then((unlisten) => {
-        if (disposed) unlisten();
-        else off = unlisten;
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-      off?.();
-    };
-  }, [companion]);
   return (
     <header
       data-tauri-drag-region
-      className={cn(
-        "drag-region app-titlebar flex shrink-0 items-center gap-2 border-b border-border/60 px-3 select-none",
-        companion ? "h-11" : "h-12",
-      )}
+      className={cn("drag-region app-titlebar select-none", companion && "app-titlebar--companion")}
     >
       {companion ? (
-        <div className="no-drag flex items-center gap-1">
+        <div className="no-drag titlebar-navigation">
+          <LogoTile className="size-5 rounded-md" interactive />
           <TooltipIconButton
             tooltip="Conversations"
             aria-expanded={navigationOpen}
@@ -99,104 +92,105 @@ export function Titlebar({
           </TooltipIconButton>
         </div>
       ) : (
-        <div data-tauri-drag-region className="flex w-[216px] shrink-0 items-center gap-2.5">
-          <img
-            src={appIcon}
-            alt=""
-            draggable={false}
-            className="pointer-events-none size-7 rounded-lg"
-          />
-          <span data-tauri-drag-region className="text-[13px] font-semibold tracking-tight">
+        <div data-tauri-drag-region className="titlebar-identity">
+          <LogoTile className="no-drag size-5 rounded-md" interactive />
+          <span data-tauri-drag-region className="titlebar-wordmark">
             Helios AI
           </span>
           <TooltipIconButton
             tooltip="Conversations"
             aria-expanded={navigationOpen}
-            className={cn(iconButton, "ml-auto")}
+            className={cn(iconButton, "titlebar-history")}
             onClick={onToggleHistory}
           >
             <History />
           </TooltipIconButton>
         </div>
       )}
-      <div
-        data-tauri-drag-region
-        className="min-w-0 flex-1 truncate text-center text-xs text-muted-foreground"
-      >
+      <div data-tauri-drag-region className="titlebar-title" title={title}>
         {title}
       </div>
-      <div className="no-drag flex shrink-0 items-center gap-1">
-        {companion ? (
-          <>
-            <TooltipIconButton
-              tooltip="Open in app"
-              className={iconButton}
-              onClick={() =>
-                safe(
-                  api.showMain(
-                    conversationId ? { target: "conversation", id: conversationId } : null,
-                  ),
-                )
-              }
-            >
-              <ArrowUpRight />
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
-              className={cn(iconButton, alwaysOnTop && "bg-accent text-accent-foreground")}
-              aria-pressed={alwaysOnTop}
-              onClick={() => safe(toggleAlwaysOnTop())}
-            >
-              {alwaysOnTop ? <PinOff /> : <Pin />}
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip="Settings"
-              className={iconButton}
-              onClick={() => openSettings()}
-            >
-              <Settings />
-            </TooltipIconButton>
+      <div className="no-drag titlebar-controls">
+        <div className="titlebar-actions">
+          {companion ? (
+            <>
+              <TooltipIconButton
+                tooltip="Open in app"
+                className={iconButton}
+                onClick={() =>
+                  safe(
+                    api.showMain(
+                      conversationId ? { target: "conversation", id: conversationId } : null,
+                    ),
+                  )
+                }
+              >
+                <ArrowUpRight />
+              </TooltipIconButton>
+              <TooltipIconButton
+                tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
+                className={iconButton}
+                aria-pressed={alwaysOnTop}
+                onClick={() => safe(toggleAlwaysOnTop())}
+              >
+                {alwaysOnTop ? <PinOff /> : <Pin />}
+              </TooltipIconButton>
+              <TooltipIconButton
+                tooltip="Settings"
+                className={iconButton}
+                onClick={() => openSettings()}
+              >
+                <Settings />
+              </TooltipIconButton>
+            </>
+          ) : (
+            <>
+              <TooltipIconButton
+                tooltip="Settings"
+                side="bottom"
+                className={cn(iconButton, "min-[960px]:hidden")}
+                onClick={() => openSettings()}
+              >
+                <Settings />
+              </TooltipIconButton>
+            </>
+          )}
+        </div>
+        <div className="titlebar-captions">
+          {companion ? (
             <TooltipIconButton
               tooltip="Hide (keeps running in the tray)"
-              className={iconButton}
+              className="no-drag window-caption window-caption--close"
               onClick={() => safe(hideCurrentWindow())}
             >
-              <X />
+              <CaptionGlyph kind="close" />
             </TooltipIconButton>
-          </>
-        ) : (
-          <>
-            <TooltipIconButton
-              tooltip="Settings"
-              side="bottom"
-              className={cn(iconButton, "min-[960px]:hidden")}
-              onClick={() => openSettings()}
-            >
-              <Settings />
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip="Minimize"
-              className={cn(iconButton, "h-9 w-10")}
-              onClick={() => safe(minimizeMain())}
-            >
-              <Minus />
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip={maximized ? "Restore" : "Maximize"}
-              className={cn(iconButton, "h-9 w-10")}
-              onClick={() => safe(maximized ? restoreMain() : maximizeMain())}
-            >
-              {maximized ? <Minimize /> : <Maximize2 />}
-            </TooltipIconButton>
-            <TooltipIconButton
-              tooltip="Close window"
-              className={cn(iconButton, "h-9 w-10 hover:bg-destructive hover:text-white")}
-              onClick={() => safe(hideCurrentWindow())}
-            >
-              <X />
-            </TooltipIconButton>
-          </>
-        )}
+          ) : (
+            <>
+              <TooltipIconButton
+                tooltip="Minimize"
+                className="no-drag window-caption"
+                onClick={() => safe(minimizeMain())}
+              >
+                <CaptionGlyph kind="minimize" />
+              </TooltipIconButton>
+              <TooltipIconButton
+                tooltip={maximized ? "Restore" : "Maximize"}
+                className="no-drag window-caption"
+                onClick={() => safe(maximized ? restoreMain() : maximizeMain())}
+              >
+                <CaptionGlyph kind={maximized ? "restore" : "maximize"} />
+              </TooltipIconButton>
+              <TooltipIconButton
+                tooltip="Close window"
+                className="no-drag window-caption window-caption--close"
+                onClick={() => safe(hideCurrentWindow())}
+              >
+                <CaptionGlyph kind="close" />
+              </TooltipIconButton>
+            </>
+          )}
+        </div>
       </div>
     </header>
   );

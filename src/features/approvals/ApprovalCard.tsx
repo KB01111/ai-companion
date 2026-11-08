@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { ApprovalRequiredValue } from "@/copilot/ag-ui";
 import { decide } from "@/runtime/approvals-store";
 import { useWindowVisible } from "@/features/window-controls/window-state";
+import { useFxRegion } from "@/graphics/useFxRegion";
 
 import { DiffView } from "./DiffView";
 
@@ -49,9 +50,11 @@ export function ApprovalCard({
   const { preview } = approval;
   const remaining = useRemaining(approval.expiresAt);
   const expired = remaining === 0;
+  const fx = useFxRegion<HTMLElement>({ kind: "rim", level: expired ? 0 : 1 });
 
   return (
     <section
+      {...fx}
       aria-label="Approval required"
       className="animate-enter my-1 rounded-xl border border-warning/40 bg-warning/[0.06] p-3 text-sm"
     >

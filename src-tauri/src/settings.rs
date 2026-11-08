@@ -26,6 +26,17 @@ pub enum Theme {
     Light,
 }
 
+/// The colour accent: it sets the hue of the interface and the colours of the aurora and effects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum Accent {
+    Aurora,
+    Ember,
+    Forest,
+    Rose,
+    Graphite,
+}
+
 /// Bounds for `AppSettings::max_fps` (besides 0 = auto). 1000 is the UI's "unlimited": render on
 /// every display refresh.
 const MIN_MAX_FPS: u16 = 15;
@@ -75,9 +86,12 @@ pub enum AgentHarness {
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     pub theme: Theme,
+    pub accent: Accent,
     pub text_size: u8,
     pub sidebar_collapsed: bool,
     pub graphics_enabled: bool,
+    /// Whether interface elements (the composer, working indicators, the logo) get GPU glow effects.
+    pub ui_effects: bool,
     pub graphics_profile: GraphicsProfile,
     /// Frame-rate ceiling for the animated background. 0 means "auto": follow the quality profile
     /// and the display's refresh rate. The webview cannot render faster than the display, so
@@ -111,9 +125,11 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            accent: Accent::Aurora,
             text_size: 0,
             sidebar_collapsed: false,
             graphics_enabled: true,
+            ui_effects: true,
             graphics_profile: GraphicsProfile::Balanced,
             max_fps: 0,
             aurora_intensity: 0.6,
@@ -144,9 +160,11 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
+    pub accent: Option<Accent>,
     pub text_size: Option<u8>,
     pub sidebar_collapsed: Option<bool>,
     pub graphics_enabled: Option<bool>,
+    pub ui_effects: Option<bool>,
     pub graphics_profile: Option<GraphicsProfile>,
     pub max_fps: Option<u16>,
     pub aurora_intensity: Option<f32>,
@@ -181,8 +199,14 @@ impl AppSettings {
         if let Some(v) = patch.theme {
             self.theme = v;
         }
+        if let Some(v) = patch.accent {
+            self.accent = v;
+        }
         if let Some(v) = patch.graphics_enabled {
             self.graphics_enabled = v;
+        }
+        if let Some(v) = patch.ui_effects {
+            self.ui_effects = v;
         }
         if let Some(v) = patch.graphics_profile {
             self.graphics_profile = v;
@@ -434,6 +458,26 @@ mod tests {
         assert!(!s.always_on_top);
         assert!(s.notifications);
         assert_eq!(s.presentation, Presentation::Panel);
+    }
+
+    #[tokio::test]
+    async fn accent_and_interface_effects_default_on_and_survive_restart() {
+        let db = Db::open_in_memory().unwrap();
+        // Settings saved before these fields existed load with the defaults.
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"theme":"light"}))).unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        assert_eq!(store.get().accent, Accent::Aurora);
+        assert!(store.get().ui_effects);
+        store
+            .patch(SettingsPatch { accent: Some(Accent::Rose), ui_effects: Some(false), ..Default::default() })
+            .await
+            .unwrap();
+        let restarted = SettingsStore::load(db).unwrap();
+        assert_eq!(restarted.get().accent, Accent::Rose);
+        assert!(!restarted.get().ui_effects);
+        assert_eq!(serde_json::to_value(Accent::Graphite).unwrap(), "graphite");
+        // An unknown accent in stored JSON is rejected rather than silently becoming another one.
+        assert!(serde_json::from_str::<AppSettings>(r#"{"accent":"neon"}"#).is_err());
     }
 
     #[tokio::test]
