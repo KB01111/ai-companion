@@ -367,12 +367,10 @@ async fn parent_and_child_cannot_both_spend_the_last_logical_main_turn() {
         child.stream(CallPurpose::Main, model(), request(), StreamRequestOptions::default()),
     );
     let mut admitted = 0;
-    for result in [first, second] {
-        if let Ok(mut stream) = result {
-            admitted += 1;
-            while stream.next_event().await.is_some() {}
-            stream.result().await.unwrap();
-        }
+    for mut stream in [first, second].into_iter().flatten() {
+        admitted += 1;
+        while stream.next_event().await.is_some() {}
+        stream.result().await.unwrap();
     }
     parent.drain().await.unwrap();
     assert_eq!(admitted, 1, "reserve the logical turn before either main model request starts");

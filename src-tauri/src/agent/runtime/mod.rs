@@ -1458,7 +1458,7 @@ impl AgentRuntime {
         #[cfg(all(windows, feature = "prime-runtime"))]
         let coding_workspace_lease = if matches!(&driver, RunDriver::InstalledPrime) {
             let (config, checkout) = self.installed_prime_turn(&req, parent).await?;
-            driver = RunDriver::Prime(config);
+            driver = RunDriver::Prime(Box::new(config));
             checkout
         } else {
             None
@@ -1668,9 +1668,9 @@ impl AgentRuntime {
             .flatten()
             .collect::<Vec<_>>();
         for section in &app_sections {
-            system_tokens += context_budget::app_section_tokens(&section) + 2;
+            system_tokens += context_budget::app_section_tokens(section) + 2;
             system.push_str("\n\n");
-            system.push_str(&section);
+            system.push_str(section);
         }
         let workspace_access = self.workspace_access(&conversation.id);
         let workspace_generation = *workspace_access.read().await;
@@ -1763,7 +1763,7 @@ impl AgentRuntime {
             }
             #[cfg(all(windows, feature = "prime-runtime"))]
             RunDriver::Prime(config) => {
-                tokio::spawn(task.execute_prime(config));
+                tokio::spawn(task.execute_prime(*config));
             }
         }
         Ok(())
@@ -1919,7 +1919,7 @@ impl RigCallMap {
         Ok(call.call_id)
     }
 
-    fn from_context(
+    fn call_id_for_context(
         &self,
         ctx: &rig_agent::tool::ToolContext,
         name: &str,
@@ -2123,7 +2123,7 @@ enum RunDriver {
     #[cfg(test)]
     Pi(Vec<MessagePart>),
     #[cfg(all(windows, feature = "prime-runtime"))]
-    Prime(prime::PrimePreviewConfig),
+    Prime(Box<prime::PrimePreviewConfig>),
     #[cfg(all(windows, feature = "prime-runtime"))]
     InstalledPrime,
 }
@@ -2588,7 +2588,7 @@ impl RunTask {
             Some(DynamicTool::new_with_context(name, description, spec.input_schema.clone(), move |ctx, args| {
                 let (shared, tool, tool_name) = (shared.clone(), tool.clone(), tool_name.clone());
                 let result = rig_calls
-                    .from_context(ctx, &tool_name, &args)
+                    .call_id_for_context(ctx, &tool_name, &args)
                     .map(|id| shared.start_native_tool(id, tool, tool_name, args));
                 Box::pin(async move {
                     result
@@ -2611,7 +2611,7 @@ impl RunTask {
                 spec.parameters.clone(),
                 move |ctx, args| {
                     let (shared, tool_name) = (shared.clone(), tool_name.clone());
-                    let id = rig_calls.from_context(ctx, &tool_name, &args);
+                    let id = rig_calls.call_id_for_context(ctx, &tool_name, &args);
                     Box::pin(async move {
                         let id = id.map_err(ToolExecutionError::from)?;
                         shared

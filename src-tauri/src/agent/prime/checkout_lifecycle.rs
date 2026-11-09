@@ -70,14 +70,23 @@ fn remove_tree(path: &Path, entries: &mut usize) -> Result<()> {
         if metadata.permissions().readonly() {
             // Git marks its private packs read-only. Never change attributes on
             // a hardlinked outside object merely to remove one owned name.
-            let file = assets::open_plain(path)?;
-            let mut permissions = file.metadata()?.permissions();
-            permissions.set_readonly(false);
-            drop(file);
-            fs::set_permissions(path, permissions)?;
+            clear_readonly_for_owned_file(path)?;
         }
         fs::remove_file(path)?;
     }
+    Ok(())
+}
+
+// On Windows this clears the read-only file attribute. Clippy warns because
+// the portable Unix behavior can make a file world-writable; this helper is
+// in the Windows-only Prime module and only touches an owned, verified file.
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly_for_owned_file(path: &Path) -> Result<()> {
+    let file = assets::open_plain(path)?;
+    let mut permissions = file.metadata()?.permissions();
+    permissions.set_readonly(false);
+    drop(file);
+    fs::set_permissions(path, permissions)?;
     Ok(())
 }
 pub(crate) struct Removal {
@@ -158,8 +167,8 @@ fn collect_parent(conn: Option<&rusqlite::Connection>, parent: &Path) -> Result<
     if !parent.try_exists()? {
         return Ok(());
     }
-    let _lease = assets::lock_private_ancestors(&parent)?;
-    for (count, entry) in fs::read_dir(&parent)?.enumerate() {
+    let _lease = assets::lock_private_ancestors(parent)?;
+    for (count, entry) in fs::read_dir(parent)?.enumerate() {
         anyhow::ensure!(count < 100000, "Coding namespace inventory exceeds its limit");
         let entry = entry?;
         let name = entry.file_name();
@@ -178,7 +187,7 @@ fn collect_parent(conn: Option<&rusqlite::Connection>, parent: &Path) -> Result<
         };
         if !retained {
             if verify(&entry.path(), id, None).is_ok() {
-                remove(&parent, id, None)?;
+                remove(parent, id, None)?;
             } else {
                 tracing::warn!("Unrecognized Coding namespace preserved during cleanup");
             }

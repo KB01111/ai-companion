@@ -328,7 +328,7 @@ fn served_effect_metadata_cannot_be_relabelled_replayed_or_borrowed_from_a_later
     assert_eq!(later.take(effect, "read", &json!({"a":1,"b":2})).unwrap(), "new_call");
     old.record(effect, "tampered", "read", r#"{"a":1}"#).unwrap();
     assert!(old.take(effect, "write", &json!({"a":1})).is_err());
-    assert!(old.from_context(&rig_agent::tool::ToolContext::new(), "read", &json!({})).is_err());
+    assert!(old.call_id_for_context(&rig_agent::tool::ToolContext::new(), "read", &json!({})).is_err());
 }
 
 #[tokio::test]

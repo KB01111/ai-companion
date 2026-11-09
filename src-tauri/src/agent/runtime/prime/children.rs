@@ -232,7 +232,7 @@ impl Row {
             parent_id: self.parent.clone(),
             name: self.name.clone(),
             status: self.status.into(),
-            note: self.note.as_deref().map(|note| redact(note)),
+            note: self.note.as_deref().map(redact),
             duration_ms: self.duration,
         }
     }
@@ -323,7 +323,7 @@ impl RlmSubagentHost for RequestHost {
             if let Some(cwd) = request.cwd {
                 // Reject outside paths without even probing their metadata in the host.
                 anyhow::ensure!(
-                    PathBuf::from(&cwd) == host.context.cwd()
+                    std::path::Path::new(&cwd) == std::path::Path::new(host.context.cwd())
                         || std::path::Path::new(&cwd).components().all(|part| part == std::path::Component::CurDir),
                     "A child cannot change the parent workspace grant"
                 );

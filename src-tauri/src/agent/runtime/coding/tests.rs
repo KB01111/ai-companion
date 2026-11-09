@@ -30,7 +30,7 @@ fn fixture_with_runtime(
     checkout_lifecycle::initialize(&root, reservation.id.parse().unwrap(), "coding").unwrap();
     std::fs::create_dir(&private).unwrap();
     std::fs::write(private.join("file.txt"), "base\n").unwrap();
-    let mut prepared = checkout::PreparedCheckout {
+    let prepared = checkout::PreparedCheckout {
         id: reservation.id.clone(),
         conversation_id: "coding".into(),
         original: source.clone(),
@@ -45,7 +45,7 @@ fn fixture_with_runtime(
             uncommitted_changes_included: false,
         },
     };
-    let baseline_hash = checkout_patch::seal(&mut prepared, &CancellationToken::new()).unwrap();
+    let baseline_hash = checkout_patch::seal(&prepared, &CancellationToken::new()).unwrap();
     let ready = db
         .with(|conn| {
             coding_workspaces::complete_preparation(

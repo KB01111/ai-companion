@@ -36,7 +36,7 @@ fn image_bytes(image: &ImageContent) -> AppResult<u64> {
     // encoded bytes from the serialized text bound; arbitrary JSON/text never
     // receives this exemption. Only a bounded prefix is decoded for dimensions.
     if data.is_empty()
-        || data.len() % 4 != 0
+        || !data.len().is_multiple_of(4)
         || data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4
         || !matches!(image.mime_type.as_str(), "image/png" | "image/jpeg" | "image/webp" | "image/gif")
     {

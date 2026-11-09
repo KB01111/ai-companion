@@ -353,7 +353,7 @@ struct LockedTarget {
     retained: bool,
 }
 fn disposition(file: &File, delete: bool) -> Result<()> {
-    let info = FILE_DISPOSITION_INFO { DeleteFile: delete.into() };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: delete };
     // The exclusive owned handle has DELETE access. No path is reopened for deletion.
     unsafe {
         SetFileInformationByHandle(

@@ -274,14 +274,13 @@ fn coding(conn: &Connection, conversation: &str) -> AppResult<super::models::Con
 }
 pub fn get(conn: &Connection, conversation: &str, id: &str) -> AppResult<CodingWorkspace> {
     coding(conn, conversation)?;
-    Ok(conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM coding_workspaces WHERE id=?1 AND conversation_id=?2"),
-            params![id, conversation],
-            from_row,
-        )
-        .optional()?
-        .ok_or_else(|| AppError::NotFound("Coding checkout is outside this chat.".into()))?)
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM coding_workspaces WHERE id=?1 AND conversation_id=?2"),
+        params![id, conversation],
+        from_row,
+    )
+    .optional()?
+    .ok_or_else(|| AppError::NotFound("Coding checkout is outside this chat.".into()))
 }
 pub fn current(conn: &Connection, conversation: &str) -> AppResult<Option<CodingWorkspace>> {
     at_head(conn, conversation, &head(conn, conversation)?)

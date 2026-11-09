@@ -192,7 +192,7 @@ pub fn hash_params(params: &Value) -> String {
         match value {
             Value::Object(fields) => {
                 let mut entries = fields.iter().collect::<Vec<_>>();
-                entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+                entries.sort_unstable_by_key(|(left, _)| *left);
                 output.push('{');
                 for (index, (name, child)) in entries.into_iter().enumerate() {
                     if index != 0 {

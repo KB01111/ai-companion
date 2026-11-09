@@ -52,7 +52,7 @@ impl AgentRuntime {
         owner: &str,
         config: PrimePreviewConfig,
     ) -> AppResult<()> {
-        self.start_run_inner(request, sink, owner, None, RunDriver::Prime(config)).await
+        self.start_run_inner(request, sink, owner, None, RunDriver::Prime(Box::new(config))).await
     }
 }
 
@@ -725,7 +725,7 @@ impl PrimeEvents {
                         .filter_map(|p| if let MessagePart::Text { text } = p { Some(text.len()) } else { None })
                         .sum();
                     anyhow::ensure!(state.visible_bytes <= 1024 * 1024, "Prime terminal output exceeds the host limit");
-                    state.terminal = Some((message.stop_reason.clone(), message.error_message.clone()));
+                    state.terminal = Some((message.stop_reason, message.error_message.clone()));
                 }
                 for call in message.tool_calls() {
                     self.shared.ensure_proposed(&call.id, &call.name, &call.arguments);

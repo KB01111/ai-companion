@@ -427,7 +427,7 @@ impl PrimeProvider {
             request = request.temperature(temperature);
         }
         if let Some(reasoning) = &self.policy.reasoning {
-            request = request.reasoning(reasoning.clone());
+            request = request.reasoning(*reasoning);
         }
         Ok((request, size.saturating_add(max_tokens)))
     }
