@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { PaintBrushIcon as Brush } from "@phosphor-icons/react/dist/csr/PaintBrush";
 import { DatabaseIcon as Database } from "@phosphor-icons/react/dist/csr/Database";
@@ -39,7 +39,7 @@ const sections = [
     id: "agent",
     label: "Agent",
     icon: Cpu,
-    description: "Choose the runtime that drives your assistant and what it may use.",
+    description: "Tune Prime, the runtime that drives your assistant.",
   },
   {
     id: "providers",
@@ -100,9 +100,17 @@ export function SettingsDialog() {
     };
   }, [open]);
   if (!open) return null;
-  const current = sections.find((s) => s.id === section) ?? sections[0];
+  const index = Math.max(
+    sections.findIndex((s) => s.id === section),
+    0,
+  );
+  const current = sections[index]!;
+  const CurrentIcon = current.icon;
   return (
-    <section aria-label="Settings" className="settings-page flex min-h-0 flex-1 flex-col">
+    <section
+      aria-label="Settings"
+      className="settings-page animate-fade flex min-h-0 flex-1 flex-col"
+    >
       <div className="shrink-0 px-7 pt-5 pb-5">
         <Button
           ref={back}
@@ -124,10 +132,16 @@ export function SettingsDialog() {
       >
         <TabsList
           aria-label="Settings sections"
-          className="h-fit w-36 shrink-0 flex-col items-stretch gap-1 bg-transparent p-0"
+          className="settings-nav relative h-fit w-36 shrink-0 flex-col items-stretch gap-1 bg-transparent p-0"
+          style={{ "--index": index } as CSSProperties}
         >
+          <span aria-hidden className="settings-nav-indicator" />
           {sections.map(({ id, label, icon: Icon }) => (
-            <TabsTrigger key={id} value={id} className="h-10 justify-start gap-2.5 rounded-lg px-3">
+            <TabsTrigger
+              key={id}
+              value={id}
+              className="h-10 flex-none justify-start gap-2.5 rounded-lg px-3"
+            >
               <Icon className="size-4" />
               {label}
             </TabsTrigger>
@@ -135,9 +149,20 @@ export function SettingsDialog() {
         </TabsList>
         <ScrollArea className="min-h-0 min-w-0 flex-1 pr-3">
           <div className="mx-auto w-full max-w-2xl">
-            <div className="mb-4 border-b pb-5">
-              <h2 className="text-lg font-semibold">{current.label}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{current.description}</p>
+            <div
+              key={current.id}
+              className="animate-enter mb-5 flex items-center gap-3 border-b pb-5"
+            >
+              <span
+                aria-hidden
+                className="settings-heading-icon grid size-9 shrink-0 place-items-center rounded-lg border bg-card"
+              >
+                <CurrentIcon className="size-[18px]" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-lg leading-6 font-semibold">{current.label}</h2>
+                <p className="text-sm text-muted-foreground">{current.description}</p>
+              </div>
             </div>
             <TabsContent value="general">
               <GeneralSettings />

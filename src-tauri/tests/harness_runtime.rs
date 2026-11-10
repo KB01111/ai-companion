@@ -99,6 +99,7 @@ async fn harness() -> Harness {
         approval_ttl: Duration::from_secs(10),
         max_retries: 2,
         retry_base_delay: Duration::from_millis(20),
+        subagents: true,
         guard: GuardConfig::default(),
     };
     let rt = AgentRuntime::new(db.clone(), secrets, Arc::new(ToolRegistry::builtin()), None, cfg);

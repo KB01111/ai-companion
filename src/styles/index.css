@@ -477,10 +477,371 @@ html:not([data-window-visible="true"]) *::after {
     transition: none;
   }
 }
+/* ==== Settings ====================================================================
+   One highlight slides between the sections (the same brand bar as the active conversation),
+   panels rise in a short stagger, and single-choice controls share a sliding thumb. */
+.settings-page [data-slot="tabs-trigger"] {
+  z-index: 1;
+  transition: color var(--duration-base) var(--ease-out);
+}
 .settings-page [data-slot="tabs-trigger"][data-state="active"] {
-  background: var(--secondary);
+  border-color: transparent;
+  background: transparent;
   color: var(--foreground);
   box-shadow: none;
+}
+.settings-page [data-slot="tabs-trigger"] svg {
+  transition:
+    color var(--duration-base) var(--ease-out),
+    transform var(--duration-slow) var(--ease-spring);
+}
+.settings-page [data-slot="tabs-trigger"]:hover:not([data-state="active"]) svg {
+  transform: translateX(1px);
+}
+.settings-page [data-slot="tabs-trigger"][data-state="active"] svg {
+  color: var(--link);
+  transform: scale(1.08);
+}
+.settings-nav-indicator {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2.5rem;
+  border-radius: 0.5rem;
+  background: var(--secondary);
+  /* Rows are 2.5rem tall with a 0.25rem gap. */
+  transform: translateY(calc(var(--index, 0) * 2.75rem));
+  transition: transform var(--duration-slow) var(--ease-spring);
+  pointer-events: none;
+}
+.settings-nav-indicator::before {
+  content: "";
+  position: absolute;
+  inset-block: 26%;
+  inset-inline-start: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--gradient-brand);
+}
+.settings-heading-icon {
+  color: var(--link);
+}
+.settings-page [data-slot="tabs-content"] {
+  animation: enter var(--duration-slow) var(--ease-out) both;
+}
+.settings-card {
+  transition: border-color var(--duration-base) var(--ease-out);
+}
+.settings-card:hover,
+.settings-card:focus-within {
+  border-color: color-mix(in oklch, var(--foreground) 16%, transparent);
+}
+.setting-value {
+  display: inline-block;
+  min-width: 2.25rem;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+/* Children rise in one after another; anything past the eighth arrives with it. */
+.stagger > * {
+  animation: enter var(--duration-slow) var(--ease-out) both;
+  animation-delay: calc(min(var(--stagger-index, 0), 8) * 45ms);
+}
+.stagger > :nth-child(2) {
+  --stagger-index: 1;
+}
+.stagger > :nth-child(3) {
+  --stagger-index: 2;
+}
+.stagger > :nth-child(4) {
+  --stagger-index: 3;
+}
+.stagger > :nth-child(5) {
+  --stagger-index: 4;
+}
+.stagger > :nth-child(6) {
+  --stagger-index: 5;
+}
+.stagger > :nth-child(7) {
+  --stagger-index: 6;
+}
+.stagger > :nth-child(n + 8) {
+  --stagger-index: 7;
+}
+
+.segmented {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--background);
+}
+.segmented-thumb {
+  position: absolute;
+  inset-block: 3px;
+  left: 3px;
+  width: calc((100% - 6px) / var(--count));
+  border-radius: 0.5625rem;
+  background: var(--secondary);
+  box-shadow: 0 1px 2px var(--shadow-color);
+  transform: translateX(calc(var(--index) * 100%));
+  transition:
+    transform var(--duration-slow) var(--ease-spring),
+    opacity var(--duration-base) var(--ease-out);
+  pointer-events: none;
+}
+.segmented-thumb[data-hidden] {
+  opacity: 0;
+}
+.segmented-option {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.875rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.5625rem;
+  color: var(--muted-foreground);
+  outline: none;
+  transition:
+    color var(--duration-base) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.segmented-option:hover:not(:disabled),
+.segmented-option[aria-checked="true"] {
+  color: var(--foreground);
+}
+.segmented-option:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.segmented-option:focus-visible {
+  box-shadow: 0 0 0 2px var(--ring);
+}
+.segmented-option:disabled {
+  opacity: 0.5;
+}
+
+/* A dot that says "alive": it holds still unless its owner marks it live. */
+@keyframes status-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+.status-dot {
+  position: relative;
+  flex-shrink: 0;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 9999px;
+  background: currentColor;
+}
+.status-dot[data-live]::after,
+[data-tone="live"] > .status-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  animation: status-ping 2s var(--ease-out) infinite;
+}
+
+/* ==== Prime (Settings > Agent) ==================================================== */
+.prime-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 1.125rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--card);
+}
+/* The same soft aurora wash as the logo tile, drifting slowly behind the card's content. */
+.prime-hero::before {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  pointer-events: none;
+  background-image:
+    radial-gradient(
+      circle at 22% 28%,
+      color-mix(in oklch, var(--aurora-1) 15%, transparent),
+      transparent 42%
+    ),
+    radial-gradient(
+      circle at 82% 72%,
+      color-mix(in oklch, var(--aurora-3) 13%, transparent),
+      transparent 46%
+    );
+  animation: drift 16s ease-in-out infinite alternate;
+}
+.prime-hero > * {
+  position: relative;
+}
+.prime-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4375rem;
+  padding: 0.0625rem 0.5625rem 0.0625rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--background) 70%, transparent);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--foreground);
+}
+.prime-status[data-tone="warn"] .status-dot {
+  color: var(--warning);
+}
+.prime-status[data-tone="off"] .status-dot {
+  color: var(--muted-foreground);
+}
+.prime-meter {
+  display: flex;
+  gap: 3px;
+}
+.prime-pip {
+  flex: 1;
+  height: 0.375rem;
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--foreground) 10%, transparent);
+  transform-origin: center;
+  transition:
+    background-color var(--duration-slow) var(--ease-out),
+    transform var(--duration-slow) var(--ease-spring);
+  transition-delay: calc(var(--i) * 12ms);
+}
+.prime-pip[data-on="true"] {
+  background: color-mix(in oklch, var(--aurora-1), var(--aurora-3) calc(var(--i) / 23 * 100%));
+  transform: scaleY(1.35);
+}
+
+.delegation-map {
+  color: var(--muted-foreground);
+}
+.delegation-root {
+  fill: var(--aurora-2);
+}
+.delegation-node {
+  fill: var(--aurora-1);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    opacity var(--duration-slow) var(--ease-out),
+    transform var(--duration-slow) var(--ease-spring),
+    fill var(--duration-slow) var(--ease-out);
+  transition-delay: 160ms;
+}
+.delegation-node--far {
+  fill: var(--aurora-3);
+  transition-delay: 320ms;
+}
+.delegation-link {
+  stroke: currentColor;
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-dasharray: 1 2;
+  stroke-dashoffset: 0;
+  opacity: 0.7;
+  transition:
+    stroke-dashoffset var(--duration-slow) var(--ease-out),
+    opacity var(--duration-slow) var(--ease-out);
+}
+.delegation-link--far {
+  transition-delay: 160ms;
+}
+.delegation-map[data-on="false"] .delegation-link {
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition-delay: 0ms;
+}
+.delegation-map[data-on="false"] .delegation-node {
+  fill: currentColor;
+  opacity: 0.28;
+  transform: scale(0.7);
+  transition-delay: 0ms;
+}
+
+/* ==== Run status above the conversation (runtime/RuntimeStatus.tsx) =============== */
+.runtime-status {
+  color: var(--muted-foreground);
+}
+.runtime-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.125rem 0.625rem 0.125rem 0.5625rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: color-mix(in oklch, var(--card) 85%, transparent);
+  animation: enter var(--duration-base) var(--ease-out) both;
+}
+.runtime-pill .status-dot,
+.runtime-helper .status-dot {
+  transition: color var(--duration-slow) var(--ease-out);
+}
+[data-tone="live"] > .status-dot {
+  color: var(--link);
+}
+[data-tone="done"] > .status-dot {
+  color: var(--success);
+}
+[data-tone="warn"] > .status-dot {
+  color: var(--warning);
+}
+[data-tone="fail"] > .status-dot {
+  color: var(--destructive);
+}
+.runtime-helpers {
+  margin: 0.375rem 0 0 0.8125rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border);
+}
+.runtime-helper {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding-block: 0.125rem;
+  animation: enter var(--duration-base) var(--ease-out) both;
+}
+.runtime-helper[data-nested] {
+  margin-left: 0.875rem;
+}
+.runtime-helper .status-dot {
+  top: -0.0625rem;
+}
+@media (forced-colors: active) {
+  .settings-nav-indicator,
+  .segmented-thumb {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .segmented-option[aria-checked="true"],
+  .settings-page [data-slot="tabs-trigger"][data-state="active"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+  }
+  .prime-hero::before {
+    display: none;
+  }
+  .prime-pip[data-on="true"] {
+    background: Highlight;
+  }
 }
 
 /* ==== Helios logo (components/brand/Logo.tsx) =====================================

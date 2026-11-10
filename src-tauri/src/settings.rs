@@ -42,6 +42,12 @@ pub enum Accent {
 const MIN_MAX_FPS: u16 = 15;
 const MAX_MAX_FPS: u16 = 1000;
 
+/// Bounds for the Prime run limits a user may tune. The step budget also caps model calls (twice
+/// the step count) and the actions a one-run task grant covers, so it stays small and nonzero.
+pub const PRIME_STEPS: std::ops::RangeInclusive<u8> = 4..=24;
+pub const PRIME_STALL_SECS: std::ops::RangeInclusive<u16> = 30..=600;
+pub const PRIME_RETRIES: std::ops::RangeInclusive<u8> = 0..=4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum GraphicsProfile {
@@ -110,6 +116,14 @@ pub struct AppSettings {
     pub sandbox_backend: SandboxBackendChoice,
     /// Whether the assistant may offer the web search and extract tools to the model.
     pub web_search_enabled: bool,
+    /// Model round-trips Prime may take in one run before it stops and reports an incomplete answer.
+    pub prime_max_steps: u8,
+    /// Seconds a model stream may stay silent before the run is abandoned as stalled.
+    pub prime_stall_timeout_secs: u16,
+    /// Automatic retries for a transient provider failure that happened before any output.
+    pub prime_retries: u8,
+    /// Whether a run may delegate to bounded child agents. They never receive wider authority.
+    pub prime_subagents: bool,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -141,6 +155,10 @@ impl Default for AppSettings {
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             web_search_enabled: true,
+            prime_max_steps: 8,
+            prime_stall_timeout_secs: 120,
+            prime_retries: 2,
+            prime_subagents: true,
             last_conversation_id: None,
             last_main_conversation_id: None,
             last_companion_conversation_id: None,
@@ -174,6 +192,10 @@ pub struct SettingsPatch {
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub web_search_enabled: Option<bool>,
+    pub prime_max_steps: Option<u8>,
+    pub prime_stall_timeout_secs: Option<u16>,
+    pub prime_retries: Option<u8>,
+    pub prime_subagents: Option<bool>,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -246,6 +268,27 @@ impl AppSettings {
         }
         if let Some(v) = patch.web_search_enabled {
             self.web_search_enabled = v;
+        }
+        if let Some(v) = patch.prime_max_steps {
+            if !PRIME_STEPS.contains(&v) {
+                return Err(AppError::InvalidInput("the step budget must be between 4 and 24".into()));
+            }
+            self.prime_max_steps = v;
+        }
+        if let Some(v) = patch.prime_stall_timeout_secs {
+            if !PRIME_STALL_SECS.contains(&v) {
+                return Err(AppError::InvalidInput("the stall timeout must be between 30 and 600 seconds".into()));
+            }
+            self.prime_stall_timeout_secs = v;
+        }
+        if let Some(v) = patch.prime_retries {
+            if !PRIME_RETRIES.contains(&v) {
+                return Err(AppError::InvalidInput("retries must be between 0 and 4".into()));
+            }
+            self.prime_retries = v;
+        }
+        if let Some(v) = patch.prime_subagents {
+            self.prime_subagents = v;
         }
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
@@ -510,6 +553,38 @@ mod tests {
         assert!(serde_json::to_value(settings).unwrap().get("copilotkitLicenseKey").is_none());
         let patch: SettingsPatch = serde_json::from_str(r#"{"copilotkitLicenseKey":"has spaces"}"#).unwrap();
         assert!(AppSettings::default().apply(patch).is_ok());
+    }
+
+    #[test]
+    fn prime_limits_default_to_the_qualified_values_and_are_bounded() {
+        let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!(
+            (old.prime_max_steps, old.prime_stall_timeout_secs, old.prime_retries, old.prime_subagents),
+            (8, 120, 2, true)
+        );
+        let mut s = AppSettings::default();
+        s.apply(SettingsPatch {
+            prime_max_steps: Some(16),
+            prime_stall_timeout_secs: Some(300),
+            prime_retries: Some(0),
+            prime_subagents: Some(false),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            (s.prime_max_steps, s.prime_stall_timeout_secs, s.prime_retries, s.prime_subagents),
+            (16, 300, 0, false)
+        );
+        for patch in [
+            SettingsPatch { prime_max_steps: Some(0), ..Default::default() },
+            SettingsPatch { prime_max_steps: Some(25), ..Default::default() },
+            SettingsPatch { prime_stall_timeout_secs: Some(5), ..Default::default() },
+            SettingsPatch { prime_stall_timeout_secs: Some(601), ..Default::default() },
+            SettingsPatch { prime_retries: Some(5), ..Default::default() },
+        ] {
+            assert!(s.apply(patch).is_err());
+        }
+        assert_eq!(s.prime_max_steps, 16);
     }
 
     #[test]

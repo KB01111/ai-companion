@@ -59,6 +59,8 @@
 
   /* Motion. Reduced-motion users get 0ms via the media query below. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  /* A small overshoot for things that slide into place (selection highlights). */
+  --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 360ms;

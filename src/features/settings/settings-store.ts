@@ -34,6 +34,11 @@ export type Settings = {
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   webSearchEnabled: boolean;
+  /** Prime run limits (Settings > Agent). A run keeps the limits it started with. */
+  primeMaxSteps: number;
+  primeStallTimeoutSecs: number;
+  primeRetries: number;
+  primeSubagents: boolean;
   lastConversationId: string | null;
   lastMainConversationId: string | null;
   lastCompanionConversationId: string | null;
@@ -62,6 +67,10 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   webSearchEnabled: true,
+  primeMaxSteps: 8,
+  primeStallTimeoutSecs: 120,
+  primeRetries: 2,
+  primeSubagents: true,
   lastConversationId: null,
   lastMainConversationId: null,
   lastCompanionConversationId: null,
@@ -92,6 +101,10 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     webSearchEnabled: raw.webSearchEnabled ?? d.webSearchEnabled,
+    primeMaxSteps: raw.primeMaxSteps ?? d.primeMaxSteps,
+    primeStallTimeoutSecs: raw.primeStallTimeoutSecs ?? d.primeStallTimeoutSecs,
+    primeRetries: raw.primeRetries ?? d.primeRetries,
+    primeSubagents: raw.primeSubagents ?? d.primeSubagents,
     lastConversationId: raw.lastConversationId ?? null,
     lastMainConversationId:
       raw.lastMainConversationId === undefined
