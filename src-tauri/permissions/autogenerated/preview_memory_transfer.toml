@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-memory-transfer"
+description = "Enables the preview_memory_transfer command without any pre-configured scope."
+commands.allow = ["preview_memory_transfer"]
+
+[[permission]]
+identifier = "deny-preview-memory-transfer"
+description = "Denies the preview_memory_transfer command without any pre-configured scope."
+commands.deny = ["preview_memory_transfer"]

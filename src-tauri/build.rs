@@ -29,6 +29,11 @@ const COMMANDS: &[&str] = &[
     "start_voice",
     "voice_control",
     "get_context",
+    "get_coding_workspace_state",
+    "prepare_coding_workspace",
+    "preview_coding_patch",
+    "apply_coding_patch",
+    "preview_memory_transfer",
     "edit_context",
     "create_temporary_chat",
     "close_temporary_chats",
@@ -89,6 +94,7 @@ const COMMANDS: &[&str] = &[
     "reset_data",
     "export_diagnostics",
     "create_conversation",
+    "select_profile_conversation",
     "rename_conversation",
     "delete_conversation",
     "load_thread",
@@ -104,11 +110,6 @@ const COMMANDS: &[&str] = &[
     "cancel_run",
     "resolve_approval",
     "submit_frontend_tool_result",
-    "start_harness_run",
-    "harness_run_info",
-    "harness_turn",
-    "harness_tool",
-    "harness_finish",
 ];
 
 fn main() {

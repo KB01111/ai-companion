@@ -200,6 +200,16 @@ impl ApprovalManager {
         }
     }
 
+    /// Cancel one originating action without revoking its siblings.
+    pub fn cancel(&self, approval_id: &str) {
+        if let Some(entry) = self.entries.lock().unwrap().get_mut(approval_id) {
+            if entry.state == ApprovalState::Pending {
+                entry.state = ApprovalState::Cancelled;
+                entry.tx = None;
+            }
+        }
+    }
+
     /// Cancel every pending approval of a run (run cancelled or finished).
     pub fn cancel_run(&self, run_id: &str) -> Vec<String> {
         let mut cancelled = Vec::new();

@@ -12,8 +12,13 @@
 import { isAbsolute, join, resolve } from "node:path";
 
 const binary = resolve(
-  process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
-  "release/helios-ai.exe",
+  process.env.HELIOS_AI_E2E_APPLICATION ??
+    join(
+      process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, "../src-tauri/target"),
+      process.env.HELIOS_AI_E2E_BUILD_PROFILE === "debug"
+        ? "debug/helios-ai.exe"
+        : "release/helios-ai.exe",
+    ),
 );
 
 // This file is evaluated by the launcher and again by every worker. The launcher creates the
@@ -23,6 +28,7 @@ if (
   !process.env.HELIOS_AI_E2E_DIR ||
   !isAbsolute(process.env.HELIOS_AI_E2E_DIR) ||
   process.env.HELIOS_AI_DATA_DIR !== process.env.HELIOS_AI_E2E_DIR ||
+  process.env.WEBVIEW2_USER_DATA_FOLDER !== join(process.env.HELIOS_AI_E2E_DIR, "webview") ||
   (process.env.HELIOS_AI_CREDENTIAL_NAMESPACE?.length ?? 0) > 80 ||
   !/^e2e-[a-zA-Z0-9-]+$/.test(process.env.HELIOS_AI_CREDENTIAL_NAMESPACE ?? "")
 ) {
@@ -31,7 +37,9 @@ if (
 
 export const config = {
   runner: "local",
-  specs: ["./specs/**/*.spec.ts"],
+  specs: [
+    process.env.HELIOS_AI_E2E_PRIME === "1" ? "./specs/prime.spec.ts" : "./specs/smoke.spec.ts",
+  ],
   maxInstances: 1,
   services: [
     [
@@ -47,7 +55,16 @@ export const config = {
     ],
   ],
   capabilities: [
-    { browserName: "tauri", "tauri:options": { application: binary, args: ["--autostart"] } },
+    {
+      browserName: "tauri",
+      "tauri:options": {
+        application: binary,
+        args: ["--autostart"],
+        // tauri-driver maps this into ms:edgeOptions. EdgeDriver otherwise
+        // replaces WEBVIEW2_USER_DATA_FOLDER with its own temporary directory.
+        webviewOptions: { userDataFolder: process.env.WEBVIEW2_USER_DATA_FOLDER },
+      },
+    },
   ],
   logLevel: "info",
   outputDir: resolve(import.meta.dirname, "logs"),
@@ -58,7 +75,10 @@ export const config = {
   reporters: ["spec"],
   mochaOpts: {
     ui: "bdd",
-    timeout: process.env.HELIOS_AI_NATIVE_ACCEPTANCE === "1" ? 1_200_000 : 90_000,
+    timeout:
+      process.env.HELIOS_AI_E2E_PRIME === "1" || process.env.HELIOS_AI_NATIVE_ACCEPTANCE === "1"
+        ? 1_200_000
+        : 90_000,
     bail: true,
   },
 };

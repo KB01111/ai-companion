@@ -145,11 +145,13 @@ impl RemoteStore {
     }
 
     pub async fn apply(&self, record: &Record) -> AppResult<()> {
-        let payload: Payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "text":record.text,"source":record.source,"updated_at_ms":record.updated_at_ms,"deleted":record.deleted,
-        })
-        .try_into()
-        .map_err(|_| AppError::Internal("invalid Qdrant payload".into()))?;
+        });
+        if let Some(memory) = &record.memory {
+            payload["memory"] = serde_json::to_value(memory)?;
+        }
+        let payload: Payload = payload.try_into().map_err(|_| AppError::Internal("invalid Qdrant payload".into()))?;
         let point = PointStruct::new(record.id.clone(), record.vector.clone(), payload);
         // Atomic compare-and-set at the server: a delayed offline write cannot overwrite a
         // newer point. Tombstones use the same operation so every peer can observe deletion.
@@ -255,6 +257,7 @@ pub(super) mod tests {
             source: "fixture".into(),
             updated_at_ms: at,
             deleted: false,
+            memory: None,
         }
     }
 

@@ -1,12 +1,28 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/graphics/workers/render.worker.ts", "e2e/wdio.conf.ts", "e2e/specs/**/*.spec.ts"],
-  "project": [
-    "src/**/*.{ts,tsx,css}",
-    "tests/**/*.{ts,tsx}",
-    "e2e/**/*.ts",
-    "scripts/**/*.{mjs,js,ts}"
-  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "src/graphics/workers/render.worker.ts",
+        "e2e/wdio.conf.ts",
+        "e2e/specs/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.{ts,tsx,css}",
+        "tests/**/*.{ts,tsx}",
+        "e2e/**/*.ts",
+        "scripts/**/*.{mjs,js,ts}"
+      ],
+      "vitest": {
+        "config": ["vite.config.ts"],
+        "entry": ["src/**/*.test.{ts,tsx}", "tests/**/*.test.{ts,tsx}"]
+      }
+    },
+    "services/update-gateway": {
+      "entry": ["test/**/*.test.js"],
+      "project": ["src/**/*.js", "test/**/*.js"]
+    }
+  },
   "ignore": ["src/bindings.ts"],
   "ignoreFiles": [],
   "ignoreIssues": {
@@ -16,9 +32,5 @@
     "src/components/image.tsx": ["exports", "types"]
   },
   "ignoreDependencies": ["@wdio/local-runner", "@wdio/spec-reporter", "@wdio/tauri-service"],
-  "ignoreBinaries": ["rustfmt", "pwsh.exe"],
-  "vitest": {
-    "config": ["vite.config.ts"],
-    "entry": ["src/**/*.test.{ts,tsx}", "tests/**/*.test.{ts,tsx}"]
-  }
+  "ignoreBinaries": ["rustfmt", "pwsh.exe"]
 }

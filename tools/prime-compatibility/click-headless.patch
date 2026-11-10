@@ -1,0 +1,12 @@
+diff --git a/Lib/click/_winconsole.py b/Lib/click/_winconsole.py
+--- a/Lib/click/_winconsole.py
++++ b/Lib/click/_winconsole.py
+@@ -47,8 +47,5 @@ GetConsoleMode = kernel32.GetConsoleMode
+ GetLastError = kernel32.GetLastError
+ GetCommandLineW = WINFUNCTYPE(LPWSTR)(("GetCommandLineW", windll.kernel32))
+-CommandLineToArgvW = WINFUNCTYPE(POINTER(LPWSTR), LPCWSTR, POINTER(c_int))(
+-    ("CommandLineToArgvW", windll.shell32)
+-)
+ LocalFree = WINFUNCTYPE(c_void_p, c_void_p)(("LocalFree", windll.kernel32))
+ 
+ STDIN_HANDLE = GetStdHandle(-10)

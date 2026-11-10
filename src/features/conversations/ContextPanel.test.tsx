@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi, it, expect } from "vitest";
 const h = vi.hoisted(() => ({ edit: vi.fn(), get: vi.fn(), temporary: vi.fn(), switch: vi.fn() }));
@@ -39,6 +39,156 @@ const state = {
     source: "built-in supported model limit",
   },
 };
+
+it("filters memory categories and requires a new approval after an exact category edit", async () => {
+  let memories = [
+    {
+      id: "preference",
+      scope: "profile",
+      profileId: "personal",
+      kind: "preference",
+      body: "Prefer concise replies",
+      status: "approved",
+      revision: 4,
+    },
+    {
+      id: "fact",
+      scope: "profile",
+      profileId: "personal",
+      kind: "fact",
+      body: "Office is upstairs",
+      status: "approved",
+      revision: 2,
+    },
+  ];
+  h.get.mockResolvedValue({ ...state, memories });
+  h.edit.mockReset().mockImplementation(async (_id, action) => {
+    if (action.type === "setMemoryKind") {
+      memories = memories.map((memory) =>
+        memory.id === action.id
+          ? { ...memory, kind: action.kind, status: "edited", revision: memory.revision + 1 }
+          : memory,
+      );
+    }
+    return { ...state, memories };
+  });
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  await user.selectOptions(await screen.findByLabelText("Filter memory category"), "preference");
+  expect(screen.getByDisplayValue("Prefer concise replies")).toBeInTheDocument();
+  expect(screen.queryByDisplayValue("Office is upstairs")).not.toBeInTheDocument();
+  const card = screen.getByRole("group", { name: "Memory preference" });
+  await user.selectOptions(within(card).getByLabelText("Memory category"), "workflow");
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "setMemoryKind",
+      id: "preference",
+      kind: "workflow",
+      expectedRevision: 4,
+    }),
+  );
+  expect(screen.queryByDisplayValue("Prefer concise replies")).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Filter memory category"), "workflow");
+  expect(screen.getByRole("group", { name: "Memory preference" })).toHaveTextContent("edited");
+  expect(screen.getByRole("group", { name: "Memory preference" })).toHaveTextContent("revision 5");
+  expect(h.edit).toHaveBeenCalledTimes(1);
+});
+
+it("keeps unassigned legacy memories out of recall and binds assignment to the displayed revision", async () => {
+  const memory = {
+    id: "legacy",
+    scope: "global",
+    body: "Old preference",
+    status: "approved",
+    revision: 4,
+    sourceConversationId: "old-chat",
+    sourceMessageId: null,
+    profileId: null,
+    kind: "legacy",
+  };
+  h.get.mockResolvedValue({
+    ...state,
+    profile: {
+      id: "personal",
+      name: "Personal",
+      instructions: "",
+      tools: null,
+      approvalMode: "review-each-action",
+      provider: null,
+      model: null,
+      revision: 1,
+    },
+    unassignedMemories: [memory],
+  });
+  h.edit.mockResolvedValue({
+    ...state,
+    unassignedMemories: [],
+    memories: [
+      { ...memory, scope: "profile", profileId: "personal", status: "edited", revision: 5 },
+    ],
+  });
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  expect(
+    await screen.findByRole("region", { name: "Unassigned legacy memories" }),
+  ).toHaveTextContent("excluded from automatic recall");
+  await user.click(screen.getByRole("button", { name: "Assign to Personal" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "assignMemory",
+      id: "legacy",
+      expectedRevision: 4,
+      shared: false,
+    }),
+  );
+  expect(await screen.findByLabelText("Memory text")).toHaveValue("Old preference");
+  expect(
+    screen.queryByRole("region", { name: "Unassigned legacy memories" }),
+  ).not.toBeInTheDocument();
+});
+it("moves an owned preference into shared scope as an unapproved revision", async () => {
+  const memory = {
+    id: "preference",
+    profileId: "personal",
+    kind: "preference",
+    scope: "profile",
+    body: "Prefer concise replies",
+    status: "approved",
+    revision: 4,
+  };
+  h.get.mockResolvedValue({ ...state, memories: [memory] });
+  h.edit.mockReset().mockResolvedValue({
+    ...state,
+    memories: [
+      {
+        ...memory,
+        profileId: null,
+        kind: "shared-preference",
+        scope: "shared",
+        status: "edited",
+        revision: 5,
+      },
+    ],
+  });
+  render(<ContextPanel />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Chat context" }));
+  await user.click(await screen.findByRole("button", { name: "Move to shared preferences" }));
+  await waitFor(() =>
+    expect(h.edit).toHaveBeenCalledWith("c", {
+      type: "assignMemory",
+      id: "preference",
+      expectedRevision: 4,
+      shared: true,
+    }),
+  );
+  expect(screen.getByRole("group", { name: "Memory preference" })).toHaveTextContent(
+    "shared-preference · shared · edited · revision 5",
+  );
+  expect(h.edit).toHaveBeenCalledTimes(1);
+});
 it("creates a real project and assigns the current chat", async () => {
   h.get.mockResolvedValue(state);
   h.edit.mockImplementation(async (_id, action) =>

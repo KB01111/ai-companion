@@ -2,7 +2,7 @@
 //! parts. The content and sequence therefore describe exactly the same point in the stream.
 use super::StartRunRequest;
 use crate::{
-    agent::events::{AgentEvent, AgentEventPayload, EventSink},
+    agent::events::{AgentEvent, AgentEventPayload, EventSink, RuntimeProgress},
     storage::models::{MessagePart, Usage},
 };
 use serde::Serialize;
@@ -26,6 +26,7 @@ pub struct ActiveRunSnapshot {
     pub parts: Vec<MessagePart>,
     pub approvals: Vec<AgentEventPayload>,
     pub context: Option<AgentEventPayload>,
+    pub runtime: Option<RuntimeProgress>,
     pub usage: Option<Usage>,
     pub terminal: Option<AgentEventPayload>,
 }
@@ -59,8 +60,9 @@ impl ActiveRunSnapshot {
                         if id == tool_call_id {
                             match &event.payload {
                                 ToolCompleted { result: value, .. } => *result = Some(value.clone()),
-                                ToolFailed { message, .. } => {
-                                    *result = Some(serde_json::json!({"error": message}));
+                                ToolFailed { message, result: value, .. } => {
+                                    *result =
+                                        Some(value.clone().unwrap_or_else(|| serde_json::json!({"error": message})));
                                     *is_error = true;
                                 }
                                 _ => {}
@@ -70,6 +72,7 @@ impl ActiveRunSnapshot {
                 }
             }
             ContextUpdated { .. } => self.context = Some(event.payload.clone()),
+            RuntimeUpdated { runtime } => self.runtime = Some(runtime.clone()),
             UsageUpdated { usage } => self.usage = Some(usage.clone()),
             RunCompleted { parts, .. }
             | RunCancelled { parts }
@@ -115,6 +118,7 @@ impl ObservationSink {
                     parts: vec![],
                     approvals: vec![],
                     context: None,
+                    runtime: None,
                     usage: None,
                     terminal: None,
                 },
@@ -179,5 +183,50 @@ mod tests {
             serde_json::json!([{"type":"text","text":"authoritative"}])
         );
         assert!(snapshot.terminal.is_some());
+    }
+    #[test]
+    fn runtime_projection_keeps_child_progress_separate_from_answer_parts() {
+        let mut snapshot = ActiveRunSnapshot {
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            owner_window: "main".into(),
+            assistant_message_id: "a".into(),
+            user_message_id: "u".into(),
+            provider: None,
+            model: None,
+            last_seq: None,
+            parts: vec![MessagePart::Text { text: "Answer".into() }],
+            approvals: vec![],
+            context: None,
+            runtime: None,
+            usage: None,
+            terminal: None,
+        };
+        snapshot.apply(&AgentEvent {
+            v: PROTOCOL_VERSION,
+            seq: 9,
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            at: 0,
+            payload: AgentEventPayload::RuntimeUpdated {
+                runtime: RuntimeProgress {
+                    engine: "prime".into(),
+                    profile_id: "coding".into(),
+                    phase: crate::agent::events::RuntimePhase::Running,
+                    subagents: vec![crate::agent::events::SubagentProgress {
+                        id: "child".into(),
+                        parent_id: None,
+                        name: "Tests".into(),
+                        status: "running".into(),
+                        note: Some("Checking".into()),
+                        duration_ms: None,
+                    }],
+                },
+            },
+        });
+        assert_eq!(snapshot.last_seq, Some(9));
+        assert_eq!(snapshot.runtime.unwrap().subagents[0].name, "Tests");
+        assert_eq!(serde_json::to_value(snapshot.parts).unwrap(), serde_json::json!([{"type":"text","text":"Answer"}]));
+        assert!(snapshot.terminal.is_none());
     }
 }

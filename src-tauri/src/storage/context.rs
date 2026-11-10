@@ -47,6 +47,25 @@ pub struct Memory {
     pub source_conversation_id: Option<String>,
     pub source_message_id: Option<String>,
     pub revision: i64,
+    pub profile_id: Option<super::agent_profiles::AgentProfileId>,
+    pub project_id: Option<String>,
+    pub workspace_id: Option<String>,
+    pub kind: MemoryKind,
+    pub source_ids: Vec<String>,
+    pub remote_embedding_eligible: bool,
+    pub sync_eligible: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum MemoryKind {
+    Fact,
+    Preference,
+    Project,
+    Workflow,
+    SharedPreference,
+    #[default]
+    Legacy,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -71,14 +90,26 @@ pub struct MemoryUse {
     pub scope: String,
     pub source_conversation_id: Option<String>,
     pub source_message_id: Option<String>,
+    #[serde(default)]
+    pub profile_id: Option<super::agent_profiles::AgentProfileId>,
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    #[serde(default)]
+    pub kind: MemoryKind,
+    #[serde(default)]
+    pub source_ids: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextState {
+    pub profile: super::agent_profiles::AgentProfile,
     pub config: ChatConfig,
     pub projects: Vec<Project>,
     pub presets: Vec<Preset>,
     pub memories: Vec<Memory>,
+    pub unassigned_memories: Vec<Memory>,
     pub knowledge: Vec<Knowledge>,
     pub summaries: Vec<Summary>,
     pub used_memory_ids: Vec<String>,
@@ -366,6 +397,7 @@ pub fn remove_knowledge(c: &Connection, conversation: &str, id: &str) -> AppResu
     Ok(())
 }
 fn memory_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
+    let sources: String = r.get(12)?;
     Ok(Memory {
         id: r.get(0)?,
         scope: r.get(1)?,
@@ -375,7 +407,20 @@ fn memory_from(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
         source_conversation_id: r.get(5)?,
         source_message_id: r.get(6)?,
         revision: r.get(7)?,
+        profile_id: super::agent_profiles::enum_text(r, 8)?,
+        project_id: r.get(9)?,
+        workspace_id: r.get(10)?,
+        kind: super::agent_profiles::enum_text(r, 11)?,
+        source_ids: serde_json::from_str(&sources).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(error))
+        })?,
+        remote_embedding_eligible: r.get(13)?,
+        sync_eligible: r.get(14)?,
     })
+}
+pub(crate) fn memory_by_id(c: &Connection, id: &str) -> AppResult<Memory> {
+    c.query_row("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision,profile_id,project_id,workspace_id,kind,source_ids_json,remote_embedding_eligible,sync_eligible FROM memories WHERE id=?1", [id], memory_from)
+        .optional()?.ok_or_else(|| AppError::NotFound("Memory no longer exists.".into()))
 }
 pub fn propose_memory(
     c: &Connection,
@@ -410,8 +455,11 @@ pub fn propose_memory(
         }
     }
     let id = id();
-    c.execute("INSERT INTO memories(id,scope,scope_id,body,status,source_conversation_id,source_message_id,updated_at) VALUES(?1,?2,?3,?4,'proposed',?5,?6,?7)",params![id,scope,scope_id,body,conversation,source,now_ms()])?;
-    c.query_row("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision FROM memories WHERE id=?1",[id],memory_from).map_err(Into::into)
+    let owner = super::agent_profiles::conversation_profile(c, conversation)?;
+    let project = (scope == "project").then_some(scope_id.as_deref()).flatten();
+    let source_ids = serde_json::to_string(&source.into_iter().collect::<Vec<_>>())?;
+    c.execute("INSERT INTO memories(id,scope,scope_id,body,status,source_conversation_id,source_message_id,updated_at,profile_id,project_id,source_ids_json) VALUES(?1,?2,?3,?4,'proposed',?5,?6,?7,?8,?9,?10)",params![id,scope,scope_id,body,conversation,source,now_ms(),owner.as_str(),project,source_ids])?;
+    c.query_row("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision,profile_id,project_id,workspace_id,kind,source_ids_json,remote_embedding_eligible,sync_eligible FROM memories WHERE id=?1",[id],memory_from).map_err(Into::into)
 }
 /// Only this explicit user command reviews proposals. Model tools can never call it.
 pub fn review_memory(
@@ -441,15 +489,103 @@ pub fn review_memory(
     }
     Ok(())
 }
+pub fn unassigned_memories(c: &Connection) -> AppResult<Vec<Memory>> {
+    let mut statement = c.prepare("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision,profile_id,project_id,workspace_id,kind,source_ids_json,remote_embedding_eligible,sync_eligible FROM memories WHERE profile_id IS NULL AND NOT(scope='shared' AND kind='shared-preference') AND status!='deleted' ORDER BY updated_at DESC,id LIMIT 100")?;
+    let rows = statement.query_map([], memory_from)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+/// Category edits never widen ownership and always invalidate the previous approval.
+pub fn set_memory_kind(
+    c: &Connection,
+    conversation: &str,
+    id: &str,
+    kind: MemoryKind,
+    expected_revision: i64,
+) -> AppResult<()> {
+    if conversation.starts_with("temporary-") {
+        return Err(AppError::Security("Temporary chats cannot edit saved memories.".into()));
+    }
+    if !matches!(kind, MemoryKind::Fact | MemoryKind::Preference | MemoryKind::Project | MemoryKind::Workflow) {
+        return Err(AppError::InvalidInput(
+            "Shared and unassigned memories use the explicit assignment review.".into(),
+        ));
+    }
+    let profile = super::agent_profiles::conversation_profile(c, conversation)?;
+    if !memories(c, conversation, &config(c, conversation)?)?.iter().any(|memory| memory.id == id) {
+        return Err(AppError::Security("Memory is outside this chat's authorized scope.".into()));
+    }
+    let changed = c.execute("UPDATE memories SET kind=?2,status='edited',revision=revision+1,updated_at=?3 WHERE id=?1 AND revision=?4 AND profile_id=?5 AND scope!='shared' AND status!='deleted' AND kind!=?2",
+        params![id,serde_json::to_value(kind)?.as_str(),now_ms(),expected_revision,profile.as_str()])?;
+    if changed != 1 {
+        return Err(AppError::InvalidInput(
+            "Memory changed or needs an assignment review. Refresh before editing its category.".into(),
+        ));
+    }
+    Ok(())
+}
+/// Explicit local assignment always returns to review; ownership is never an approval.
+pub fn assign_memory(
+    c: &Connection,
+    conversation: &str,
+    id: &str,
+    expected_revision: i64,
+    shared: bool,
+) -> AppResult<()> {
+    if conversation.starts_with("temporary-") {
+        return Err(AppError::Security("Temporary chats cannot assign saved memories.".into()));
+    }
+    let owner = super::agent_profiles::conversation_profile(c, conversation)?;
+    let changed = c.execute("UPDATE memories SET profile_id=?4,scope=?5,scope_id=NULL,project_id=NULL,workspace_id=NULL,kind=?6,status='edited',revision=revision+1,remote_embedding_eligible=0,sync_eligible=0,updated_at=?7 WHERE id=?1 AND revision=?2 AND status!='deleted' AND (profile_id=?3 OR profile_id IS NULL)",
+        params![id,expected_revision,owner.as_str(),if shared { None } else { Some(owner.as_str()) },if shared { "shared" } else { "profile" },if shared { "shared-preference" } else { "fact" },now_ms()])?;
+    if changed != 1 {
+        return Err(AppError::InvalidInput(
+            "Memory changed or belongs to another profile. Refresh the assignment review.".into(),
+        ));
+    }
+    Ok(())
+}
 fn memories(c: &Connection, conversation: &str, cfg: &ChatConfig) -> AppResult<Vec<Memory>> {
+    memory_candidates(c, conversation, cfg, false, "")
+}
+fn memory_candidates(
+    c: &Connection,
+    conversation: &str,
+    cfg: &ChatConfig,
+    approved_only: bool,
+    query: &str,
+) -> AppResult<Vec<Memory>> {
     if conversation.starts_with("temporary-") {
         return Ok(vec![]);
     }
-    let mut s=c.prepare("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision FROM memories WHERE scope='global' OR (scope='chat' AND scope_id=?1) OR (scope='project' AND scope_id=?2) ORDER BY updated_at DESC LIMIT 100")?;
-    let rows = s.query_map(params![conversation, cfg.project_id], memory_from)?.collect::<Result<Vec<_>, _>>()?;
+    let profile = super::agent_profiles::conversation_profile(c, conversation)?;
+    let terms = query
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|term| !term.is_empty())
+        .take(12)
+        .map(|term| term.chars().take(48).collect::<String>().to_lowercase())
+        .collect::<Vec<_>>();
+    let mut s=c.prepare("SELECT id,scope,scope_id,body,status,source_conversation_id,source_message_id,revision,profile_id,project_id,workspace_id,kind,source_ids_json,remote_embedding_eligible,sync_eligible FROM memories WHERE (?4=0 OR status='approved') AND ((profile_id=?3 AND (project_id IS NULL OR project_id=?2) AND (workspace_id IS NULL OR workspace_id=(SELECT workspace_path FROM conversations WHERE id=?1)) AND (scope IN ('global','profile') OR (scope='chat' AND scope_id=?1) OR (scope='project' AND scope_id=?2))) OR (profile_id IS NULL AND scope='shared' AND kind='shared-preference')) ORDER BY (SELECT count(*) FROM json_each(?5) terms WHERE instr(lower(body),terms.value)>0) DESC,updated_at DESC,id LIMIT 100")?;
+    let rows = s
+        .query_map(
+            params![conversation, cfg.project_id, profile.as_str(), approved_only, serde_json::to_string(&terms)?],
+            memory_from,
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
 }
+pub(crate) fn approved_memory_candidates(c: &Connection, conversation: &str, query: &str) -> AppResult<Vec<Memory>> {
+    let cfg = config(c, conversation)?;
+    memory_candidates(c, conversation, &cfg, true, query)
+}
 pub fn assemble(c: &Connection, conversation: &str, query: &str) -> AppResult<Assembly> {
+    assemble_with_retrieval(c, conversation, query, &[])
+}
+pub(crate) fn assemble_with_retrieval(
+    c: &Connection,
+    conversation: &str,
+    query: &str,
+    semantic: &[(String, i64)],
+) -> AppResult<Assembly> {
     let cfg = config(c, conversation)?;
     let temporary = conversation.starts_with("temporary-");
     let mut a = Assembly {
@@ -466,6 +602,9 @@ pub fn assemble(c: &Connection, conversation: &str, query: &str) -> AppResult<As
             ));
         }
     }
+    let profile = super::agent_profiles::get(c, super::agent_profiles::conversation_profile(c, conversation)?)?;
+    layer(&mut a, "profile instructions", &profile.instructions);
+    a.tools = profile.tools;
     layer(&mut a, "global instructions", &crate::settings::load(c)?.custom_instructions);
     if !temporary {
         if let Some(p) = &cfg.project_id {
@@ -474,10 +613,27 @@ pub fn assemble(c: &Connection, conversation: &str, query: &str) -> AppResult<As
         if let Some(p) = &cfg.preset_id {
             let p = preset(c, p)?;
             layer(&mut a, "preset instructions", &p.instructions);
-            a.tools = Some(p.tools);
+            a.tools = Some(match a.tools.take() {
+                Some(granted) => p.tools.into_iter().filter(|name| granted.contains(name)).collect(),
+                None => p.tools,
+            });
         }
         let mut bytes = 0;
-        for m in memories(c, conversation, &cfg)?.into_iter().filter(|m| m.status == "approved") {
+        let mut selected = vec![];
+        let mut seen = std::collections::HashSet::new();
+        for (id, revision) in semantic.iter().take(8) {
+            if let Some(memory) = super::memory_vectors::revision_for_index(c, conversation, id, *revision)? {
+                if seen.insert(memory.id.clone()) {
+                    selected.push(memory);
+                }
+            }
+        }
+        selected.extend(
+            memory_candidates(c, conversation, &cfg, true, query)?
+                .into_iter()
+                .filter(|memory| seen.insert(memory.id.clone())),
+        );
+        for m in selected {
             if bytes + m.body.len() > 8000 {
                 continue;
             }
@@ -489,6 +645,11 @@ pub fn assemble(c: &Connection, conversation: &str, query: &str) -> AppResult<As
                 scope: m.scope.clone(),
                 source_conversation_id: m.source_conversation_id.clone(),
                 source_message_id: m.source_message_id.clone(),
+                profile_id: m.profile_id,
+                project_id: m.project_id.clone(),
+                workspace_id: m.workspace_id.clone(),
+                kind: m.kind,
+                source_ids: m.source_ids.clone(),
             });
             layer(&mut a, &format!("approved memory {} revision {}", m.id, m.revision), &m.body);
         }
@@ -580,7 +741,7 @@ pub fn state(c: &Connection, conversation: &str) -> AppResult<ContextState> {
         for message in branch.iter().rev() {
             if let Some((ids, body)) = c
                 .query_row(
-                    "SELECT message_ids_json,body FROM branch_summaries WHERE conversation_id=?1 AND head_id=?2",
+                    "SELECT message_ids_json,body FROM branch_summaries WHERE conversation_id=?1 AND head_id=?2 AND profile_id=(SELECT profile_id FROM conversations WHERE id=?1)",
                     params![conversation, message.id],
                     |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
                 )
@@ -607,11 +768,13 @@ pub fn state(c: &Connection, conversation: &str) -> AppResult<ContextState> {
         }
     }
     Ok(ContextState {
+        profile: super::agent_profiles::get(c, super::agent_profiles::conversation_profile(c, conversation)?)?,
         metadata: model_metadata(c, conversation)?,
         config,
         projects,
         presets,
         memories,
+        unassigned_memories: if temporary { vec![] } else { unassigned_memories(c)? },
         knowledge,
         summaries,
         used_memory_ids,
@@ -639,6 +802,7 @@ pub fn make_summary(c: &Connection, conversation: &str, head: &str, omitted: usi
 }
 
 pub fn record_summary(c: &Connection, conversation: &str, result: &Summary) -> AppResult<()> {
-    c.execute("INSERT INTO branch_summaries(conversation_id,head_id,message_ids_json,body) VALUES(?1,?2,?3,?4) ON CONFLICT(conversation_id,head_id) DO UPDATE SET message_ids_json=excluded.message_ids_json,body=excluded.body",params![conversation,result.head_id,serde_json::to_string(&result.message_ids)?,result.body])?;
+    let profile = super::agent_profiles::conversation_profile(c, conversation)?;
+    c.execute("INSERT INTO branch_summaries(conversation_id,head_id,message_ids_json,body,profile_id) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(conversation_id,head_id) DO UPDATE SET message_ids_json=excluded.message_ids_json,body=excluded.body,profile_id=excluded.profile_id",params![conversation,result.head_id,serde_json::to_string(&result.message_ids)?,result.body,profile.as_str()])?;
     Ok(())
 }

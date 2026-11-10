@@ -7,13 +7,14 @@ use super::{
 use crate::error::{AppError, AppResult};
 
 const COLUMNS: &str =
-    "id, title, provider, model, model_settings_json, workspace_path, archived, created_at, updated_at, pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=conversations.id)";
-const PREFIXED_COLUMNS: &str = "c.id, c.title, c.provider, c.model, c.model_settings_json, c.workspace_path, c.archived, c.created_at, c.updated_at, c.pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=c.id)";
+    "id, title, provider, model, model_settings_json, workspace_path, archived, created_at, updated_at, pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=conversations.id), profile_id";
+const PREFIXED_COLUMNS: &str = "c.id, c.title, c.provider, c.model, c.model_settings_json, c.workspace_path, c.archived, c.created_at, c.updated_at, c.pinned, (SELECT MAX(created_at) FROM messages WHERE conversation_id=c.id), c.profile_id";
 
 fn from_row(r: &Row<'_>) -> rusqlite::Result<ConversationSummary> {
     let settings_json: String = r.get(4)?;
     Ok(ConversationSummary {
         id: r.get(0)?,
+        profile_id: super::agent_profiles::enum_text(r, 11)?,
         title: r.get(1)?,
         provider: r.get(2)?,
         model: r.get(3)?,
@@ -35,11 +36,27 @@ pub fn create(
     model: Option<&str>,
     workspace_path: Option<&str>,
 ) -> AppResult<ConversationSummary> {
+    let profile = if workspace_path.is_some_and(|path| !path.trim().is_empty()) {
+        super::agent_profiles::AgentProfileId::Coding
+    } else {
+        super::agent_profiles::AgentProfileId::Personal
+    };
+    create_for_profile(conn, id, provider, model, workspace_path, profile)
+}
+
+pub fn create_for_profile(
+    conn: &Connection,
+    id: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    workspace_path: Option<&str>,
+    profile: super::agent_profiles::AgentProfileId,
+) -> AppResult<ConversationSummary> {
     let now = now_ms();
     conn.execute(
-        "INSERT INTO conversations (id, provider, model, workspace_path, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        params![id, provider, model, workspace_path, now],
+        "INSERT INTO conversations (id, provider, model, workspace_path, created_at, updated_at, profile_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        params![id, provider, model, workspace_path, now, profile.as_str()],
     )?;
     get(conn, id)
 }

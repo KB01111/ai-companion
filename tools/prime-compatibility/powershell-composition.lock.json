@@ -1,0 +1,50 @@
+{
+  "base": {
+    "repository": "PowerShell/PowerShell",
+    "tag": "v7.6.9",
+    "archive": "PowerShell-7.6.9-win-x64.zip",
+    "archive_sha256": "ce7484804c0f0ad4dda10c958e71acdaf7eebfb22505c1b480f89e0e9f1da94d",
+    "checksum_list_sha256": "638e954664d07a29190570faf862b8a50b35f7e1c10dbd0f0e8a7e0f70138b45",
+    "manifest_sha256": "39781974305306c854b5c58ba8f9aae6fcb27dc8bafa75cbd9929f18df6e4307"
+  },
+  "runtime_source": {
+    "repository": "dotnet/runtime",
+    "tag": "v10.0.14",
+    "commit": "6aa72daa24f66c01c3d7b6a32519e9d21396deec",
+    "patches": {
+      "runtime-headless.patch": "7fe63666f5d8441a145f4f07026f00c3df9219a18e14b388cdecd57e326b35e5",
+      "corelib-knownfolders.patch": "365cae8df77dcb86057604f70ba939695c80a294ba9fd26f67716b661860a953",
+      "corelib-com-apiset.patch": "581d7515b41a7254f75a4e9edf3efd11880916c4df63f68fbde7e83e38771486",
+      "corelib-timezone-labels.patch": "b53807b2944e8832e7a5572bb8056162d82f6b8dc7e846eeeff92fc15973915e"
+    }
+  },
+  "powershell_source": {
+    "repository": "PowerShell/PowerShell",
+    "tag": "v7.6.9",
+    "commit": "bf5fc434120666e5f1a8d1dfd6ecac7efc17a4be",
+    "sdk": "10.0.403",
+    "patches": {
+      "powershell-native-stdio.patch": "52047fa5d2ebafb7341b8fef09a6fc8ea9e80e5cc83ddf12ebbb83bd3e6392dc"
+    },
+    "nuget_locks": {
+      "src/Microsoft.PowerShell.Commands.Management/packages.lock.json": "91a13cb8810dc2f4d3bebc93b265993d5cb2fa30b904fa50b5f8097c6f14ee13",
+      "src/Microsoft.PowerShell.Commands.Utility/packages.lock.json": "71f87c4a29453c24e47461aca288e1878e6d19bc45149252ef3adf972da14644",
+      "src/Microsoft.PowerShell.ConsoleHost/packages.lock.json": "8b7e4c4030ca89b8ed2bd4af3e598efcbb0d11588f00e60c695e74be855549b7",
+      "src/Microsoft.PowerShell.CoreCLR.Eventing/packages.lock.json": "d5b95dc7c076f6d01369be50963b892d66d06a6e34ad3c2b443f3ad963663f55",
+      "src/Microsoft.PowerShell.SDK/packages.lock.json": "27278398d32cb581bec3b336f4c38784cd1ffe0780e1b89fb5e97ce956752e03",
+      "src/Microsoft.PowerShell.Security/packages.lock.json": "8b7e4c4030ca89b8ed2bd4af3e598efcbb0d11588f00e60c695e74be855549b7",
+      "src/ResGen/packages.lock.json": "94433a02b95a060865f60f9487073eabf5456a27d735bafc4a5887b809f5b063",
+      "src/System.Management.Automation/packages.lock.json": "786d54191065a534206dd67a148e95cd50a2283acf4b23ca01d6a910f4aefb8d",
+      "src/System.Management.Automation/SourceGenerators/PSVersionInfoGenerator/packages.lock.json": "9549bf674f1763b44b731beff5258cdceeb5ad081a61780b72b86938f90eed47",
+      "src/TypeCatalogGen/packages.lock.json": "94433a02b95a060865f60f9487073eabf5456a27d735bafc4a5887b809f5b063"
+    }
+  },
+  "source_artifacts": {
+    "coreclr.dll": "820776914ebcb0a3639be678233bb8c5a3b0fbf913d79d560715a264af0372bb",
+    "System.Private.CoreLib.dll": "e1336fe0b9d7c33edd0d45065dc6d6d56824c158d1a979d45e0954655ae23401",
+    "clrjit.dll": "a7418a3f38c95c78ddec1300a2c63fbced74c9db759f7b48b34627bc03a28e64",
+    "pwsh-headless.exe": "d07b09902b5265f0491ebfa303a0258e6644f3abd6e60e02946219012fdf75ff",
+    "System.Management.Automation.dll": "e6194a0c0d88d15acf65e611510c621d6c4d38db991d0f0744fb3b373f82138b"
+  },
+  "candidate_manifest_sha256": "5b5df06d884a186623ba3e7e16e1d852f382d5ca9af9ca42e7f003255cb2c898"
+}

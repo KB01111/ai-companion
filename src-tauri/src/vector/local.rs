@@ -96,9 +96,23 @@ impl LocalStore {
     }
 
     pub async fn search(&self, vector: &[f32], limit: u32) -> AppResult<Vec<SearchHit>> {
-        let batches = self
-            .table
-            .query()
+        self.search_filtered(vector, limit, None).await
+    }
+
+    async fn search_filtered(
+        &self,
+        vector: &[f32],
+        limit: u32,
+        predicate: Option<String>,
+    ) -> AppResult<Vec<SearchHit>> {
+        let query = self.table.query();
+        // Lance's default is prefilter=true. Never call postfilter here: membership must
+        // be enforced before nearest-neighbor selection, including when limit is one.
+        let query = match predicate {
+            Some(predicate) => query.only_if(predicate),
+            None => query,
+        };
+        let batches = query
             .nearest_to(vector)
             .map_err(error)?
             .distance_type(DistanceType::Cosine)
@@ -140,12 +154,67 @@ impl LocalStore {
         }
         Ok(hits)
     }
+
+    pub(crate) async fn search_scoped(
+        &self,
+        vector: &[f32],
+        limit: u32,
+        allowed_ids: &[String],
+    ) -> AppResult<Vec<SearchHit>> {
+        if !(1..=100).contains(&limit) || allowed_ids.len() > 1024 {
+            return Err(AppError::InvalidInput(
+                "Scoped vector search requires a bounded limit and at most 1024 canonical record IDs.".into(),
+            ));
+        }
+        if allowed_ids.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut literals = Vec::with_capacity(allowed_ids.len());
+        for id in allowed_ids {
+            if super::types::canonical_id(id)? != *id {
+                return Err(AppError::InvalidInput("Scoped vector IDs must be canonical UUIDs.".into()));
+            }
+            literals.push(format!("'{id}'")); // Canonical UUIDs contain no SQL quotes or expressions.
+        }
+        self.search_filtered(vector, limit, Some(format!("id IN ({})", literals.join(",")))).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::types::Distance;
     use super::*;
+
+    #[tokio::test]
+    async fn scoped_lance_filters_before_top_k_and_never_searches_an_empty_or_untrusted_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = VectorConfig { dimension: 2, distance: Distance::Cosine, embedding: None, remote: None };
+        let forbidden = Record {
+            id: uuid::Uuid::new_v4().to_string(),
+            vector: vec![1., 0.],
+            text: "Other profile".into(),
+            source: "fixture".into(),
+            updated_at_ms: 1,
+            deleted: false,
+            memory: None,
+        };
+        let allowed = Record {
+            id: uuid::Uuid::new_v4().to_string(),
+            vector: vec![0., 1.],
+            text: "Current approved revision".into(),
+            ..forbidden.clone()
+        };
+        let store = LocalStore::open(dir.path(), &config).await.unwrap();
+        store.apply(&[forbidden.clone(), allowed.clone()]).await.unwrap();
+        let hits = store.search_scoped(&[1., 0.], 1, std::slice::from_ref(&allowed.id)).await.unwrap();
+        assert_eq!(hits.len(), 1, "post-filtering after top-k would incorrectly produce zero results");
+        assert_eq!(
+            hits[0].id, allowed.id,
+            "the closer foreign record must be excluded before nearest-neighbor selection"
+        );
+        assert!(store.search_scoped(&[1., 0.], 1, &[]).await.unwrap().is_empty());
+        assert!(store.search_scoped(&[1., 0.], 1, &["x' OR true --".into()]).await.is_err());
+    }
 
     #[tokio::test]
     async fn real_lance_persists_updates_deletes_and_cosine_order() {
@@ -158,6 +227,7 @@ mod tests {
             source: "test".into(),
             updated_at_ms: 1,
             deleted: false,
+            memory: None,
         };
         let mut b =
             Record { id: uuid::Uuid::new_v4().to_string(), vector: vec![0., 1.], text: "second".into(), ..a.clone() };

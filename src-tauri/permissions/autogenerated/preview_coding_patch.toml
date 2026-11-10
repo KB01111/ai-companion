@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-coding-patch"
+description = "Enables the preview_coding_patch command without any pre-configured scope."
+commands.allow = ["preview_coding_patch"]
+
+[[permission]]
+identifier = "deny-preview-coding-patch"
+description = "Denies the preview_coding_patch command without any pre-configured scope."
+commands.deny = ["preview_coding_patch"]

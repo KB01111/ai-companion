@@ -1,0 +1,34 @@
+diff --git a/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoCreateGuid.cs b/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoCreateGuid.cs
+index 534785646..06143d577 100644
+--- a/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoCreateGuid.cs
++++ b/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoCreateGuid.cs
+@@ -8,7 +8,7 @@ internal static partial class Interop
+ {
+     internal static partial class Ole32
+     {
+-        [LibraryImport(Libraries.Ole32)]
++        [LibraryImport("api-ms-win-core-com-l1-1-0.dll")]
+         internal static unsafe partial int CoCreateGuid(Guid* guid);
+     }
+ }
+diff --git a/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoTaskMemAlloc.cs b/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoTaskMemAlloc.cs
+index 9171eb26a..a36a6af67 100644
+--- a/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoTaskMemAlloc.cs
++++ b/src/libraries/Common/src/Interop/Windows/Ole32/Interop.CoTaskMemAlloc.cs
+@@ -8,13 +8,13 @@ internal static partial class Interop
+ {
+     internal static partial class Ole32
+     {
+-        [LibraryImport(Libraries.Ole32)]
++        [LibraryImport("api-ms-win-core-com-l1-1-0.dll")]
+         internal static partial IntPtr CoTaskMemAlloc(nuint cb);
+ 
+-        [LibraryImport(Libraries.Ole32)]
++        [LibraryImport("api-ms-win-core-com-l1-1-0.dll")]
+         internal static partial IntPtr CoTaskMemRealloc(IntPtr pv, nuint cb);
+ 
+-        [LibraryImport(Libraries.Ole32)]
++        [LibraryImport("api-ms-win-core-com-l1-1-0.dll")]
+         internal static partial void CoTaskMemFree(IntPtr ptr);
+     }
+ }

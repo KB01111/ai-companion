@@ -1,0 +1,21 @@
+[package]
+name = "helios-headless-powershell-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+corelib-runtime = []
+com-apiset-runtime = []
+memory-apiset-runtime = ["com-apiset-runtime"]
+startup-trace = []
+timezone-label-runtime = ["memory-apiset-runtime"]
+
+[dependencies]
+mxc-sdk = "=1.0.1"
+windows = { version = "0.62", features = ["Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[workspace]

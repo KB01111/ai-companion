@@ -1,0 +1,155 @@
+--- a/crates/pa-core/src/session_engine/compact_session/summarization.rs
++++ b/crates/pa-core/src/session_engine/compact_session/summarization.rs
+@@ -18,6 +18,10 @@
+ /// The chars the summarizer request text occupies at the chars/4
+ /// heuristic.
+ pub(crate) fn summarizer_request_tokens(request: &[AgentMessage]) -> u64 {
++    #[cfg(feature = "embedded-host")]
++    { return request.iter().fold(0u64,|total,message|total.saturating_add(crate::session_engine::compaction::estimate_tokens(message))); }
++    #[cfg(not(feature = "embedded-host"))]
++    {
+     let chars: usize = request
+         .iter()
+         .map(|message| match message {
+@@ -26,6 +30,7 @@
+         })
+         .sum();
+     (chars as u64).div_ceil(4)
++    }
+ }
+ 
+ /// Estimate the context window the compaction's summary calls need: the exact
+@@ -40,10 +45,13 @@
+     custom_instructions: Option<&str>,
+     reserve_tokens: u64,
+ ) -> u64 {
++    #[cfg(not(feature = "embedded-host"))]
+     let system_prompt_tokens = (super::compaction_utils::SUMMARIZATION_SYSTEM_PROMPT
+         .chars()
+         .count() as u64)
+         .div_ceil(4);
++    #[cfg(feature = "embedded-host")]
++    let system_prompt_tokens = super::compaction_utils::SUMMARIZATION_SYSTEM_PROMPT.len() as u64 + 128;
+     let mut required = 0u64;
+     // The history slice runs for every compaction except a split turn whose
+     // kept cut leaves no history (the literal stand-in makes no wire call).
+--- a/crates/pa-core/src/session_engine/compaction.rs
++++ b/crates/pa-core/src/session_engine/compaction.rs
+@@ -8,6 +8,9 @@
+ #[cfg(test)]
+ #[path = "compaction_threshold_tests.rs"]
+ mod threshold_tests;
++#[cfg(all(test,feature = "embedded-host"))]
++#[path = "compaction_host_budget_tests.rs"]
++mod host_budget_tests;
+ 
+ pub const DEFAULT_RESERVE_TOKENS: u64 = 16_384;
+ pub const DEFAULT_KEEP_RECENT_TOKENS: u64 = 20_000;
+@@ -80,6 +83,7 @@
+ 
+ /// Chars/4 heuristic token estimate (conservative; overestimates).
+ #[must_use]
++#[cfg(not(feature = "embedded-host"))]
+ pub fn estimate_tokens(message: &AgentMessage) -> u64 {
+     let chars = |text: &str| text.chars().count() as u64;
+     match message {
+@@ -145,6 +149,15 @@
+     .saturating_add(0) // keep type u64
+ }
+ 
++/// The embedded host admits variable input by serialized UTF-8 bytes, including
++/// native provider metadata. Compaction must reach the same bound before admission.
++#[must_use]
++#[cfg(feature = "embedded-host")]
++pub fn estimate_tokens(message: &AgentMessage) -> u64 {
++    serde_json::to_vec(message).map_or(u64::MAX / 4096, |bytes| bytes.len() as u64 + 32)
++}
++
++#[cfg(not(feature = "embedded-host"))]
+ fn div4(chars: u64) -> u64 {
+     chars.div_ceil(4)
+ }
+@@ -235,7 +248,7 @@
+ /// The `expect` cannot fire: the index comes from an `rposition` over
+ /// messages with usage present.
+ pub fn estimate_context_tokens(messages: &[AgentMessage]) -> ContextTokensEstimate {
+-    match messages
++    let estimate = match messages
+         .iter()
+         .rposition(|message| assistant_usage(message).is_some())
+     {
+@@ -251,10 +264,17 @@
+             tokens: messages.iter().map(estimate_tokens).sum(),
+             last_usage_index: None,
+         },
+-    }
++    };
++    #[cfg(feature = "embedded-host")]
++    let estimate = ContextTokensEstimate {
++        tokens: estimate.tokens.max(messages.iter().fold(0u64, |total,message| total.saturating_add(estimate_tokens(message)))),
++        ..estimate
++    };
++    estimate
+ }
+ 
+ /// A message's timestamp (millis since the epoch; every role carries one).
++#[cfg(not(feature = "embedded-host"))]
+ fn message_timestamp(message: &AgentMessage) -> u64 {
+     match message {
+         AgentMessage::User(user) => user.timestamp,
+@@ -280,13 +300,17 @@
+     if !settings.enabled || context_window == 0 {
+         return false;
+     }
++    #[cfg(not(feature = "embedded-host"))]
+     let compaction_timestamp = messages.iter().rev().find_map(|message| match message {
+         AgentMessage::CompactionSummary(summary) => Some(summary.timestamp),
+         _ => None,
+     });
+     let estimate = estimate_context_tokens(messages);
+     let context_tokens = if let Some(index) = estimate.last_usage_index {
++        #[cfg(feature = "embedded-host")]
++        let _ = index;
+         // The usage anchor must postdate the latest compaction.
++        #[cfg(not(feature = "embedded-host"))]
+         if compaction_timestamp
+             .is_some_and(|timestamp| message_timestamp(&messages[index]) <= timestamp)
+         {
+@@ -307,10 +331,14 @@
+         if assistant.stop_reason == pa_types::ai::StopReason::Error {
+             return false;
+         }
++        #[cfg(not(feature = "embedded-host"))]
+         if compaction_timestamp.is_some_and(|timestamp| assistant.timestamp <= timestamp) {
+             return false;
+         }
+-        calculate_context_tokens(&assistant.usage)
++        #[cfg(not(feature = "embedded-host"))]
++        { calculate_context_tokens(&assistant.usage) }
++        #[cfg(feature = "embedded-host")]
++        { estimate.tokens }
+     };
+     should_compact(context_tokens, context_window, max_output_tokens, settings)
+ }
+--- /dev/null
++++ b/crates/pa-core/src/session_engine/compaction_host_budget_tests.rs
+@@ -0,0 +1,19 @@
++use super::*;
++
++#[test]
++fn embedded_context_counts_utf8_and_native_metadata_even_after_small_billed_usage() {
++    let user: AgentMessage = serde_json::from_value(serde_json::json!({
++        "role":"user","content":"é".repeat(25_000),"timestamp":1,
++    })).unwrap();
++    let assistant: AgentMessage = serde_json::from_value(serde_json::json!({
++        "role":"assistant","content":[{"type":"text","text":"ok"}],
++        "api":"host","provider":"host","model":"host",
++        "usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
++        "stopReason":"stop","timestamp":2,
++        "diagnostics":[{"type":"helios_native_turn","timestamp":2,"details":{"retained":"x".repeat(1024)}}],
++    })).unwrap();
++    let messages=vec![user,assistant];
++    let serialized=messages.iter().map(|message|serde_json::to_vec(message).unwrap().len() as u64).sum::<u64>();
++    assert!(estimate_context_tokens(&messages).tokens>=serialized,"physical request exposure cannot shrink to the latest billed count");
++    assert!(threshold_compaction_due(&messages,65_536,1024,&CompactionSettings::default()));
++}

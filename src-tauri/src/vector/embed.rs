@@ -16,6 +16,18 @@ pub trait EmbeddingProvider: Send + Sync {
     async fn embed(&self, text: &str, config: &VectorConfig) -> AppResult<Vec<f32>>;
 }
 
+/// An originating agent run may add its own family budget, provider guard and accounting.
+#[async_trait]
+pub(crate) trait MemoryEmbeddingHost: Send + Sync {
+    async fn embed_memory(
+        &self,
+        provider: &dyn EmbeddingProvider,
+        text: &str,
+        config: &VectorConfig,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> AppResult<Vec<f32>>;
+}
+
 /// Uses the same endpoint overrides, provider clients and credentials as chat. A loopback
 /// OpenAI-compatible server can serve a local model without a new inference dependency.
 pub struct ProviderEmbeddings {

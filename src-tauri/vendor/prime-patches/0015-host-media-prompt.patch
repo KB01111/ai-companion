@@ -1,0 +1,201 @@
+--- a/crates/pa-agent/src/agent.rs
++++ b/crates/pa-agent/src/agent.rs
+@@ -210,7 +210,9 @@
+                             .iter()
+                             .filter_map(|part| match part {
+                                 crate::types::UserPart::Text(text) => Some(text.text.as_str()),
+-                                crate::types::UserPart::Image(_) => None,
++                                crate::types::UserPart::Image(_)
++                                | crate::types::UserPart::Audio(_)
++                                | crate::types::UserPart::HostMediaBudget(_) => None,
+                             })
+                             .collect();
+                         (!text.is_empty()).then(|| text.join(" "))
+--- a/crates/pa-agent/src/types.rs
++++ b/crates/pa-agent/src/types.rs
+@@ -105,6 +105,23 @@
+     /// e.g. "image/jpeg", "image/png".
+     #[serde(rename = "mimeType")]
+     pub mime_type: String,
++}
++
++/// Owned native audio. Embedded providers independently validate its format,
++/// route declaration and physical token/byte cost before every request.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct AudioContent {
++    pub data: String,
++    #[serde(rename = "mimeType")]
++    pub mime_type: String,
++}
++
++/// Advisory compaction costs, never provider admission or execution authority.
++/// Entries correspond to the other parts in the user message. The host provider
++/// must remeasure the actual media even if these hints are forged or stale.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct HostMediaBudget {
++    pub tokens: Vec<u64>,
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+@@ -232,6 +249,8 @@
+ pub enum UserPart {
+     Text(TextContent),
+     Image(ImageContent),
++    Audio(AudioContent),
++    HostMediaBudget(HostMediaBudget),
+ }
+ 
+ #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+--- a/crates/pa-core/src/session_engine/admission.rs
++++ b/crates/pa-core/src/session_engine/admission.rs
+@@ -81,6 +81,21 @@
+         options: PromptOptions,
+     ) -> anyhow::Result<PromptOutcome> {
+         let expand = options.expand_prompt_templates.unwrap_or(true);
++        #[cfg(feature = "embedded-host")]
++        let host_message = options.host_message.clone();
++        #[cfg(not(feature = "embedded-host"))]
++        let host_message: Option<pa_agent::types::UserMessage> = None;
++        if let Some(message) = &host_message {
++            anyhow::ensure!(!expand && options.batch.is_empty(),
++                "Literal host media cannot be template-expanded or mixed with a batch");
++            let projected_images = match &message.content {
++                pa_agent::types::UserContent::Text(_) => Vec::new(),
++                pa_agent::types::UserContent::Parts(parts) => parts.iter().filter_map(|part| match part {
++                    pa_agent::types::UserPart::Image(image) => Some(image.clone()), _ => None,
++                }).collect::<Vec<_>>(),
++            };
++            anyhow::ensure!(projected_images == images, "Literal host image routing differs from its content");
++        }
+         // TS `_finishSubmissionNormalization` order: skill commands expand first, prompt templates
+         // second; both are gated by the same policy flag.
+         let (normalized, used_skill) = if expand {
+@@ -93,7 +108,7 @@
+             (text.to_string(), None)
+         };
+ 
+-        if let Some(command) = parse_session_command(&self.slash_commands, &normalized) {
++        if let Some(command) = host_message.is_none().then(||parse_session_command(&self.slash_commands, &normalized)).flatten() {
+             return Ok(PromptOutcome::SessionCommand(command));
+         }
+ 
+@@ -122,7 +137,8 @@
+         // double-persist.
+ 
+         if busy {
+-            let message = user_prompt_message(&normalized, &images);
++            let message = host_message.as_ref().map(|message|pa_agent::types::AgentMessage::Standard(pa_agent::types::Message::User(message.clone())))
++                .unwrap_or_else(||user_prompt_message(&normalized, &images));
+             match options.streaming_behavior {
+                 Some(StreamingBehavior::Steer) => self.agent.steer(message),
+                 Some(StreamingBehavior::FollowUp) => self.agent.follow_up(message),
+@@ -143,7 +159,8 @@
+                 prompt_messages.push(digest_row);
+             }
+             prompt_messages.extend(self.take_next_turn_rows().await);
+-            prompt_messages.push(user_prompt_message(&normalized, &images));
++            prompt_messages.push(host_message.as_ref().map(|message|pa_agent::types::AgentMessage::Standard(pa_agent::types::Message::User(message.clone())))
++                .unwrap_or_else(||user_prompt_message(&normalized, &images)));
+             // Each batched action contributes its user row after the
+             // primary, through the same admission normalization (TS
+             // normalizes each submission at queue time; this engine
+--- a/crates/pa-core/src/session_engine/compaction.rs
++++ b/crates/pa-core/src/session_engine/compaction.rs
+@@ -154,7 +154,30 @@
+ #[must_use]
+ #[cfg(feature = "embedded-host")]
+ pub fn estimate_tokens(message: &AgentMessage) -> u64 {
+-    serde_json::to_vec(message).map_or(u64::MAX / 4096, |bytes| bytes.len() as u64 + 32)
++    let bytes = serde_json::to_vec(message).map_or(u64::MAX / 4096, |bytes| bytes.len() as u64 + 32);
++    let AgentMessage::User(user) = message else { return bytes };
++    let pa_types::ai::UserContent::Blocks(blocks) = &user.content else { return bytes };
++    let Some(pa_types::ai::UserContentBlock::Raw(hints)) = blocks.last() else { return bytes };
++    if hints.get("type").and_then(serde_json::Value::as_str) != Some("hostMediaBudget") { return bytes; }
++    let Some(tokens) = hints.get("tokens").and_then(serde_json::Value::as_array)
++        .filter(|tokens|tokens.len()+1 == blocks.len()) else { return bytes };
++    let mut encoded = 0u64;
++    let mut media = 0u64;
++    for (block,hint) in blocks[..blocks.len()-1].iter().zip(tokens) {
++        let data = match block {
++            pa_types::ai::UserContentBlock::Image(image) => Some(image.data.as_str()),
++            pa_types::ai::UserContentBlock::Raw(audio) if audio.get("type").and_then(serde_json::Value::as_str) == Some("audio") => audio.get("data").and_then(serde_json::Value::as_str),
++            _ => None,
++        };
++        let Some(data) = data.filter(|data| !data.is_empty() && data.len()%4 == 0
++            && data.bytes().all(|byte|byte.is_ascii_alphanumeric() || matches!(byte,b'+'|b'/'|b'='))) else { continue };
++        let Some(tokens) = hint.as_u64().filter(|tokens|(1..=1_000_000_000).contains(tokens)) else { continue };
++        encoded = encoded.saturating_add(data.len() as u64);
++        media = media.saturating_add(tokens.saturating_mul(5).div_ceil(4));
++    }
++    // Planning hints never authorize a physical model request. Embedded hosts
++    // must independently validate data, route declarations and actual costs.
++    bytes.saturating_sub(encoded).saturating_add(media)
+ }
+ 
+ #[cfg(not(feature = "embedded-host"))]
+--- a/crates/pa-core/src/session_engine/harness_digest.rs
++++ b/crates/pa-core/src/session_engine/harness_digest.rs
+@@ -298,7 +298,7 @@
+                         .iter()
+                         .find_map(|part| match part {
+                             UserPart::Text(text) => Some(text.text.as_str()),
+-                            UserPart::Image(_) => None,
++                            UserPart::Image(_) | UserPart::Audio(_) | UserPart::HostMediaBudget(_) => None,
+                         })
+                         .unwrap_or(""),
+                 };
+@@ -608,7 +608,7 @@
+             .iter()
+             .filter_map(|part| match part {
+                 pa_agent::types::UserPart::Text(text) => Some(text.text.clone()),
+-                pa_agent::types::UserPart::Image(_) => None,
++                pa_agent::types::UserPart::Image(_) | pa_agent::types::UserPart::Audio(_) | pa_agent::types::UserPart::HostMediaBudget(_) => None,
+             })
+             .collect::<Vec<_>>()
+             .join(" "),
+--- a/crates/pa-core/src/session_engine/mod.rs
++++ b/crates/pa-core/src/session_engine/mod.rs
+@@ -84,6 +84,10 @@
+ /// Options for `AgentSession::prompt`.
+ #[derive(Debug, Default)]
+ pub struct PromptOptions {
++    /// Exact literal host content, including native audio. Embedded only: no
++    /// skill/template/session-command parsing or ambiguous batch normalization.
++    #[cfg(feature = "embedded-host")]
++    pub host_message: Option<pa_agent::types::UserMessage>,
+     pub streaming_behavior: Option<StreamingBehavior>,
+     pub expand_prompt_templates: Option<bool>,
+     /// Queue instead of erroring when the session is busy (agent messages).
+--- a/crates/pa-core/src/session_engine/tests.rs
++++ b/crates/pa-core/src/session_engine/tests.rs
+@@ -427,7 +427,9 @@
+             .iter()
+             .filter_map(|part| match part {
+                 pa_agent::types::UserPart::Text(text) => Some(text.text.clone()),
+-                pa_agent::types::UserPart::Image(_) => None,
++                pa_agent::types::UserPart::Image(_)
++                | pa_agent::types::UserPart::Audio(_)
++                | pa_agent::types::UserPart::HostMediaBudget(_) => None,
+             })
+             .collect::<Vec<_>>()
+             .join(" "),
+--- a/crates/pa-core/src/session_engine/turn_boundary.rs
++++ b/crates/pa-core/src/session_engine/turn_boundary.rs
+@@ -202,6 +202,7 @@
+                         "input": model_info.input.iter().map(|input| match input {
+                             pa_types::ai::ModelInput::Text => "text",
+                             pa_types::ai::ModelInput::Image => "image",
++                            pa_types::ai::ModelInput::Audio => "audio",
+                         }).collect::<Vec<&str>>(),
+                     }))
+                 })
+--- a/crates/pa-types/src/ai/mod.rs
++++ b/crates/pa-types/src/ai/mod.rs
+@@ -668,6 +668,7 @@
+ pub enum ModelInput {
+     Text,
+     Image,
++    Audio,
+ }
+ mod compat;
+ pub use compat::{

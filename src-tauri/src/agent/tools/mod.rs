@@ -184,20 +184,79 @@ impl Prepared {
     }
 }
 
-/// Deterministic hash of canonical parameters. `serde_json` maps are ordered, so serialisation
-/// is stable.
+/// Canonical approval parameters: recursively sorted object keys, array order and
+/// serde_json scalar encoding preserved. This also preserves existing hashes from
+/// sorted maps when another dependency enables serde_json's preserve_order feature.
 pub fn hash_params(params: &Value) -> String {
-    let mut h = Sha256::new();
-    h.update(params.to_string().as_bytes());
-    hex::encode(h.finalize())
+    fn write(value: &Value, output: &mut String) {
+        match value {
+            Value::Object(fields) => {
+                let mut entries = fields.iter().collect::<Vec<_>>();
+                entries.sort_unstable_by_key(|(left, _)| *left);
+                output.push('{');
+                for (index, (name, child)) in entries.into_iter().enumerate() {
+                    if index != 0 {
+                        output.push(',');
+                    }
+                    output.push_str(&Value::String(name.clone()).to_string());
+                    output.push(':');
+                    write(child, output);
+                }
+                output.push('}');
+            }
+            Value::Array(values) => {
+                output.push('[');
+                for (index, child) in values.iter().enumerate() {
+                    if index != 0 {
+                        output.push(',');
+                    }
+                    write(child, output);
+                }
+                output.push(']');
+            }
+            scalar => output.push_str(&scalar.to_string()),
+        }
+    }
+    let mut canonical = String::new();
+    write(params, &mut canonical);
+    hex::encode(Sha256::digest(canonical.as_bytes()))
+}
+
+#[cfg(test)]
+mod canonical_hash_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_hash_sorts_nested_objects_independently_of_json_map_features() {
+        let first: Value = serde_json::from_str(r#"{"z":{"é":"x","a":true},"a":[2,1]}"#).unwrap();
+        let second: Value = serde_json::from_str(r#"{"a":[2,1],"z":{"a":true,"é":"x"}}"#).unwrap();
+        let canonical = r#"{"a":[2,1],"z":{"a":true,"é":"x"}}"#;
+        assert_eq!(hash_params(&first), hash_params(&second));
+        assert_eq!(hash_params(&first), hex::encode(Sha256::digest(canonical.as_bytes())));
+    }
+
+    #[test]
+    fn canonical_hash_preserves_arrays_and_scalar_identity() {
+        assert_ne!(hash_params(&serde_json::json!([1, 2])), hash_params(&serde_json::json!([2, 1])));
+        assert_ne!(hash_params(&serde_json::json!(true)), hash_params(&serde_json::json!("true")));
+    }
 }
 
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
+    /// Optional narrower originating action lease. It never replaces the run lease.
+    fn cancellation(&self) -> Option<CancellationToken> {
+        None
+    }
     /// Remote definitions contain variable, untrusted metadata and keep the full byte bound.
     fn definition_is_static(&self) -> bool {
         true
+    }
+    /// Only native implementations with effects confined to the run's private checkout/scratch
+    /// opt in. Remote tools, approvals of memory and changes to host settings remain exact actions.
+    fn contained_task_work(&self) -> bool {
+        false
     }
     fn name(&self) -> &str {
         self.spec().name
@@ -218,6 +277,12 @@ pub trait Tool: Send + Sync {
     /// Perform the effect. Called only with the `params` returned by `prepare`, and for gated
     /// calls only after the approval has been consumed.
     async fn execute(&self, params: &Value, ctx: &ToolContext, cancel: &CancellationToken) -> Result<Value, ToolError>;
+
+    /// A completed operation may report failure with useful partial output. Keep that output
+    /// while marking the recorded outcome and audit as failed.
+    fn outcome_error(&self, _result: &Value) -> Option<String> {
+        None
+    }
 }
 
 pub struct ToolRegistry {

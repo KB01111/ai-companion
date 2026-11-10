@@ -61,6 +61,14 @@ jobs:
       - run: pnpm audit --prod
       - run: pnpm notices:release
       - run: pnpm build
+      - name: Prepare and verify Prime assets
+        shell: pwsh
+        run: |
+          pnpm prime:prepare
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Prime asset preparation failed' }
+          $config = Get-Content src-tauri/target/prime-build.json -Raw | ConvertFrom-Json
+          $root = @($config.bundle.resources.PSObject.Properties)[0].Name.TrimEnd('/')
+          "HELIOS_PRIME_MXC_TEST_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68
         with:
           tool: cargo-nextest,cargo-deny
@@ -71,13 +79,13 @@ jobs:
         shell: pwsh
         working-directory: src-tauri
         run: |
-          cargo fmt --all -- --check
+          cargo fmt --package helios-ai -- --check
           if ($LASTEXITCODE -ne 0) { throw 'Rust format failed' }
           cargo clippy --all-targets --all-features -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'Clippy failed' }
           cargo nextest run --profile ci --features updater
           if ($LASTEXITCODE -ne 0) { throw 'Native/sandbox qualification failed' }
-          cargo test --test live_providers -- --ignored
+          cargo test --lib live_provider_contract_tests::real_provider_matrix -- --ignored
           if ($LASTEXITCODE -ne 0) { throw 'Live provider matrix failed' }
           cargo test --test isolated_credentials -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Isolated credential-store qualification failed' }
@@ -106,8 +114,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Final standalone EXE signing failed' }
           $msi = Get-ChildItem src-tauri/target/release/bundle/msi -Filter '*.msi' | Select-Object -First 1
           ./scripts/test-copilot-key-installer.ps1 -Msi $msi.FullName
+      - name: Required Prime containment, dispatcher, Coding, voice and schedule gates
+        shell: pwsh
+        run: ./scripts/test-prime-runtime.ps1 -RuntimeRoot $env:HELIOS_PRIME_MXC_TEST_ROOT
       - run: cargo install tauri-driver --locked
       - run: pnpm e2e
+      - run: pnpm e2e:prime
       - name: Verify Authenticode and updater signatures, prepare checksums and latest.json
         shell: pwsh
         run: ./scripts/verify-release.ps1 -TargetDir src-tauri/target -PublicKeyFile "$env:RUNNER_TEMP/updater-public-key.txt" -OutputDir prepared-release

@@ -10,6 +10,7 @@ pub mod guard;
 use std::{collections::HashMap, time::Duration};
 
 use http::header::RETRY_AFTER;
+#[cfg(test)]
 use rig_agent::run::PromptError;
 use rig_core::{
     error::{ErrorKind, ErrorReport},
@@ -176,6 +177,7 @@ impl ProviderError {
     }
 
     /// Map an error from Rig's agent loop.
+    #[cfg(test)]
     pub fn from_prompt(e: &PromptError) -> Self {
         match e {
             PromptError::Provider(p) => Self::from_rig(p),

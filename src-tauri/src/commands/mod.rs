@@ -4,6 +4,7 @@ pub mod assets;
 pub mod automation;
 pub mod capabilities;
 pub mod chat;
+pub mod coding;
 pub mod context;
 pub mod conversations;
 pub mod data;

@@ -99,7 +99,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force ../dist | Out-Null
           Set-Content ../dist/index.html '<!doctype html><title>placeholder</title>'
-      - run: cargo fmt --all -- --check
+      # Keep pinned Prime sources byte-faithful to upstream; check Helios-owned Rust formatting.
+      - run: cargo fmt --package helios-ai -- --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Tests (unsupported sandbox skips are explicitly reported, never release qualification)
         run: cargo nextest run --profile ci --success-output immediate

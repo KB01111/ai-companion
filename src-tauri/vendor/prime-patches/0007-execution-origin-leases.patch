@@ -1,0 +1,1081 @@
+--- a/crates/pa-core/src/kernel/manager/contained_tests.rs
++++ b/crates/pa-core/src/kernel/manager/contained_tests.rs
+@@ -4,6 +4,25 @@
+ use std::sync::atomic::AtomicUsize;
+ use tokio::io::AsyncBufReadExt;
+ use tokio_util::sync::CancellationToken;
++
++struct FixtureReceipt;
++struct FixtureExecution;
++struct FixtureSystemAuthority;
++impl KernelSystemAuthority for FixtureSystemAuthority {
++    fn receipt(&self, _: KernelSystemOperation, _: &Request) -> anyhow::Result<Arc<dyn KernelExecutionReceipt>> {
++        Ok(Arc::new(FixtureReceipt))
++    }
++}
++impl KernelExecutionGuard for FixtureExecution {}
++impl KernelExecutionReceipt for FixtureReceipt {
++    fn validate(&self, _: &Request) -> anyhow::Result<()> { Ok(()) }
++    fn bind(&self, _: KernelExecutionOrigin, _: &Request) -> anyhow::Result<Box<dyn KernelExecutionGuard>> {
++        Ok(Box::new(FixtureExecution))
++    }
++}
++fn admitted_options() -> ExecuteOptions {
++    ExecuteOptions { host_receipt: Some(Arc::new(FixtureReceipt)), ..Default::default() }
++}
+ 
+ #[derive(Clone, Copy)]
+ pub(super) enum Behavior {
+@@ -169,6 +188,7 @@
+         requests: Arc::new(Mutex::new(Vec::new())),
+     });
+     let manager = ReplKernelManager::new(KernelManagerOptions {
++        system_authority: Some(Arc::new(FixtureSystemAuthority)),
+         launcher: Some(launcher.clone()),
+         ..Default::default()
+     });
+@@ -176,11 +196,21 @@
+ }
+ 
+ #[tokio::test]
++async fn embedded_execution_origin_requires_receipt_before_launch_or_write() {
++    let (manager, launcher) = fixture(Behavior::Normal);
++    let result = manager.execute("must_not_execute()", ExecuteOptions::default()).await;
++    manager.kill();
++    assert!(result.is_err(), "missing execution receipt must fail closed");
++    assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
++    assert!(lock(&launcher.requests).is_empty());
++}
++
++#[tokio::test]
+ async fn embedded_near_limit_frame_with_adjacent_valid_frame_is_accepted() {
+     let (manager, _) = fixture(Behavior::NearLimitAdjacent);
+     let result = tokio::time::timeout(
+         Duration::from_secs(2),
+-        manager.execute("1", ExecuteOptions::default()),
++        manager.execute("1", admitted_options()),
+     )
+     .await
+     .unwrap();
+@@ -230,7 +260,7 @@
+         let (manager, launcher) = fixture(behavior);
+         let result = tokio::time::timeout(
+             Duration::from_secs(2),
+-            manager.execute("1", ExecuteOptions::default()),
++            manager.execute("1", admitted_options()),
+         )
+         .await
+         .unwrap();
+@@ -253,7 +283,7 @@
+     // EOF may race ready. Either start fails or the first execute must observe terminal failure.
+     let _ = tokio::time::timeout(
+         Duration::from_secs(2),
+-        manager.execute("1", ExecuteOptions::default()),
++        manager.execute("1", admitted_options()),
+     )
+     .await
+     .unwrap();
+@@ -269,7 +299,7 @@
+             "while True: pass",
+             ExecuteOptions {
+                 cell_timeout_ms: Some(10),
+-                ..Default::default()
++                ..admitted_options()
+             },
+         ),
+     )
+@@ -328,6 +358,11 @@
+ struct OriginGate {
+     observed: Arc<Mutex<Vec<KernelHostRequestContext>>>,
+ }
++struct FixtureHostLease(KernelHostRequestContext);
++impl KernelHostLease for FixtureHostLease {
++    fn context(&self) -> &KernelHostRequestContext { &self.0 }
++    fn check(&self) -> anyhow::Result<()> { Ok(()) }
++}
+ impl KernelHostRequestAuthorizer for OriginGate {
+     fn authorize(&self, context: &KernelHostRequestContext, _: &Value) -> anyhow::Result<()> {
+         lock(&self.observed).push(context.clone());
+@@ -335,6 +370,11 @@
+             anyhow::bail!("unknown or stale origin execution");
+         }
+         Ok(())
++    }
++    fn authorize_lease(&self, context: &KernelHostRequestContext, data: &Value)
++        -> anyhow::Result<Option<Arc<dyn KernelHostLease>>> {
++        self.authorize(context, data)?;
++        Ok(Some(Arc::new(FixtureHostLease(context.clone()))))
+     }
+ }
+ #[tokio::test]
+@@ -503,6 +543,7 @@
+     let provisioner = IpythonKernelProvisioner::new(
+         directory.path(),
+         IpythonKernelProvisionerOptions {
++            system_authority: Some(Arc::new(FixtureSystemAuthority)),
+             launcher: Some(launcher.clone()),
+             ..Default::default()
+         },
+@@ -527,6 +568,7 @@
+     let denied = IpythonKernelProvisioner::new(
+         directory.path(),
+         IpythonKernelProvisionerOptions {
++            system_authority: Some(Arc::new(FixtureSystemAuthority)),
+             launcher: Some(revoked.clone()),
+             ..Default::default()
+         },
+--- a/crates/pa-core/src/kernel/manager/execution.rs
++++ b/crates/pa-core/src/kernel/manager/execution.rs
+@@ -197,6 +197,8 @@
+     }
+ 
+     fn resolve_execution(&self, execution: &Arc<ActiveExecution>, clear_active: bool) {
++        // Retire origin authority before publishing completion or admitting another cell.
++        lock(&execution.host_guard).take();
+         let did_clear_active = if clear_active {
+             let mut g = lock(&self.guarded);
+             matches!(g.active_execution.as_ref(), Some(active) if Arc::ptr_eq(active, execution))
+--- a/crates/pa-core/src/kernel/manager/host_requests.rs
++++ b/crates/pa-core/src/kernel/manager/host_requests.rs
+@@ -120,16 +120,24 @@
+         context: Option<&KernelHostRequestContext>,
+         data: &Value,
+     ) -> anyhow::Result<Value> {
+-        if let Some(authorizer) = &self.options.host_request_authorizer {
++        let host_lease = if let Some(authorizer) = &self.options.host_request_authorizer {
+             let context =
+                 context.ok_or_else(|| anyhow!("host request has no owned kernel generation"))?;
+             if self.start_stale(context.process.generation) {
+                 anyhow::bail!("host request belongs to a retired kernel");
+             }
+-            authorizer.authorize(context, data)?;
++            let lease = authorizer.authorize_lease(context, data)?;
++            if cfg!(feature = "embedded-host") && lease.is_none() {
++                anyhow::bail!("Embedded Prime requires an originating host execution lease");
++            }
++            if let Some(lease) = &lease {
++                if lease.context() != context { anyhow::bail!("Host authorization belongs to another request"); }
++                lease.check()?;
++            }
++            lease
+         } else if cfg!(feature = "embedded-host") {
+             anyhow::bail!("Embedded Prime requires final host-request authorization");
+-        }
++        } else { None };
+         let Some(obj) = data.as_object() else {
+             return Err(anyhow!("host request payload must be an object"));
+         };
+@@ -146,6 +154,9 @@
+                 .active_execution
+                 .clone()
+                 .ok_or_else(|| anyhow!("rlm.end_turn has no running cell to end the turn for"))?;
++            if context.is_some_and(|origin| origin.execution_id.as_deref() != Some(&execution.request_id)) {
++                anyhow::bail!("rlm.end_turn belongs to another execution");
++            }
+             let mut buffers = lock(&execution.buffers);
+             // A cell that settled between the clone and this write could
+             // not carry the flag: answer the error, never a silent no-op.
+@@ -163,7 +174,8 @@
+                 anyhow!("host request type \"{request_type}\" is not available in this session")
+             })?
+             .clone();
+-        handler(HostRequestPayload { data: data.clone() }).await
++        if let Some(lease) = &host_lease { lease.check()?; }
++        handler(HostRequestPayload { data: data.clone(), host_lease }).await
+     }
+ 
+     /// Wait (bounded) for the in-flight host request tasks to settle.
+--- a/crates/pa-core/src/kernel/manager/mod.rs
++++ b/crates/pa-core/src/kernel/manager/mod.rs
+@@ -119,6 +119,7 @@
+     started: Instant,
+     max_chars: usize,
+     opts: ExecuteOptions,
++    host_guard: Mutex<Option<Box<dyn crate::kernel::process::KernelExecutionGuard>>>,
+     /// The request runs user-namespace code (an execute — the bootstrap class
+     /// included, internal or not): its settle can rebind or mutate names.
+     namespace_code: bool,
+@@ -623,6 +624,15 @@
+             .await
+     }
+ 
++    pub(crate) fn system_receipt(&self, operation: crate::kernel::process::KernelSystemOperation,
++        request: &Request) -> anyhow::Result<Option<Arc<dyn crate::kernel::process::KernelExecutionReceipt>>> {
++        match &self.inner.options.system_authority {
++            Some(authority) => Ok(Some(authority.receipt(operation, request)?)),
++            None if cfg!(feature = "embedded-host") => anyhow::bail!("Embedded Prime requires host authorization for state and bootstrap operations"),
++            None => Ok(None),
++        }
++    }
++
+     /// The bounded entry onto the shared execute path: the provisioner's
+     /// runtime bootstrap passes its bound, so a lost bootstrap frame fails
+     /// the boot loudly instead of parking it forever.
+--- a/crates/pa-core/src/kernel/manager/requests.rs
++++ b/crates/pa-core/src/kernel/manager/requests.rs
+@@ -174,9 +174,20 @@
+     pub(crate) async fn enqueue_request(
+         &self,
+         request: Request,
+-        opts: ExecuteOptions,
++        mut opts: ExecuteOptions,
+         execution_timeout_ms: Option<u64>,
+     ) -> anyhow::Result<InternalExecuteResult> {
++        if opts.host_receipt.is_none() {
++            use crate::kernel::process::KernelSystemOperation as Op;
++            let operation = match &request {
++                Request::Snapshot { .. } => Some(Op::Snapshot),
++                Request::Restore { .. } => Some(Op::Restore),
++                Request::ListNames | Request::McpStatus { .. } => Some(Op::Inspect),
++                _ => None,
++            };
++            if let Some(operation) = operation { opts.host_receipt = self.system_receipt(operation, &request)?; }
++        }
++        opts.validate_receipt(&request)?;
+         let started = Instant::now();
+         if let Some(signal) = &opts.signal {
+             if signal.is_aborted() {
+@@ -266,6 +277,7 @@
+     ) -> anyhow::Result<InternalExecuteResult> {
+         // Recheck at the final write boundary, after queue/restore/recovery awaits.
+         self.inner.authorize(Some(&request))?;
++        opts.validate_receipt(&request)?;
+         let max_chars = opts
+             .max_output_chars
+             .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS)
+@@ -301,6 +313,17 @@
+             Request::Restore { .. } => (false, true),
+             _ => (false, false),
+         };
++        let host_guard = match &opts.host_receipt {
++            Some(receipt) => {
++                let process = lock(&self.inner.child).as_ref()
++                    .ok_or_else(|| anyhow!("Kernel has no owned process for execution admission"))?
++                    .control.identity().clone();
++                Some(receipt.bind(crate::kernel::process::KernelExecutionOrigin {
++                    process, execution_id: request_id.clone(),
++                }, &request)?)
++            }
++            None => None,
++        };
+         let execution = Arc::new(ActiveExecution {
+             request_id: request_id.clone(),
+             started,
+@@ -310,6 +333,7 @@
+             buffers: Mutex::new(buffers),
+             result_tx: Mutex::new(Some(result_tx)),
+             opts,
++            host_guard: Mutex::new(host_guard),
+         });
+         {
+             let mut g = lock(&self.inner.guarded);
+@@ -394,8 +418,10 @@
+             // re-deriving it from `child` later could reach a restarted
+             // kernel's stdin.
+             let stdin_retire = stdin.clone();
++            let receipt = execution.opts.host_receipt.clone();
+             let send_task = tokio::spawn(async move {
+                 let mut guard = stdin.lock().await;
++                if let Some(receipt) = receipt { receipt.validate(&request)?; }
+                 let Some(stdin) = guard.as_mut() else {
+                     return Err(anyhow!("Kernel stdin is not connected"));
+                 };
+--- a/crates/pa-core/src/kernel/manager/teardown.rs
++++ b/crates/pa-core/src/kernel/manager/teardown.rs
+@@ -210,6 +210,7 @@
+             self.notify_background_work_settled();
+         }
+         if let Some(execution) = execution {
++            lock(&execution.host_guard).take();
+             if let Some(tx) = lock(&execution.result_tx).take() {
+                 let _ = tx.send(Err(anyhow::anyhow!("Kernel has been shut down")));
+             }
+--- a/crates/pa-core/src/kernel/process.rs
++++ b/crates/pa-core/src/kernel/process.rs
+@@ -60,20 +60,58 @@
+     fn launch(&self, request: KernelLaunchRequest) -> ProcessFuture<KernelProcess>;
+ }
+ 
++/// One host-admitted execution, bound before its first protocol write. Never deserialized.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct KernelExecutionOrigin {
++    pub process: KernelProcessIdentity,
++    pub execution_id: String,
++}
++
++/// Dropping this guard retires the originating execution even when its future is abandoned.
++pub trait KernelExecutionGuard: Send + Sync {}
++
++pub trait KernelExecutionReceipt: Send + Sync {
++    /// Rechecked before startup/queueing and again immediately before binding/writing.
++    fn validate(&self, request: &Request) -> anyhow::Result<()>;
++    /// The host must reject receipt replay and register this exact process/request pair.
++    fn bind(&self, origin: KernelExecutionOrigin, request: &Request)
++        -> anyhow::Result<Box<dyn KernelExecutionGuard>>;
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum KernelSystemOperation { Bootstrap, Snapshot, Restore, Inspect }
++
++pub trait KernelSystemAuthority: Send + Sync {
++    fn receipt(&self, operation: KernelSystemOperation, request: &Request)
++        -> anyhow::Result<Arc<dyn KernelExecutionReceipt>>;
++}
++
+ /// Final host dispatch gate, after every handler registration. The captured execution identity
+ /// belongs to the request's arrival; an asynchronous request cannot borrow a later turn's lease.
+-#[derive(Clone, Debug)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct KernelHostRequestContext {
+     pub process: KernelProcessIdentity,
+     pub execution_id: Option<String>,
+     pub request_id: String,
+ }
++
++/// Original host authority carried into handlers for revalidation after waits/approvals.
++pub trait KernelHostLease: Send + Sync {
++    fn context(&self) -> &KernelHostRequestContext;
++    fn check(&self) -> anyhow::Result<()>;
++}
++
+ pub trait KernelHostRequestAuthorizer: Send + Sync {
+     fn authorize(
+         &self,
+         context: &KernelHostRequestContext,
+         data: &serde_json::Value,
+     ) -> anyhow::Result<()>;
++    fn authorize_lease(&self, context: &KernelHostRequestContext, data: &serde_json::Value)
++        -> anyhow::Result<Option<Arc<dyn KernelHostLease>>> {
++        self.authorize(context, data)?;
++        Ok(None)
++    }
+ }
+ 
+ /// The standalone implementation is absent from an embedded-host build.
+--- a/crates/pa-core/src/kernel/provisioner.rs
++++ b/crates/pa-core/src/kernel/provisioner.rs
+@@ -102,6 +102,7 @@
+ 
+ #[derive(Default, Clone)]
+ pub struct IpythonKernelProvisionerOptions {
++    pub system_authority: Option<Arc<dyn crate::kernel::process::KernelSystemAuthority>>,
+     pub launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
+     pub host_request_authorizer:
+         Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+@@ -1091,6 +1092,7 @@
+         .as_ref()
+         .map(|dir| dir.join("kernel-stderr.log"));
+     let manager = ReplKernelManager::new(KernelManagerOptions {
++        system_authority: options.system_authority.clone(),
+         launcher: options.launcher.clone(),
+         host_request_authorizer: options.host_request_authorizer.clone(),
+         python: options.python.clone(),
+@@ -1183,6 +1185,9 @@
+         .execute_bounded(
+             &bootstrap_code,
+             ExecuteOptions {
++                host_receipt: manager.system_receipt(
++                    crate::kernel::process::KernelSystemOperation::Bootstrap,
++                    &crate::kernel::protocol::Request::Execute { code: bootstrap_code.clone() })?,
+                 signal: Some(dispose_signal.clone()),
+                 ..Default::default()
+             },
+--- a/crates/pa-core/src/kernel/shared.rs
++++ b/crates/pa-core/src/kernel/shared.rs
+@@ -231,6 +231,8 @@
+ /// Options for one `execute` call.
+ #[derive(Default)]
+ pub struct ExecuteOptions {
++    /// Opaque host admission. `internal` and model-provided strings never grant execution.
++    pub host_receipt: Option<Arc<dyn crate::kernel::process::KernelExecutionReceipt>>,
+     /// Aborting interrupts the kernel out-of-band.
+     pub signal: Option<crate::kernel::cancellation::AbortSignal>,
+     /// Streaming callback for stdout/stderr chunks.
+@@ -252,6 +254,16 @@
+     pub cell_timeout_ms: Option<u64>,
+ }
+ 
++impl ExecuteOptions {
++    pub(crate) fn validate_receipt(&self, request: &crate::kernel::protocol::Request) -> anyhow::Result<()> {
++        match &self.host_receipt {
++            Some(receipt) => receipt.validate(request),
++            None if cfg!(feature = "embedded-host") => anyhow::bail!("Embedded Prime requires a host execution receipt"),
++            None => Ok(()),
++        }
++    }
++}
++
+ /// The error raised when a new cell cannot start because the previously
+ /// interrupted cell is still running.
+ #[derive(Debug, thiserror::Error)]
+@@ -259,10 +271,18 @@
+ pub struct KernelBusyAfterInterruptError;
+ 
+ /// A typed request from Python code running in the kernel to the host.
+-#[derive(Debug, Clone)]
++#[derive(Clone)]
+ pub struct HostRequestPayload {
+     /// The request payload.
+     pub data: Value,
++    pub host_lease: Option<Arc<dyn crate::kernel::process::KernelHostLease>>,
++}
++
++impl std::fmt::Debug for HostRequestPayload {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("HostRequestPayload").field("data", &self.data)
++            .field("has_host_lease", &self.host_lease.is_some()).finish()
++    }
+ }
+ 
+ pub type HostHandlerFuture = Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>>;
+@@ -357,6 +377,7 @@
+ /// Options for constructing a [`ReplKernelManager`].
+ #[derive(Clone, Default)]
+ pub struct KernelManagerOptions {
++    pub system_authority: Option<Arc<dyn crate::kernel::process::KernelSystemAuthority>>,
+     pub launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
+     pub host_request_authorizer:
+         Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+--- a/crates/pa-core/src/mcp/login.rs
++++ b/crates/pa-core/src/mcp/login.rs
+@@ -573,7 +573,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let refresh = handlers.get("mcp.refresh").expect("wired").clone();
+-        refresh(HostRequestPayload {
++        refresh(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "sheets" }),
+         })
+         .await
+@@ -698,7 +698,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let begin_login = handlers.get("mcp.begin_login").expect("wired").clone();
+-        begin_login(HostRequestPayload {
++        begin_login(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "fixture" }),
+         })
+         .await
+@@ -792,7 +792,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let begin_login = handlers.get("mcp.begin_login").expect("wired").clone();
+-        begin_login(HostRequestPayload {
++        begin_login(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "linear" }),
+         })
+         .await
+@@ -823,14 +823,14 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let begin_login = handlers.get("mcp.begin_login").expect("wired").clone();
+-        let error = begin_login(HostRequestPayload {
++        let error = begin_login(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "nope" }),
+         })
+         .await
+         .unwrap_err()
+         .to_string();
+         assert_eq!(error, "Unknown MCP integration: nope");
+-        let error = begin_login(HostRequestPayload { data: json!({}) })
++        let error = begin_login(HostRequestPayload { host_lease: None, data: json!({}) })
+             .await
+             .unwrap_err()
+             .to_string();
+@@ -886,7 +886,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let refresh = handlers.get("mcp.refresh").expect("wired").clone();
+-        let error = refresh(HostRequestPayload {
++        let error = refresh(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "fixture" }),
+         })
+         .await
+@@ -914,7 +914,7 @@
+             },
+         );
+ 
+-        refresh(HostRequestPayload {
++        refresh(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "fixture" }),
+         })
+         .await
+@@ -942,7 +942,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let refresh = handlers.get("mcp.refresh").expect("wired").clone();
+-        let error = refresh(HostRequestPayload {
++        let error = refresh(HostRequestPayload { host_lease: None,
+             data: json!({ "server": "session-tool" }),
+         })
+         .await
+--- a/crates/pa-core/src/mcp/mod.rs
++++ b/crates/pa-core/src/mcp/mod.rs
+@@ -1277,7 +1277,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let config = handlers.get("mcp.config").unwrap().clone();
+-        let result = config(crate::kernel::shared::HostRequestPayload {
++        let result = config(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "server": "fixture-echo" }),
+         })
+         .await
+@@ -1294,7 +1294,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let config = handlers.get("mcp.config").unwrap().clone();
+-        let result = config(crate::kernel::shared::HostRequestPayload {
++        let result = config(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "server": "nope" }),
+         })
+         .await
+@@ -1316,14 +1316,14 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let config = handlers.get("mcp.config").unwrap().clone();
+-        let result = config(crate::kernel::shared::HostRequestPayload {
++        let result = config(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "server": "session-tool" }),
+         })
+         .await
+         .unwrap();
+         assert_eq!(result["type"], "stdio");
+         assert_eq!(result["credentialSource"], "acp");
+-        let error = config(crate::kernel::shared::HostRequestPayload { data: json!({}) })
++        let error = config(crate::kernel::shared::HostRequestPayload { host_lease: None, data: json!({}) })
+             .await
+             .unwrap_err();
+         assert_eq!(error.to_string(), "mcp.config requires a server");
+@@ -1337,7 +1337,7 @@
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let list_plugins = handlers.get("mcp.list_plugins").expect("wired").clone();
+         // Default page: the first 50 plugin cards, and the real catalog is present.
+-        let page = list_plugins(crate::kernel::shared::HostRequestPayload { data: json!({}) })
++        let page = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None, data: json!({}) })
+             .await
+             .unwrap();
+         assert!(page["plugins"].as_array().expect("plugins").len() > 1);
+@@ -1349,7 +1349,7 @@
+                 .any(|entry| entry["serviceId"] == json!("linear")),
+             "the compiled builtin catalog services page"
+         );
+-        let filtered = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let filtered = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "connectionStatus": "connected" }),
+         })
+         .await
+@@ -1362,7 +1362,7 @@
+                 .all(|entry| entry["connectionStatus"] == json!("connected")),
+             "every filtered row carries the requested status"
+         );
+-        let error = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let error = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "connectionStatus": "maybe" }),
+         })
+         .await
+@@ -1371,7 +1371,7 @@
+             error.to_string(),
+             "mcp.list_plugins received an unknown connectionStatus: maybe"
+         );
+-        let error = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let error = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "connectionStatus": 7 }),
+         })
+         .await
+@@ -1380,7 +1380,7 @@
+             error.to_string(),
+             "mcp.list_plugins connectionStatus must be a string"
+         );
+-        let error = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let error = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "cursor": "not-digits" }),
+         })
+         .await
+@@ -1389,7 +1389,7 @@
+             error.to_string(),
+             "mcp.list_plugins received an invalid cursor"
+         );
+-        let error = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let error = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "limit": 0 }),
+         })
+         .await
+@@ -1398,7 +1398,7 @@
+             error.to_string(),
+             "mcp host request limit must be a positive integer"
+         );
+-        let clamped = list_plugins(crate::kernel::shared::HostRequestPayload {
++        let clamped = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "limit": 1000 }),
+         })
+         .await
+@@ -1410,7 +1410,7 @@
+         // A limit under the catalog size pages with a cursor.
+         let total = page["plugins"].as_array().unwrap().len();
+         if total > 2 {
+-            let first = list_plugins(crate::kernel::shared::HostRequestPayload {
++            let first = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+                 data: json!({ "limit": 2 }),
+             })
+             .await
+@@ -1419,7 +1419,7 @@
+                 .as_str()
+                 .expect("a cursor when more exist");
+             assert_eq!(next_cursor, "2");
+-            let second = list_plugins(crate::kernel::shared::HostRequestPayload {
++            let second = list_plugins(crate::kernel::shared::HostRequestPayload { host_lease: None,
+                 data: json!({ "limit": 2, "cursor": next_cursor }),
+             })
+             .await
+@@ -1437,7 +1437,7 @@
+         let mut handlers = HostRequestHandlers::default();
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let search = handlers.get("mcp.search_plugins").expect("wired").clone();
+-        let result = search(crate::kernel::shared::HostRequestPayload {
++        let result = search(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "query": "linear" }),
+         })
+         .await
+@@ -1448,7 +1448,7 @@
+             .any(|entry| entry["serviceId"] == json!("linear")));
+         assert_eq!(result["nextCursor"], serde_json::Value::Null);
+         for bad in [json!(["query", ""]), json!({}), json!({ "query": "   " })] {
+-            let error = search(crate::kernel::shared::HostRequestPayload { data: bad })
++            let error = search(crate::kernel::shared::HostRequestPayload { host_lease: None, data: bad })
+                 .await
+                 .unwrap_err();
+             assert_eq!(
+@@ -1456,7 +1456,7 @@
+                 "mcp.search_plugins requires a non-empty query"
+             );
+         }
+-        let error = search(crate::kernel::shared::HostRequestPayload {
++        let error = search(crate::kernel::shared::HostRequestPayload { host_lease: None,
+             data: json!({ "query": "linear", "limit": -3 }),
+         })
+         .await
+@@ -1503,7 +1503,7 @@
+         McpManager::register_host_handlers(&manager, &mut handlers);
+         let list_connections = handlers.get("mcp.list_connections").expect("wired").clone();
+         let result =
+-            list_connections(crate::kernel::shared::HostRequestPayload { data: json!({}) })
++            list_connections(crate::kernel::shared::HostRequestPayload { host_lease: None, data: json!({}) })
+                 .await
+                 .unwrap();
+         let connections = result["connections"].as_array().expect("connections");
+--- a/crates/pa-core/src/session_engine/agent_messaging/tests.rs
++++ b/crates/pa-core/src/session_engine/agent_messaging/tests.rs
+@@ -272,7 +272,7 @@
+ fn send_request(send: &crate::kernel::shared::HostHandlerFn, data: Value) -> anyhow::Result<Value> {
+     // The handler futures here are plain (no tokio IO), so driving
+     // them on the test executor is safe.
+-    futures::executor::block_on(send(crate::kernel::shared::HostRequestPayload { data }))
++    futures::executor::block_on(send(crate::kernel::shared::HostRequestPayload { host_lease: None, data }))
+ }
+ 
+ #[tokio::test]
+--- a/crates/pa-core/src/session_engine/bash_notices.rs
++++ b/crates/pa-core/src/session_engine/bash_notices.rs
+@@ -266,7 +266,7 @@
+     }
+ 
+     async fn dispatch(handler: &HostHandlerFn, data: Value) -> anyhow::Result<Value> {
+-        handler(HostRequestPayload { data }).await
++        handler(HostRequestPayload { host_lease: None, data }).await
+     }
+ 
+     fn wired_agent() -> (
+--- a/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
++++ b/crates/pa-core/src/session_engine/engine/billed_row_tests.rs
+@@ -30,6 +30,8 @@
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+         on_late_sent_agent_message: None,
+--- a/crates/pa-core/src/session_engine/engine/tests.rs
++++ b/crates/pa-core/src/session_engine/engine/tests.rs
+@@ -104,6 +104,8 @@
+     });
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+         on_late_sent_agent_message: None,
+@@ -221,6 +223,8 @@
+     std::fs::create_dir_all(&cwd).unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+         on_late_sent_agent_message: None,
+@@ -301,6 +305,8 @@
+     ) -> SessionEngineConfig {
+         SessionEngineConfig {
+             host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+             on_late_sent_agent_message: None,
+@@ -496,6 +502,8 @@
+         .unwrap();
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+         on_late_sent_agent_message: None,
+@@ -884,6 +892,8 @@
+     };
+     let engine = create_session(SessionEngineConfig {
+         host_provider: None,
++        kernel_system_authority: None,
++        python_tool_host: None,
+         #[cfg(feature = "embedded-host")]
+         host_resources: None,
+         on_late_sent_agent_message: None,
+--- a/crates/pa-core/src/session_engine/engine.rs
++++ b/crates/pa-core/src/session_engine/engine.rs
+@@ -26,6 +26,8 @@
+ /// Everything needed to assemble a session.
+ #[derive(Default)]
+ pub struct SessionEngineConfig {
++    pub python_tool_host: Option<Arc<dyn crate::tools::ipython::PythonToolHost>>,
++    pub kernel_system_authority: Option<Arc<dyn crate::kernel::process::KernelSystemAuthority>>,
+     pub kernel_launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
+     pub kernel_host_request_authorizer:
+         Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
+@@ -212,14 +214,14 @@
+ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<SessionEngine> {
+     #[cfg(feature = "embedded-host")]
+     {
+-        if config.host_provider.is_none() {
+-            anyhow::bail!("host provider is required");
+-        }
+         let launcher = config
+             .kernel_launcher
+             .as_ref()
+             .ok_or_else(|| anyhow::anyhow!("Embedded Prime requires a host kernel launcher"))?;
+         launcher.authorize(None, None)?;
++        if config.host_provider.is_none() {
++            anyhow::bail!("host provider is required");
++        }
+         if config.kernel_host_request_authorizer.is_none() {
+             anyhow::bail!("Embedded Prime requires final host-request authorization");
+         }
+@@ -588,6 +590,7 @@
+     let provisioner = super::runtime_wiring::kernel_provisioner(
+         config.kernel_launcher.clone(),
+         config.kernel_host_request_authorizer.clone(),
++        config.kernel_system_authority.clone(),
+         session_id.clone(),
+         handlers,
+         python_skills.clone(),
+@@ -610,6 +613,7 @@
+             super::runtime_wiring::ipython_tool_options(
+                 provisioner.clone(),
+                 config.on_late_sent_agent_message.clone(),
++                config.python_tool_host.clone(),
+             ),
+         );
+         tools.push(Arc::new(
+--- a/crates/pa-core/src/session_engine/rlm_host.rs
++++ b/crates/pa-core/src/session_engine/rlm_host.rs
+@@ -1155,7 +1155,7 @@
+     }
+ 
+     fn payload(data: Value) -> HostRequestPayload {
+-        HostRequestPayload { data }
++        HostRequestPayload { host_lease: None, data }
+     }
+ 
+     async fn call(
+--- a/crates/pa-core/src/session_engine/runtime.rs
++++ b/crates/pa-core/src/session_engine/runtime.rs
+@@ -206,7 +206,7 @@
+     }
+ 
+     fn payload(data: Value) -> HostRequestPayload {
+-        HostRequestPayload { data }
++        HostRequestPayload { host_lease: None, data }
+     }
+ 
+     /// The purge seam fires only for `goal.complete`, never on the way in.
+--- a/crates/pa-core/src/session_engine/runtime_wiring.rs
++++ b/crates/pa-core/src/session_engine/runtime_wiring.rs
+@@ -246,6 +246,7 @@
+ pub fn kernel_provisioner(
+     launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
+     host_request_authorizer: Option<Arc<dyn crate::kernel::process::KernelHostRequestAuthorizer>>,
++    system_authority: Option<Arc<dyn crate::kernel::process::KernelSystemAuthority>>,
+     session_id: String,
+     handlers: HostRequestHandlers,
+     python_skills: Vec<KernelPythonSkill>,
+@@ -293,6 +294,7 @@
+         IpythonKernelProvisionerOptions {
+             launcher,
+             host_request_authorizer,
++            system_authority,
+             python: None,
+             env,
+             command_prefix,
+@@ -393,6 +395,7 @@
+         let manager = self.manager.clone();
+         let code = code.to_string();
+         let signal = options.signal;
++        let host_receipt = options.host_receipt;
+         let on_late_sent_agent_message = options.on_late_sent_agent_message;
+         // The session decides whether cells are limited at all; the model's
+         // per-call `timeout` only replaces the default limit.
+@@ -405,6 +408,7 @@
+                 .execute(
+                     &code,
+                     crate::kernel::shared::ExecuteOptions {
++                        host_receipt,
+                         signal: signal.map(crate::kernel::cancellation::AbortSignal::from_token),
+                         on_late_sent_agent_message,
+                         cell_timeout_ms,
+@@ -480,8 +484,10 @@
+ pub fn ipython_tool_options(
+     provisioner: Arc<KernelProvisioner>,
+     on_late_sent_agent_message: Option<crate::tools::ipython::LateSentAgentMessageHandler>,
++    host: Option<Arc<dyn crate::tools::ipython::PythonToolHost>>,
+ ) -> IpythonToolOptions {
+     IpythonToolOptions {
++        host,
+         provisioner,
+         ui: None,
+         on_late_sent_agent_message,
+--- a/crates/pa-core/src/session_engine/turn_boundary/tests.rs
++++ b/crates/pa-core/src/session_engine/turn_boundary/tests.rs
+@@ -14,7 +14,7 @@
+ use pa_types::session::AgentMessage as SessionMessage;
+ 
+ fn payload(data: Value) -> HostRequestPayload {
+-    HostRequestPayload { data }
++    HostRequestPayload { host_lease: None, data }
+ }
+ 
+ fn model_info() -> ModelInfo {
+--- a/crates/pa-core/src/tools/golden_replay.rs
++++ b/crates/pa-core/src/tools/golden_replay.rs
+@@ -210,7 +210,7 @@
+             ensure_calls: AtomicUsize::new(0),
+             kill_calls: AtomicUsize::new(0),
+         });
+-        let options = IpythonToolOptions {
++        let options = IpythonToolOptions { host: None,
+             provisioner: provisioner.clone(),
+             ui: if case["ctxMode"].as_str() == Some("ui-kill") {
+                 Some(Arc::new(KillChoiceUi))
+@@ -287,7 +287,7 @@
+         diffs: vec![diff(Some(10)), diff(None)],
+         ..ExecuteResult::default()
+     };
+-    let options = IpythonToolOptions {
++    let options = IpythonToolOptions { host: None,
+         provisioner: Arc::new(MockProvisioner {
+             kernel: Arc::new(MockKernel {
+                 executions: Mutex::new(vec![MockOutcome::Ok(Box::new(result))]),
+@@ -321,7 +321,7 @@
+         let definition: ToolDefinition = match tool {
+             "ipython" => crate::tools::ipython::create_ipython_tool_definition(
+                 "/tmp",
+-                IpythonToolOptions {
++                IpythonToolOptions { host: None,
+                     on_late_sent_agent_message: None,
+                     provisioner: Arc::new(MockProvisioner {
+                         kernel: Arc::new(MockKernel {
+--- /dev/null
++++ b/crates/pa-core/src/tools/ipython/host_tests.rs
+@@ -0,0 +1,55 @@
++use super::*;
++use crate::kernel::{process::*, protocol::Request};
++use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
++
++#[derive(Default)]
++struct Provisioner { calls: Arc<AtomicUsize> }
++impl IpythonKernelProvisioner for Provisioner {
++    fn ensure(&self, _: Option<BootstrapProgressHandler>, _: Option<AbortSignal>) -> EnsureFuture {
++        self.calls.fetch_add(1, Ordering::SeqCst);
++        Box::pin(async { anyhow::bail!("fixture never starts a kernel") })
++    }
++    fn kill(&self) -> Pin<Box<dyn Future<Output=()> + Send>> { Box::pin(async {}) }
++}
++struct DeniedHost(Arc<Mutex<Vec<(String, serde_json::Value)>>>);
++impl PythonToolHost for DeniedHost {
++    fn execute(&self, id: String, params: serde_json::Value, _: Option<AbortSignal>, _: PythonExecutionBody)
++        -> crate::tools::tool_definition::ExecuteFuture {
++        self.0.lock().unwrap().push((id, params));
++        Box::pin(async { anyhow::bail!("exact action was not approved") })
++    }
++}
++struct RevokedReceipt;
++impl KernelExecutionReceipt for RevokedReceipt {
++    fn validate(&self, _: &Request) -> anyhow::Result<()> { anyhow::bail!("original run revoked") }
++    fn bind(&self, _: KernelExecutionOrigin, _: &Request) -> anyhow::Result<Box<dyn KernelExecutionGuard>> {
++        panic!("revoked receipt must never reach protocol admission")
++    }
++}
++struct RevokedHost;
++impl PythonToolHost for RevokedHost {
++    fn execute(&self, _: String, _: serde_json::Value, _: Option<AbortSignal>, body: PythonExecutionBody)
++        -> crate::tools::tool_definition::ExecuteFuture { body(Arc::new(RevokedReceipt)) }
++}
++
++#[tokio::test]
++async fn embedded_python_broker_denial_and_revocation_precede_provisioning() {
++    for mode in ["missing", "denied", "revoked"] {
++        let provisioner = Arc::new(Provisioner::default());
++        let observed = Arc::new(Mutex::new(Vec::new()));
++        let host: Option<Arc<dyn PythonToolHost>> = match mode {
++            "missing" => None,
++            "denied" => Some(Arc::new(DeniedHost(observed.clone()))),
++            _ => Some(Arc::new(RevokedHost)),
++        };
++        let tool = create_ipython_tool_definition("private", IpythonToolOptions {
++            provisioner: provisioner.clone(), host, ui: None, on_late_sent_agent_message: None,
++        });
++        let args = json!({"code":"must_not_execute()","timeout":3});
++        let error = (tool.execute)("original-explicit-call", args.clone(), None, None).await.unwrap_err();
++        assert_eq!(provisioner.calls.load(Ordering::SeqCst), 0, "{mode}: {error}");
++        if mode == "denied" {
++            assert_eq!(*observed.lock().unwrap(), vec![("original-explicit-call".into(), args)]);
++        }
++    }
++}
+--- a/crates/pa-core/src/tools/ipython.rs
++++ b/crates/pa-core/src/tools/ipython.rs
+@@ -13,6 +13,8 @@
+ use crate::settings::types::DEFAULT_PYTHON_CELL_TIMEOUT_MS;
+ 
+ mod diff;
++#[cfg(all(test, feature = "embedded-host"))]
++mod host_tests;
+ use crate::tools::tool_definition::{
+     AbortSignal, ExecutionMode, OnUpdate, ToolContentBlock, ToolDefinition, ToolExecutionResult,
+     ToolUpdate,
+@@ -171,6 +173,7 @@
+     std::sync::Arc<dyn Fn(&str, crate::kernel::shared::KernelSentAgentMessage) + Send + Sync>;
+ 
+ pub struct KernelExecuteOptions<'a> {
++    pub host_receipt: Option<Arc<dyn crate::kernel::process::KernelExecutionReceipt>>,
+     pub signal: Option<AbortSignal>,
+     /// The model's per-call `timeout`, clamped to the allowed range; `None`
+     /// keeps the session's default limit.
+@@ -339,6 +342,7 @@
+             .execute(
+                 code,
+                 KernelExecuteOptions {
++                    host_receipt: execute.host_receipt.clone(),
+                     signal: execute.signal.clone(),
+                     timeout_ms: execute.timeout_ms,
+                     on_stream: execute.on_stream,
+@@ -392,11 +396,21 @@
+ }
+ 
+ pub struct IpythonToolOptions {
++    pub host: Option<Arc<dyn PythonToolHost>>,
+     /// Shared provisioner owning the kernel lifecycle.
+     pub provisioner: Arc<dyn IpythonKernelProvisioner>,
+     /// UI surface; `None` in headless sessions.
+     pub ui: Option<Arc<dyn IpythonToolUi>>,
+     pub on_late_sent_agent_message: Option<LateSentAgentMessageHandler>,
++}
++
++pub type PythonExecutionBody = Box<dyn FnOnce(Arc<dyn crate::kernel::process::KernelExecutionReceipt>)
++    -> crate::tools::tool_definition::ExecuteFuture + Send>;
++
++/// The host owns preparation, approval, revalidation, execution and audit as one operation.
++pub trait PythonToolHost: Send + Sync {
++    fn execute(&self, tool_call_id: String, params: serde_json::Value, signal: Option<AbortSignal>,
++        body: PythonExecutionBody) -> crate::tools::tool_definition::ExecuteFuture;
+ }
+ 
+ pub fn ipython_tool_schema() -> serde_json::Value {
+@@ -433,12 +447,12 @@
+     "Execute Python code in a persistent Python REPL. Top-level `await` is supported. Variables, imports, and loaded data persist across calls, and are revived on a best-effort basis when a session is resumed (objects that cannot be serialized are dropped and reported). Run shell commands with `bash('cmd')` / `await bash('cmd')`. Project imports, tests, scripts, CLIs, and dependency checks should run through the target project's own environment."
+ }
+ 
+-#[tracing::instrument(
++#[cfg_attr(not(feature = "embedded-host"), tracing::instrument(
+     level = "debug",
+     name = "tool_ipython_execute",
+     skip(options, on_update, on_late_sent_agent_message)
+     fields(code),
+-)]
++))]
+ pub async fn execute_ipython(
+     options: &IpythonToolOptions,
+     code: &str,
+@@ -447,6 +461,24 @@
+     on_update: Option<OnUpdate>,
+     on_late_sent_agent_message: Option<crate::kernel::shared::LateSentAgentMessageCallback>,
+ ) -> anyhow::Result<ToolExecutionResult> {
++    execute_ipython_with_receipt(options, code, timeout_ms, signal, on_update,
++        on_late_sent_agent_message, None).await
++}
++
++async fn execute_ipython_with_receipt(
++    options: &IpythonToolOptions,
++    code: &str,
++    timeout_ms: Option<u64>,
++    signal: Option<AbortSignal>,
++    on_update: Option<OnUpdate>,
++    on_late_sent_agent_message: Option<crate::kernel::shared::LateSentAgentMessageCallback>,
++    host_receipt: Option<Arc<dyn crate::kernel::process::KernelExecutionReceipt>>,
++) -> anyhow::Result<ToolExecutionResult> {
++    match &host_receipt {
++        Some(receipt) => receipt.validate(&crate::kernel::protocol::Request::Execute { code: code.into() })?,
++        None if cfg!(feature = "embedded-host") => anyhow::bail!("Embedded Python tools require host admission before provisioning"),
++        None => {},
++    }
+     let set_tool_working_message = |message: Option<&str>| {
+         if let Some(ui) = &options.ui {
+             ui.set_working_message(message);
+@@ -485,6 +517,7 @@
+         &report_startup_progress,
+         code,
+         KernelExecuteOptions {
++            host_receipt,
+             signal,
+             timeout_ms,
+             on_stream: Some(&stream_update),
+@@ -606,6 +639,7 @@
+         let options = options;
+         Arc::new(move |tool_call_id, params, signal, on_update| {
+             let options = options.clone();
++            let tool_call_id_owned = tool_call_id.to_string();
+             let on_late_sent_agent_message =
+                 options.on_late_sent_agent_message.as_ref().map(|handler| {
+                     let handler = std::sync::Arc::clone(handler);
+@@ -619,6 +653,20 @@
+                     .and_then(serde_json::Value::as_str)
+                     .ok_or_else(|| anyhow::anyhow!("python_repl tool requires a code string"))?
+                     .to_string();
++                if let Some(host) = options.host.clone() {
++                    let body_signal = signal.clone();
++                    let timeout_ms = timeout_arg_ms(&params);
++                    let body = Box::new(move |receipt| {
++                        Box::pin(async move {
++                            execute_ipython_with_receipt(&options, &code, timeout_ms, body_signal,
++                                on_update, on_late_sent_agent_message, Some(receipt)).await
++                        }) as crate::tools::tool_definition::ExecuteFuture
++                    });
++                    return host.execute(tool_call_id_owned, params, signal, body).await;
++                }
++                if cfg!(feature = "embedded-host") {
++                    anyhow::bail!("Embedded Python tools require the host tool broker");
++                }
+                 execute_ipython(
+                     &options,
+                     &code,

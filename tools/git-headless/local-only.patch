@@ -1,0 +1,204 @@
+diff --git a/compat/mingw.c b/compat/mingw.c
+index fe918c6..6be8ad6 100644
+--- a/compat/mingw.c
++++ b/compat/mingw.c
+@@ -1844,6 +1844,9 @@ static const char *parse_interpreter(const char *cmd)
+ 
+ 	if (buf[0] != '#' || buf[1] != '!')
+ 		return NULL;
++#ifdef HELIOS_LOCAL_GIT
++	die("Script interpreters are unavailable in the managed local Git runtime");
++#endif
+ 	buf[n] = '\0';
+ 	p = buf + strcspn(buf, "\r\n");
+ 	if (!*p)
+diff --git a/compat/poll/poll.c b/compat/poll/poll.c
+index ea362b4..f31abee 100644
+--- a/compat/poll/poll.c
++++ b/compat/poll/poll.c
+@@ -433,7 +433,9 @@ poll (struct pollfd *pfd, nfds_t nfd, int timeout)
+   ULONGLONG start = 0;
+   fd_set rfds, wfds, xfds;
+   BOOL poll_again;
++#ifndef HELIOS_LOCAL_GIT
+   MSG msg;
++#endif
+   int rc = 0;
+   nfds_t i;
+ 
+@@ -443,6 +445,16 @@ poll (struct pollfd *pfd, nfds_t nfd, int timeout)
+       return -1;
+     }
+ 
++#ifdef HELIOS_LOCAL_GIT
++  /* Bound the fixed handle array before registration; native waits retain
++     their platform handle-count limit and fail rather than ignoring handles. */
++  if (nfd > FD_SETSIZE)
++    {
++      errno = EINVAL;
++      return -1;
++    }
++#endif
++
+   if (timeout != INFTIM)
+     {
+       orig_timeout = timeout;
+@@ -526,6 +538,25 @@ poll (struct pollfd *pfd, nfds_t nfd, int timeout)
+ 	wait_timeout = timeout;
+     }
+ 
++#ifdef HELIOS_LOCAL_GIT
++  /* This console-only distribution has no GUI message queue to dispatch.
++     Preserve the actual event/pipe handles, readiness checks and timeout. */
++  ret = WaitForMultipleObjects (nhandles, handle_array, FALSE, wait_timeout);
++  if (ret == WAIT_FAILED ||
++      (ret >= WAIT_ABANDONED_0 && ret < WAIT_ABANDONED_0 + nhandles))
++    {
++      int wait_error = ret == WAIT_FAILED ? err_win_to_posix (GetLastError ()) : EIO;
++      for (i = 0; i < nfd; i++)
++	if (pfd[i].fd >= 0)
++	  {
++	    h = (HANDLE) _get_osfhandle (pfd[i].fd);
++	    if (IsSocketHandle (h))
++	      WSAEventSelect ((SOCKET) h, NULL, 0);
++	  }
++      errno = wait_error;
++      return -1;
++    }
++#else
+   for (;;)
+     {
+       ret = MsgWaitForMultipleObjects (nhandles, handle_array, FALSE,
+@@ -544,6 +575,7 @@ poll (struct pollfd *pfd, nfds_t nfd, int timeout)
+       else
+ 	break;
+     }
++#endif
+ 
+   if (poll_again)
+     select (0, &rfds, &wfds, &xfds, &tv0);
+diff --git a/connect.c b/connect.c
+index fcd35c5..c8fa427 100644
+--- a/connect.c
++++ b/connect.c
+@@ -1515,7 +1515,25 @@ struct child_process *git_connect(int fd[2], const char *url,
+ 					     version);
+ 			}
+ 		}
+-		strvec_push(&conn->args, cmd.buf);
++#ifdef HELIOS_LOCAL_GIT
++		if (protocol == PROTO_LOCAL || protocol == PROTO_FILE) {
++			const char *native_path = path;
++
++			if (strcmp(prog, "git-upload-pack") &&
++			    strcmp(prog, "git-receive-pack"))
++				die("Custom local transport commands are unavailable in the managed local Git runtime");
++			/* URL decoding has already happened. Only strip the URL root
++			 * slash from an absolute Windows drive path, never from UNC. */
++			if (protocol == PROTO_FILE && path[0] == '/' &&
++			    isalpha(path[1]) && path[2] == ':' && path[3] == '/')
++				native_path++;
++			conn->use_shell = 0;
++			conn->git_cmd = 1;
++			strvec_push(&conn->args, prog + 4);
++			strvec_push(&conn->args, native_path);
++		} else
++#endif
++			strvec_push(&conn->args, cmd.buf);
+ 
+ 		conn->clean_on_exit = 1;
+ 		conn->wait_after_clean = 1;
+diff --git a/exec-cmd.c b/exec-cmd.c
+index 507e67d..f4f4cbb 100644
+--- a/exec-cmd.c
++++ b/exec-cmd.c
+@@ -9,6 +9,10 @@
+ #include "trace.h"
+ #include "trace2.h"
+ 
++#if defined(HELIOS_LOCAL_GIT) && (!defined(RUNTIME_PREFIX) || !defined(HAVE_WPGMPTR))
++#error HELIOS_LOCAL_GIT requires authoritative Windows executable resolution
++#endif
++
+ #if defined(RUNTIME_PREFIX)
+ 
+ #if defined(HAVE_NS_GET_EXECUTABLE_PATH)
+@@ -42,6 +46,9 @@ static const char *system_prefix(void);
+  * 'git_resolve_executable_dir'.
+  */
+ static const char *executable_dirname;
++#ifdef HELIOS_LOCAL_GIT
++static const char *managed_executable_path;
++#endif
+ 
+ static const char *system_prefix(void)
+ {
+@@ -194,6 +201,11 @@ static int git_get_exec_path_wpgmptr(struct strbuf *buf)
+  */
+ static int git_get_exec_path(struct strbuf *buf, const char *argv0)
+ {
++#ifdef HELIOS_LOCAL_GIT
++	/* Do not fall back to caller-supplied argv[0] or PATH. */
++	if (git_get_exec_path_wpgmptr(buf))
++		return -1;
++#else
+ 	/*
+ 	 * Identifying the executable path is operating system specific.
+ 	 * Selectively employ all available methods in order of preference,
+@@ -232,6 +244,7 @@ static int git_get_exec_path(struct strbuf *buf, const char *argv0)
+ 		git_get_exec_path_from_argv0(buf, argv0)) {
+ 		return -1;
+ 	}
++#endif
+ 
+ 	if (strbuf_normalize_path(buf)) {
+ 		trace_printf("trace: could not normalize path: %s\n", buf->buf);
+@@ -257,6 +270,11 @@ void git_resolve_executable_dir(const char *argv0)
+ 		return;
+ 	}
+ 
++#ifdef HELIOS_LOCAL_GIT
++	if (!is_absolute_path(buf.buf))
++		die("Managed Git executable path is not absolute");
++	managed_executable_path = xstrdup(buf.buf);
++#endif
+ 	resolved = strbuf_detach(&buf, NULL);
+ 	slash = find_last_dir_sep(resolved);
+ 	if (slash)
+@@ -351,7 +369,13 @@ void setup_path(void)
+ 
+ const char **prepare_git_cmd(struct strvec *out, const char **argv)
+ {
++#ifdef HELIOS_LOCAL_GIT
++	if (!managed_executable_path)
++		die("Managed Git executable path is unavailable");
++	strvec_push(out, managed_executable_path);
++#else
+ 	strvec_push(out, "git");
++#endif
+ 	strvec_pushv(out, argv);
+ 	return out->v;
+ }
+@@ -364,7 +388,7 @@ int execv_git_cmd(const char **argv)
+ 	trace_argv_printf(nargv.v, "trace: exec:");
+ 
+ 	/* execvp() can only ever return if it fails */
+-	sane_execvp("git", (char **)nargv.v);
++	sane_execvp(nargv.v[0], (char **)nargv.v);
+ 
+ 	trace_printf("trace: exec failed: %s\n", strerror(errno));
+ 
+diff --git a/run-command.c b/run-command.c
+index 9bdbf1f..35bfa9a 100644
+--- a/run-command.c
++++ b/run-command.c
+@@ -276,6 +276,9 @@ int sane_execvp(const char *file, char * const argv[])
+ 
+ char *git_shell_path(void)
+ {
++#ifdef HELIOS_LOCAL_GIT
++	die("POSIX shell helpers are unavailable in the managed local Git runtime");
++#endif
+ #ifndef GIT_WINDOWS_NATIVE
+ 	return xstrdup(SHELL_PATH);
+ #else

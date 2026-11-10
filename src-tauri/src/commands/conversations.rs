@@ -15,6 +15,7 @@ use crate::{
     security::paths::Workspace,
     settings::SettingsStore,
     storage::{
+        agent_profiles::{self, AgentProfileId},
         conversations, messages,
         models::{ConversationSummary, ModelSettings, ThreadSnapshot},
         Db,
@@ -187,6 +188,39 @@ pub async fn rename_conversation(app: AppHandle, db: State<'_, Db>, id: String, 
     db.call(move |c| conversations::rename(c, &id, &title)).await?;
     crate::shared_state::SharedStateChanged::history(&app, &changed, false);
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn select_profile_conversation(
+    app: AppHandle,
+    caller: WebviewWindow,
+    db: State<'_, Db>,
+    settings: State<'_, Arc<SettingsStore>>,
+    profile: AgentProfileId,
+    current_conversation: Option<String>,
+) -> CmdResult<ConversationSummary> {
+    if let Some(id) = &current_conversation {
+        check_id(id)?;
+    }
+    let owner = caller.label().to_string();
+    let defaults = settings.get();
+    let selected = db
+        .call(move |conn| {
+            agent_profiles::select_for_window(
+                conn,
+                &owner,
+                profile,
+                current_conversation.as_deref(),
+                defaults.default_provider.as_deref(),
+                defaults.default_model.as_deref(),
+            )
+        })
+        .await?;
+    crate::shared_state::SharedStateChanged::history(&app, &selected.id, false);
+    // The existing active-view effect records lastMain/lastCompanion only after
+    // the UI accepts this navigation. A late request must not overwrite it.
+    Ok(selected)
 }
 
 #[tauri::command]

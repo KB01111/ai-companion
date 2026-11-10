@@ -170,18 +170,22 @@ pub fn tokens(audio: &Audio) -> AppResult<u64> {
     let DocumentSourceKind::Base64(encoded) = &audio.data else {
         return Err(invalid());
     };
-    if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
-        return Err(invalid());
-    }
     let mime = match audio.media_type {
         Some(AudioMediaType::WAV) => "audio/wav",
         Some(AudioMediaType::MP3) => "audio/mpeg",
         _ => return Err(invalid()),
     };
+    Ok(encoded_tokens(encoded, mime)?.0)
+}
+
+pub(crate) fn encoded_tokens(encoded: &str, mime: &str) -> AppResult<(u64, u64)> {
+    if encoded.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err(invalid());
+    }
     let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| invalid())?;
     // OpenAI input audio tariff: one token per100ms. Only admitted native contracts use it;
     // common framing, output reserve and25% context margin remain separate.
-    Ok(duration_millis(&bytes, mime)?.div_ceil(100) + 12)
+    Ok((duration_millis(&bytes, mime)?.div_ceil(100) + 12, bytes.len() as u64))
 }
 
 pub fn validate_messages(messages: &[Message], native: bool) -> AppResult<()> {

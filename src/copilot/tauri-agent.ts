@@ -4,8 +4,7 @@ import { z } from "zod";
 
 import type { StartRunRequest } from "@/bindings";
 import { api } from "@/lib/tauri";
-import { settingsStore } from "@/features/settings/settings-store";
-import { resolveHarness } from "@/runtime/harness/registry";
+import { streamRun } from "@/runtime/rust-run";
 
 import { AgUiTranslator } from "./ag-ui";
 import { copilotBridge } from "./bridge";
@@ -78,8 +77,7 @@ export class TauriAgent {
     if (signal?.aborted) cancelInterfaceTools();
     signal?.addEventListener("abort", cancelInterfaceTools, { once: true });
     try {
-      const { transport } = resolveHarness(settingsStore.get().agentHarness);
-      for await (const event of transport.run(request, signal)) {
+      for await (const event of streamRun(request, signal)) {
         if (event.payload.type === "tool.frontend_call") {
           // Run in the background: events must keep flowing while the UI performs the action.
           const { toolCallId, toolName, args } = event.payload;

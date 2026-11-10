@@ -420,6 +420,28 @@ async fn harness() -> Harness {
     harness_with(Db::open_in_memory().unwrap(), config()).await
 }
 
+fn select_reference_tool(h: &Harness, name: &str) {
+    use helios_ai_lib::storage::context;
+    h.db.with(|conn| {
+        let tools = vec![name.to_string()];
+        let preset = context::save_preset(
+            conn,
+            context::Preset {
+                id: String::new(),
+                name: "Reference fixture".into(),
+                instructions: String::new(),
+                tools: tools.clone(),
+                provider: None,
+                model: None,
+                knowledge_ids: vec![],
+            },
+            &tools,
+        )?;
+        context::set_config(conn, "conv1", context::ChatConfig { preset_id: Some(preset.id), ..Default::default() })
+    })
+    .unwrap();
+}
+
 #[tokio::test]
 async fn scheduled_native_turn_waits_for_exact_approval_and_completes_without_webview() {
     use helios_ai_lib::schedules::{self, Schedule};
@@ -761,6 +783,7 @@ async fn dense_remote_mcp_schema_uses_byte_budget_after_exact_preset_filter() {
 #[tokio::test]
 async fn context_budget_trims_each_model_round_and_keeps_full_sqlite_history() {
     let h = harness().await;
+    select_reference_tool(&h, "list_directory");
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = calls.clone();
     Mock::given(method("POST"))
@@ -1340,6 +1363,7 @@ async fn sandboxed_commands_need_approval_run_in_the_container_and_report_back_t
         sandbox_registry(true, scratch.path().join("sandbox")),
     )
     .await;
+    select_reference_tool(&h, "run_sandboxed_command");
     std::fs::write(h.workspace.path().join("data.txt"), "line-from-the-workspace").unwrap();
 
     let sink =

@@ -5,7 +5,8 @@ export function ContextNotice() {
   const id = useAuiState((s) => s.threadListItem.remoteId);
   const notices = useStore(contextNotices);
   const notice = id ? notices[id] : undefined;
-  if (!notice || (!notice.fallback && !notice.omittedMessages)) return null;
+  if (!notice || (!notice.fallback && !notice.omittedMessages && !notice.runtimeNotice))
+    return null;
   return (
     <p role="status" className="mb-3 text-xs text-muted-foreground">
       {notice.fallback && (
@@ -17,6 +18,7 @@ export function ContextNotice() {
       {notice.omittedMessages > 0 && (
         <>Older messages omitted from model context. Full history remains saved.</>
       )}
+      {notice.runtimeNotice && <> {notice.runtimeNotice}</>}
     </p>
   );
 }

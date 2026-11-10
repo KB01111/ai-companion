@@ -113,6 +113,7 @@ it("releases an observed terminal result after authoritative history import so m
     parts: [{ type: "text", text: "retained answer" }],
     approvals: [],
     context: null,
+    runtime: null,
     usage: null,
     terminal: {
       type: "run.unsaved",

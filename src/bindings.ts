@@ -34,6 +34,11 @@ export const commands = {
 	startVoice: (conversationId: string, options: VoiceOptions, onEvent: Channel<AgentEvent>) => typedError<string, CommandError>(__TAURI_INVOKE("start_voice", { conversationId, options, onEvent })),
 	voiceControl: (id: string, action: VoiceControl) => typedError<null, CommandError>(__TAURI_INVOKE("voice_control", { id, action })),
 	getContext: (conversationId: string) => typedError<ContextState, CommandError>(__TAURI_INVOKE("get_context", { conversationId })),
+	getCodingWorkspaceState: (conversationId: string) => typedError<CodingWorkspaceState, CommandError>(__TAURI_INVOKE("get_coding_workspace_state", { conversationId })),
+	prepareCodingWorkspace: (conversationId: string, replacement: CodingWorkspaceReplacement | null) => typedError<string, CommandError>(__TAURI_INVOKE("prepare_coding_workspace", { conversationId, replacement })),
+	previewCodingPatch: (conversationId: string, workspaceId: string) => typedError<PatchReview, CommandError>(__TAURI_INVOKE("preview_coding_patch", { conversationId, workspaceId })),
+	applyCodingPatch: (conversationId: string, workspaceId: string, expectedRevision: number, reviewHash: string) => typedError<string, CommandError>(__TAURI_INVOKE("apply_coding_patch", { conversationId, workspaceId, expectedRevision, reviewHash })),
+	previewMemoryTransfer: (conversationId: string, kind: TransferKind, enabled: boolean) => typedError<TransferReview, CommandError>(__TAURI_INVOKE("preview_memory_transfer", { conversationId, kind, enabled })),
 	editContext: (conversationId: string, action: ContextAction) => typedError<ContextState, CommandError>(__TAURI_INVOKE("edit_context", { conversationId, action })),
 	createTemporaryChat: () => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_temporary_chat")),
 	closeTemporaryChats: () => typedError<null, CommandError>(__TAURI_INVOKE("close_temporary_chats")),
@@ -103,6 +108,7 @@ export const commands = {
 	resetData: (deleteCredentials: boolean) => typedError<boolean, CommandError>(__TAURI_INVOKE("reset_data", { deleteCredentials })),
 	exportDiagnostics: () => typedError<boolean, CommandError>(__TAURI_INVOKE("export_diagnostics")),
 	createConversation: (provider: ProviderId | null, model: string | null) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("create_conversation", { provider, model })),
+	selectProfileConversation: (profile: AgentProfileId, currentConversation: string | null) => typedError<ConversationSummary, CommandError>(__TAURI_INVOKE("select_profile_conversation", { profile, currentConversation })),
 	renameConversation: (id: string, title: string) => typedError<null, CommandError>(__TAURI_INVOKE("rename_conversation", { id, title })),
 	deleteConversation: (id: string) => typedError<null, CommandError>(__TAURI_INVOKE("delete_conversation", { id })),
 	loadThread: (id: string) => typedError<ThreadSnapshot, CommandError>(__TAURI_INVOKE("load_thread", { id })),
@@ -132,22 +138,6 @@ export const commands = {
 	resolveApproval: (approvalId: string, toolCallId: string, paramsHash: string, decision: Decision) => typedError<null, CommandError>(__TAURI_INVOKE("resolve_approval", { approvalId, toolCallId, paramsHash, decision })),
 	/**  Report the result of an interface tool the UI layer ran for the model. */
 	submitFrontendToolResult: (runId: string, toolCallId: string, outcome: FrontendToolOutcome) => typedError<null, CommandError>(__TAURI_INVOKE("submit_frontend_tool_result", { runId, toolCallId, outcome })),
-	/**
-	 *  Start a run the given harness drives (or the Rig runtime, for [`AgentHarness::Rig`]). Rust
-	 *  records which harness ran and keeps owning keys, tools, approvals, the sandbox and history.
-	 */
-	startHarnessRun: (start: HarnessStart, onEvent: Channel<AgentEvent>) => typedError<null, CommandError>(__TAURI_INVOKE("start_harness_run", { start, onEvent })),
-	/**  The tools a harness may offer the model for this run, and the model it talks to. Never keys. */
-	harnessRunInfo: (runId: string) => typedError<HarnessRunInfo, CommandError>(__TAURI_INVOKE("harness_run_info", { runId })),
-	/**  Run ONE model turn of a harness-driven run, through the provider guard and key handling. */
-	harnessTurn: (runId: string) => typedError<HarnessTurn, CommandError>(__TAURI_INVOKE("harness_turn", { runId })),
-	/**
-	 *  Run ONE tool call of a harness-driven run through the registry, approval gate (bound to the
-	 *  parameter hash), sandbox and audit trail.
-	 */
-	harnessTool: (runId: string, toolCallId: string, toolName: string, args: Value) => typedError<HarnessToolResult, CommandError>(__TAURI_INVOKE("harness_tool", { runId, toolCallId, toolName, args })),
-	/**  End a harness-driven run: persist the finished turn into history and emit the terminal event. */
-	harnessFinish: (runId: string, outcome: HarnessOutcome) => typedError<null, CommandError>(__TAURI_INVOKE("harness_finish", { runId, outcome })),
 };
 
 /** Events */
@@ -186,6 +176,7 @@ export type ActiveRunSnapshot = {
 	parts: MessagePart[],
 	approvals: AgentEventPayload[],
 	context: AgentEventPayload | null,
+	runtime: RuntimeProgress | null,
 	usage: Usage | null,
 	terminal: AgentEventPayload | null,
 };
@@ -201,7 +192,7 @@ export type AgentEvent = {
 	payload: AgentEventPayload,
 };
 
-export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | { type: "context.updated"; contextWindow: number; fallback: boolean; omittedMessages: number } | 
+export type AgentEventPayload = { type: "run.started"; assistantMessageId: string; userMessageId: string; provider: string; model: string } | { type: "context.updated"; contextWindow: number; fallback: boolean; omittedMessages: number; runtimeNotice?: string | null } | { type: "runtime.updated"; runtime: RuntimeProgress } | 
 /**  An incremental text chunk. Chunks are deltas; the UI accumulates them. */
 { type: "message.delta"; text: string } | 
 /**  One model response (a "step") finished; the run may continue with tool results. */
@@ -209,22 +200,27 @@ export type AgentEventPayload = { type: "run.started"; assistantMessageId: strin
 /**  Echoed back with the decision so approval is bound to exactly what was displayed. */
 paramsHash: string; preview: ApprovalPreview; expiresAt: number } | 
 /**  An interface tool the UI layer must run; answer with `submit_frontend_tool_result`. */
-{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
-
-/**  The agent harness that drives a run: how turns, tool calls and recovery are orchestrated. */
-export type AgentHarness = 
-/**
- *  Pi Durable: the default runtime. Runs are checkpointed so an interrupted turn can be
- *  recovered instead of lost.
- */
-"piDurable" | 
-/**  The Rust "rig" agent runtime: the in-process loop that owns history, tools and approvals. */
-"rig";
+{ type: "tool.frontend_call"; toolCallId: string; toolName: string; args: Value } | { type: "tool.started"; toolCallId: string } | { type: "tool.completed"; toolCallId: string; result: Value } | { type: "tool.failed"; toolCallId: string; kind: ToolFailureKind; message: string; result?: Value | null } | { type: "usage.updated"; usage: Usage } | { type: "run.completed"; finishReason: string; title: string | null; parts: MessagePart[] } | { type: "run.cancelled"; parts: MessagePart[] } | { type: "run.failed"; code: ErrorCode; message: string; retryable: boolean; parts: MessagePart[] } | { type: "run.unsaved"; message: string; parts: MessagePart[] };
 
 export type AgentObservation = {
 	ownerWindow: string,
 	event: AgentEvent,
 };
+
+export type AgentProfile = {
+	id: AgentProfileId,
+	name: string,
+	instructions: string,
+	tools: string[] | null,
+	approvalMode: ApprovalMode,
+	provider: string | null,
+	model: string | null,
+	remoteEmbeddingsEnabled: boolean,
+	syncEnabled: boolean,
+	revision: number,
+};
+
+export type AgentProfileId = "coding" | "personal";
 
 export type AnalysisRequest = {
 	code: string,
@@ -250,6 +246,7 @@ export type AppInfo = {
 	webviewVersion: string | null,
 	shortcut: ShortcutStatus,
 	updaterConfigured: boolean,
+	nativePrime: boolean,
 };
 
 export type AppSettings = {
@@ -279,7 +276,6 @@ export type AppSettings = {
 	sandboxBackend?: SandboxBackendChoice,
 	/**  Whether the assistant may offer the web search and extract tools to the model. */
 	webSearchEnabled?: boolean,
-	agentHarness?: AgentHarness,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -290,6 +286,8 @@ export type AppSettings = {
 	expandedWidth?: number | null,
 	expandedHeight?: number | null,
 };
+
+export type ApprovalMode = "review-each-action" | "task-approval" | "full-accept";
 
 /**  What the user sees when asked to approve a call. */
 export type ApprovalPreview = {
@@ -383,7 +381,7 @@ export type CapabilityProfile = {
 	imageModel: string,
 };
 
-export type CapabilityResult = { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string } | { type: "transcription"; assetId: string; text: string };
+export type CapabilityResult = { type: "codingPatch"; reviewHash: string; appliedPaths: string[] } | { type: "codingCheckout"; workspaceId: string; baseRevision: string; files: number } | { type: "connection"; models: string[] } | { type: "content"; parts: MessagePart[] } | { type: "importedAsset"; asset: AssetRef } | { type: "dictation"; text: string; recording: AssetRef | null } | { type: "voice"; transcript: string } | { type: "transcription"; assetId: string; text: string };
 
 export type CapabilityService = "openai" | "tavily";
 
@@ -394,12 +392,44 @@ export type ChatConfig = {
 	reasoning: string | null,
 };
 
+export type CheckoutStatus = "preparing" | "ready" | "interrupted" | "applying" | "reconciliation" | "retired";
+
 export type Citation = {
 	id: string,
 	url: string,
 	title: string,
 	excerpt: string,
 	retrievedAt?: number | null,
+};
+
+export type CodingWorkspace = {
+	id: string,
+	conversationId: string,
+	branchId: string,
+	anchorHead: string,
+	currentHead: string,
+	originalPath: string,
+	profileRevision: number,
+	runtimeIdentity: string,
+	baseRevision: string | null,
+	baselineHash: string | null,
+	fileCount: number,
+	status: CheckoutStatus,
+	revision: number,
+	error: string | null,
+};
+
+/**  An explicit native user action. No renderer path or new grant is accepted. */
+export type CodingWorkspaceReplacement = {
+	workspaceId: string,
+	expectedRevision: number,
+};
+
+export type CodingWorkspaceState = {
+	available: boolean,
+	originalPath: string | null,
+	currentId: string | null,
+	workspaces: CodingWorkspace[],
 };
 
 /**  The error shape the frontend receives. */
@@ -424,7 +454,7 @@ export type ConnectorView = {
 	state: string,
 };
 
-export type ContextAction = { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "declareNativeAudio"; enabled: boolean } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number };
+export type ContextAction = { type: "applyMemoryTransfer"; kind: TransferKind; enabled: boolean; expectedProfileRevision: number; reviewHash: string } | { type: "saveProfile"; profile: ProfileUpdate } | { type: "saveProject"; id: string | null; title: string; instructions: string } | { type: "deleteProject"; id: string } | { type: "configure"; config: ChatConfig } | { type: "declareNativeAudio"; enabled: boolean } | { type: "savePreset"; preset: Preset } | { type: "deletePreset"; id: string } | { type: "addKnowledge"; assetId: string } | { type: "removeKnowledge"; id: string } | { type: "proposeMemory"; scope: string; body: string; sourceMessageId: string | null } | { type: "reviewMemory"; id: string; status: string; body: string | null; expectedRevision: number } | { type: "setMemoryKind"; id: string; kind: MemoryKind; expectedRevision: number } | { type: "assignMemory"; id: string; expectedRevision: number; shared: boolean };
 
 export type ContextItem = {
 	description: string,
@@ -432,10 +462,12 @@ export type ContextItem = {
 };
 
 export type ContextState = {
+	profile: AgentProfile,
 	config: ChatConfig,
 	projects: Project[],
 	presets: Preset[],
 	memories: Memory[],
+	unassignedMemories: Memory[],
 	knowledge: Knowledge[],
 	summaries: Summary[],
 	usedMemoryIds: string[],
@@ -452,6 +484,7 @@ export type ConversationPage = {
 
 export type ConversationSummary = {
 	id: string,
+	profileId: AgentProfileId,
 	title: string,
 	provider: string | null,
 	model: string | null,
@@ -512,63 +545,6 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
-/**  How the harness says the run ended. */
-export type HarnessOutcome = {
-	kind: HarnessOutcomeKind,
-	finishReason: string | null,
-	message: string | null,
-};
-
-export type HarnessOutcomeKind = "completed" | "cancelled" | "failed";
-
-export type HarnessRunInfo = {
-	provider: string,
-	model: string,
-	tools: HarnessToolSpec[],
-};
-
-/**
- *  A run whose agent loop `harness` drives. `seed_parts` carries what an earlier attempt of the
- *  same assistant message already produced, so a run recovered after a restart keeps its context.
- */
-export type HarnessStart = {
-	request: StartRunRequest,
-	harness: AgentHarness,
-	seedParts?: MessagePart[],
-};
-
-export type HarnessToolCall = {
-	id: string,
-	name: string,
-	arguments: Value,
-};
-
-export type HarnessToolResult = {
-	isError: boolean,
-	/**  The text the model should see, already bounded. */
-	content: string,
-};
-
-/**
- *  One tool the harness may offer the model. Interface tools run in the webview but are still
- *  executed through [`AgentRuntime::harness_tool`], which waits for the UI's answer.
- */
-export type HarnessToolSpec = {
-	name: string,
-	description: string,
-	parameters: Value,
-	interface: boolean,
-};
-
-/**  What one model turn produced. The text was already streamed to the UI as `message.delta`. */
-export type HarnessTurn = {
-	finishReason: string,
-	text: string,
-	toolCalls: HarnessToolCall[],
-	inputTokens: number | null,
-	outputTokens: number | null,
-};
-
 export type ImageRequest = {
 	prompt: string,
 	size: string,
@@ -599,7 +575,16 @@ export type Memory = {
 	sourceConversationId: string | null,
 	sourceMessageId: string | null,
 	revision: number,
+	profileId: AgentProfileId | null,
+	projectId: string | null,
+	workspaceId: string | null,
+	kind: MemoryKind,
+	sourceIds: string[],
+	remoteEmbeddingEligible: boolean,
+	syncEligible: boolean,
 };
+
+export type MemoryKind = "fact" | "preference" | "project" | "workflow" | "shared-preference" | "legacy";
 
 export type MemoryUse = {
 	id: string,
@@ -607,6 +592,11 @@ export type MemoryUse = {
 	scope: string,
 	sourceConversationId: string | null,
 	sourceMessageId: string | null,
+	profileId?: AgentProfileId | null,
+	projectId?: string | null,
+	workspaceId?: string | null,
+	kind?: MemoryKind,
+	sourceIds?: string[],
 };
 
 /**
@@ -674,6 +664,29 @@ export type OutputSelection = {
 	baseVersion: number | null,
 };
 
+export type PatchFile = {
+	path: string,
+	baseSha256: string | null,
+	originalSha256: string | null,
+	proposedSha256: string | null,
+	originalText: string | null,
+	proposedText: string | null,
+	originalDiverged: boolean,
+	diff: string,
+};
+
+export type PatchReview = {
+	checkoutId: string,
+	conversationId: string,
+	profileId: string,
+	workspaceRevision: number,
+	baseRevision: string,
+	originalRepository: string,
+	originalIdentity: string,
+	files: PatchFile[],
+	reviewHash: string,
+};
+
 export type PermissionLevel = 
 /**  Reads inside the approved workspace; runs without asking. */
 "read" | 
@@ -699,6 +712,17 @@ export type Preset = {
 export type PreviewField = {
 	label: string,
 	value: string,
+};
+
+/**  User-reviewed policy replacement. Remote transfer controls have a separate review path. */
+export type ProfileUpdate = {
+	id: AgentProfileId,
+	expectedRevision: number,
+	instructions: string,
+	tools: string[] | null,
+	approvalMode: ApprovalMode,
+	provider: string | null,
+	model: string | null,
 };
 
 export type Project = {
@@ -734,6 +758,15 @@ export type RemoteTool = {
 };
 
 export type Revision = { type: "text"; value: string } | { type: "restore"; value: number };
+
+export type RuntimePhase = "preparing" | "running" | "draining" | "completed" | "incomplete" | "cancelled" | "failed" | "unsaved";
+
+export type RuntimeProgress = {
+	engine: string,
+	profileId: string,
+	phase: RuntimePhase,
+	subagents: SubagentProgress[],
+};
 
 /**  Which Microsoft Execution Container backend runs sandboxed commands. */
 export type SandboxBackendChoice = 
@@ -817,7 +850,6 @@ export type SettingsPatch = {
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	webSearchEnabled?: boolean | null,
-	agentHarness?: AgentHarness | null,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -871,6 +903,15 @@ export type StoredMessage = {
 	createdAt: number,
 };
 
+export type SubagentProgress = {
+	id: string,
+	parentId: string | null,
+	name: string,
+	status: string,
+	note: string | null,
+	durationMs: number | null,
+};
+
 export type Summary = {
 	headId: string,
 	messageIds: string[],
@@ -902,6 +943,19 @@ export type ToolInfo = {
 	name: string,
 	description: string,
 	permission: PermissionLevel,
+};
+
+export type TransferKind = "embedding" | "sync";
+
+export type TransferReview = {
+	profileId: AgentProfileId,
+	profileRevision: number,
+	kind: TransferKind,
+	enabled: boolean,
+	destination: string,
+	destinationHash: string,
+	records: Memory[],
+	reviewHash: string,
 };
 
 export type Transport = { type: "stdio"; program: string; args: string[]; secretEnv: string | null } | { type: "https"; endpoint: string; header: string | null };

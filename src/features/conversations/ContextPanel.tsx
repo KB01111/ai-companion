@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
-import type { ChatConfig, ContextAction, ContextState, Preset, ProviderId } from "@/bindings";
+import type {
+  ChatConfig,
+  ContextAction,
+  ContextState,
+  MemoryKind,
+  Preset,
+  ProviderId,
+} from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +23,11 @@ import { putConversation } from "./conversation-store";
 import { historyRevision } from "@/runtime/shared-state";
 import { useStoreSelector } from "@/lib/store";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
+import { ProfileEditor } from "@/features/profiles/ProfileEditor";
+import { MemoryTransfers } from "@/features/profiles/MemoryTransfers";
+import { CodingWorkspacePanel } from "@/features/profiles/CodingWorkspacePanel";
+import { LegacyPiInspector } from "./LegacyPiInspector";
+import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
 const blankPreset: Preset = {
   id: "",
@@ -31,12 +43,14 @@ const interfaceTools = [
   "generate_image",
   "edit_image",
   "run_python_analysis",
+  "python_repl",
   "app_set_theme",
   "app_set_window_mode",
   "app_open_settings",
   "app_new_conversation",
   "app_rename_conversation",
 ];
+const memoryCategories = ["fact", "preference", "project", "workflow"] as const;
 
 /** Both native windows share this composer control and the same authoritative commands. */
 export function ContextPanel() {
@@ -55,8 +69,10 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
   const [tools, setTools] = useState<string[]>([]);
   const [memory, setMemory] = useState("");
   const [scope, setScope] = useState("chat");
+  const [memoryCategory, setMemoryCategory] = useState("all");
   const [edits, setEdits] = useState<Record<string, { body: string; revision: number }>>({});
   const revision = useStoreSelector(historyRevision, (n) => n);
+  const prime = useStoreSelector(nativePrimeRuntime, (enabled) => enabled);
   useEffect(
     () =>
       closedTemporaryChats.subscribe(() => {
@@ -87,7 +103,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
       alive = false;
     };
   }, [open, selected, revision]);
-  async function act(action: ContextAction): Promise<ContextState | undefined> {
+  async function act(action: ContextAction, propagate = false): Promise<ContextState | undefined> {
     setBusy(true);
     setError(undefined);
     try {
@@ -98,6 +114,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
       return state;
     } catch (e) {
       setError(errorMessage(e));
+      if (propagate) throw e;
       return undefined;
     } finally {
       setBusy(false);
@@ -176,6 +193,32 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
           )}
           {data && (
             <>
+              {prime && !data.temporary && selected && (
+                <LegacyPiInspector conversationId={selected} />
+              )}
+              {!data.temporary && data.profile?.id === "coding" && selected && (
+                <CodingWorkspacePanel key={selected} conversationId={selected} />
+              )}
+              {!data.temporary && data.profile && (
+                <ProfileEditor
+                  key={`${data.profile.id}:${data.profile.revision}`}
+                  profile={data.profile}
+                  tools={tools}
+                  busy={busy}
+                  save={act}
+                />
+              )}
+              {!data.temporary && data.profile && (
+                <MemoryTransfers
+                  key={`transfers:${data.profile.id}:${data.profile.revision}`}
+                  profile={data.profile}
+                  busy={busy}
+                  preview={async (kind, enabled) =>
+                    api.previewMemoryTransfer(await owner(), kind, enabled)
+                  }
+                  apply={(action) => act(action, true)}
+                />
+              )}
               <p className="text-xs text-muted-foreground">
                 Model capacity: {data.metadata.contextWindow ?? 4096} tokens ·{" "}
                 {data.metadata.source}. Vision:{" "}
@@ -480,8 +523,23 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                   <section className="space-y-2 border-t pt-3">
                     <h3 className="font-medium">Memories</h3>
                     <p className="text-xs text-muted-foreground">
-                      Only approved memories enter runs. Editing requires approval again.
+                      Only approved memories enter runs. Editing text or category requires approval
+                      again.
                     </p>
+                    <label className="grid gap-1">
+                      Filter memory category
+                      <select
+                        value={memoryCategory}
+                        onChange={(e) => setMemoryCategory(e.target.value)}
+                      >
+                        <option value="all">All categories</option>
+                        {[...memoryCategories, "shared-preference", "legacy"].map((kind) => (
+                          <option key={kind} value={kind}>
+                            {kind}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <label className="grid gap-1">
                       New memory
                       <Textarea
@@ -495,7 +553,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                       <select value={scope} onChange={(e) => setScope(e.target.value)}>
                         <option value="chat">This chat</option>
                         {project && <option value="project">This project</option>}
-                        <option value="global">All saved chats</option>
+                        <option value="global">This profile’s saved chats</option>
                       </select>
                     </label>
                     <Button
@@ -513,14 +571,112 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                     >
                       Propose memory
                     </Button>
+                    {(data.unassignedMemories?.length ?? 0) > 0 && (
+                      <section
+                        className="space-y-2 rounded border p-2"
+                        aria-label="Unassigned legacy memories"
+                      >
+                        <h4 className="font-medium">Unassigned legacy memories</h4>
+                        <p className="text-xs text-muted-foreground">
+                          These records are excluded from automatic recall. Assign a scope, then
+                          review the resulting revision before approving it.
+                        </p>
+                        {data.unassignedMemories.map((memory) => (
+                          <div className="space-y-1 border-t pt-2" key={memory.id}>
+                            <p className="whitespace-pre-wrap">{memory.body}</p>
+                            <p className="text-xs text-muted-foreground">
+                              Revision {memory.revision} · source chat{" "}
+                              {memory.sourceConversationId ?? "unknown"}
+                            </p>
+                            <div className="flex gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act({
+                                    type: "assignMemory",
+                                    id: memory.id,
+                                    expectedRevision: memory.revision,
+                                    shared: false,
+                                  })
+                                }
+                              >
+                                Assign to {data.profile?.name ?? "this profile"}
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={busy}
+                                onClick={() =>
+                                  void act({
+                                    type: "assignMemory",
+                                    id: memory.id,
+                                    expectedRevision: memory.revision,
+                                    shared: true,
+                                  })
+                                }
+                              >
+                                Assign as shared preference
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </section>
+                    )}
                     {data.memories
-                      .filter((m) => m.status !== "deleted")
+                      .filter(
+                        (m) =>
+                          m.status !== "deleted" &&
+                          (memoryCategory === "all" || m.kind === memoryCategory),
+                      )
                       .map((m) => (
-                        <div className="space-y-1 rounded border p-2" key={m.id}>
+                        <div
+                          className="space-y-1 rounded border p-2"
+                          key={m.id}
+                          role="group"
+                          aria-label={`Memory ${m.id}`}
+                        >
                           <p className="text-xs">
-                            {m.scope} · {m.status} · revision {m.revision}
-                            {data.usedMemoryIds.includes(m.id) ? " · used in latest run" : ""}
+                            {m.profileId ??
+                              (m.kind === "shared-preference" ? "Shared" : "Unassigned")}{" "}
+                            · {m.kind ?? "fact"} · {m.scope} · {m.status} · revision {m.revision}
+                            {data.usedMemories.some(
+                              (used) => used.id === m.id && used.revision === m.revision,
+                            )
+                              ? " · used in latest run"
+                              : data.usedMemoryIds.includes(m.id)
+                                ? " · earlier revision used in latest run"
+                                : ""}
                           </p>
+                          {m.profileId && m.kind !== "shared-preference" && (
+                            <label className="grid gap-1">
+                              Memory category
+                              <select
+                                value={m.kind ?? "fact"}
+                                disabled={busy || !!edits[m.id]}
+                                onChange={(e) =>
+                                  void act({
+                                    type: "setMemoryKind",
+                                    id: m.id,
+                                    kind: e.target.value as MemoryKind,
+                                    expectedRevision: m.revision,
+                                  })
+                                }
+                              >
+                                {!memoryCategories.some((kind) => kind === m.kind) && (
+                                  <option value={m.kind} disabled>
+                                    {m.kind} — choose a category
+                                  </option>
+                                )}
+                                {memoryCategories.map((kind) => (
+                                  <option key={kind} value={kind}>
+                                    {kind}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
                           <label className="grid gap-1">
                             Memory text
                             <Textarea
@@ -542,6 +698,11 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                               ? ` · message ${m.sourceMessageId}`
                               : " · user proposal"}
                           </p>
+                          {(m.sourceIds?.length ?? 0) > 0 && (
+                            <p className="break-all text-xs text-muted-foreground">
+                              Source references: {m.sourceIds.join(", ")}
+                            </p>
+                          )}
                           {edits[m.id] && (
                             <div className="text-xs text-muted-foreground">
                               Save edits before approving. If this memory changed elsewhere, discard
@@ -562,6 +723,23 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                             </div>
                           )}
                           <div className="flex flex-wrap gap-1">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy || !!edits[m.id]}
+                              onClick={() =>
+                                void act({
+                                  type: "assignMemory",
+                                  id: m.id,
+                                  expectedRevision: m.revision,
+                                  shared: m.kind !== "shared-preference",
+                                })
+                              }
+                            >
+                              {m.kind === "shared-preference"
+                                ? `Move to ${data.profile?.name ?? "this profile"}`
+                                : "Move to shared preferences"}
+                            </Button>
                             {["approved", "rejected", "edited", "deleted"].map((status) => (
                               <Button
                                 variant="outline"

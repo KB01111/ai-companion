@@ -28,6 +28,19 @@ pub enum JobStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CapabilityResult {
+    CodingPatch {
+        #[serde(rename = "reviewHash")]
+        review_hash: String,
+        #[serde(rename = "appliedPaths")]
+        applied_paths: Vec<String>,
+    },
+    CodingCheckout {
+        #[serde(rename = "workspaceId")]
+        workspace_id: String,
+        #[serde(rename = "baseRevision")]
+        base_revision: String,
+        files: u32,
+    },
     Connection {
         models: Vec<String>,
     },
@@ -286,6 +299,7 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput("Wait for existing operations or save their results first.".into()));
         }
         if let Some(owner) = &conversation {
+            self.check_profile_admission(owner)?;
             if capability.starts_with("automation") && self.inner.automation_stopping.lock().unwrap().contains(owner) {
                 return Err(AppError::InvalidInput("Wait for automation to finish stopping.".into()));
             }

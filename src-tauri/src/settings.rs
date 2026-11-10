@@ -71,7 +71,8 @@ pub enum SandboxBackendChoice {
     IsolationSession,
 }
 
-/// The agent harness that drives a run: how turns, tool calls and recovery are orchestrated.
+/// Reference drivers retained only for the host contract test suite.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentHarness {
@@ -109,7 +110,6 @@ pub struct AppSettings {
     pub sandbox_backend: SandboxBackendChoice,
     /// Whether the assistant may offer the web search and extract tools to the model.
     pub web_search_enabled: bool,
-    pub agent_harness: AgentHarness,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -141,7 +141,6 @@ impl Default for AppSettings {
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
             web_search_enabled: true,
-            agent_harness: AgentHarness::PiDurable,
             last_conversation_id: None,
             last_main_conversation_id: None,
             last_companion_conversation_id: None,
@@ -175,7 +174,6 @@ pub struct SettingsPatch {
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
     pub web_search_enabled: Option<bool>,
-    pub agent_harness: Option<AgentHarness>,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -249,9 +247,6 @@ impl AppSettings {
         if let Some(v) = patch.web_search_enabled {
             self.web_search_enabled = v;
         }
-        if let Some(v) = patch.agent_harness {
-            self.agent_harness = v;
-        }
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
@@ -312,21 +307,14 @@ fn text_size_is_validated_and_survives_restart() {
 
 #[cfg(test)]
 #[test]
-fn harness_defaults_to_pi_durable_and_web_search_is_on() {
+fn web_search_defaults_on_and_can_be_disabled() {
     let mut s = AppSettings::default();
-    assert_eq!(s.agent_harness, AgentHarness::PiDurable);
     assert!(s.web_search_enabled);
-    s.apply(SettingsPatch {
-        agent_harness: Some(AgentHarness::Rig),
-        web_search_enabled: Some(false),
-        ..Default::default()
-    })
-    .unwrap();
-    assert_eq!(s.agent_harness, AgentHarness::Rig);
+    s.apply(SettingsPatch { web_search_enabled: Some(false), ..Default::default() }).unwrap();
     assert!(!s.web_search_enabled);
     // Settings saved before these fields existed load with the new defaults.
     let old: AppSettings = serde_json::from_value(serde_json::json!({"theme":"light"})).unwrap();
-    assert_eq!(old.agent_harness, AgentHarness::PiDurable);
+    assert!(old.web_search_enabled);
 }
 
 type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;

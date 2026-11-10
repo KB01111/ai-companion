@@ -13,21 +13,80 @@ use tauri::{AppHandle, State, WebviewWindow};
 #[derive(Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ContextAction {
-    SaveProject { id: Option<String>, title: String, instructions: String },
-    DeleteProject { id: String },
-    Configure { config: ChatConfig },
-    DeclareNativeAudio { enabled: bool },
-    SavePreset { preset: Preset },
-    DeletePreset { id: String },
-    AddKnowledge { asset_id: String },
-    RemoveKnowledge { id: String },
-    ProposeMemory { scope: String, body: String, source_message_id: Option<String> },
-    ReviewMemory { id: String, status: String, body: Option<String>, expected_revision: i64 },
+    ApplyMemoryTransfer {
+        kind: crate::storage::memory_transfers::TransferKind,
+        enabled: bool,
+        expected_profile_revision: i64,
+        review_hash: String,
+    },
+    SaveProfile {
+        profile: crate::storage::agent_profiles::ProfileUpdate,
+    },
+    SaveProject {
+        id: Option<String>,
+        title: String,
+        instructions: String,
+    },
+    DeleteProject {
+        id: String,
+    },
+    Configure {
+        config: ChatConfig,
+    },
+    DeclareNativeAudio {
+        enabled: bool,
+    },
+    SavePreset {
+        preset: Preset,
+    },
+    DeletePreset {
+        id: String,
+    },
+    AddKnowledge {
+        asset_id: String,
+    },
+    RemoveKnowledge {
+        id: String,
+    },
+    ProposeMemory {
+        scope: String,
+        body: String,
+        source_message_id: Option<String>,
+    },
+    ReviewMemory {
+        id: String,
+        status: String,
+        body: Option<String>,
+        expected_revision: i64,
+    },
+    SetMemoryKind {
+        id: String,
+        kind: MemoryKind,
+        expected_revision: i64,
+    },
+    AssignMemory {
+        id: String,
+        expected_revision: i64,
+        shared: bool,
+    },
 }
 #[tauri::command]
 #[specta::specta]
 pub async fn get_context(db: State<'_, Db>, conversation_id: String) -> CmdResult<ContextState> {
     Ok(db.for_conversation(&conversation_id)?.call(move |c| state(c, &conversation_id)).await?)
+}
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_memory_transfer(
+    db: State<'_, Db>,
+    conversation_id: String,
+    kind: crate::storage::memory_transfers::TransferKind,
+    enabled: bool,
+) -> CmdResult<crate::storage::memory_transfers::TransferReview> {
+    Ok(db
+        .for_conversation(&conversation_id)?
+        .call(move |conn| crate::storage::memory_transfers::preview(conn, &conversation_id, kind, enabled))
+        .await?)
 }
 #[tauri::command]
 #[specta::specta]
@@ -53,6 +112,7 @@ async fn edit_context_owned(
     tools.extend(crate::agent::tools::automation::NAMES.map(str::to_string));
     tools.extend(runtime.integration_tools().iter().map(|t| t.name().to_string()));
     tools.extend(["generate_image", "edit_image", "run_python_analysis"].map(str::to_string));
+    tools.push("python_repl".into());
     tools.extend(
         [
             "app_set_theme",
@@ -63,6 +123,19 @@ async fn edit_context_owned(
         ]
         .map(str::to_string),
     );
+    let action = match action {
+        ContextAction::ApplyMemoryTransfer { kind, enabled, expected_profile_revision, review_hash } => {
+            runtime
+                .apply_memory_transfer(conversation_id.clone(), kind, enabled, expected_profile_revision, review_hash)
+                .await?;
+            return runtime.profile_context_state(conversation_id).await;
+        }
+        ContextAction::SaveProfile { profile } => {
+            runtime.update_agent_profile(conversation_id.clone(), profile, tools).await?;
+            return runtime.profile_context_state(conversation_id).await;
+        }
+        action => action,
+    };
     runtime
         .conversation_operation(conversation_id.clone(), move |c| {
             if conversation_id.starts_with("temporary-")
@@ -73,6 +146,10 @@ async fn edit_context_owned(
                 ));
             }
             match action {
+                ContextAction::ApplyMemoryTransfer { .. } => {
+                    unreachable!("memory consent uses the profile drain boundary")
+                }
+                ContextAction::SaveProfile { .. } => unreachable!("profile replacement uses its own drain boundary"),
                 ContextAction::SaveProject { id, title, instructions } => {
                     save_project(c, id.as_deref(), &title, &instructions)?;
                 }
@@ -116,6 +193,17 @@ async fn edit_context_owned(
                         return Err(AppError::Security("Memory is outside this chat's authorized scope.".into()));
                     }
                     review_memory(c, &id, &status, body.as_deref(), expected_revision)?;
+                }
+                ContextAction::SetMemoryKind { id, kind, expected_revision } => {
+                    set_memory_kind(c, &conversation_id, &id, kind, expected_revision)?;
+                }
+                ContextAction::AssignMemory { id, expected_revision, shared } => {
+                    let visible = state(c, &conversation_id)?;
+                    if !visible.memories.iter().chain(visible.unassigned_memories.iter()).any(|memory| memory.id == id)
+                    {
+                        return Err(AppError::Security("Memory is outside this assignment review.".into()));
+                    }
+                    assign_memory(c, &conversation_id, &id, expected_revision, shared)?;
                 }
             }
             state(c, &conversation_id)
@@ -217,7 +305,7 @@ mod tests {
                     id: String::new(),
                     name: "Future analysis".into(),
                     instructions: String::new(),
-                    tools: vec!["run_python_analysis".into()],
+                    tools: vec!["run_python_analysis".into(), "python_repl".into()],
                     provider: None,
                     model: None,
                     knowledge_ids: vec![],
@@ -226,7 +314,10 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(state.presets.iter().any(|p| p.name == "Future analysis" && p.tools == ["run_python_analysis"]));
+        assert!(state
+            .presets
+            .iter()
+            .any(|p| p.name == "Future analysis" && p.tools == ["run_python_analysis", "python_repl"]));
         assert!(!crate::analysis::usable(dir.path()));
     }
 }

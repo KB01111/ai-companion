@@ -246,12 +246,13 @@ pub fn fork(conn: &Connection, conversation_id: &str, head_id: &str) -> AppResul
     let chain = branch(conn, conversation_id, head_id)?;
     let tx = conn.unchecked_transaction()?;
     let id = uuid::Uuid::new_v4().to_string();
-    conversations::create(
+    conversations::create_for_profile(
         &tx,
         &id,
         source.provider.as_deref(),
         source.model.as_deref(),
         source.workspace_path.as_deref(),
+        source.profile_id,
     )?;
     tx.execute(
         "UPDATE conversations SET title=?2,title_is_custom=1,model_settings_json=?3 WHERE id=?1",

@@ -1,0 +1,15 @@
+diff --git a/prime-agent-runtime/src/rlm/repl.py b/prime-agent-runtime/src/rlm/repl.py
+--- a/prime-agent-runtime/src/rlm/repl.py
++++ b/prime-agent-runtime/src/rlm/repl.py
+@@ -1754,6 +1754,9 @@
+-def main() -> None:
++def main(*, external_lifecycle: bool = False) -> None:
+     global _loop, _serve_task
+     stdin_fd = _setup_fds()
+-    _start_owner_watchdog()
++    # Contained embeddings own kill-on-close process jobs; their restricted
++    # token cannot open a host-process handle for the CLI owner watchdog.
++    if not external_lifecycle:
++        _start_owner_watchdog()
+ 
+     # Alias the executing module so an in-cell `from rlm.repl import emit`

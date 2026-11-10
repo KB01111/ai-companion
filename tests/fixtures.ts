@@ -35,6 +35,7 @@ export const writePreview: ApprovalPreview = {
 export function conversation(overrides: Partial<ConversationSummary> = {}): ConversationSummary {
   return {
     id: "conv1",
+    profileId: "personal",
     title: "New chat",
     provider: "openai",
     model: "gpt-test",

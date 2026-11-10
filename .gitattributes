@@ -6,3 +6,7 @@
 .husky/* text eol=lf
 scripts/notice-sources/*.txt -text -whitespace
 THIRD-PARTY-NOTICES.txt text eol=lf
+# Keep the pinned upstream export distinct from Helios adapters and integration patches.
+src-tauri/vendor/prime/** linguist-vendored
+tools/prime-compatibility/runtime-overlays.zip binary linguist-vendored
+src/bindings.ts linguist-generated

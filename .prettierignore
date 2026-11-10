@@ -3,8 +3,13 @@ node_modules
 coverage
 pnpm-lock.yaml
 src-tauri
+tools/**/obj
+tools/**/bin
 src/bindings.ts
+tools/**/nuget-locks
+tools/**/*.lock.json
 src/components/ui
 src/components/assistant-ui
 .husky
 .superpowers
+.claude/worktrees

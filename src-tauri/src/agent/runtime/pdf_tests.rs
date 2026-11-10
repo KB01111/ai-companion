@@ -64,15 +64,15 @@ impl Fixture {
         let hash = hex::encode(Sha256::digest(&bytes));
         std::fs::write(assets::blob_path(dir.path(), &hash).unwrap(), &bytes).unwrap();
         db.with(|c|{
-            conversations::create(c,"legacy",Some("openai"),Some(model),None)?;
-            conversations::set_model(c,"legacy","openai",model,&ModelSettings {context_window:Some(16_384),..Default::default()})?;
+            c.execute("INSERT INTO conversations(id,provider,model,model_settings_json,created_at,updated_at) VALUES('legacy','openai',?1,?2,1,1)",rusqlite::params![model,serde_json::to_string(&ModelSettings {context_window:Some(16_384),..Default::default()})?])?;
             kv::set(c,"providerEndpoints",&json!({"openai":format!("{}/v1",server.uri())}))?;
             let asset=AssetRef {id:"legacy-pdf".into(),conversation_id:"legacy".into(),project_id:None,sha256:hash,mime:"application/pdf".into(),size:bytes.len() as u64,filename:"legacy.pdf".into(),provenance:"user".into()};
             c.execute("INSERT INTO assets(id,conversation_id,sha256,mime,size,filename,provenance,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,1)",rusqlite::params![asset.id,asset.conversation_id,asset.sha256,asset.mime,asset.size as i64,asset.filename,asset.provenance])?;
             for (id,parent,role,parts) in [("legacy-user",None,MessageRole::User,vec![MessagePart::Asset {asset}]),("legacy-answer",Some("legacy-user"),MessageRole::Assistant,vec![MessagePart::Text {text:"Earlier reply".into()}])] {
-                messages::upsert(c,&StoredMessage {id:id.into(),conversation_id:"legacy".into(),parent_id:parent.map(str::to_string),role,parts,status:MessageStatus::Complete,stop_reason:None,provider:None,model:None,usage:None,error:None,created_at:1})?;
+                let search = parts.iter().map(MessagePart::readable).collect::<Vec<_>>().join("\n");
+                c.execute("INSERT INTO messages(id,conversation_id,parent_id,role,content_json,search_text,status,created_at) VALUES(?1,'legacy',?2,?3,?4,?5,'complete',1)",rusqlite::params![id,parent,role.as_str(),serde_json::to_string(&parts)?,search])?;
             }
-            conversations::set_head(c,"legacy","legacy-answer")?;
+            c.execute("UPDATE conversations SET head_message_id='legacy-answer' WHERE id='legacy'",[])?;
             if let Some(context)=context {c.execute("INSERT INTO asset_context(asset_id,observation) VALUES('legacy-pdf',?1)",[context])?;}
             assert_eq!(assets::context(c,"legacy-pdf")?.as_deref(),context);Ok(())
         }).unwrap();

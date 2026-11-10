@@ -154,10 +154,6 @@ pub fn validate(conn: &Connection) -> AppResult<i32> {
             "Unsupported backup schema. Use a backup from this version or upgrade the app.".into(),
         ));
     }
-    let triggers: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='trigger'", [], |r| r.get(0))?;
-    if triggers != 0 {
-        return Err(AppError::Database("Backup has an unsupported schema (unexpected triggers).".into()));
-    }
     // Reject unrelated or incomplete SQLite files before touching the primary.
     for statement in [
         "SELECT id,title,provider,model,model_settings_json,workspace_path,archived,created_at,updated_at FROM conversations LIMIT 0",
@@ -175,6 +171,9 @@ pub fn validate(conn: &Connection) -> AppResult<i32> {
     for migration in MIGRATIONS.iter().filter(|m| m.version <= version) {
         expected.execute_batch(migration.sql)?;
     }
+    if trigger_schema(conn)? != trigger_schema(&expected)? {
+        return Err(AppError::Database("Backup has an unsupported schema (unexpected triggers).".into()));
+    }
     if table_schema(conn)? != table_schema(&expected)? {
         return Err(AppError::Database(
             "Backup table schema does not match its version. Use an original app backup.".into(),
@@ -190,6 +189,20 @@ fn table_schema(conn: &Connection) -> AppResult<Vec<(String, String)>> {
         .query_map([], |r| {
             let sql: String = r.get(1)?;
             Ok((r.get(0)?, sql.split_whitespace().collect::<Vec<_>>().join(" ")))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn trigger_schema(conn: &Connection) -> AppResult<Vec<(String, String, String)>> {
+    let mut statement =
+        conn.prepare("SELECT name,tbl_name,sql FROM sqlite_master WHERE type='trigger' ORDER BY name")?;
+    let rows = statement
+        .query_map([], |row| {
+            let sql: String = row.get(2)?;
+            // App source checkouts may use either line ending. All other trigger
+            // bytes must match the shipped migration, including its complete body.
+            Ok((row.get(0)?, row.get(1)?, sql.replace("\r\n", "\n")))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
@@ -277,7 +290,7 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
     if scratch.exists() {
         fs::remove_dir_all(scratch)?;
     }
-    for name in ["assets", "vectors"] {
+    for name in ["assets", "vectors", "prime-checkpoints"] {
         let folder = profile.join(name);
         if folder.exists() {
             if fs::symlink_metadata(&folder)?.file_type().is_symlink()
@@ -436,9 +449,28 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
         ("local_schedules","UPDATE local_schedules SET config_json=json_set(config_json,'$.paused',json('true'),'$.catchUp',json('false'))"),
         ("schedule_runs","UPDATE schedule_runs SET status=CASE WHEN status IN ('claimed','running','awaitingApproval') THEN 'interruptedInspect' ELSE status END,job_id=NULL"),
         ("vector_sync_state","INSERT INTO vector_sync_state(key,value) VALUES('remote_paused','1') ON CONFLICT(key) DO UPDATE SET value='1'"),
+        ("prime_runtime_sessions","UPDATE prime_runtime_sessions SET state='invalid',revision=revision+1,error_text='Host authority changed by restore' WHERE state<>'invalid'"),
+        ("agent_profiles","UPDATE agent_profiles SET remote_embeddings_enabled=0,sync_enabled=0,revision=revision+1"),
+        ("memory_transfer_grants","DELETE FROM memory_transfer_grants"),
     ] {
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0))?;
         if exists{tx.execute(sql,[])?;}
+    }
+    let memory_consent_columns: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('memories') WHERE name='remote_embedding_eligible')",
+        [],
+        |row| row.get(0),
+    )?;
+    if memory_consent_columns {
+        tx.execute("UPDATE memories SET remote_embedding_eligible=0,sync_eligible=0", [])?;
+    }
+    let coding_exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='coding_workspaces')",
+        [],
+        |row| row.get(0),
+    )?;
+    if coding_exists {
+        super::coding_workspaces::invalidate_restored(&tx)?;
     }
     tx.commit()?;
     Ok(())
@@ -447,6 +479,23 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_memory_data_does_not_restore_network_transfer_consent() {
+        let db = crate::storage::Db::open_in_memory().unwrap();
+        db.with(|conn| {
+            crate::storage::conversations::create(conn,"c",None,None,None)?;
+            conn.execute("INSERT INTO memories(id,scope,body,status,profile_id,remote_embedding_eligible,sync_eligible,updated_at) VALUES('m','profile','Keep approved local data','approved','personal',1,1,1)",[])?;
+            conn.execute("UPDATE agent_profiles SET remote_embeddings_enabled=1,sync_enabled=1 WHERE id='personal'",[])?;
+            conn.execute("INSERT INTO memory_transfer_grants(profile_id,memory_id,memory_revision,kind,destination_hash,record_hash,review_hash,updated_at) VALUES('personal','m',1,'embedding',?1,?1,?1,1)",["a".repeat(64)])?;
+            clear_restored_permissions(conn)?;
+            assert_eq!(conn.query_row("SELECT count(*) FROM memory_transfer_grants",[],|row|row.get::<_,i64>(0))?,0);
+            assert_eq!(conn.query_row("SELECT remote_embeddings_enabled+sync_enabled FROM agent_profiles WHERE id='personal'",[],|row|row.get::<_,i64>(0))?,0);
+            assert_eq!(conn.query_row("SELECT remote_embedding_eligible+sync_eligible FROM memories WHERE id='m'",[],|row|row.get::<_,i64>(0))?,0);
+            assert_eq!(conn.query_row("SELECT body FROM memories WHERE id='m' AND status='approved'",[],|row|row.get::<_,String>(0))?,"Keep approved local data");
+            Ok(())
+        }).unwrap();
+    }
     #[test]
     fn restore_pauses_vector_upload_until_credentials_are_reconfirmed() {
         let db = Db::open_in_memory().unwrap();
@@ -458,6 +507,32 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+    #[test]
+    fn restore_invalidates_prime_state_without_replaying_or_erasing_saved_history() {
+        use crate::storage::{
+            audit,
+            prime_sessions::{self, Checkpoint, Scope},
+        };
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            conversations::create(c, "prime-owner", None, None, None)?;
+            c.execute("INSERT INTO messages(id,conversation_id,role,status,created_at) VALUES('prime-answer','prime-owner','assistant','running',0)", [])?;
+            audit::run_started(c, "prime-run", "prime-owner", "prime-answer", "openai", "model")?;
+            let scope = Scope { conversation_id: "prime-owner", branch_id: "branch", profile_id: "personal", workspace_id: "scratch", runtime_id: "runtime" };
+            prime_sessions::begin(c, &scope, "prime-run", "session", "prime-answer")?;
+            c.execute("UPDATE messages SET status='complete' WHERE id='prime-answer'", [])?;
+            audit::run_finished(c, "prime-run", "completed", None)?;
+            let checkpoint = Checkpoint::new(uuid::Uuid::new_v4(), "0".repeat(64), 1)?;
+            prime_sessions::complete(c, "prime-run", 1, &checkpoint, None)?;
+            assert!(prime_sessions::find_ready(c, &scope, "prime-answer", None)?.is_some());
+            clear_restored_permissions(c)?;
+            assert!(prime_sessions::find_ready(c, &scope, "prime-answer", None)?.is_none());
+            assert!(prime_sessions::ready_checkpoint_ids(c)?.is_empty());
+            assert_eq!(c.query_row("SELECT status FROM messages WHERE id='prime-answer'", [], |row| row.get::<_, String>(0))?, "complete");
+            assert_eq!(c.query_row("SELECT count(*) FROM tool_executions", [], |row| row.get::<_, i64>(0))?, 0);
+            Ok(())
+        }).unwrap();
     }
     #[test]
     fn restore_disables_connectors_pauses_schedules_and_rolls_back_all_permissions() {
@@ -631,6 +706,8 @@ mod tests {
         fs::write(dir.path().join("window-state.json"), "position").unwrap();
         fs::create_dir(dir.path().join("vectors")).unwrap();
         fs::write(dir.path().join("vectors/private.lance"), "owned vector cache").unwrap();
+        fs::create_dir(dir.path().join("prime-checkpoints")).unwrap();
+        fs::write(dir.path().join("prime-checkpoints/private.json"), "private session state").unwrap();
         let db = Db::open(&dir.path().join("companion.db")).unwrap();
         db.with(|c| {
             conversations::create(c, "gone", None, None, None)?;
@@ -643,6 +720,7 @@ mod tests {
         apply_staged_reset(dir.path()).unwrap();
         assert!(!dir.path().join("window-state.json").exists());
         assert!(!dir.path().join("vectors").exists());
+        assert!(!dir.path().join("prime-checkpoints").exists());
         let reset = Db::open(&dir.path().join("companion.db")).unwrap();
         assert!(reset.with(|c| conversations::get(c, "gone")).is_err());
         assert!(!dir.path().join("reset-pending.sqlite").exists());
@@ -694,6 +772,19 @@ mod tests {
         let db = Db::open(&backup).unwrap();
         db.with(|c|{c.execute_batch("CREATE TRIGGER regrant AFTER UPDATE ON conversations BEGIN UPDATE conversations SET workspace_path='C:/private' WHERE id=NEW.id; END;")?;Ok(())}).unwrap();
         assert!(stage_restore(dir.path(), &backup).is_err());
+    }
+
+    #[test]
+    fn only_the_exact_shipped_prime_triggers_are_valid_for_recovery() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|c| {
+            assert!(validate(c).is_ok());
+            c.execute_batch("DROP TRIGGER prime_sessions_owner_insert;")?;
+            assert!(validate(c).is_err(),"missing checkpoint guard must not be accepted");
+            c.execute_batch("CREATE TRIGGER prime_sessions_owner_insert AFTER UPDATE ON conversations BEGIN UPDATE conversations SET workspace_path='C:/private' WHERE id=NEW.id; END;")?;
+            assert!(validate(c).is_err(),"an approved trigger name must not authorize a different body");
+            Ok(())
+        }).unwrap();
     }
 
     #[test]

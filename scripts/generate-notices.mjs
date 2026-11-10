@@ -36,6 +36,7 @@ const rust = JSON.parse(
   ),
 );
 const resolvedRust = new Set(rust.resolve.nodes.map((node) => node.id));
+const primeSource = resolve(root, "src-tauri/vendor/prime");
 
 function texts(directory, explicit) {
   const files = new Set(
@@ -78,7 +79,13 @@ const packages = Object.values(js)
   }));
 packages.push(
   ...rust.packages
-    .filter((pkg) => pkg.source && resolvedRust.has(pkg.id))
+    .filter(
+      (pkg) =>
+        (pkg.source ||
+          resolve(pkg.manifest_path).startsWith(primeSource + "/") ||
+          resolve(pkg.manifest_path).startsWith(primeSource + "\\")) &&
+        resolvedRust.has(pkg.id),
+    )
     .map((pkg) => ({
       ecosystem: "Rust",
       name: pkg.name,
@@ -86,7 +93,7 @@ packages.push(
       license: pkg.license ?? "See licence file",
       source: pkg.repository ?? pkg.homepage ?? `https://crates.io/crates/${pkg.name}`,
       author: pkg.authors.join(", "),
-      texts: texts(dirname(pkg.manifest_path), pkg.license_file),
+      texts: pkg.source ? texts(dirname(pkg.manifest_path), pkg.license_file) : texts(primeSource),
     })),
 );
 packages.sort((a, b) =>

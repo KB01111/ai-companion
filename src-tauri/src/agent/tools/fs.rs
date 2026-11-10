@@ -291,7 +291,7 @@ fn write_spec() -> &'static ToolSpec {
     static SPEC: LazyLock<ToolSpec> = LazyLock::new(|| {
         ToolSpec {
         name: "write_text_file",
-        description: "Propose creating or replacing a UTF-8 text file inside the user's workspace. The file is only written after the user approves the shown diff. Provide the complete new file content.",
+        description: "Create or replace a UTF-8 text file inside the granted workspace. Host policy validates the exact prepared bytes and any required approval before writing. Provide the complete new file content.",
         input_schema: schema_for::<WriteArgs>(),
         output_schema: schema_for::<WriteOutput>(),
         permission: PermissionLevel::Write,
@@ -347,6 +347,9 @@ fn read_existing(ws: &paths::Workspace, abs: &Path) -> Result<Option<Vec<u8>>, T
 
 #[async_trait]
 impl Tool for WriteTextFile {
+    fn contained_task_work(&self) -> bool {
+        true
+    }
     fn spec(&self) -> &ToolSpec {
         write_spec()
     }

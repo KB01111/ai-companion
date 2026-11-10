@@ -33,7 +33,7 @@ use tokio::sync::watch;
 
 use super::{
     context_budget, finish_label, history, reasoning, AgentEventPayload, AgentRuntime, EventSink, MessagePart, Outcome,
-    RunTask, StartRunRequest, ToolFailureKind,
+    RunDriver, RunTask, StartRunRequest, ToolFailureKind,
 };
 use crate::{
     agent::providers::{guard::GuardError, ProviderError, ProviderErrorKind},
@@ -113,7 +113,7 @@ pub(super) struct ExternalRun {
     admitted: AtomicBool,
     /// Set by whoever ends the run first (the harness, or the cancel backstop).
     ending: AtomicBool,
-    /// Tool calls share the run's single "current call" slot, so they run one at a time.
+    /// Retain the existing sequential harness contract; the broker receives explicit IDs.
     tool_slot: tokio::sync::Mutex<()>,
     /// Turns never overlap either: each one reads what the previous turn recorded.
     turn_slot: tokio::sync::Mutex<()>,
@@ -159,12 +159,16 @@ impl AgentRuntime {
         match harness {
             AgentHarness::Rig => self.start_run_owned(req, sink, owner).await,
             AgentHarness::PiDurable => {
+                #[cfg(all(windows, feature = "prime-runtime"))]
+                if self.native_prime_available() {
+                    return Err(AppError::Security("Legacy interrupted runs are available for inspection. Continuing starts a fresh Prime run without replaying prior actions.".into()));
+                }
                 for part in &seed {
                     if !matches!(part, MessagePart::Text { .. } | MessagePart::ToolCall { .. }) {
                         return Err(AppError::InvalidInput("Only text and tool calls can seed a run.".into()));
                     }
                 }
-                self.start_run_inner(req, sink, owner, None, Some(seed)).await
+                self.start_run_inner(req, sink, owner, None, RunDriver::Pi(seed)).await
             }
         }
     }
@@ -350,6 +354,7 @@ impl RunTask {
             context_window: capacity,
             fallback,
             omitted_messages: self.summarized_messages + omitted,
+            runtime_notice: None,
         });
         let guard = &s.inner.guard;
         if !run.admitted.swap(true, Ordering::SeqCst) {
@@ -512,18 +517,14 @@ impl RunTask {
                 _ => None,
             })
             .ok_or_else(|| AppError::Security("That tool call was not requested by the model in this run.".into()))?;
-        s.state.lock().unwrap().current_call = Some(call_id.to_string());
         let outcome = if let Some(tool) = self.registered_tools.iter().find(|t| t.name() == name).cloned() {
-            let rx = s.start_native_tool(tool, name.to_string(), args);
+            let rx = s.start_native_tool(call_id.to_string(), tool, name.to_string(), args);
             rx.await
-                .unwrap_or_else(|_| {
-                    Err(rig_agent::tool::ToolExecutionError::other("Native tool task ended unexpectedly"))
-                })
+                .unwrap_or_else(|_| Err(super::BrokerError::other("Native tool task ended unexpectedly")))
                 .map(|_| ())
         } else if self.frontend_tools.iter().any(|t| t.name == name) {
-            s.run_frontend_tool(name, args).await.map(|_| ())
+            s.run_frontend_tool(call_id, name, args).await.map(|_| ())
         } else {
-            s.state.lock().unwrap().current_call = None;
             return Err(AppError::InvalidInput(format!("The tool '{name}' is not available in this run.")));
         };
         // The run's recorded part is the source of truth for what the model is told.
@@ -542,6 +543,7 @@ impl RunTask {
                 let message = redact(&error.to_string());
                 s.set_tool_result(call_id, json!({ "error": message }), true);
                 s.emit(AgentEventPayload::ToolFailed {
+                    result: None,
                     tool_call_id: call_id.to_string(),
                     kind: ToolFailureKind::Error,
                     message: message.clone(),

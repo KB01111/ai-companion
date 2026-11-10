@@ -94,6 +94,24 @@ export const api = {
     return unwrap(commands.startVoice(conversationId, options, channel));
   },
   getContext: (id: string) => unwrap(commands.getContext(id)),
+  getCodingWorkspaceState: (id: string) => unwrap(commands.getCodingWorkspaceState(id)),
+  prepareCodingWorkspace: (
+    id: string,
+    replacement?: { workspaceId: string; expectedRevision: number },
+  ) => unwrap(commands.prepareCodingWorkspace(id, replacement ?? null)),
+  previewCodingPatch: (id: string, workspaceId: string) =>
+    unwrap(commands.previewCodingPatch(id, workspaceId)),
+  applyCodingPatch: (
+    id: string,
+    workspaceId: string,
+    expectedRevision: number,
+    reviewHash: string,
+  ) => unwrap(commands.applyCodingPatch(id, workspaceId, expectedRevision, reviewHash)),
+  previewMemoryTransfer: (
+    id: string,
+    kind: Parameters<typeof commands.previewMemoryTransfer>[1],
+    enabled: boolean,
+  ) => unwrap(commands.previewMemoryTransfer(id, kind, enabled)),
   editContext: (id: string, action: Parameters<typeof commands.editContext>[1]) =>
     unwrap(commands.editContext(id, action)),
   createTemporaryChat: () => unwrap(commands.createTemporaryChat()),
@@ -195,6 +213,10 @@ export const api = {
     model: string | null = null,
   ) => unwrap(commands.createConversation(provider, model)),
   renameConversation: (id: string, title: string) => unwrap(commands.renameConversation(id, title)),
+  selectProfileConversation: (
+    profile: Parameters<typeof commands.selectProfileConversation>[0],
+    currentConversation: string | null = null,
+  ) => unwrap(commands.selectProfileConversation(profile, currentConversation)),
   deleteConversation: (id: string) => unwrap(commands.deleteConversation(id)),
   loadThread: (id: string) => unwrap(commands.loadThread(id)),
   setConversationModel: (
@@ -211,16 +233,6 @@ export const api = {
     request: Parameters<typeof commands.startRun>[0],
     onEvent: Parameters<typeof commands.startRun>[1],
   ) => unwrap(commands.startRun(request, onEvent)),
-  startHarnessRun: (
-    start: Parameters<typeof commands.startHarnessRun>[0],
-    onEvent: Parameters<typeof commands.startHarnessRun>[1],
-  ) => unwrap(commands.startHarnessRun(start, onEvent)),
-  harnessRunInfo: (runId: string) => unwrap(commands.harnessRunInfo(runId)),
-  harnessTurn: (runId: string) => unwrap(commands.harnessTurn(runId)),
-  harnessTool: (runId: string, toolCallId: string, toolName: string, args: unknown) =>
-    unwrap(commands.harnessTool(runId, toolCallId, toolName, args as never)),
-  harnessFinish: (runId: string, outcome: Parameters<typeof commands.harnessFinish>[1]) =>
-    unwrap(commands.harnessFinish(runId, outcome)),
   cancelRun: (runId: string) => unwrap(commands.cancelRun(runId)),
   activeRunSnapshot: (conversationId: string) => unwrap(commands.activeRunSnapshot(conversationId)),
   listUnsavedRuns: () => commands.listUnsavedRuns(),

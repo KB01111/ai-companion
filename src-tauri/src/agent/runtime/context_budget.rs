@@ -63,11 +63,19 @@ pub fn app_section_tokens(section: &str) -> u64 {
 }
 
 fn mini_image_tokens(image: &rig_core::message::Image) -> u64 {
-    use base64::Engine;
     use rig_core::message::DocumentSourceKind;
     let DocumentSourceKind::Base64(encoded) = &image.data else {
         return 100_000;
     };
+    image_tokens_for_encoded(encoded, "gpt-4o-mini")
+}
+
+/// Shared media reserve for host-materialized images, excluding base64 prose.
+pub(crate) fn image_tokens_for_encoded(encoded: &str, model: &str) -> u64 {
+    use base64::Engine;
+    if !model.contains("gpt-4o-mini") {
+        return 8192;
+    }
     // Header-only inspection: bounded allocation, no pixel decoding. Unrecognized/oversized
     // inputs keep the prior blanket reserve. The materializer still enforces all media bounds.
     let end = encoded.len().min(64 * 1024) / 4 * 4;

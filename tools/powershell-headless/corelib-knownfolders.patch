@@ -1,0 +1,23 @@
+diff --git a/src/libraries/System.Private.CoreLib/src/System/Environment.Win32.cs b/src/libraries/System.Private.CoreLib/src/System/Environment.Win32.cs
+--- a/src/libraries/System.Private.CoreLib/src/System/Environment.Win32.cs
++++ b/src/libraries/System.Private.CoreLib/src/System/Environment.Win32.cs
+@@ -378,9 +378,16 @@ namespace System
+             }
+ 
+             Guid folderId = new Guid(folderGuid);
+-            int hr = Interop.Shell32.SHGetKnownFolderPath(folderId, (uint)option, IntPtr.Zero, out string path);
+-            if (hr == 0)
+-                return path;
++            try
++            {
++                int hr = Interop.Shell32.SHGetKnownFolderPath(folderId, (uint)option, IntPtr.Zero, out string path);
++                if (hr == 0)
++                    return path;
++            }
++            catch (DllNotFoundException)
++            {
++                // Headless Windows may prohibit Shell32 initialization; retain the NanoServer fallback below.
++            }
+ 
+             // Fallback logic if SHGetKnownFolderPath failed (nanoserver)
+             return fallbackEnv != null ? Environment.GetEnvironmentVariable(fallbackEnv) ?? string.Empty : string.Empty;

@@ -208,15 +208,20 @@ fn output_collection_rejects_escapes_hardlinks_oversize_and_stale_batch_atomical
 
 #[test]
 fn migration_backfills_versions_and_forks_keep_independent_ancestry_and_owners() {
+    use sha2::Digest;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.sqlite");
     let db = Db::open_with_migrations(&path, &helios_ai_lib::storage::MIGRATIONS[..8]).unwrap();
     db.with(|c| {
-        conversations::create(c,"a",None,None,None)?;
-        let asset=assets::import(c,dir.path(),"a","report.md",&b"original"[..])?;
+        // Seed the historical schema directly; today's APIs require migrated profile columns.
+        c.execute("INSERT INTO conversations(id,created_at,updated_at) VALUES('a',1,1)",[])?;
+        let hash=hex::encode(sha2::Sha256::digest(b"original"));
+        std::fs::write(assets::blob_path(dir.path(),&hash)?,b"original")?;
+        let asset=AssetRef{id:"old-asset".into(),conversation_id:"a".into(),project_id:None,sha256:hash.clone(),mime:"text/plain".into(),size:8,filename:"report.txt".into(),provenance:"user".into()};
+        c.execute("INSERT INTO assets(id,conversation_id,sha256,mime,size,filename,provenance,created_at) VALUES('old-asset','a',?1,'text/plain',8,'report.txt','user',1)",[&hash])?;
         let parts=vec![MessagePart::Artifact{artifact:ArtifactVersion{id:"doc".into(),version:1,title:"Report".into(),asset}}];
         c.execute("INSERT INTO messages(id,conversation_id,role,content_json,search_text,status,created_at) VALUES('m','a','assistant',?1,'report','complete',1)",[serde_json::to_string(&parts)?])?;
-        conversations::set_head(c,"a","m")?;Ok(())
+        c.execute("UPDATE conversations SET head_message_id='m' WHERE id='a'",[])?;Ok(())
     }).unwrap();
     drop(db);
     let db = Db::open(&path).unwrap();
