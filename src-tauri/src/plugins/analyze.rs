@@ -591,7 +591,7 @@ fn auth_requirements(cfg: &Value) -> Result<(Option<String>, bool), String> {
         }
         header = names.into_iter().next();
         // Connectors send the saved credential as a bearer token, so another scheme cannot work.
-        let scheme = h.get("Authorization").or_else(|| h.get("authorization")).and_then(Value::as_str);
+        let scheme = h.iter().find(|(k, _)| k.eq_ignore_ascii_case("authorization")).and_then(|(_, v)| v.as_str());
         if let Some(scheme) = scheme.map(|v| v.trim().to_ascii_lowercase()) {
             if !scheme.is_empty() && !scheme.starts_with("bearer ") && !scheme.starts_with('$') {
                 return Err(
@@ -683,6 +683,9 @@ mod tests {
         let ok = server_def("a", &json!({"type":"http","url":"https://mcp.example.com/mcp"})).unwrap();
         assert_eq!(ok.0.endpoint, "https://mcp.example.com/mcp");
         assert!(ok.0.header.is_none());
+        let shouted =
+            server_def("a", &json!({"url":"https://mcp.example.com/mcp","headers":{"AUTHORIZATION":"Basic abc"}}));
+        assert!(shouted.is_err() && shouted.unwrap_err().contains("Bearer"));
         let basic =
             server_def("a", &json!({"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Basic abc"}}));
         assert!(basic.is_err() && basic.unwrap_err().contains("Bearer"));
