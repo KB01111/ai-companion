@@ -187,8 +187,12 @@ async fn install_enable_disable_and_uninstall_round_trip() {
     assert!(integrations::list(&db).unwrap().is_empty());
     assert!(skills_prompt(&db).is_none());
     db.with(|c| {
-        for t in ["plugin_skills", "plugin_presets", "plugin_connectors"] {
-            assert_eq!(c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0))?, 0);
+        for sql in [
+            "SELECT count(*) FROM plugin_skills",
+            "SELECT count(*) FROM plugin_presets",
+            "SELECT count(*) FROM plugin_connectors",
+        ] {
+            assert_eq!(c.query_row(sql, [], |r| r.get::<_, i64>(0))?, 0);
         }
         Ok(())
     })
