@@ -1677,10 +1677,15 @@ impl AgentRuntime {
             workspace_display.as_deref(),
             advertise_file_tools,
         );
-        let app_sections = [frontend::context_prompt(&req.context), frontend::tools_prompt(&req.frontend_tools)]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+        let app_sections = [
+            frontend::context_prompt(&req.context),
+            frontend::tools_prompt(&req.frontend_tools),
+            // Installed plugin skills: labelled, untrusted reference text (never the verified Prime assets).
+            crate::plugins::skills_prompt(&store),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
         for section in &app_sections {
             system_tokens += context_budget::app_section_tokens(section) + 2;
             system.push_str("\n\n");
