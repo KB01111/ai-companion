@@ -56,6 +56,7 @@ pub fn private_ip(ip: &IpAddr) -> bool {
                 || ip.is_multicast()
                 || (s[0] & 0xfe00) == 0xfc00 // unique local
                 || (s[0] & 0xffc0) == 0xfe80 // link-local
+                || (s[0] & 0xffc0) == 0xfec0 // deprecated site-local (fec0::/10)
                 || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
                 || (s[0] == 0x0064 && s[1] == 0xff9b && private_ip(&IpAddr::V4(embedded_v4(&s))))
             // NAT64
@@ -107,6 +108,8 @@ mod tests {
             "::",
             "fc00::1",
             "fe80::1",
+            "fec0::1",
+            "feff::1",
             "ff02::1",
             "2001:db8::1",
             "::ffff:100.64.1.1",
