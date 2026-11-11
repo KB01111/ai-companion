@@ -49,7 +49,11 @@ pub async fn plugin_action(
 ) -> CmdResult<Vec<String>> {
     let registry = runtime.integrations();
     let (db, secrets) = (db.inner().clone(), secrets.0.clone());
-    registry.load_keys(&db, &*secrets)?;
+    // Credential-store access is only needed when connectors are created, discovered or re-enabled.
+    // Disabling or uninstalling must keep working when the OS credential store is unavailable.
+    if matches!(action, PluginAction::Install { .. } | PluginAction::SetEnabled { enabled: true, .. }) {
+        registry.load_keys(&db, &*secrets)?;
+    }
     Ok(match action {
         PluginAction::Install { request } => {
             plugins::install(&db, &registry, &secrets, &Endpoints::default(), request).await?

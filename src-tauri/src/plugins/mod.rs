@@ -294,16 +294,21 @@ pub async fn install_archive(
         match found {
             Ok(Ok(())) => {
                 let tools = integrations::get(db, cid).map(|c| c.tools).unwrap_or_default();
-                if req.enable_tools {
-                    for t in &tools {
-                        registry.permission(db, cid, &t.native_name, true)?;
-                    }
-                }
+                // The plugin is already installed, so a failure here is reported, never returned as an install failure.
+                let failed = if req.enable_tools {
+                    tools.iter().filter(|t| registry.permission(db, cid, &t.native_name, true).is_err()).count()
+                } else {
+                    0
+                };
+                let state = match (req.enable_tools, failed) {
+                    (false, _) => "left disabled (enable them in MCP integrations)".to_string(),
+                    (true, 0) => "enabled".to_string(),
+                    (true, n) => format!("{n} could not be enabled (enable them in MCP integrations)"),
+                };
                 notes.push(format!(
-                    "{}: found {} tool(s), {}. Every call still needs your approval.",
+                    "{}: found {} tool(s), {state}. Every call still needs your approval.",
                     server.name,
-                    tools.len(),
-                    if req.enable_tools { "enabled" } else { "left disabled (enable them in MCP integrations)" }
+                    tools.len()
                 ));
             }
             _ => notes.push(format!(
@@ -369,8 +374,9 @@ pub async fn set_enabled(
         if enabled && !c.enabled {
             c.enabled = true;
             registry.configure(db, &**secrets, c, None)?;
-        } else if !enabled && c.enabled {
-            // Same as "Revoke access": disables the connector and clears its saved credential.
+        } else if !enabled {
+            // Same as "Revoke access": disables the connector and clears its saved credential. This also
+            // runs for a connector already disabled in MCP integrations, so no credential survives.
             registry.revoke(db, &**secrets, &cid, false).await?;
         }
     }
@@ -445,6 +451,7 @@ pub fn list_installed(db: &Db) -> AppResult<Vec<InstalledPlugin>> {
 }
 
 const SKILL_PROMPT_BUDGET: usize = 24 * 1024;
+const OMITTED_LIST_BUDGET: usize = 2 * 1024;
 
 fn attr(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric() || " ._-:·".contains(*c)).take(80).collect()
@@ -482,10 +489,21 @@ pub fn skills_prompt(db: &Db) -> Option<String> {
         }
     }
     if !omitted.is_empty() {
-        out.push_str(
-            "\n\nThese installed plugin skills did not fit in this prompt and are not available in this run:\n",
-        );
-        out.push_str(&omitted.join("\n"));
+        out.push_str("\n\nThese installed plugin skills did not fit in this prompt and are not available in this run:");
+        // The list is bounded too, so the whole section stays under a fixed size however many skills exist.
+        let limit = out.len() + OMITTED_LIST_BUDGET;
+        let mut listed = 0;
+        for line in &omitted {
+            if out.len() + line.len() + 1 > limit {
+                break;
+            }
+            out.push('\n');
+            out.push_str(line);
+            listed += 1;
+        }
+        if listed < omitted.len() {
+            out.push_str(&format!("\n…and {} more not listed.", omitted.len() - listed));
+        }
     }
     Some(out)
 }

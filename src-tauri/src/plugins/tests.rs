@@ -84,7 +84,12 @@ async fn fetch_reports_missing_repos_and_bad_replies() {
     let endpoints = fetch::Endpoints { api: server.uri(), codeload: server.uri() };
     assert!(matches!(fetch::resolve_sha(&repo(), None, &endpoints).await, Err(AppError::NotFound(_))));
     assert!(fetch::resolve_sha(&repo(), Some("main"), &endpoints).await.is_err());
-    assert!(fetch::resolve_sha(&repo(), Some("bad ref"), &endpoints).await.is_err());
+    let before = server.received_requests().await.unwrap().len();
+    assert!(matches!(
+        fetch::resolve_sha(&repo(), Some("bad ref"), &endpoints).await,
+        Err(AppError::InvalidInput(m)) if m.contains("unsupported characters")
+    ));
+    assert_eq!(server.received_requests().await.unwrap().len(), before, "rejected before any request");
     // A full SHA is used as given, without asking GitHub to resolve it.
     assert_eq!(fetch::resolve_sha(&repo(), Some(SHA), &endpoints).await.unwrap(), SHA);
 }
@@ -164,7 +169,12 @@ async fn install_enable_disable_and_uninstall_round_trip() {
 
     assert!(install_archive(&db, &registry, &secrets, &repo(), &a, request(&hash)).await.is_err(), "no double install");
 
+    // A connector already disabled in MCP integrations must still lose its credential when the plugin is disabled.
+    let cid = p.connectors[0].id.clone();
+    registry.revoke(&db, &*secrets, &cid, false).await.unwrap();
+    secrets.set(&integrations::account(&cid), "leftover-credential").unwrap();
     set_enabled(&db, &registry, &secrets, &p.id, false).await.unwrap();
+    assert!(!secrets.has(&integrations::account(&cid)).unwrap());
     assert!(skills_prompt(&db).is_none());
     assert!(!integrations::get(&db, &p.connectors[0].id).unwrap().enabled);
     assert!(!list_installed(&db).unwrap()[0].enabled);
@@ -205,6 +215,21 @@ fn skill_prompt_respects_its_budget() {
     let prompt = skills_prompt(&db).unwrap();
     assert!(prompt.len() < SKILL_PROMPT_BUDGET + 600);
     assert!(prompt.contains("did not fit"));
+
+    // Hundreds of omitted skills cannot grow the section without limit.
+    db.with(|c| {
+        for i in 3..400 {
+            c.execute(
+                "INSERT INTO plugin_skills VALUES('p',?1,?2,?3)",
+                params![format!("many-{i}"), "d".repeat(150), "x".repeat(10_000)],
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let prompt = skills_prompt(&db).unwrap();
+    assert!(prompt.len() < SKILL_PROMPT_BUDGET + OMITTED_LIST_BUDGET + 800, "{}", prompt.len());
+    assert!(prompt.contains("more not listed"));
 }
 
 /// Manual check against a real marketplace: `PLUGIN_MARKET_URL=https://github.com/o/r cargo test live_marketplace -- --ignored --nocapture`.

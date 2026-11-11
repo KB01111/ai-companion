@@ -300,8 +300,8 @@ fn collect_skills(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload)
             .map(|d| line(d, 500))
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| first_body_line(&body));
-        let duplicate = !seen.insert(name.clone());
-        match skill_skip_reason(&body, payload.skills.len(), duplicate) {
+        // A name is only claimed by a skill that actually installs, so an ineligible one cannot shadow a valid one.
+        match skill_skip_reason(&body, payload.skills.len(), seen.contains(&name)) {
             Some(reason) => {
                 p.components.push(comp(ComponentKind::Skill, name, ComponentStatus::Skipped, format!("{reason}{note}")))
             }
@@ -311,6 +311,7 @@ fn collect_skills(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload)
                     body.chars().count()
                 );
                 p.components.push(comp(ComponentKind::Skill, name.clone(), ComponentStatus::Installs, detail));
+                seen.insert(name.clone());
                 payload.skills.push(SkillDef { name, description, body });
             }
         }
@@ -352,11 +353,11 @@ fn collect_commands(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payloa
             continue;
         };
         let (fm, body) = frontmatter(&text);
-        let duplicate = !seen.insert(name.clone());
-        if let Some(reason) = command_skip_reason(&body, payload.presets.len(), duplicate) {
+        if let Some(reason) = command_skip_reason(&body, payload.presets.len(), seen.contains(&name)) {
             p.components.push(comp(ComponentKind::Command, name, ComponentStatus::Skipped, reason));
             continue;
         }
+        seen.insert(name.clone());
         let mut detail = format!("Becomes an editable prompt preset ({} characters).", body.chars().count());
         if fm.contains_key("allowed-tools") {
             detail.push_str(" Its allowed-tools list is ignored: Helios approvals apply.");
@@ -747,6 +748,46 @@ mod tests {
         b.files.insert("p/.claude-plugin/plugin.json".into(), b"{}".to_vec());
         let r2 = analyze(&b, &json!({"name":"p","source":"./p"}));
         assert_ne!(r.preview.report_hash, r2.preview.report_hash);
+    }
+
+    #[test]
+    fn an_ineligible_component_does_not_shadow_a_valid_one_with_the_same_name() {
+        let a = archive(
+            &[
+                (
+                    "p/skills/a/SKILL.md",
+                    "---
+name: same
+---
+",
+                ),
+                (
+                    "p/skills/b/SKILL.md",
+                    "---
+name: same
+---
+Real text",
+                ),
+                (
+                    "p/skills/c/SKILL.md",
+                    "---
+name: same
+---
+Duplicate of an installed skill",
+                ),
+                ("p/commands/x.md", "Run !`ls`"),
+            ],
+            &[],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p"}));
+        assert_eq!(r.payload.skills.len(), 1);
+        assert_eq!(r.payload.skills[0].body, "Real text");
+        let skipped = r
+            .preview
+            .components
+            .iter()
+            .filter(|c| c.kind == ComponentKind::Skill && c.status == ComponentStatus::Skipped);
+        assert_eq!(skipped.count(), 2);
     }
 
     #[test]
