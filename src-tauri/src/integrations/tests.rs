@@ -288,8 +288,39 @@ async fn public_network_only_connectors_refuse_private_literals_and_keep_the_fla
         tools: vec![],
     };
     r.configure(&db, &secrets, c.clone(), None).unwrap();
-    assert!(transport::connect(&c, None, &CancellationToken::new()).await.is_err());
+    // The guard rejects immediately. Without it the attempt would sit in the 10 s connect timeout.
+    assert!(transport::targets_private_literal("https://10.1.2.3/mcp"));
+    assert!(transport::targets_private_literal("https://[fd00::1]/mcp"));
+    assert!(transport::targets_private_literal("https://100.64.1.1/mcp"));
+    assert!(!transport::targets_private_literal("https://example.com/mcp"));
+    let attempt =
+        tokio::time::timeout(Duration::from_secs(2), transport::connect(&c, None, &CancellationToken::new())).await;
+    assert!(matches!(attempt, Ok(Err(_))), "rejected before any connection attempt");
     c.public_network_only = false;
     r.configure(&db, &secrets, c.clone(), None).unwrap();
     assert!(get(&db, &c.id).unwrap().public_network_only, "an edit cannot drop the restriction");
+}
+
+#[test]
+fn restricted_connectors_cannot_use_oauth() {
+    let mut c = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Restricted".into(),
+        transport: Transport::Https {
+            endpoint: "https://mcp.example.com/mcp".into(),
+            header: Some("authorization".into()),
+        },
+        oauth: Some(oauth::OAuthConfig {
+            issuer: "https://issuer.example.com".into(),
+            client_id: "client".into(),
+            scope: String::new(),
+        }),
+        public_network_only: true,
+        enabled: true,
+        revision: 1,
+        tools: vec![],
+    };
+    assert!(validate(&c).is_err(), "OAuth requests bypass the public-network resolver");
+    c.public_network_only = false;
+    assert!(validate(&c).is_ok());
 }

@@ -80,6 +80,11 @@ pub fn validate(c: &Connector) -> AppResult<()> {
         }
     }
     if let Some(o) = &c.oauth {
+        // OAuth discovery and token requests use their own HTTP client, which does not apply the
+        // public-network-only resolver, so restricted (plugin) connectors cannot use it.
+        if c.public_network_only {
+            return Err(invalid());
+        }
         o.validate()?;
     }
     let mut budget = 0;

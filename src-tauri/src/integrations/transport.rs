@@ -97,9 +97,7 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             if c.public_network_only {
                 // Checked on every new connection: the addresses connected to are exactly the ones validated here,
                 // so DNS answers that change after install cannot reach a local or private address.
-                let host = url::Url::parse(endpoint).ok().and_then(|u| u.host_str().map(str::to_owned));
-                let literal = host.as_deref().and_then(|h| h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
-                if literal.is_some_and(|ip| crate::security::endpoint::private_ip(&ip)) {
+                if targets_private_literal(endpoint) {
                     return Err(failed());
                 }
                 builder = builder.dns_resolver(Arc::new(PublicOnly));
@@ -122,6 +120,14 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             Err(e)
         }
     }
+}
+/// Whether the endpoint's host is an IP literal in a non-public range (names are checked by [`PublicOnly`]).
+pub(super) fn targets_private_literal(endpoint: &str) -> bool {
+    url::Url::parse(endpoint)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .and_then(|h| h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+        .is_some_and(|ip| crate::security::endpoint::private_ip(&ip))
 }
 /// DNS resolver that drops loopback, private and link-local answers. If nothing public remains the connection fails.
 pub(super) struct PublicOnly;
