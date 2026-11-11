@@ -11,6 +11,7 @@ pub mod data;
 pub mod integrations;
 pub mod knowledge;
 pub mod media;
+pub mod plugins;
 pub mod providers;
 pub mod research;
 pub mod vector;

@@ -39,6 +39,7 @@ pub mod media_audio;
 pub mod media_http;
 pub mod media_images;
 pub mod platform;
+pub mod plugins;
 pub mod realtime;
 pub mod research;
 pub mod screenshot;
@@ -91,7 +92,8 @@ use crate::{
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
         analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
-        conversations::*, data::*, integrations::*, knowledge::*, media::*, providers::*, research::*, vector::*,
+        conversations::*, data::*, integrations::*, knowledge::*, media::*, plugins::*, providers::*, research::*,
+        vector::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
@@ -111,6 +113,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             automation_preview,
             integration_state,
             integration_action,
+            plugin_state,
+            plugin_preview,
+            plugin_action,
             schedule_state,
             schedule_action,
             analysis_runtime_status,

@@ -11,6 +11,7 @@ import { AttachButton } from "./AttachButton";
 import { CapabilityActions } from "./CapabilityActions";
 import { WebSearchToggle } from "./WebSearchToggle";
 import { MediaControls } from "@/features/media/MediaControls";
+import { PluginPresets } from "@/features/plugins/PluginPresets";
 
 function ComposerExtra() {
   return (
@@ -23,6 +24,7 @@ function ComposerExtra() {
       <WebSearchToggle />
       <CapabilityActions />
       <MediaControls />
+      <PluginPresets />
     </>
   );
 }

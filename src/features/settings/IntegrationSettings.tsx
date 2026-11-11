@@ -8,6 +8,7 @@ const blank = (): Connector => ({
   title: "",
   transport: { type: "https", endpoint: "", header: "authorization" },
   oauth: null,
+  publicNetworkOnly: false,
   enabled: true,
   revision: 0,
   tools: [],

@@ -28,6 +28,7 @@ import { ProviderSettings } from "./ProviderSettings";
 import { SandboxSettings } from "./SandboxSettings";
 import { CapabilitySettings } from "./CapabilitySettings";
 import { IntegrationSettings } from "./IntegrationSettings";
+import { PluginSettings } from "./PluginSettings";
 import { AutomationPanel } from "./AutomationPanel";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
 const sections = [
@@ -188,6 +189,7 @@ export function SettingsDialog() {
             <TabsContent value="commands">
               <SandboxSettings />
               <IntegrationSettings />
+              <PluginSettings />
               <AutomationPanel />
               <ScheduledWork manage />
             </TabsContent>

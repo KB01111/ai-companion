@@ -446,6 +446,7 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
     tx.execute("DELETE FROM tool_executions", [])?;
     for (table,sql) in [
         ("mcp_connectors","UPDATE mcp_connectors SET config_json=json_set(config_json,'$.enabled',json('false'))"),
+        ("plugins","UPDATE plugins SET enabled=0"),
         ("local_schedules","UPDATE local_schedules SET config_json=json_set(config_json,'$.paused',json('true'),'$.catchUp',json('false'))"),
         ("schedule_runs","UPDATE schedule_runs SET status=CASE WHEN status IN ('claimed','running','awaitingApproval') THEN 'interruptedInspect' ELSE status END,job_id=NULL"),
         ("vector_sync_state","INSERT INTO vector_sync_state(key,value) VALUES('remote_paused','1') ON CONFLICT(key) DO UPDATE SET value='1'"),

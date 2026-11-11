@@ -569,6 +569,7 @@ async fn configured_mcp_is_a_real_named_rig_tool_with_exact_approval_and_owned_r
             secret_env: None,
         },
         oauth: None,
+        public_network_only: false,
         enabled: true,
         revision: 1,
         tools: vec![],
@@ -703,6 +704,7 @@ async fn dense_remote_mcp_schema_uses_byte_budget_after_exact_preset_filter() {
         title: "Dense metadata fixture".into(),
         transport: Transport::Https { endpoint: "https://example.invalid/mcp".into(), header: None },
         oauth: None,
+        public_network_only: false,
         enabled: true,
         revision: 1,
         tools: vec![RemoteTool {

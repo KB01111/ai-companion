@@ -65,6 +65,11 @@ export const api = {
   integrationState: () => unwrap(commands.integrationState()),
   integrationAction: (action: Parameters<typeof commands.integrationAction>[0]) =>
     unwrap(commands.integrationAction(action)),
+  pluginState: () => unwrap(commands.pluginState()),
+  pluginPreview: (request: Parameters<typeof commands.pluginPreview>[0]) =>
+    unwrap(commands.pluginPreview(request)),
+  pluginAction: (action: Parameters<typeof commands.pluginAction>[0]) =>
+    unwrap(commands.pluginAction(action)),
   scheduleState: () => unwrap(commands.scheduleState()),
   scheduleAction: (action: Parameters<typeof commands.scheduleAction>[0]) =>
     unwrap(commands.scheduleAction(action)),

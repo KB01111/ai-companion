@@ -27,6 +27,12 @@ export const commands = {
 	automationPreview: (conversationId: string, action: Action) => typedError<ActionPreview, CommandError>(__TAURI_INVOKE("automation_preview", { conversationId, action })),
 	integrationState: () => typedError<ConnectorView[], CommandError>(__TAURI_INVOKE("integration_state")),
 	integrationAction: (action: IntegrationAction) => typedError<string, CommandError>(__TAURI_INVOKE("integration_action", { action })),
+	/**  Installed plugins with their stored compatibility reports. Reads only local state. */
+	pluginState: () => typedError<InstalledPlugin[], CommandError>(__TAURI_INVOKE("plugin_state")),
+	/**  Fetch a marketplace repository pinned to a commit SHA and report what would install. Nothing is stored. */
+	pluginPreview: (request: PluginPreviewRequest) => typedError<MarketplacePreview, CommandError>(__TAURI_INVOKE("plugin_preview", { request })),
+	/**  Install, enable/disable or uninstall. Returns human-readable notes (for example tool discovery results). */
+	pluginAction: (action: PluginAction) => typedError<string[], CommandError>(__TAURI_INVOKE("plugin_action", { action })),
 	scheduleState: () => typedError<ScheduleState, CommandError>(__TAURI_INVOKE("schedule_state")),
 	scheduleAction: (action: ScheduleAction) => typedError<null, CommandError>(__TAURI_INVOKE("schedule_action", { action })),
 	analysisRuntimeStatus: () => typedError<AnalysisRuntimeStatus, CommandError>(__TAURI_INVOKE("analysis_runtime_status")),
@@ -458,11 +464,24 @@ export type CommandError = {
 	message: string,
 };
 
+export type ComponentKind = "skill" | "command" | "mcpServer" | "agent" | "hook" | "executable" | "other";
+
+export type ComponentReport = {
+	kind: ComponentKind,
+	name: string,
+	status: ComponentStatus,
+	detail: string,
+};
+
+export type ComponentStatus = "installs" | "skipped";
+
 export type Connector = {
 	id: string,
 	title: string,
 	transport: Transport,
 	oauth: OAuthConfig | null,
+	/**  Plugin-created connectors may only reach public network addresses; this is enforced on every connection. */
+	publicNetworkOnly?: boolean,
 	enabled: boolean,
 	revision: number,
 	tools: RemoteTool[],
@@ -573,6 +592,31 @@ export type ImageRequest = {
 	previousArtifactId: string | null,
 };
 
+export type InstallRequest = {
+	url: string,
+	sha: string,
+	plugin: string,
+	reportHash: string,
+	enableTools: boolean,
+};
+
+export type InstalledPlugin = {
+	id: string,
+	name: string,
+	version: string | null,
+	description: string | null,
+	marketplaceUrl: string,
+	marketplaceName: string,
+	commitSha: string,
+	enabled: boolean,
+	installedAt: number,
+	components: ComponentReport[],
+	warnings: string[],
+	skills: SkillView[],
+	presets: PresetView[],
+	connectors: PluginConnectorView[],
+};
+
 export type IntegrationAction = { type: "save"; config: Connector; key: string | null } | { type: "discover"; id: string } | { type: "authorize"; id: string } | { type: "revoke"; id: string; remove: boolean } | { type: "tool"; id: string; name: string; enabled: boolean };
 
 export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
@@ -630,6 +674,14 @@ export type KnowledgeState = {
 };
 
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+
+export type MarketplacePreview = {
+	url: string,
+	name: string,
+	format: string,
+	commitSha: string,
+	plugins: PluginPreview[],
+};
 
 export type Memory = {
 	id: string,
@@ -758,6 +810,30 @@ export type PermissionLevel =
 /**  Changes state; always requires explicit approval. */
 "write";
 
+export type PluginAction = { type: "install"; request: InstallRequest } | { type: "setEnabled"; id: string; enabled: boolean } | { type: "uninstall"; id: string };
+
+export type PluginConnectorView = {
+	id: string,
+	title: string,
+	enabled: boolean,
+};
+
+export type PluginPreview = {
+	name: string,
+	version: string | null,
+	description: string | null,
+	source: string,
+	installable: boolean,
+	components: ComponentReport[],
+	warnings: string[],
+	reportHash: string,
+};
+
+export type PluginPreviewRequest = {
+	url: string,
+	reference: string | null,
+};
+
 export type Presentation = "panel" | "compact" | "expanded";
 
 export type PresentationChanged = {
@@ -772,6 +848,13 @@ export type Preset = {
 	provider: string | null,
 	model: string | null,
 	knowledgeIds: string[],
+};
+
+export type PresetView = {
+	name: string,
+	description: string,
+	argumentHint: string | null,
+	body: string,
 };
 
 export type PreviewField = {
@@ -945,6 +1028,12 @@ export type ShortcutStatus = {
 
 export type ShortcutStatusChanged = {
 	status: ShortcutStatus,
+};
+
+export type SkillView = {
+	name: string,
+	description: string,
+	chars: number,
 };
 
 export type StartRunRequest = {
