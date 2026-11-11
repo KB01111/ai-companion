@@ -518,15 +518,20 @@ fn private_host(host: &str) -> bool {
     if h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local") || h.ends_with(".internal") {
         return true;
     }
-    match h.parse::<std::net::IpAddr>() {
-        Ok(std::net::IpAddr::V4(ip)) => {
-            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
-        }
-        Ok(std::net::IpAddr::V6(ip)) => {
+    h.parse::<std::net::IpAddr>().is_ok_and(|ip| private_ip(&ip))
+}
+
+/// Loopback, private, link-local and unspecified addresses (including IPv4-mapped IPv6 forms).
+pub fn private_ip(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
+        std::net::IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return private_ip(&std::net::IpAddr::V4(v4));
+            }
             let first = ip.segments()[0];
             ip.is_loopback() || ip.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
-        Err(_) => false,
     }
 }
 
@@ -584,6 +589,15 @@ fn auth_requirements(cfg: &Value) -> Result<(Option<String>, bool), String> {
             return Err("Needs several authentication headers; Helios connectors send one.".into());
         }
         header = names.into_iter().next();
+        // Connectors send the saved credential as a bearer token, so another scheme cannot work.
+        let scheme = h.get("Authorization").or_else(|| h.get("authorization")).and_then(Value::as_str);
+        if let Some(scheme) = scheme.map(|v| v.trim().to_ascii_lowercase()) {
+            if !scheme.is_empty() && !scheme.starts_with("bearer ") && !scheme.starts_with('$') {
+                return Err(
+                    "Uses an Authorization scheme other than Bearer, which Helios connectors cannot send.".into()
+                );
+            }
+        }
     }
     let auth = &cfg["extensions"]["com.openai"]["auth"];
     match auth["type"].as_str() {
@@ -668,6 +682,10 @@ mod tests {
         let ok = server_def("a", &json!({"type":"http","url":"https://mcp.example.com/mcp"})).unwrap();
         assert_eq!(ok.0.endpoint, "https://mcp.example.com/mcp");
         assert!(ok.0.header.is_none());
+        let basic =
+            server_def("a", &json!({"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Basic abc"}}));
+        assert!(basic.is_err() && basic.unwrap_err().contains("Bearer"));
+        assert!(private_ip(&"::ffff:127.0.0.1".parse().unwrap()) && !private_ip(&"8.8.8.8".parse().unwrap()));
         let keyed = server_def(
             "a",
             &json!({"url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ${TOKEN}"}}),

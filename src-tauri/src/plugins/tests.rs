@@ -256,3 +256,23 @@ async fn live_install_exposes_remote_tools_behind_approval() {
     }
     assert!(skills_prompt(&db).unwrap().contains("Use the wiki tools"));
 }
+
+#[test]
+fn skills_come_from_the_profile_database_even_in_temporary_chats() {
+    // Temporary chats use a separate in-memory database that only copies configuration.
+    let profile = Db::open_in_memory().unwrap();
+    profile
+        .with(|c| {
+            c.execute(
+                "INSERT INTO plugins VALUES('p','https://github.com/o/r','m','n',NULL,NULL,?1,'h','[[],[]]',1,1)",
+                [SHA],
+            )?;
+            c.execute("INSERT INTO plugin_skills VALUES('p','s','d','profile skill text')", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let temporary =
+        profile.create_temporary("main", None, None).map(|t| profile.for_conversation(&t.id).unwrap()).unwrap();
+    assert!(skills_prompt(&temporary).is_none(), "the temporary database holds no plugin rows");
+    assert!(skills_prompt(&profile).unwrap().contains("profile skill text"));
+}

@@ -121,3 +121,30 @@ it("shows backend errors", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Import marketplace" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Enter a GitHub repository URL");
 });
+
+it("tells the composer to reload presets after a plugin changes", async () => {
+  const changed = vi.fn();
+  window.addEventListener("helios:plugins-changed", changed);
+  native.state.mockResolvedValue([
+    {
+      id: "p1",
+      name: "helper",
+      version: null,
+      description: null,
+      marketplaceUrl: "https://github.com/o/r",
+      marketplaceName: "m",
+      commitSha: sha,
+      enabled: true,
+      installedAt: 1,
+      components: [],
+      warnings: [],
+      skills: [],
+      presets: [],
+      connectors: [],
+    },
+  ]);
+  render(<PluginSettings />);
+  fireEvent.click(await screen.findByRole("button", { name: "Uninstall helper" }));
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  window.removeEventListener("helios:plugins-changed", changed);
+});

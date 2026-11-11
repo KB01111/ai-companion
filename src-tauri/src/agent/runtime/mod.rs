@@ -1681,7 +1681,8 @@ impl AgentRuntime {
             frontend::context_prompt(&req.context),
             frontend::tools_prompt(&req.frontend_tools),
             // Installed plugin skills: labelled, untrusted reference text (never the verified Prime assets).
-            crate::plugins::skills_prompt(&store),
+            // Read from the profile database: temporary chats copy configuration only, not plugin rows.
+            crate::plugins::skills_prompt(&inner.db),
         ]
         .into_iter()
         .flatten()

@@ -235,6 +235,9 @@ pub async fn install_archive(
         ));
     }
 
+    for server in &analysis.payload.servers {
+        reject_private_resolution(&server.endpoint).await?;
+    }
     let mut notes = vec![];
     let mut connector_ids: Vec<String> = vec![];
     for server in &analysis.payload.servers {
@@ -310,6 +313,28 @@ pub async fn install_archive(
         }
     }
     Ok(notes)
+}
+
+/// A hostname that resolves to a local or private address would let a plugin reach the user's network.
+/// Names that do not resolve are left to fail when the connector connects.
+async fn reject_private_resolution(endpoint: &str) -> AppResult<()> {
+    let Ok(url) = url::Url::parse(endpoint) else { return Ok(()) };
+    let Some(host) = url.host_str() else { return Ok(()) };
+    let port = url.port_or_known_default().unwrap_or(443);
+    let name = host.to_string();
+    let lookup = tokio::task::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+        (name.as_str(), port).to_socket_addrs().map(|a| a.collect::<Vec<_>>())
+    });
+    let Ok(Ok(Ok(addresses))) = tokio::time::timeout(std::time::Duration::from_secs(5), lookup).await else {
+        return Ok(());
+    };
+    if addresses.iter().any(|a| analyze::private_ip(&a.ip())) {
+        return Err(AppError::Security(format!(
+            "{host} resolves to a local or private network address, so this plugin's server was not installed."
+        )));
+    }
+    Ok(())
 }
 
 async fn rollback(db: &Db, registry: &Arc<Registry>, secrets: &Arc<dyn SecretStore>, ids: &[String]) {

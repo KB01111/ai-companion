@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
+import { notifyPluginsChanged } from "@/features/plugins/events";
 import type {
   ComponentReport,
   InstalledPlugin,
@@ -65,6 +66,7 @@ export function PluginSettings() {
   const refresh = useCallback(async () => {
     try {
       setInstalled(await api.pluginState());
+      notifyPluginsChanged();
     } catch (e) {
       setError(errorMessage(e));
     }

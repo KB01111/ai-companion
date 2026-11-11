@@ -1,8 +1,9 @@
 import { useAui } from "@assistant-ui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { api } from "@/lib/tauri";
+import { PLUGINS_CHANGED } from "./events";
 import type { InstalledPlugin } from "@/bindings";
 
 /**
@@ -13,32 +14,27 @@ export function PluginPresets() {
   const aui = useAui();
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
   const [open, setOpen] = useState(false);
-  const load = useCallback(async () => {
-    try {
-      setPlugins((await api.pluginState()).filter((p) => p.enabled && p.presets.length > 0));
-    } catch {
-      setPlugins([]);
-    }
-  }, []);
+  // Reload on mount, whenever Settings installs/changes a plugin, and when the window regains focus.
   useEffect(() => {
     let alive = true;
-    api
-      .pluginState()
-      .then((list) => alive && setPlugins(list.filter((p) => p.enabled && p.presets.length > 0)))
-      .catch(() => undefined);
+    const load = () => {
+      api
+        .pluginState()
+        .then((list) => alive && setPlugins(list.filter((p) => p.enabled && p.presets.length > 0)))
+        .catch(() => undefined);
+    };
+    load();
+    window.addEventListener(PLUGINS_CHANGED, load);
+    window.addEventListener("focus", load);
     return () => {
       alive = false;
+      window.removeEventListener(PLUGINS_CHANGED, load);
+      window.removeEventListener("focus", load);
     };
   }, []);
   if (plugins.length === 0) return null;
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) void load();
-      }}
-    >
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           type="button"
