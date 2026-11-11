@@ -39,6 +39,9 @@ export type Settings = {
   primeStallTimeoutSecs: number;
   primeRetries: number;
   primeSubagents: boolean;
+  /** Whether Personal chats may search the knowledge base (Settings > Knowledge). */
+  knowledgeBaseEnabled: boolean;
+  knowledgeBaseResults: number;
   lastConversationId: string | null;
   lastMainConversationId: string | null;
   lastCompanionConversationId: string | null;
@@ -71,6 +74,8 @@ export const DEFAULT_SETTINGS: Settings = {
   primeStallTimeoutSecs: 120,
   primeRetries: 2,
   primeSubagents: true,
+  knowledgeBaseEnabled: false,
+  knowledgeBaseResults: 4,
   lastConversationId: null,
   lastMainConversationId: null,
   lastCompanionConversationId: null,
@@ -105,6 +110,8 @@ export function normalizeSettings(raw: AppSettings): Settings {
     primeStallTimeoutSecs: raw.primeStallTimeoutSecs ?? d.primeStallTimeoutSecs,
     primeRetries: raw.primeRetries ?? d.primeRetries,
     primeSubagents: raw.primeSubagents ?? d.primeSubagents,
+    knowledgeBaseEnabled: raw.knowledgeBaseEnabled ?? d.knowledgeBaseEnabled,
+    knowledgeBaseResults: raw.knowledgeBaseResults ?? d.knowledgeBaseResults,
     lastConversationId: raw.lastConversationId ?? null,
     lastMainConversationId:
       raw.lastMainConversationId === undefined

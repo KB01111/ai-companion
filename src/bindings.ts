@@ -13,6 +13,14 @@ export const commands = {
 	vectorSearch: (request: SearchRequest) => typedError<SearchHit[], CommandError>(__TAURI_INVOKE("vector_search", { request })),
 	vectorDelete: (request: DeleteRequest) => typedError<WriteResult, CommandError>(__TAURI_INVOKE("vector_delete", { request })),
 	vectorSyncStatus: () => typedError<SyncStatus, CommandError>(__TAURI_INVOKE("vector_sync_status")),
+	knowledgeState: () => typedError<KnowledgeState, CommandError>(__TAURI_INVOKE("knowledge_state")),
+	knowledgeConfigure: (setup: KnowledgeSetup) => typedError<KnowledgeState, CommandError>(__TAURI_INVOKE("knowledge_configure", { setup })),
+	knowledgeAddNote: (title: string, text: string) => typedError<KnowledgeState, CommandError>(__TAURI_INVOKE("knowledge_add_note", { title, text })),
+	/**  Opens the native file picker. The webview never sees a path; `None` means the user cancelled. */
+	knowledgeAddFile: () => typedError<KnowledgeState | null, CommandError>(__TAURI_INVOKE("knowledge_add_file")),
+	knowledgeRemove: (id: string) => typedError<KnowledgeState, CommandError>(__TAURI_INVOKE("knowledge_remove", { id })),
+	/**  The page's "try a search" box: the same lookup, and the same result count, the assistant gets. */
+	knowledgeSearch: (query: string) => typedError<KnowledgeHit[], CommandError>(__TAURI_INVOKE("knowledge_search", { query })),
 	automationState: (conversationId: string) => typedError<AutomationState, CommandError>(__TAURI_INVOKE("automation_state", { conversationId })),
 	automationWindows: (conversationId: string) => typedError<NativeTarget[], CommandError>(__TAURI_INVOKE("automation_windows", { conversationId })),
 	automationControl: (conversationId: string, action: AutomationControl) => typedError<string, CommandError>(__TAURI_INVOKE("automation_control", { conversationId, action })),
@@ -284,6 +292,10 @@ export type AppSettings = {
 	primeRetries?: number,
 	/**  Whether a run may delegate to bounded child agents. They never receive wider authority. */
 	primeSubagents?: boolean,
+	/**  Whether Personal chats may search the knowledge base. Off until the user opts in. */
+	knowledgeBaseEnabled?: boolean,
+	/**  Passages one knowledge search returns to the model. */
+	knowledgeBaseResults?: number,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -570,6 +582,51 @@ export type Knowledge = {
 	projectId: string,
 	assetId: string,
 	filename: string,
+};
+
+export type KnowledgeDocument = {
+	id: string,
+	title: string,
+	/**  `file` or `note`. */
+	origin: string,
+	bytes: number,
+	passages: number,
+	createdAt: number,
+};
+
+export type KnowledgeEmbedding = {
+	provider: ProviderId,
+	model: string,
+	dimension: number,
+	/**  The provider's endpoint is a loopback address, so text never leaves this device. */
+	local: boolean,
+};
+
+export type KnowledgeHit = {
+	documentId: string,
+	title: string,
+	/**  One-based position of the passage in its document. */
+	passage: number,
+	text: string,
+	/**  Cosine similarity: 1 is identical in meaning, 0 is unrelated. */
+	score: number | null,
+};
+
+export type KnowledgeSetup = {
+	provider: ProviderId,
+	model: string,
+	dimension: number,
+};
+
+export type KnowledgeState = {
+	/**  The embedding model, once chosen. It cannot change for this data profile. */
+	embedding: KnowledgeEmbedding | null,
+	/**  The store was set up elsewhere with supplied vectors only, so it cannot index documents. */
+	needsEmbeddingModel: boolean,
+	/**  Passages are also queued for the attached Qdrant collection. */
+	remoteSync: boolean,
+	documents: KnowledgeDocument[],
+	passages: number,
 };
 
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
@@ -862,6 +919,8 @@ export type SettingsPatch = {
 	primeStallTimeoutSecs?: number | null,
 	primeRetries?: number | null,
 	primeSubagents?: boolean | null,
+	knowledgeBaseEnabled?: boolean | null,
+	knowledgeBaseResults?: number | null,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -871,7 +930,7 @@ export type SettingsPatch = {
 	expandedHeight?: number | null,
 };
 
-export type SettingsSection = "general" | "agent" | "providers" | "commands" | "graphics" | "data" | "about";
+export type SettingsSection = "general" | "agent" | "knowledge" | "providers" | "commands" | "graphics" | "data" | "about";
 
 export type SharedStateChanged = { kind: "settings"; revision: number; settings: AppSettings } | { kind: "providers" } | { kind: "history"; conversationId: string; deleted: boolean } | { kind: "unsaved" };
 

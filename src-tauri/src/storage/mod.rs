@@ -91,6 +91,7 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../../migrations/0018_coding_branch_states.sql"),
     },
     Migration { version: 19, name: "primary_prime", sql: include_str!("../../migrations/0019_primary_prime.sql") },
+    Migration { version: 20, name: "knowledge_base", sql: include_str!("../../migrations/0020_knowledge_base.sql") },
 ];
 
 pub fn now_ms() -> i64 {

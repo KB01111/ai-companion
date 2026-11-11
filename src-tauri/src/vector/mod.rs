@@ -1,5 +1,6 @@
 //! Offline-first vectors: SQLite durability, LanceDB search and optional Qdrant Cloud sync.
 pub mod embed;
+pub mod knowledge;
 pub mod local;
 pub(crate) mod memory;
 mod outbox;

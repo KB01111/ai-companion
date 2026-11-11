@@ -6,6 +6,7 @@ import { InfoIcon as Info } from "@phosphor-icons/react/dist/csr/Info";
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
+import { BooksIcon as Books } from "@phosphor-icons/react/dist/csr/Books";
 import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -22,6 +23,7 @@ import { AboutSettings } from "./AboutSettings";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { DataSettings } from "./DataSettings";
 import { GeneralSettings } from "./GeneralSettings";
+import { KnowledgeSettings } from "./KnowledgeSettings";
 import { ProviderSettings } from "./ProviderSettings";
 import { SandboxSettings } from "./SandboxSettings";
 import { CapabilitySettings } from "./CapabilitySettings";
@@ -40,6 +42,12 @@ const sections = [
     label: "Agent",
     icon: Cpu,
     description: "Tune Prime, the runtime that drives your assistant.",
+  },
+  {
+    id: "knowledge",
+    label: "Knowledge",
+    icon: Books,
+    description: "Give your assistant your own notes and documents to look things up in.",
   },
   {
     id: "providers",
@@ -169,6 +177,9 @@ export function SettingsDialog() {
             </TabsContent>
             <TabsContent value="agent">
               <AgentSettings />
+            </TabsContent>
+            <TabsContent value="knowledge">
+              <KnowledgeSettings />
             </TabsContent>
             <TabsContent value="providers">
               <ProviderSettings />

@@ -84,7 +84,7 @@ describe("presentation", () => {
 
 describe("isSettingsSection", () => {
   it("accepts only the dialog's real sections, so a model cannot open a section that does not exist", () => {
-    for (const s of ["general", "providers", "commands", "graphics", "about"])
+    for (const s of ["general", "knowledge", "providers", "commands", "graphics", "about"])
       expect(isSettingsSection(s)).toBe(true);
     for (const s of ["admin", "", undefined, null, 3]) expect(isSettingsSection(s)).toBe(false);
   });

@@ -47,6 +47,8 @@ const MAX_MAX_FPS: u16 = 1000;
 pub const PRIME_STEPS: std::ops::RangeInclusive<u8> = 4..=24;
 pub const PRIME_STALL_SECS: std::ops::RangeInclusive<u16> = 30..=600;
 pub const PRIME_RETRIES: std::ops::RangeInclusive<u8> = 0..=4;
+/// Passages a knowledge search may return; the upper bound is the store's own limit.
+pub const KNOWLEDGE_RESULTS: std::ops::RangeInclusive<u8> = 1..=10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
@@ -124,6 +126,10 @@ pub struct AppSettings {
     pub prime_retries: u8,
     /// Whether a run may delegate to bounded child agents. They never receive wider authority.
     pub prime_subagents: bool,
+    /// Whether Personal chats may search the knowledge base. Off until the user opts in.
+    pub knowledge_base_enabled: bool,
+    /// Passages one knowledge search returns to the model.
+    pub knowledge_base_results: u8,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -159,6 +165,8 @@ impl Default for AppSettings {
             prime_stall_timeout_secs: 120,
             prime_retries: 2,
             prime_subagents: true,
+            knowledge_base_enabled: false,
+            knowledge_base_results: 4,
             last_conversation_id: None,
             last_main_conversation_id: None,
             last_companion_conversation_id: None,
@@ -196,6 +204,8 @@ pub struct SettingsPatch {
     pub prime_stall_timeout_secs: Option<u16>,
     pub prime_retries: Option<u8>,
     pub prime_subagents: Option<bool>,
+    pub knowledge_base_enabled: Option<bool>,
+    pub knowledge_base_results: Option<u8>,
     pub last_conversation_id: Option<String>,
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
@@ -290,6 +300,15 @@ impl AppSettings {
         if let Some(v) = patch.prime_subagents {
             self.prime_subagents = v;
         }
+        if let Some(v) = patch.knowledge_base_enabled {
+            self.knowledge_base_enabled = v;
+        }
+        if let Some(v) = patch.knowledge_base_results {
+            if !KNOWLEDGE_RESULTS.contains(&v) {
+                return Err(AppError::InvalidInput("knowledge results must be between 1 and 10".into()));
+            }
+            self.knowledge_base_results = v;
+        }
         if let Some(v) = patch.last_conversation_id {
             self.last_conversation_id = Some(v).filter(|v| !v.is_empty() && !v.starts_with("temporary-"));
         }
@@ -358,6 +377,24 @@ fn web_search_defaults_on_and_can_be_disabled() {
     // Settings saved before these fields existed load with the new defaults.
     let old: AppSettings = serde_json::from_value(serde_json::json!({"theme":"light"})).unwrap();
     assert!(old.web_search_enabled);
+}
+
+#[cfg(test)]
+#[test]
+fn knowledge_base_is_opt_in_and_its_result_count_is_bounded() {
+    let mut s = AppSettings::default();
+    assert!(!s.knowledge_base_enabled);
+    assert_eq!(u32::from(*KNOWLEDGE_RESULTS.end()), crate::vector::knowledge::MAX_RESULTS);
+    s.apply(SettingsPatch {
+        knowledge_base_enabled: Some(true),
+        knowledge_base_results: Some(10),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(s.knowledge_base_enabled && s.knowledge_base_results == 10);
+    for bad in [0, 11] {
+        assert!(s.apply(SettingsPatch { knowledge_base_results: Some(bad), ..Default::default() }).is_err());
+    }
 }
 
 type CommittedSettings = Arc<dyn Fn(u64, AppSettings) + Send + Sync>;

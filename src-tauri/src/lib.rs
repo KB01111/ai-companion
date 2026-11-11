@@ -91,7 +91,7 @@ use crate::{
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
         analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
-        conversations::*, data::*, integrations::*, media::*, providers::*, research::*, vector::*,
+        conversations::*, data::*, integrations::*, knowledge::*, media::*, providers::*, research::*, vector::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
@@ -99,6 +99,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             vector_search,
             vector_delete,
             vector_sync_status,
+            knowledge_state,
+            knowledge_configure,
+            knowledge_add_note,
+            knowledge_add_file,
+            knowledge_remove,
+            knowledge_search,
             automation_state,
             automation_windows,
             automation_control,
@@ -411,12 +417,26 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         Arc::new(move || settings.get().web_search_enabled)
     };
 
+    // Offered only in Personal chats, and only while the user has switched the knowledge base on.
+    let vectors = Arc::new(vector::VectorStore::new(db.clone(), data_dir.join("vectors"), secrets.clone()));
+    let knowledge_tool = agent::tools::knowledge::KnowledgeSearch::new(vectors.clone(), {
+        let settings = settings.clone();
+        Arc::new(move || {
+            let s = settings.get();
+            agent::tools::knowledge::KnowledgePrefs {
+                enabled: s.knowledge_base_enabled,
+                results: s.knowledge_base_results,
+            }
+        })
+    });
+
     let runtime = AgentRuntime::new(
         db.clone(),
         secrets.clone(),
         Arc::new(
             ToolRegistry::builtin()
                 .with(Arc::new(sandbox_tool))
+                .with(Arc::new(knowledge_tool))
                 .with(Arc::new(
                     agent::tools::research::ResearchTool::new(false, secrets.clone()).gated(web_search_gate.clone()),
                 ))
@@ -449,7 +469,6 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));
     let shortcuts = Arc::new(ShortcutManager::new(&current.shortcut));
 
-    let vectors = Arc::new(vector::VectorStore::new(db.clone(), data_dir.join("vectors"), secrets.clone()));
     runtime.set_vector_store(vectors.clone())?;
     vectors.start();
     app.manage(vectors);

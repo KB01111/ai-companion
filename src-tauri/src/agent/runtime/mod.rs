@@ -2593,8 +2593,17 @@ impl RunTask {
                 self.shared.user_id.clone(),
             )));
         }
+        // The knowledge base belongs to saved Personal chats; a coding or temporary chat never sees it.
+        let personal = !self.shared.conversation_id.starts_with("temporary-")
+            && self
+                .shared
+                .db
+                .with(|conn| crate::storage::agent_profiles::conversation_profile(conn, &self.shared.conversation_id))
+                .is_ok_and(|profile| profile == crate::storage::agent_profiles::AgentProfileId::Personal);
         tools.retain(|tool| {
-            tool.available() && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.name()))
+            (personal || tool.name() != super::tools::knowledge::NAME)
+                && tool.available()
+                && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.name()))
         });
         tools
     }

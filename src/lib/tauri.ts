@@ -55,6 +55,13 @@ export const api = {
     conversationId: string,
     action: Parameters<typeof commands.automationPreview>[1],
   ) => unwrap(commands.automationPreview(conversationId, action)),
+  knowledgeState: () => unwrap(commands.knowledgeState()),
+  knowledgeConfigure: (setup: Parameters<typeof commands.knowledgeConfigure>[0]) =>
+    unwrap(commands.knowledgeConfigure(setup)),
+  knowledgeAddNote: (title: string, text: string) => unwrap(commands.knowledgeAddNote(title, text)),
+  knowledgeAddFile: () => unwrap(commands.knowledgeAddFile()),
+  knowledgeRemove: (id: string) => unwrap(commands.knowledgeRemove(id)),
+  knowledgeSearch: (query: string) => unwrap(commands.knowledgeSearch(query)),
   integrationState: () => unwrap(commands.integrationState()),
   integrationAction: (action: Parameters<typeof commands.integrationAction>[0]) =>
     unwrap(commands.integrationAction(action)),

@@ -155,6 +155,23 @@ impl LocalStore {
         Ok(hits)
     }
 
+    /// Nearest records whose source label starts with a fixed, code-owned prefix. The label is
+    /// only a prefilter: callers still confirm membership against SQLite before using a hit.
+    pub(crate) async fn search_labelled(
+        &self,
+        vector: &[f32],
+        limit: u32,
+        prefix: &'static str,
+    ) -> AppResult<Vec<SearchHit>> {
+        if !(1..=100).contains(&limit)
+            || prefix.is_empty()
+            || !prefix.bytes().all(|b| b.is_ascii_lowercase() || b == b'-' || b == b':')
+        {
+            return Err(AppError::InvalidInput("Labelled vector search requires a bounded limit and label.".into()));
+        }
+        self.search_filtered(vector, limit, Some(format!("source LIKE '{prefix}%'"))).await
+    }
+
     pub(crate) async fn search_scoped(
         &self,
         vector: &[f32],

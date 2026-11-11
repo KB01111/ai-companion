@@ -87,7 +87,16 @@ export function createInterfaceRegistry(
       "Open Settings, optionally at a section.",
       z.strictObject({
         section: z
-          .enum(["general", "agent", "providers", "commands", "graphics", "data", "about"])
+          .enum([
+            "general",
+            "agent",
+            "knowledge",
+            "providers",
+            "commands",
+            "graphics",
+            "data",
+            "about",
+          ])
           .optional(),
       }),
       ({ section }) => {

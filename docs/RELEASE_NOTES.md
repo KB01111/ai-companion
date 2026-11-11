@@ -1,5 +1,6 @@
 # Helios AI — unreleased integration update
 
+- New **Settings → Knowledge**: choose an embedding model, add files or notes to a local vector index, and let Prime search them in Personal chats. Off until switched on. See [knowledge base](knowledge-base.md).
 - Signed identity-enabled installers register Helios AI in Windows' Copilot-key picker. Windows retains control of the user's selected app.
 - Normal builds enable in-app checks and confirmed installation of signature-verified updates from Settings → About. Release files must be published separately before downloads are available.
 - The animated background now follows the theme: its colours come from the active accent, and it leans toward the pointer. A new transparent GPU overlay (Settings → Appearance → Interface effects) adds a glowing edge to the message box and running tool cards, an approval pulse, and a live orb while the assistant works. A still or CSS version is shown when WebGPU or the setting is off.

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-knowledge-add-file"
+description = "Enables the knowledge_add_file command without any pre-configured scope."
+commands.allow = ["knowledge_add_file"]
+
+[[permission]]
+identifier = "deny-knowledge-add-file"
+description = "Denies the knowledge_add_file command without any pre-configured scope."
+commands.deny = ["knowledge_add_file"]
