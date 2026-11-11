@@ -194,21 +194,40 @@ fn hash(preview: &PluginPreview, payload: &Payload) -> String {
     hex::encode(Sha256::digest(serde_json::to_vec(&(p, payload)).unwrap_or_default()))
 }
 
-fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, payload: &mut Payload) {
-    let manifest_paths: Vec<String> = [".claude-plugin/plugin.json", "plugin.json", ".codex-plugin/plugin.json"]
+/// Everything one plugin's analysis needs to look at.
+struct Plugin<'a> {
+    a: &'a Archive,
+    entry: &'a Value,
+    manifest: Option<Value>,
+    root: &'a str,
+}
+impl Plugin<'_> {
+    fn text(&self, path: &str) -> Option<String> {
+        self.a.files.get(path).and_then(|b| String::from_utf8(b.clone()).ok())
+    }
+    fn names_under(&self, prefix: &str) -> Vec<&String> {
+        let full = format!("{}{prefix}", self.root);
+        self.a.names.iter().filter(|n| n.starts_with(&full)).collect()
+    }
+}
+
+fn read_manifest(a: &Archive, root: &str, p: &mut PluginPreview) -> Option<Value> {
+    let paths: Vec<String> = [".claude-plugin/plugin.json", "plugin.json", ".codex-plugin/plugin.json"]
         .iter()
         .map(|m| format!("{root}{m}"))
         .collect();
-    let manifest: Option<Value> = match first_text(a, &manifest_paths) {
-        Some((path, text)) => match serde_json::from_str(&text) {
-            Ok(v) => Some(v),
-            Err(_) => {
-                p.warnings.push(format!("{path} is not valid JSON; the marketplace entry's metadata is used instead."));
-                None
-            }
-        },
-        None => None,
-    };
+    let (path, text) = first_text(a, &paths)?;
+    match serde_json::from_str(&text) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            p.warnings.push(format!("{path} is not valid JSON; the marketplace entry's metadata is used instead."));
+            None
+        }
+    }
+}
+
+fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, payload: &mut Payload) {
+    let manifest = read_manifest(a, root, p);
     if let Some(m) = &manifest {
         if let Some(v) = m["version"].as_str() {
             p.version = Some(line(v, 40));
@@ -217,34 +236,55 @@ fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, 
             p.description = Some(line(d, 500));
         }
     }
-    let under = |prefix: &str| -> Vec<&String> {
-        let full = format!("{root}{prefix}");
-        a.names.iter().filter(|n| n.starts_with(&full)).collect()
-    };
-
-    // Skills.
-    let skills_dir = format!("{root}skills/");
-    let mut dirs: BTreeMap<String, usize> = BTreeMap::new();
-    let mut skill_files: Vec<String> = vec![];
-    for n in a.names.iter().filter(|n| n.starts_with(&skills_dir)) {
-        let rest = &n[skills_dir.len()..];
-        let Some((dir, file)) = rest.split_once('/') else { continue };
-        if file == "SKILL.md" {
-            skill_files.push(dir.to_string());
-        }
-        *dirs.entry(dir.to_string()).or_default() += 1;
+    let plugin = Plugin { a, entry, manifest, root };
+    collect_skills(&plugin, p, payload);
+    collect_commands(&plugin, p, payload);
+    collect_mcp(&plugin, p, payload);
+    report_unsupported(&plugin, p);
+    if p.components.is_empty() {
+        p.warnings.push("No importable components were found in this plugin.".into());
     }
-    skill_files.sort();
+}
+
+fn first_body_line(body: &str) -> String {
+    body.lines().find(|l| !l.trim().is_empty()).map(|l| line(l, 200)).unwrap_or_default()
+}
+
+fn skill_skip_reason(body: &str, installed: usize, duplicate: bool) -> Option<String> {
+    if body.is_empty() {
+        Some("The skill has no instruction text.".to_string())
+    } else if body.len() > MAX_SKILL_BYTES {
+        Some(format!("The skill text is over {} KiB.", MAX_SKILL_BYTES / 1024))
+    } else if installed >= MAX_SKILLS {
+        Some(format!("A plugin may install at most {MAX_SKILLS} skills."))
+    } else if duplicate {
+        Some("Another skill in this plugin has the same name.".to_string())
+    } else {
+        None
+    }
+}
+
+fn collect_skills(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
+    let skills_dir = format!("{}skills/", plugin.root);
+    let mut files_per_dir: BTreeMap<String, usize> = BTreeMap::new();
+    let mut with_skill_file: Vec<String> = vec![];
+    for n in plugin.a.names.iter().filter(|n| n.starts_with(&skills_dir)) {
+        let Some((dir, file)) = n[skills_dir.len()..].split_once('/') else { continue };
+        if file == "SKILL.md" {
+            with_skill_file.push(dir.to_string());
+        }
+        *files_per_dir.entry(dir.to_string()).or_default() += 1;
+    }
+    with_skill_file.sort();
     let mut seen = std::collections::HashSet::new();
-    for dir in &skill_files {
-        let path = format!("{skills_dir}{dir}/SKILL.md");
-        let bundled = dirs.get(dir).copied().unwrap_or(1).saturating_sub(1);
+    for dir in &with_skill_file {
+        let bundled = files_per_dir.get(dir).copied().unwrap_or(1).saturating_sub(1);
         let note = if bundled > 0 {
             format!(" {bundled} bundled file(s) (scripts or references) are not installed.")
         } else {
             String::new()
         };
-        let Some(text) = a.files.get(&path).and_then(|b| String::from_utf8(b.clone()).ok()) else {
+        let Some(text) = plugin.text(&format!("{skills_dir}{dir}/SKILL.md")) else {
             p.components.push(comp(
                 ComponentKind::Skill,
                 dir.clone(),
@@ -254,101 +294,90 @@ fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, 
             continue;
         };
         let (fm, body) = frontmatter(&text);
-        let skill_name = fm.get("name").map(|n| line(n, 64)).filter(|n| !n.is_empty()).unwrap_or_else(|| line(dir, 64));
-        let description =
-            fm.get("description").map(|d| line(d, 500)).filter(|d| !d.is_empty()).unwrap_or_else(|| {
-                body.lines().find(|l| !l.trim().is_empty()).map(|l| line(l, 200)).unwrap_or_default()
-            });
-        let skip = if body.is_empty() {
-            Some("The skill has no instruction text.".to_string())
-        } else if body.len() > MAX_SKILL_BYTES {
-            Some(format!("The skill text is over {} KiB.", MAX_SKILL_BYTES / 1024))
-        } else if payload.skills.len() >= MAX_SKILLS {
-            Some(format!("A plugin may install at most {MAX_SKILLS} skills."))
-        } else if !seen.insert(skill_name.clone()) {
-            Some("Another skill in this plugin has the same name.".to_string())
-        } else {
-            None
-        };
-        match skip {
-            Some(reason) => p.components.push(comp(
-                ComponentKind::Skill,
-                skill_name,
-                ComponentStatus::Skipped,
-                format!("{reason}{note}"),
-            )),
+        let name = fm.get("name").map(|n| line(n, 64)).filter(|n| !n.is_empty()).unwrap_or_else(|| line(dir, 64));
+        let description = fm
+            .get("description")
+            .map(|d| line(d, 500))
+            .filter(|d| !d.is_empty())
+            .unwrap_or_else(|| first_body_line(&body));
+        let duplicate = !seen.insert(name.clone());
+        match skill_skip_reason(&body, payload.skills.len(), duplicate) {
+            Some(reason) => {
+                p.components.push(comp(ComponentKind::Skill, name, ComponentStatus::Skipped, format!("{reason}{note}")))
+            }
             None => {
-                p.components.push(comp(
-                    ComponentKind::Skill,
-                    skill_name.clone(),
-                    ComponentStatus::Installs,
-                    format!(
-                        "{} characters of instruction text, offered to the model as untrusted reference text.{note}",
-                        body.chars().count()
-                    ),
-                ));
-                payload.skills.push(SkillDef { name: skill_name, description, body });
+                let detail = format!(
+                    "{} characters of instruction text, offered to the model as untrusted reference text.{note}",
+                    body.chars().count()
+                );
+                p.components.push(comp(ComponentKind::Skill, name.clone(), ComponentStatus::Installs, detail));
+                payload.skills.push(SkillDef { name, description, body });
             }
         }
     }
+}
 
-    // Slash commands become prompt presets.
-    let commands_dir = format!("{root}commands/");
+fn command_skip_reason(body: &str, installed: usize, duplicate: bool) -> Option<String> {
+    if body.is_empty() {
+        Some("The command has no prompt text.".to_string())
+    } else if body.contains("!`") {
+        Some("It runs shell commands (!`…`) when invoked. Helios never runs plugin shell commands.".to_string())
+    } else if body.len() > MAX_PRESET_BYTES {
+        Some(format!("The prompt is over {} KiB.", MAX_PRESET_BYTES / 1024))
+    } else if installed >= MAX_COMMANDS {
+        Some(format!("A plugin may install at most {MAX_COMMANDS} commands."))
+    } else if duplicate {
+        Some("Another command has the same name.".to_string())
+    } else {
+        None
+    }
+}
+
+/// Slash commands become prompt presets.
+fn collect_commands(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
+    let commands_dir = format!("{}commands/", plugin.root);
     let mut commands: Vec<&String> =
-        a.names.iter().filter(|n| n.starts_with(&commands_dir) && n.ends_with(".md")).collect();
+        plugin.names_under("commands/").into_iter().filter(|n| n.ends_with(".md")).collect();
     commands.sort();
     let mut seen = std::collections::HashSet::new();
     for path in commands {
-        let cname = path[commands_dir.len()..path.len() - 3].replace('/', ":");
-        let cname = line(&cname, 80);
-        let Some(text) = a.files.get(path).and_then(|b| String::from_utf8(b.clone()).ok()) else {
+        let name = line(&path[commands_dir.len()..path.len() - 3].replace('/', ":"), 80);
+        let Some(text) = plugin.text(path) else {
             p.components.push(comp(
                 ComponentKind::Command,
-                cname,
+                name,
                 ComponentStatus::Skipped,
                 "The file is too large (over 256 KiB) or not UTF-8 text.",
             ));
             continue;
         };
         let (fm, body) = frontmatter(&text);
-        let skip = if body.is_empty() {
-            Some("The command has no prompt text.".to_string())
-        } else if body.contains("!`") {
-            Some("It runs shell commands (!`…`) when invoked. Helios never runs plugin shell commands.".to_string())
-        } else if body.len() > MAX_PRESET_BYTES {
-            Some(format!("The prompt is over {} KiB.", MAX_PRESET_BYTES / 1024))
-        } else if payload.presets.len() >= MAX_COMMANDS {
-            Some(format!("A plugin may install at most {MAX_COMMANDS} commands."))
-        } else if !seen.insert(cname.clone()) {
-            Some("Another command has the same name.".to_string())
-        } else {
-            None
-        };
-        match skip {
-            Some(reason) => p.components.push(comp(ComponentKind::Command, cname, ComponentStatus::Skipped, reason)),
-            None => {
-                let mut detail = format!("Becomes an editable prompt preset ({} characters).", body.chars().count());
-                if fm.contains_key("allowed-tools") {
-                    detail.push_str(" Its allowed-tools list is ignored: Helios approvals apply.");
-                }
-                p.components.push(comp(ComponentKind::Command, cname.clone(), ComponentStatus::Installs, detail));
-                payload.presets.push(PresetDef {
-                    description: fm.get("description").map(|d| line(d, 300)).filter(|d| !d.is_empty()).unwrap_or_else(
-                        || body.lines().find(|l| !l.trim().is_empty()).map(|l| line(l, 200)).unwrap_or_default(),
-                    ),
-                    argument_hint: fm.get("argument-hint").map(|h| line(h, 120)).filter(|h| !h.is_empty()),
-                    name: cname,
-                    body,
-                });
-            }
+        let duplicate = !seen.insert(name.clone());
+        if let Some(reason) = command_skip_reason(&body, payload.presets.len(), duplicate) {
+            p.components.push(comp(ComponentKind::Command, name, ComponentStatus::Skipped, reason));
+            continue;
         }
+        let mut detail = format!("Becomes an editable prompt preset ({} characters).", body.chars().count());
+        if fm.contains_key("allowed-tools") {
+            detail.push_str(" Its allowed-tools list is ignored: Helios approvals apply.");
+        }
+        p.components.push(comp(ComponentKind::Command, name.clone(), ComponentStatus::Installs, detail));
+        payload.presets.push(PresetDef {
+            description: fm
+                .get("description")
+                .map(|d| line(d, 300))
+                .filter(|d| !d.is_empty())
+                .unwrap_or_else(|| first_body_line(&body)),
+            argument_hint: fm.get("argument-hint").map(|h| line(h, 120)).filter(|h| !h.is_empty()),
+            name,
+            body,
+        });
     }
+}
 
-    // MCP servers.
-    analyze_mcp(a, entry, manifest.as_ref(), root, p, payload);
-
-    // Agents.
-    let mut agents: Vec<&String> = under("agents/").into_iter().filter(|n| n.ends_with(".md")).collect();
+/// Agents, hooks, bundled programs and other parts Helios never installs.
+fn report_unsupported(plugin: &Plugin, p: &mut PluginPreview) {
+    let mut agents: Vec<&String> = plugin.names_under("agents/").into_iter().filter(|n| n.ends_with(".md")).collect();
     agents.sort();
     list_skipped(
         p,
@@ -356,36 +385,10 @@ fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, 
         agents.iter().map(|n| n.rsplit('/').next().unwrap_or(n).trim_end_matches(".md").to_string()).collect(),
         "Agent definitions are not supported: Helios cannot run third-party agent definitions safely.",
     );
-
-    // Hooks.
-    let declares_hooks =
-        manifest.as_ref().is_some_and(|m| !m["hooks"].is_null() || !m["extensions"]["com.openai"]["hooks"].is_null())
-            || !entry["hooks"].is_null()
-            || !under("hooks/").is_empty();
-    if declares_hooks {
+    if declares_hooks(plugin) {
         p.components.push(comp(ComponentKind::Hook, "hooks", ComponentStatus::Skipped, "Hooks run arbitrary shell commands on your machine. Helios has no safe equivalent, so they are never installed."));
     }
-
-    // Bundled executables and scripts.
-    let exe_ext = [
-        "exe", "dll", "sh", "bash", "ps1", "bat", "cmd", "py", "js", "mjs", "cjs", "ts", "rb", "jar", "so", "dylib",
-        "wasm",
-    ];
-    let mut scripts: Vec<String> = vec![];
-    for n in a.names.iter().filter(|n| n.starts_with(root)) {
-        let rel = &n[root.len()..];
-        if ["skills/", "commands/", "agents/", "hooks/", ".claude-plugin/", ".codex-plugin/", "node_modules/"]
-            .iter()
-            .any(|d| rel.starts_with(d))
-        {
-            continue;
-        }
-        let ext = rel.rsplit('.').next().unwrap_or("");
-        let top_level = !rel.contains('/');
-        if rel.starts_with("bin/") || rel.starts_with("scripts/") || (top_level && exe_ext.contains(&ext)) {
-            scripts.push(rel.to_string());
-        }
-    }
+    let mut scripts = bundled_scripts(plugin);
     if !scripts.is_empty() {
         scripts.sort();
         let shown: Vec<_> = scripts.iter().take(5).cloned().collect();
@@ -397,13 +400,41 @@ fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, 
         ));
     }
     for (file, what) in [(".app.json", "Codex app connections"), (".lsp.json", "Language servers")] {
-        if a.names.iter().any(|n| *n == format!("{root}{file}")) {
+        let path = format!("{}{file}", plugin.root);
+        if plugin.a.names.contains(&path) {
             p.components.push(comp(ComponentKind::Other, what, ComponentStatus::Skipped, "Not supported by Helios."));
         }
     }
-    if p.components.is_empty() {
-        p.warnings.push("No importable components were found in this plugin.".into());
+}
+
+fn declares_hooks(plugin: &Plugin) -> bool {
+    let in_manifest = plugin
+        .manifest
+        .as_ref()
+        .is_some_and(|m| !m["hooks"].is_null() || !m["extensions"]["com.openai"]["hooks"].is_null());
+    in_manifest || !plugin.entry["hooks"].is_null() || !plugin.names_under("hooks/").is_empty()
+}
+
+fn bundled_scripts(plugin: &Plugin) -> Vec<String> {
+    const EXECUTABLE_EXTENSIONS: [&str; 17] = [
+        "exe", "dll", "sh", "bash", "ps1", "bat", "cmd", "py", "js", "mjs", "cjs", "ts", "rb", "jar", "so", "dylib",
+        "wasm",
+    ];
+    const OWNED_DIRS: [&str; 7] =
+        ["skills/", "commands/", "agents/", "hooks/", ".claude-plugin/", ".codex-plugin/", "node_modules/"];
+    let mut scripts = vec![];
+    for n in plugin.a.names.iter().filter(|n| n.starts_with(plugin.root)) {
+        let rel = &n[plugin.root.len()..];
+        if OWNED_DIRS.iter().any(|d| rel.starts_with(d)) {
+            continue;
+        }
+        let top_level_program =
+            !rel.contains('/') && EXECUTABLE_EXTENSIONS.contains(&rel.rsplit('.').next().unwrap_or(""));
+        if rel.starts_with("bin/") || rel.starts_with("scripts/") || top_level_program {
+            scripts.push(rel.to_string());
+        }
     }
+    scripts
 }
 
 fn list_skipped(p: &mut PluginPreview, kind: ComponentKind, names: Vec<String>, reason: &str) {
@@ -420,14 +451,8 @@ fn list_skipped(p: &mut PluginPreview, kind: ComponentKind, names: Vec<String>, 
     }
 }
 
-fn analyze_mcp(
-    a: &Archive,
-    entry: &Value,
-    manifest: Option<&Value>,
-    root: &str,
-    p: &mut PluginPreview,
-    payload: &mut Payload,
-) {
+/// Server definitions from `.mcp.json`, `mcp.json`, and inline `mcpServers` (first definition of a name wins).
+fn declared_servers(plugin: &Plugin, p: &mut PluginPreview) -> Vec<(String, Value)> {
     let mut servers: Vec<(String, Value)> = vec![];
     let mut collect = |v: &Value| {
         for (n, c) in server_map(v) {
@@ -437,19 +462,19 @@ fn analyze_mcp(
         }
     };
     for f in [".mcp.json", "mcp.json"] {
-        if let Some(b) = a.files.get(&format!("{root}{f}")) {
+        if let Some(b) = plugin.a.files.get(&format!("{}{f}", plugin.root)) {
             match serde_json::from_slice::<Value>(b) {
                 Ok(v) => collect(&v),
                 Err(_) => p.warnings.push(format!("{f} is not valid JSON.")),
             }
         }
     }
-    for holder in [manifest, Some(entry)].into_iter().flatten() {
+    for holder in [plugin.manifest.as_ref(), Some(plugin.entry)].into_iter().flatten() {
         match &holder["mcpServers"] {
             Value::Object(_) => collect(&holder["mcpServers"]),
             Value::String(path) => {
-                let file = path.trim_start_matches("./");
-                match a.files.get(&format!("{root}{file}")).and_then(|b| serde_json::from_slice::<Value>(b).ok()) {
+                let file = format!("{}{}", plugin.root, path.trim_start_matches("./"));
+                match plugin.a.files.get(&file).and_then(|b| serde_json::from_slice::<Value>(b).ok()) {
                     Some(v) => collect(&v),
                     None => p.warnings.push(format!(
                         "The MCP configuration file {} could not be read; only .mcp.json and mcp.json are supported.",
@@ -460,18 +485,18 @@ fn analyze_mcp(
             _ => {}
         }
     }
-    for (i, (name, cfg)) in servers.into_iter().enumerate() {
+    servers
+}
+
+fn collect_mcp(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
+    for (i, (name, cfg)) in declared_servers(plugin, p).into_iter().enumerate() {
         let label = line(&name, 60);
-        if i >= MAX_SERVERS {
-            p.components.push(comp(
-                ComponentKind::McpServer,
-                label,
-                ComponentStatus::Skipped,
-                format!("A plugin may install at most {MAX_SERVERS} MCP servers."),
-            ));
-            continue;
-        }
-        match server_def(&name, &cfg) {
+        let result = if i >= MAX_SERVERS {
+            Err(format!("A plugin may install at most {MAX_SERVERS} MCP servers."))
+        } else {
+            server_def(&name, &cfg)
+        };
+        match result {
             Ok((def, detail)) => {
                 p.components.push(comp(ComponentKind::McpServer, label, ComponentStatus::Installs, detail));
                 payload.servers.push(def);
@@ -482,9 +507,8 @@ fn analyze_mcp(
 }
 
 fn server_map(v: &Value) -> Vec<(String, Value)> {
-    let obj = match v.get("mcpServers").and_then(Value::as_object).or_else(|| v.as_object()) {
-        Some(o) => o,
-        None => return vec![],
+    let Some(obj) = v.get("mcpServers").and_then(Value::as_object).or_else(|| v.as_object()) else {
+        return vec![];
     };
     obj.iter().filter(|(_, c)| c.is_object()).map(|(n, c)| (n.clone(), c.clone())).collect()
 }
@@ -499,41 +523,29 @@ fn private_host(host: &str) -> bool {
             ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
         }
         Ok(std::net::IpAddr::V6(ip)) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || (ip.segments()[0] & 0xfe00) == 0xfc00
-                || (ip.segments()[0] & 0xffc0) == 0xfe80
+            let first = ip.segments()[0];
+            ip.is_loopback() || ip.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
         Err(_) => false,
     }
 }
 
-pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String> {
-    let declared = cfg["type"].as_str().map(|t| t.to_ascii_lowercase());
-    let kind =
-        declared.clone().unwrap_or_else(|| if cfg["command"].is_string() { "stdio".into() } else { "http".into() });
-    match kind.as_str() {
-        "stdio" => {
-            let cmd = cfg["command"].as_str().unwrap_or("").to_ascii_lowercase();
-            let launcher =
-                ["npx", "uvx", "bunx", "pnpm", "yarn", "npm", "pipx", "deno", "node", "python", "python3", "uv"];
-            let base = cmd
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or("")
-                .trim_end_matches(".cmd")
-                .trim_end_matches(".exe")
-                .to_string();
-            return Err(if launcher.contains(&base.as_str()) {
-                format!("Launches a local program through `{base}` at run time. Helios only runs a trusted absolute executable you choose yourself, so package-launched servers are not installed.")
-            } else {
-                "Runs a local program. Plugins cannot ship executables safely; Helios only runs a trusted absolute executable you choose yourself.".to_string()
-            });
-        }
-        "sse" => return Err("Uses the legacy SSE transport. Helios supports streamable HTTP servers only.".into()),
-        "http" | "streamable-http" | "streamablehttp" | "streamable_http" => {}
-        other => return Err(format!("Unknown transport \"{}\".", line(other, 30))),
+/// Why a `type: stdio` server (or one with a `command`) cannot be installed.
+fn stdio_reason(cfg: &Value) -> String {
+    const LAUNCHERS: [&str; 12] =
+        ["npx", "uvx", "bunx", "pnpm", "yarn", "npm", "pipx", "deno", "node", "python", "python3", "uv"];
+    let cmd = cfg["command"].as_str().unwrap_or("").to_ascii_lowercase();
+    let base =
+        cmd.rsplit(['/', '\\']).next().unwrap_or("").trim_end_matches(".cmd").trim_end_matches(".exe").to_string();
+    if LAUNCHERS.contains(&base.as_str()) {
+        format!("Launches a local program through `{base}` at run time. Helios only runs a trusted absolute executable you choose yourself, so package-launched servers are not installed.")
+    } else {
+        "Runs a local program. Plugins cannot ship executables safely; Helios only runs a trusted absolute executable you choose yourself.".to_string()
     }
+}
+
+/// A usable remote endpoint: HTTPS, no credentials/query/fragment/placeholders, and not a local or private address.
+fn remote_endpoint(cfg: &Value) -> Result<url::Url, String> {
     let url = cfg["url"].as_str().ok_or("The server declares no url.")?.trim();
     if url.contains("${") || url.contains("{{") {
         return Err(
@@ -548,16 +560,25 @@ pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err("The URL has a query string or fragment, which Helios connectors do not allow.".into());
     }
-    let host = parsed.host_str().unwrap_or("").to_string();
-    if private_host(&host) {
+    if private_host(parsed.host_str().unwrap_or("")) {
         return Err("The URL points at a local or private network address. Plugins may not do that.".into());
     }
+    Ok(parsed)
+}
+
+fn custom_header_error(name: &str) -> String {
+    format!("Needs a custom header ({}) that Helios connectors cannot send.", line(name, 40))
+}
+
+/// The one credential header a connector will send (if any) and whether the server wants OAuth.
+/// Header values from the plugin are never read.
+fn auth_requirements(cfg: &Value) -> Result<(Option<String>, bool), String> {
     let mut header: Option<String> = None;
     let mut oauth = !cfg["oauth"].is_null();
     if let Some(h) = cfg["headers"].as_object() {
         let names: Vec<String> = h.keys().map(|k| k.to_ascii_lowercase()).collect();
         if let Some(other) = names.iter().find(|n| !HEADERS.contains(&n.as_str())) {
-            return Err(format!("Needs a custom header ({}) that Helios connectors cannot send.", line(other, 40)));
+            return Err(custom_header_error(other));
         }
         if names.len() > 1 {
             return Err("Needs several authentication headers; Helios connectors send one.".into());
@@ -570,23 +591,39 @@ pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String
         Some("api_key") => match auth["headerScheme"].as_str() {
             Some("bearer") => header = Some("authorization".into()),
             Some("custom_header") => {
-                let hn = auth["headerName"].as_str().unwrap_or("").to_ascii_lowercase();
-                if !HEADERS.contains(&hn.as_str()) {
-                    return Err(format!(
-                        "Needs a custom header ({}) that Helios connectors cannot send.",
-                        line(&hn, 40)
-                    ));
+                let name = auth["headerName"].as_str().unwrap_or("").to_ascii_lowercase();
+                if !HEADERS.contains(&name.as_str()) {
+                    return Err(custom_header_error(&name));
                 }
-                header = Some(hn);
+                header = Some(name);
             }
             _ => return Err("Uses an API-key scheme Helios connectors cannot send.".into()),
         },
         _ => {}
     }
+    Ok((header, oauth))
+}
+
+pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String> {
+    let kind = cfg["type"].as_str().map(str::to_ascii_lowercase).unwrap_or_else(|| {
+        if cfg["command"].is_string() {
+            "stdio".into()
+        } else {
+            "http".into()
+        }
+    });
+    match kind.as_str() {
+        "stdio" => return Err(stdio_reason(cfg)),
+        "sse" => return Err("Uses the legacy SSE transport. Helios supports streamable HTTP servers only.".into()),
+        "http" | "streamable-http" | "streamablehttp" | "streamable_http" => {}
+        other => return Err(format!("Unknown transport \"{}\".", line(other, 30))),
+    }
+    let endpoint = remote_endpoint(cfg)?;
+    let (mut header, oauth) = auth_requirements(cfg)?;
     let mut detail = format!(
         "Remote MCP server at {}{}. Tools are discovered disabled; every call needs your approval.",
-        host,
-        parsed.path().trim_end_matches('/')
+        endpoint.host_str().unwrap_or(""),
+        endpoint.path().trim_end_matches('/')
     );
     if oauth {
         detail.push_str(" It uses OAuth: set its issuer and client ID in MCP integrations before it can connect.");
@@ -596,7 +633,7 @@ pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String
             " It needs a credential for the {h} header; the plugin's own value is discarded and you enter it yourself."
         ));
     }
-    Ok((ServerDef { name: line(name, 60), endpoint: parsed.to_string(), header }, detail))
+    Ok((ServerDef { name: line(name, 60), endpoint: endpoint.to_string(), header }, detail))
 }
 
 #[cfg(test)]
