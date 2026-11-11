@@ -263,7 +263,9 @@ impl RunTask {
         };
         let family = children::Family::new(policy.clone());
         finalization.children_drained = false;
-        policy.children = Some(family.root(context.clone()));
+        if self.shared.config.subagents {
+            policy.children = Some(family.root(context.clone()));
+        }
         let owned = session::OwnedSession::create(policy, context.clone(), session, cache.namespace).await;
         let result = match owned {
             Err(error) => Err(error),
@@ -315,14 +317,14 @@ impl RunTask {
 
     fn prime_provider(&self, context: Arc<PrimeRunContext>) -> AppResult<(Arc<PrimeProvider>, u32)> {
         let budget_id = context.identity().budget_id.clone();
-        let execution_limit = u32::try_from(self.shared.inner.config.max_steps)
+        let execution_limit = u32::try_from(self.shared.config.max_steps)
             .ok()
             .filter(|limit| *limit > 0)
             .ok_or_else(|| AppError::InvalidInput("Prime requires a bounded, nonzero step limit.".into()))?;
         let max_calls = execution_limit.saturating_mul(2);
         let (capacity, _) = self.budget_capacity();
         let output = u64::from(self.settings.max_output_tokens.unwrap_or(1024));
-        let cfg = &self.shared.inner.config;
+        let cfg = &self.shared.config;
         let shared = self.shared.clone();
         let totals = Arc::new(Mutex::new(PrimeUsageTotals::default()));
         let provider = PrimeProvider::from_host_model(

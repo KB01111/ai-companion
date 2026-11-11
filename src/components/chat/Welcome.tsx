@@ -13,8 +13,8 @@ export function Welcome() {
   const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
   return (
-    <div className="animate-enter mx-auto flex w-full max-w-md flex-col items-center gap-4 px-3 py-10 text-center">
-      <LogoTile intro className="size-14 rounded-2xl shadow-soft" />
+    <div className="stagger mx-auto flex w-full max-w-md flex-col items-center gap-4 px-3 py-10 text-center">
+      <LogoTile intro interactive className="size-14 rounded-2xl shadow-soft" />
       <div>
         <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
           A little space to think

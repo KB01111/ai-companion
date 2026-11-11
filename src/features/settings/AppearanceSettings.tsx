@@ -1,9 +1,9 @@
 import type { Accent, Theme } from "@/bindings";
-import { Button } from "@/components/ui/button";
 import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
 import { Field } from "./Field";
 import { GraphicsSettings } from "./GraphicsSettings";
+import { Segmented } from "./Segmented";
 import { updateSettings, useSettings } from "./settings-store";
 const themes: readonly { value: Theme; label: string }[] = [
   { value: "dark", label: "Dark" },
@@ -23,28 +23,17 @@ export function AppearanceSettings() {
   return (
     <div>
       <Field id="theme" label="Theme">
-        <div
-          role="radiogroup"
-          aria-label="Theme"
-          className="inline-flex gap-1 rounded-xl border bg-card p-1"
-        >
-          {themes.map((item) => (
-            <Button
-              key={item.value}
-              role="radio"
-              aria-checked={theme === item.value}
-              variant={theme === item.value ? "secondary" : "ghost"}
-              size="sm"
-              onClick={() =>
-                void updateSettings({ theme: item.value }).catch((e: unknown) =>
-                  notify("error", errorMessage(e)),
-                )
-              }
-            >
-              {item.label}
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          label="Theme"
+          className="w-64"
+          options={themes}
+          value={theme}
+          onChange={(value) =>
+            void updateSettings({ theme: value }).catch((e: unknown) =>
+              notify("error", errorMessage(e)),
+            )
+          }
+        />
       </Field>
       <Field
         id="accent"
@@ -65,11 +54,11 @@ export function AppearanceSettings() {
                   notify("error", errorMessage(e)),
                 )
               }
-              className="focus-visible:ring-ring/60 flex items-center gap-2 rounded-xl border bg-card px-2.5 py-1.5 text-xs transition-colors outline-none focus-visible:ring-2 aria-checked:border-foreground/40 aria-checked:bg-secondary"
+              className="focus-visible:ring-ring/60 flex items-center gap-2 rounded-xl border bg-card px-2.5 py-1.5 text-xs transition-[background-color,border-color,transform] duration-200 outline-none focus-visible:ring-2 active:scale-[0.97] aria-checked:border-foreground/40 aria-checked:bg-secondary"
             >
               <span
                 aria-hidden
-                className="size-4 rounded-full"
+                className="size-4 rounded-full transition-transform duration-300 ease-(--ease-spring) [[aria-checked=true]>&]:scale-125"
                 style={{ background: `linear-gradient(135deg, ${item.swatch})` }}
               />
               {item.label}

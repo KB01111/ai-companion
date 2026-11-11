@@ -428,6 +428,21 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         RuntimeConfig::default(),
     );
 
+    // Prime's run limits follow Settings > Agent. Each run reads them once, when it starts.
+    runtime.set_run_tuning({
+        let settings = settings.clone();
+        Arc::new(move |config| {
+            let s = settings.get();
+            let (steps, stall, retries) = (settings::PRIME_STEPS, settings::PRIME_STALL_SECS, settings::PRIME_RETRIES);
+            config.max_steps = usize::from(s.prime_max_steps.clamp(*steps.start(), *steps.end()));
+            config.idle_timeout = std::time::Duration::from_secs(u64::from(
+                s.prime_stall_timeout_secs.clamp(*stall.start(), *stall.end()),
+            ));
+            config.max_retries = u32::from(s.prime_retries.clamp(*retries.start(), *retries.end()));
+            config.subagents = s.prime_subagents;
+        })
+    });
+
     let current = settings.get();
     #[cfg(all(windows, feature = "prime-runtime"))]
     runtime.configure_prime_installation(app.path().resource_dir()?.join("prime-runtime"))?;

@@ -97,6 +97,8 @@ use crate::{
 };
 
 pub type Observer = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
+/// Applies the user's current run limits to a copy of the base configuration when a run starts.
+pub type RunTuning = Arc<dyn Fn(&mut RuntimeConfig) + Send + Sync>;
 #[cfg(test)]
 use super::providers::{guard::GuardError, ProviderErrorKind};
 
@@ -110,6 +112,8 @@ pub struct RuntimeConfig {
     /// Retries for transient failures that occur before any output was produced.
     pub max_retries: u32,
     pub retry_base_delay: Duration,
+    /// Whether a Prime run may delegate to bounded child agents.
+    pub subagents: bool,
     /// Circuit breaker and rate limiter in front of each provider (tokio-prompt-orchestrator).
     pub guard: GuardConfig,
 }
@@ -251,6 +255,7 @@ mod cancellation_tests {
         let shared = RunShared {
             db: db.clone(),
             inner: rt.inner.clone(),
+            config: RuntimeConfig::default(),
             sink: Arc::new(super::super::events::VecSink::default()),
             run_id: "r1".into(),
             conversation_id: "c1".into(),
@@ -500,6 +505,7 @@ impl Default for RuntimeConfig {
             approval_ttl: Duration::from_secs(300),
             max_retries: 2,
             retry_base_delay: Duration::from_millis(800),
+            subagents: true,
             guard: GuardConfig::default(),
         }
     }
@@ -640,6 +646,7 @@ struct Inner {
     observer: Option<Observer>,
     guard: Arc<ProviderGuard>,
     config: RuntimeConfig,
+    tuning: Mutex<Option<RunTuning>>,
     runs: Mutex<HashMap<String, ActiveRun>>,
     pending: Mutex<HashMap<String, PendingSave>>,
     jobs: Mutex<HashMap<String, jobs::JobControl>>,
@@ -782,6 +789,12 @@ impl AgentRuntime {
         }
         Ok(ids)
     }
+    /// Lets settings adjust the limits of runs that start afterwards. A run keeps the limits it
+    /// started with, so its approvals and budgets never change underneath it.
+    pub fn set_run_tuning(&self, tuning: RunTuning) {
+        *self.inner.tuning.lock().unwrap() = Some(tuning);
+    }
+
     pub fn new(
         db: Db,
         secrets: Arc<dyn SecretStore>,
@@ -800,6 +813,7 @@ impl AgentRuntime {
                 observer,
                 guard,
                 config,
+                tuning: Mutex::new(None),
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
                 jobs: Mutex::new(HashMap::new()),
@@ -1675,6 +1689,11 @@ impl AgentRuntime {
         let workspace_access = self.workspace_access(&conversation.id);
         let workspace_generation = *workspace_access.read().await;
         let approval_policy = approval_policy::RunApprovalPolicy::review_each_action();
+        let mut run_config = inner.config.clone();
+        let tuning = inner.tuning.lock().unwrap().clone();
+        if let Some(tune) = tuning {
+            tune(&mut run_config);
+        }
         #[cfg(all(windows, feature = "prime-runtime"))]
         let approval_policy = match &driver {
             RunDriver::Prime(config) => approval_policy::RunApprovalPolicy::contained(
@@ -1684,7 +1703,7 @@ impl AgentRuntime {
                     "profileRevision":_profile_policy.revision,"branchId":config.branch_id,"workspaceId":config.workspace_id,
                     "privateCheckout":config.private_checkout,"scratch":config.scratch,
                     "tools":native.iter().filter(|name| assembly.tools.as_ref().is_none_or(|tools| tools.iter().any(|tool| tool == **name))).collect::<Vec<_>>(),
-                    "maximumActions":inner.config.max_steps,
+                    "maximumActions":run_config.max_steps,
                     "executionPolicy":"mxc-child-process-job-v1",
                     "pythonStatePolicy":"mxc-python-state-v1","maximumStateBytes":8388608,"maximumStateOperationsPerAction":2,
                 }),
@@ -1695,6 +1714,7 @@ impl AgentRuntime {
         let shared = Arc::new(RunShared {
             db: store.clone(),
             inner: inner.clone(),
+            config: run_config,
             sink,
             run_id: req.run_id,
             conversation_id: conversation.id.clone(),
@@ -1835,6 +1855,8 @@ impl From<BrokerError> for ToolExecutionError {
 struct RunShared {
     db: Db,
     inner: Arc<Inner>,
+    /// The limits this run started with; later settings changes apply to later runs only.
+    config: RuntimeConfig,
     sink: Arc<dyn EventSink>,
     run_id: String,
     conversation_id: String,

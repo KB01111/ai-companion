@@ -276,6 +276,14 @@ export type AppSettings = {
 	sandboxBackend?: SandboxBackendChoice,
 	/**  Whether the assistant may offer the web search and extract tools to the model. */
 	webSearchEnabled?: boolean,
+	/**  Model round-trips Prime may take in one run before it stops and reports an incomplete answer. */
+	primeMaxSteps?: number,
+	/**  Seconds a model stream may stay silent before the run is abandoned as stalled. */
+	primeStallTimeoutSecs?: number,
+	/**  Automatic retries for a transient provider failure that happened before any output. */
+	primeRetries?: number,
+	/**  Whether a run may delegate to bounded child agents. They never receive wider authority. */
+	primeSubagents?: boolean,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
@@ -850,6 +858,10 @@ export type SettingsPatch = {
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,
 	webSearchEnabled?: boolean | null,
+	primeMaxSteps?: number | null,
+	primeStallTimeoutSecs?: number | null,
+	primeRetries?: number | null,
+	primeSubagents?: boolean | null,
 	lastConversationId?: string | null,
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,

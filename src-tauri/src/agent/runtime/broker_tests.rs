@@ -85,6 +85,7 @@ pub(super) fn shared() -> Arc<RunShared> {
     Arc::new(RunShared {
         db,
         inner: runtime.inner.clone(),
+        config: RuntimeConfig::default(),
         sink: Arc::new(super::super::events::VecSink::default()),
         run_id: "run".into(),
         conversation_id: "conv".into(),

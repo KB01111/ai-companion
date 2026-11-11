@@ -831,6 +831,26 @@ async fn prime_private_call_scope_retirement_keeps_the_kernel_namespace_between_
     assert_eq!(fixture.server.received_requests().await.unwrap().len(), 3);
 }
 #[tokio::test]
+async fn prime_completes_a_run_with_delegation_turned_off_and_applies_tuned_limits() {
+    let fixture = ChatFixture::with_config(RuntimeConfig {
+        subagents: false,
+        guard: GuardConfig::disabled(),
+        ..Default::default()
+    })
+    .await;
+    // Settings tune a copy of the base limits when the run starts.
+    fixture.runtime.set_run_tuning(Arc::new(|config| config.max_steps = 4));
+    fixture.run().await;
+    let answer = fixture.db.with(|conn| messages::get(conn, "prime-answer")).unwrap().unwrap();
+    assert_eq!(answer.status, MessageStatus::Complete, "{:?}", answer.error);
+    let events = fixture.sink.events();
+    assert!(events.iter().any(|event| matches!(&event.payload, AgentEventPayload::RuntimeUpdated { runtime } if runtime.phase == RuntimePhase::Completed)));
+    assert!(!events.iter().any(
+        |event| matches!(&event.payload, AgentEventPayload::RuntimeUpdated { runtime } if !runtime.subagents.is_empty())
+    ));
+}
+
+#[tokio::test]
 async fn prime_exhausted_step_budget_does_not_report_a_completed_runtime() {
     let fixture =
         ChatFixture::with_config(RuntimeConfig { max_steps: 1, guard: GuardConfig::disabled(), ..Default::default() })

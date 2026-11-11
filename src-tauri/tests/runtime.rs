@@ -386,6 +386,7 @@ fn config() -> RuntimeConfig {
         approval_ttl: Duration::from_secs(10),
         max_retries: 2,
         retry_base_delay: Duration::from_millis(20),
+        subagents: true,
         // The real default guard, so every test below also shows it stays out of the way.
         guard: GuardConfig::default(),
     }
