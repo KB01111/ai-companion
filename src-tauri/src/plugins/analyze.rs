@@ -522,19 +522,7 @@ fn private_host(host: &str) -> bool {
     h.parse::<std::net::IpAddr>().is_ok_and(|ip| private_ip(&ip))
 }
 
-/// Loopback, private, link-local and unspecified addresses (including IPv4-mapped IPv6 forms).
-pub fn private_ip(ip: &std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        std::net::IpAddr::V6(ip) => {
-            if let Some(v4) = ip.to_ipv4_mapped() {
-                return private_ip(&std::net::IpAddr::V4(v4));
-            }
-            let first = ip.segments()[0];
-            ip.is_loopback() || ip.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
-        }
-    }
-}
+pub use crate::security::endpoint::private_ip;
 
 /// Why a `type: stdio` server (or one with a `command`) cannot be installed.
 fn stdio_reason(cfg: &Value) -> String {

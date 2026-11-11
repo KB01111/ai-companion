@@ -89,13 +89,22 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
                     reqwest::header::HeaderValue::from_str(&value).map_err(|_| failed())?,
                 );
             }
-            let client = reqwest::Client::builder()
+            let mut builder = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .default_headers(headers)
                 .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(45))
-                .build()
-                .map_err(|_| failed())?;
+                .timeout(Duration::from_secs(45));
+            if c.public_network_only {
+                // Checked on every new connection: the addresses connected to are exactly the ones validated here,
+                // so DNS answers that change after install cannot reach a local or private address.
+                let host = url::Url::parse(endpoint).ok().and_then(|u| u.host_str().map(str::to_owned));
+                let literal = host.as_deref().and_then(|h| h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok());
+                if literal.is_some_and(|ip| crate::security::endpoint::private_ip(&ip)) {
+                    return Err(failed());
+                }
+                builder = builder.dns_resolver(Arc::new(PublicOnly));
+            }
+            let client = builder.build().map_err(|_| failed())?;
             let transport = rmcp::transport::StreamableHttpClientTransport::with_client(
                 BoundedHttp(client),
                 StreamableHttpClientTransportConfig::with_uri(endpoint.clone()),
@@ -112,6 +121,28 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             }
             Err(e)
         }
+    }
+}
+/// DNS resolver that drops loopback, private and link-local answers. If nothing public remains the connection fails.
+pub(super) struct PublicOnly;
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = tokio::task::spawn_blocking(move || {
+                use std::net::ToSocketAddrs;
+                (host.as_str(), 0).to_socket_addrs().map(|a| a.collect::<Vec<_>>())
+            })
+            .await
+            .map_err(|_| "name lookup failed")?
+            .map_err(|_| "name lookup failed")?;
+            let public: Vec<_> =
+                found.into_iter().filter(|a| !crate::security::endpoint::private_ip(&a.ip())).collect();
+            if public.is_empty() {
+                return Err("name resolves only to local or private addresses".into());
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
     }
 }
 #[derive(Clone)]

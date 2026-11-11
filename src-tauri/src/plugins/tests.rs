@@ -157,7 +157,7 @@ async fn install_enable_disable_and_uninstall_round_trip() {
 
     // The connector is an ordinary HTTPS connector with no tools enabled and no credential.
     let connector = integrations::get(&db, &p.connectors[0].id).unwrap();
-    assert!(connector.enabled && connector.tools.iter().all(|t| !t.enabled));
+    assert!(connector.enabled && connector.public_network_only && connector.tools.iter().all(|t| !t.enabled));
     assert!(
         matches!(&connector.transport, Transport::Https { endpoint, header: None } if endpoint == "https://mcp.invalid/mcp")
     );

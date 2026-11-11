@@ -246,6 +246,7 @@ pub async fn install_archive(
             title: cap_title(&analysis.preview.name, &server.name),
             transport: Transport::Https { endpoint: server.endpoint.clone(), header: server.header.clone() },
             oauth: None,
+            public_network_only: true,
             enabled: true,
             revision: 0,
             tools: vec![],

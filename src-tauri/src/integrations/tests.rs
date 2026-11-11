@@ -18,6 +18,7 @@ fn stdio_fixture() -> Connector {
             secret_env: Some("FIXTURE_TOKEN".into()),
         },
         oauth: None,
+        public_network_only: false,
         enabled: true,
         revision: 1,
         tools: vec![],
@@ -259,4 +260,36 @@ async fn http_protocol_auth_is_narrow_and_redirects_are_rejected() {
         .await;
     assert!(registry.discover(&db, &secrets, &c.id, &CancellationToken::new()).await.is_err());
     assert!(trap.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn public_only_resolver_refuses_local_names_at_connect_time() {
+    use reqwest::dns::Resolve;
+    use std::str::FromStr;
+    let resolver = transport::PublicOnly;
+    for name in ["localhost", "127.0.0.1"] {
+        let result = resolver.resolve(reqwest::dns::Name::from_str(name).unwrap()).await;
+        assert!(result.is_err(), "{name} must not resolve for a public-network-only connector");
+    }
+}
+#[tokio::test]
+async fn public_network_only_connectors_refuse_private_literals_and_keep_the_flag_on_edit() {
+    let db = Db::open_in_memory().unwrap();
+    let secrets = MemoryStore::default();
+    let r = Arc::new(client::Registry::default());
+    let mut c = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Restricted".into(),
+        transport: Transport::Https { endpoint: "https://10.1.2.3/mcp".into(), header: None },
+        oauth: None,
+        public_network_only: true,
+        enabled: true,
+        revision: 1,
+        tools: vec![],
+    };
+    r.configure(&db, &secrets, c.clone(), None).unwrap();
+    assert!(transport::connect(&c, None, &CancellationToken::new()).await.is_err());
+    c.public_network_only = false;
+    r.configure(&db, &secrets, c.clone(), None).unwrap();
+    assert!(get(&db, &c.id).unwrap().public_network_only, "an edit cannot drop the restriction");
 }

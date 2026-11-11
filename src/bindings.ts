@@ -468,6 +468,8 @@ export type Connector = {
 	title: string,
 	transport: Transport,
 	oauth: OAuthConfig | null,
+	/**  Plugin-created connectors may only reach public network addresses; this is enforced on every connection. */
+	publicNetworkOnly?: boolean,
 	enabled: boolean,
 	revision: number,
 	tools: RemoteTool[],

@@ -66,9 +66,11 @@ export function PluginSettings() {
   const refresh = useCallback(async () => {
     try {
       setInstalled(await api.pluginState());
-      notifyPluginsChanged();
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      // A mutation already happened when this runs, so the composer reloads even if the read failed.
+      notifyPluginsChanged();
     }
   }, []);
   useEffect(() => {
