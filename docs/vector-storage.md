@@ -1,6 +1,6 @@
 # Local vector storage
 
-The backend exposes `vector_upsert`, `vector_search`, `vector_delete`, and `vector_sync_status` through the generated `commands` bindings. Only the local main and companion windows have these permissions. No conversation is automatically embedded or uploaded. No telemetry, model download, or new frontend settings screen is included.
+The backend exposes `vector_upsert`, `vector_search`, `vector_delete`, and `vector_sync_status` through the generated `commands` bindings. Only the local main and companion windows have these permissions. No conversation is automatically embedded or uploaded. No telemetry or model download is included. The [knowledge base](knowledge-base.md) under Settings → Knowledge is built on this store.
 
 The first upsert supplies the configuration. Dimension, cosine distance, and embedding provider/model are immutable for that data profile. A local-only store can attach Qdrant later by supplying the same configuration with `remote` filled in; its queued writes are retained. Once attached, the remote collection cannot be replaced. Use a new profile to select a different model or remote collection. Supply precomputed vectors, or omit `vector` to use the configured embedding provider. The existing provider endpoint override and Credential Manager key are reused; an OpenAI-compatible loopback server can serve a local model (save a placeholder provider key if it requires none).
 

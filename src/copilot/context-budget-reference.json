@@ -38,7 +38,16 @@
         "properties": {
           "section": {
             "type": "string",
-            "enum": ["general", "agent", "providers", "commands", "graphics", "data", "about"]
+            "enum": [
+              "general",
+              "agent",
+              "knowledge",
+              "providers",
+              "commands",
+              "graphics",
+              "data",
+              "about"
+            ]
           }
         },
         "additionalProperties": false

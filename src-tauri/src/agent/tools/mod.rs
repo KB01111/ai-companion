@@ -9,6 +9,7 @@ pub mod analysis;
 pub mod automation;
 pub mod fs;
 pub mod images;
+pub mod knowledge;
 pub mod memory;
 pub mod research;
 pub mod sandbox;

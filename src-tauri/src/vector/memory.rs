@@ -13,20 +13,24 @@ struct Route {
     profile_revision: i64,
 }
 
+/// Whether the embedding provider's endpoint override points at this machine.
+/// Only numeric loopback addresses count as local. DNS/hosts-file aliases cannot
+/// silently turn a local-only preference into permission to send personal text.
+pub(super) fn loopback_embedding(conn: &rusqlite::Connection, embedding: &EmbeddingConfig) -> AppResult<bool> {
+    Ok(crate::agent::providers::endpoint_overrides(conn)?
+        .get(embedding.provider.as_str())
+        .and_then(|endpoint| reqwest::Url::parse(endpoint).ok())
+        .and_then(|url| url.host_str().map(str::to_string))
+        .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
+        .is_some_and(|address| address.is_loopback()))
+}
+
 fn route(conn: &rusqlite::Connection, conversation: &str, config: &VectorConfig) -> AppResult<Option<Route>> {
     let Some(embedding) = &config.embedding else {
         return Ok(None);
     };
     let profile = agent_profiles::get(conn, agent_profiles::conversation_profile(conn, conversation)?)?;
-    let endpoints = crate::agent::providers::endpoint_overrides(conn)?;
-    // Only numeric loopback addresses count as local. DNS/hosts-file aliases cannot
-    // silently turn a local-only preference into permission to send personal text.
-    let local = endpoints
-        .get(embedding.provider.as_str())
-        .and_then(|endpoint| reqwest::Url::parse(endpoint).ok())
-        .and_then(|url| url.host_str().map(str::to_string))
-        .and_then(|host| host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().ok())
-        .is_some_and(|address| address.is_loopback());
+    let local = loopback_embedding(conn, embedding)?;
     if !local && !profile.remote_embeddings_enabled {
         return Ok(None);
     }

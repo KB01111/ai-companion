@@ -262,7 +262,7 @@ pub fn cleanup(conn: &Connection, profile: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn mime_for(filename: &str) -> AppResult<&'static str> {
+pub(crate) fn mime_for(filename: &str) -> AppResult<&'static str> {
     match filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
         "txt" | "md" | "markdown" | "csv" | "json" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "log" | "css"
         | "html" | "xml" | "yaml" | "yml" | "toml" | "c" | "cpp" | "h" | "cs" | "go" | "java" | "sql" | "sh"
