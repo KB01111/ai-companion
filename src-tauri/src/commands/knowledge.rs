@@ -81,10 +81,17 @@ pub async fn knowledge_add_file(
     let title = name.clone();
     let text = tokio::task::spawn_blocking(move || {
         let unreadable = || AppError::InvalidInput("Could not read the selected file. Choose it again.".into());
-        if std::fs::metadata(&path).map_err(|_| unreadable())?.len() > MAX_ASSET_BYTES {
+        // Read at most one byte past the limit, so a file that grows after it was chosen cannot
+        // be buffered whole.
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::fs::File::open(&path).map_err(|_| unreadable())?, MAX_ASSET_BYTES + 1),
+            &mut bytes,
+        )
+        .map_err(|_| unreadable())?;
+        if bytes.len() as u64 > MAX_ASSET_BYTES {
             return Err(AppError::InvalidInput("That file is too large to index.".into()));
         }
-        let bytes = std::fs::read(&path).map_err(|_| unreadable())?;
         let text = crate::documents::extract(&name, mime, &bytes, &CancellationToken::new())?;
         // The reader prefixes one provenance line meant for chat context; the title carries it here.
         Ok(text.split_once('\n').map(|(_, body)| body.to_string()).unwrap_or(text))
