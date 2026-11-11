@@ -23,6 +23,9 @@ pub struct Connector {
     pub title: String,
     pub transport: Transport,
     pub oauth: Option<oauth::OAuthConfig>,
+    /// Plugin-created connectors may only reach public network addresses; this is enforced on every connection.
+    #[serde(default)]
+    pub public_network_only: bool,
     pub enabled: bool,
     pub revision: u32,
     pub tools: Vec<RemoteTool>,
@@ -77,6 +80,11 @@ pub fn validate(c: &Connector) -> AppResult<()> {
         }
     }
     if let Some(o) = &c.oauth {
+        // OAuth discovery and token requests use their own HTTP client, which does not apply the
+        // public-network-only resolver, so restricted (plugin) connectors cannot use it.
+        if c.public_network_only {
+            return Err(invalid());
+        }
         o.validate()?;
     }
     let mut budget = 0;
@@ -248,6 +256,7 @@ mod validation_tests {
             title: "Fixture".into(),
             transport: Transport::Https { endpoint: "http://example.com/mcp".into(), header: None },
             oauth: None,
+            public_network_only: false,
             enabled: true,
             revision: 1,
             tools: vec![],

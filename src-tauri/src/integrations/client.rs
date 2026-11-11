@@ -166,6 +166,8 @@ impl Registry {
         let previous_key = secrets.get(&account(&c.id))?;
         track_account(db, secrets, &c.id)?;
         let old = get(db, &c.id).ok();
+        // The restriction can be added by the app but never dropped through an edit.
+        c.public_network_only |= old.as_ref().is_some_and(|o| o.public_network_only);
         c.revision = old.as_ref().map_or(1, |o| o.revision.saturating_add(1));
         let same_destination = old.as_ref().is_some_and(|o| {
             serde_json::to_value(&o.transport).ok() == serde_json::to_value(&c.transport).ok()

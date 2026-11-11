@@ -18,6 +18,7 @@ fn stdio_fixture() -> Connector {
             secret_env: Some("FIXTURE_TOKEN".into()),
         },
         oauth: None,
+        public_network_only: false,
         enabled: true,
         revision: 1,
         tools: vec![],
@@ -259,4 +260,67 @@ async fn http_protocol_auth_is_narrow_and_redirects_are_rejected() {
         .await;
     assert!(registry.discover(&db, &secrets, &c.id, &CancellationToken::new()).await.is_err());
     assert!(trap.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn public_only_resolver_refuses_local_names_at_connect_time() {
+    use reqwest::dns::Resolve;
+    use std::str::FromStr;
+    let resolver = transport::PublicOnly;
+    for name in ["localhost", "127.0.0.1"] {
+        let result = resolver.resolve(reqwest::dns::Name::from_str(name).unwrap()).await;
+        assert!(result.is_err(), "{name} must not resolve for a public-network-only connector");
+    }
+}
+#[tokio::test]
+async fn public_network_only_connectors_refuse_private_literals_and_keep_the_flag_on_edit() {
+    let db = Db::open_in_memory().unwrap();
+    let secrets = MemoryStore::default();
+    let r = Arc::new(client::Registry::default());
+    let mut c = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Restricted".into(),
+        transport: Transport::Https { endpoint: "https://10.1.2.3/mcp".into(), header: None },
+        oauth: None,
+        public_network_only: true,
+        enabled: true,
+        revision: 1,
+        tools: vec![],
+    };
+    r.configure(&db, &secrets, c.clone(), None).unwrap();
+    // The guard rejects immediately. Without it the attempt would sit in the 10 s connect timeout.
+    assert!(transport::targets_private_literal("https://10.1.2.3/mcp"));
+    assert!(transport::targets_private_literal("https://[fd00::1]/mcp"));
+    assert!(transport::targets_private_literal("https://100.64.1.1/mcp"));
+    assert!(!transport::targets_private_literal("https://example.com/mcp"));
+    let attempt =
+        tokio::time::timeout(Duration::from_secs(2), transport::connect(&c, None, &CancellationToken::new())).await;
+    assert!(matches!(attempt, Ok(Err(_))), "rejected before any connection attempt");
+    c.public_network_only = false;
+    r.configure(&db, &secrets, c.clone(), None).unwrap();
+    assert!(get(&db, &c.id).unwrap().public_network_only, "an edit cannot drop the restriction");
+}
+
+#[test]
+fn restricted_connectors_cannot_use_oauth() {
+    let mut c = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Restricted".into(),
+        transport: Transport::Https {
+            endpoint: "https://mcp.example.com/mcp".into(),
+            header: Some("authorization".into()),
+        },
+        oauth: Some(oauth::OAuthConfig {
+            issuer: "https://issuer.example.com".into(),
+            client_id: "client".into(),
+            scope: String::new(),
+        }),
+        public_network_only: true,
+        enabled: true,
+        revision: 1,
+        tools: vec![],
+    };
+    assert!(validate(&c).is_err(), "OAuth requests bypass the public-network resolver");
+    c.public_network_only = false;
+    assert!(validate(&c).is_ok());
 }
