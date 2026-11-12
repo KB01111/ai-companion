@@ -74,8 +74,12 @@ pub async fn account_proxy_action(
                     store_endpoint(c, provider, accounts::endpoint_override(port))?;
                     if let Err(error) = replace_key(c, store.as_ref(), provider, Some(&key)) {
                         // Keep the address that was saved before when the key cannot be kept.
-                        let _ = store_endpoint(c, provider, previous);
-                        return Err(error);
+                        return match store_endpoint(c, provider, previous) {
+                            Ok(()) => Err(error),
+                            Err(restore) => Err(AppError::Internal(format!(
+                                "{error}. The previous Accounts address could not be restored either: {restore}"
+                            ))),
+                        };
                     }
                     Ok(())
                 })
@@ -83,7 +87,10 @@ pub async fn account_proxy_action(
             if let Err(error) = saved {
                 // A server whose key the app could not keep is of no use: stop it and forget the
                 // port so the panel offers Set up again.
-                proxy.abandon_setup(&profile.0).await;
+                let error = match proxy.abandon_setup(&profile.0).await {
+                    Ok(()) => error,
+                    Err(cleanup) => AppError::Internal(format!("{error}. {cleanup}")),
+                };
                 return Err(error.into());
             }
             crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
@@ -126,6 +133,25 @@ pub fn start_in_background(app: &AppHandle) {
         let Ok(key) = saved_key(&app.state::<Secrets>()) else {
             return;
         };
+        // A reset that keeps credentials empties the database but keeps the server and its key. Put
+        // the server's address back so the provider does not fall to the default port.
+        if let Some(endpoint) = status.port.and_then(accounts::endpoint_override) {
+            let restored = app
+                .state::<AgentRuntime>()
+                .profile_operation(move |c| {
+                    if endpoint_overrides(c)?.contains_key(ProviderId::Accounts.as_str()) {
+                        return Ok(false);
+                    }
+                    store_endpoint(c, ProviderId::Accounts, Some(endpoint))?;
+                    Ok(true)
+                })
+                .await;
+            match restored {
+                Ok(true) => crate::shared_state::SharedStateChanged::Providers.broadcast(&app),
+                Ok(false) => {}
+                Err(error) => tracing::warn!("could not restore the account server's address: {error}"),
+            }
+        }
         if let Err(error) = proxy.start(&profile, &key).await {
             tracing::warn!("the managed account server did not start: {error}");
         }

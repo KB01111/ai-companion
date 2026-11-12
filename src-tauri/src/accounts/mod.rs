@@ -381,10 +381,14 @@ impl AccountProxy {
     }
 
     /// Undo a setup whose client key could not be kept: stop the server and forget its port.
-    pub async fn abandon_setup(&self, profile: &Path) {
+    pub async fn abandon_setup(&self, profile: &Path) -> AppResult<()> {
         let mut running = self.running.lock().await;
         stop_locked(&mut running).await;
-        let _ = std::fs::remove_file(state_path(profile));
+        match std::fs::remove_file(state_path(profile)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(AppError::Io(format!("Could not clear the account server's setup: {e}"))),
+        }
     }
 
     pub async fn start(&self, profile: &Path, client_key: &str) -> AppResult<()> {
