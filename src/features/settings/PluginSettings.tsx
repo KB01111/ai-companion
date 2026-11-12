@@ -1,112 +1,80 @@
-import { useCallback, useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
-import { api, errorMessage } from "@/lib/tauri";
+import { useEffect, useState } from "react";
+import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
+
+import type { InstalledPlugin, MarketplacePreview, PluginPreview } from "@/bindings";
+import { InstalledPlugins } from "@/features/plugins/InstalledPlugins";
+import { PluginMarket } from "@/features/plugins/PluginMarket";
 import { notifyPluginsChanged } from "@/features/plugins/events";
-import type {
-  ComponentReport,
-  InstalledPlugin,
-  MarketplacePreview,
-  PluginPreview,
-} from "@/bindings";
+import { plural } from "@/features/plugins/parts";
+import { loadRecent, rememberRecent } from "@/features/plugins/sources";
+import { api, errorMessage } from "@/lib/tauri";
 
-const KIND_LABEL: Record<ComponentReport["kind"], string> = {
-  skill: "Skill",
-  command: "Command",
-  mcpServer: "MCP server",
-  agent: "Agent",
-  hook: "Hook",
-  executable: "Executable",
-  other: "Other",
-};
+/** What is in flight. One action at a time, so two writes can never race each other. */
+type Busy =
+  | { kind: "browse"; url: string }
+  | { kind: "install"; name: string }
+  | { kind: "change"; id: string }
+  | null;
 
-function Report({ components, warnings }: { components: ComponentReport[]; warnings: string[] }) {
-  return (
-    <div className="space-y-1 text-xs">
-      {components.length === 0 && <p className="text-muted-foreground">No components found.</p>}
-      <ul className="space-y-1">
-        {components.map((c, i) => (
-          <li key={`${c.kind}-${c.name}-${i}`} className="flex gap-2">
-            <span
-              className={
-                c.status === "installs"
-                  ? "shrink-0 font-medium text-emerald-600 dark:text-emerald-400"
-                  : "shrink-0 font-medium text-amber-600 dark:text-amber-400"
-              }
-            >
-              {c.status === "installs" ? "Installs" : "Skipped"}
-            </span>
-            <span className="min-w-0">
-              <span className="font-medium">
-                {KIND_LABEL[c.kind]}: {c.name}
-              </span>
-              <span className="block text-muted-foreground">{c.detail}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      {warnings.map((w) => (
-        <p key={w} className="text-amber-600 dark:text-amber-400">
-          {w}
-        </p>
-      ))}
-    </div>
-  );
-}
+const STATS = [
+  { key: "skills", label: "Skills", about: "Reference text Prime reads" },
+  { key: "presets", label: "Prompts", about: "In the composer's Prompts menu" },
+  { key: "connectors", label: "Connectors", about: "Tools, approved call by call" },
+] as const;
 
 export function PluginSettings() {
-  const [installed, setInstalled] = useState<InstalledPlugin[]>([]),
-    [url, setUrl] = useState(""),
-    [reference, setReference] = useState(""),
-    [preview, setPreview] = useState<MarketplacePreview | null>(null),
-    [enableTools, setEnableTools] = useState(false),
-    [notes, setNotes] = useState<string[]>([]),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+  const [installed, setInstalled] = useState<InstalledPlugin[] | null>(null);
+  const [recent, setRecent] = useState(loadRecent);
+  const [preview, setPreview] = useState<MarketplacePreview | null>(null);
+  const [notes, setNotes] = useState<Record<string, string[]>>({});
+  const [busy, setBusy] = useState<Busy>(null);
+  const [marketError, setMarketError] = useState("");
+  const [error, setError] = useState("");
 
-  const refresh = useCallback(async () => {
-    try {
-      setInstalled(await api.pluginState());
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      // A mutation already happened when this runs, so the composer reloads even if the read failed.
-      notifyPluginsChanged();
-    }
-  }, []);
   useEffect(() => {
-    let alive = true;
-    api
-      .pluginState()
-      .then((list) => alive && setInstalled(list))
-      .catch((e) => alive && setError(errorMessage(e)));
+    let current = true;
+    api.pluginState().then(
+      (list) => current && setInstalled(list),
+      (reason: unknown) => current && setError(errorMessage(reason)),
+    );
     return () => {
-      alive = false;
+      current = false;
     };
   }, []);
 
-  async function run<T>(work: () => Promise<T>): Promise<T | undefined> {
-    setBusy(true);
-    setError("");
+  /** Re-read what is installed after a write, and tell the composer its prompts may have changed. */
+  async function refresh() {
     try {
-      return await work();
-    } catch (e) {
-      setError(errorMessage(e));
-      return undefined;
+      setInstalled(await api.pluginState());
+    } catch (reason) {
+      setError(errorMessage(reason));
     } finally {
-      setBusy(false);
+      // The write already happened, so the composer reloads even if this read failed.
+      notifyPluginsChanged();
     }
   }
-  async function importMarketplace() {
-    setNotes([]);
-    const result = await run(() =>
-      api.pluginPreview({ url: url.trim(), reference: reference.trim() || null }),
-    );
-    if (result) setPreview(result);
+
+  async function browse(url: string, reference: string | null) {
+    setBusy({ kind: "browse", url });
+    setMarketError("");
+    try {
+      const next = await api.pluginPreview({ url, reference });
+      setPreview(next);
+      setNotes({});
+      setRecent(rememberRecent({ url: next.url, name: next.name }));
+    } catch (reason) {
+      setMarketError(errorMessage(reason));
+    } finally {
+      setBusy(null);
+    }
   }
-  async function install(plugin: PluginPreview) {
+
+  async function install(plugin: PluginPreview, enableTools: boolean) {
     if (!preview) return;
-    const result = await run(() =>
-      api.pluginAction({
+    setBusy({ kind: "install", name: plugin.name });
+    setMarketError("");
+    try {
+      const said = await api.pluginAction({
         type: "install",
         request: {
           url: preview.url,
@@ -115,167 +83,112 @@ export function PluginSettings() {
           reportHash: plugin.reportHash,
           enableTools,
         },
-      }),
-    );
-    if (result) {
-      setNotes(result);
+      });
+      setNotes((all) => ({ ...all, [plugin.name]: said }));
       await refresh();
+    } catch (reason) {
+      setMarketError(errorMessage(reason));
+    } finally {
+      setBusy(null);
     }
   }
-  async function act(action: Parameters<typeof api.pluginAction>[0]) {
-    await run(async () => {
+
+  async function change(id: string, action: Parameters<typeof api.pluginAction>[0]) {
+    setBusy({ kind: "change", id });
+    setError("");
+    try {
       await api.pluginAction(action);
       await refresh();
-    });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(null);
+    }
   }
-  const isInstalled = (name: string) =>
-    !!preview && installed.some((p) => p.marketplaceUrl === preview.url && p.name === name);
+
+  const active = (installed ?? []).filter((plugin) => plugin.enabled);
+  const [tone, status] = !installed
+    ? (["off", "Loading"] as const)
+    : installed.length === 0
+      ? (["off", "None installed"] as const)
+      : active.length > 0
+        ? (["live", `${active.length} on`] as const)
+        : (["off", "All off"] as const);
 
   return (
-    <section aria-label="Plugin market" className="mt-6 space-y-3 border-t pt-5 text-sm">
-      <h3 className="font-medium">Plugin market</h3>
-      <p className="text-muted-foreground">
-        Import a plugin marketplace from a public GitHub repository (Claude Code or Codex format).
-        The repository is pinned to one commit and you see what would install before anything is
-        added. Only remote HTTPS MCP servers, skill text and prompt commands are installed; hooks,
-        agents, bundled programs and locally launched servers are never installed. MCP tools start
-        disabled and every call still needs your approval. Skill text is offered to the assistant as
-        untrusted reference text.
-      </p>
-
-      <form
-        className="space-y-2 rounded-lg border p-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void importMarketplace();
-        }}
-      >
-        <label className="block">
-          GitHub marketplace URL
-          <input
-            required
-            type="url"
-            placeholder="https://github.com/owner/marketplace"
-            className="mt-1 block w-full rounded border bg-background p-2"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </label>
-        <label className="block">
-          Branch, tag or commit (optional)
-          <input
-            className="mt-1 block w-full rounded border bg-background p-2"
-            value={reference}
-            onChange={(e) => setReference(e.target.value)}
-          />
-        </label>
-        <Button size="sm" type="submit" disabled={busy || !url.trim()}>
-          Import marketplace
-        </Button>
-      </form>
-
-      {preview && (
-        <div className="space-y-3 rounded-lg border p-3" aria-label="Available plugins">
-          <p className="font-medium">
-            {preview.name} · {preview.format} marketplace
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {preview.url} pinned to commit {preview.commitSha.slice(0, 12)}. Installing fetches
-            exactly this commit again and refuses to install if its content differs from this
-            report.
-          </p>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={enableTools}
-              onChange={(e) => setEnableTools(e.target.checked)}
-            />
-            Enable discovered MCP tools after install (each call still needs approval)
-          </label>
-          {preview.plugins.length === 0 && (
-            <p className="text-muted-foreground">This marketplace lists no plugins.</p>
-          )}
-          {preview.plugins.map((p) => (
-            <div key={p.name} className="space-y-2 rounded border p-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-medium">
-                    {p.name}
-                    {p.version ? ` ${p.version}` : ""}
-                  </p>
-                  {p.description && <p className="text-muted-foreground">{p.description}</p>}
-                  <p className="text-xs text-muted-foreground">Source: {p.source}</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-label={`Install ${p.name}`}
-                  disabled={busy || !p.installable || isInstalled(p.name)}
-                  onClick={() => void install(p)}
-                >
-                  {isInstalled(p.name)
-                    ? "Installed"
-                    : p.installable
-                      ? "Install reviewed parts"
-                      : "Nothing to install"}
-                </Button>
-              </div>
-              <Report components={p.components} warnings={p.warnings} />
+    <div className="stagger space-y-6">
+      <section aria-label="Plugins" className="prime-hero">
+        <div className="flex items-center gap-4">
+          <span
+            aria-hidden
+            className="settings-heading-icon grid size-12 shrink-0 place-items-center rounded-xl border bg-background/70"
+          >
+            <Puzzle className="size-6" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 className="text-base font-semibold tracking-tight">Plugins for Prime</h3>
+              <p role="status" className="prime-status" data-tone={tone}>
+                <span aria-hidden className="status-dot" />
+                {status}
+              </p>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {installed && installed.length > 0
+                ? `${plural(installed.length, "plugin")} installed, each pinned to the commit you reviewed.`
+                : "Skills, prompts and connectors from Claude Code and Codex marketplaces."}
+            </p>
+          </div>
+        </div>
+        <dl className="plugin-stats mt-4">
+          {STATS.map(({ key, label, about }) => (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd>
+                <span className="plugin-stat-value">
+                  {active.reduce((sum, plugin) => sum + plugin[key].length, 0)}
+                </span>
+                <span className="plugin-stat-about">{about}</span>
+              </dd>
             </div>
           ))}
-        </div>
-      )}
-      {notes.map((n) => (
-        <p key={n} role="status" className="text-xs text-muted-foreground">
-          {n}
+        </dl>
+        <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+          Only skill text, prompt commands and remote HTTPS MCP servers are installed. Hooks,
+          agents, bundled programs and locally launched servers never are. Skill text reaches Prime
+          labelled as untrusted reference, and it cannot grant permissions or skip an approval.
         </p>
-      ))}
+      </section>
 
-      <h4 className="pt-2 font-medium">Installed plugins</h4>
-      {installed.length === 0 && <p className="text-muted-foreground">No plugins installed.</p>}
-      {installed.map((p) => (
-        <div key={p.id} className="space-y-2 rounded-lg border p-3">
-          <p className="font-medium">
-            {p.name}
-            {p.version ? ` ${p.version}` : ""} · {p.enabled ? "enabled" : "disabled"}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            From {p.marketplaceName} ({p.marketplaceUrl}) at commit {p.commitSha.slice(0, 12)} ·{" "}
-            {p.skills.length} skill(s), {p.presets.length} command(s), {p.connectors.length} MCP
-            connector(s)
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void act({ type: "setEnabled", id: p.id, enabled: !p.enabled })}
-            >
-              {p.enabled ? "Disable" : "Enable"} {p.name}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void act({ type: "uninstall", id: p.id })}
-            >
-              Uninstall {p.name}
-            </Button>
-          </div>
-          {!p.enabled && p.connectors.length > 0 && (
-            <p className="text-xs text-muted-foreground">
-              Disabling revokes the plugin&apos;s connectors and clears their saved credentials.
-            </p>
-          )}
-          <details>
-            <summary className="cursor-pointer text-xs">Compatibility report</summary>
-            <div className="mt-2">
-              <Report components={p.components} warnings={p.warnings} />
-            </div>
-          </details>
-        </div>
-      ))}
-      {error && <p role="alert">{error}</p>}
-    </section>
+      {error && (
+        <p role="alert" className="px-1 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+
+      <InstalledPlugins
+        plugins={installed}
+        changing={busy?.kind === "change" ? busy.id : null}
+        busy={busy !== null}
+        onToggle={(plugin, enabled) =>
+          void change(plugin.id, { type: "setEnabled", id: plugin.id, enabled })
+        }
+        onUninstall={(plugin) => void change(plugin.id, { type: "uninstall", id: plugin.id })}
+      />
+
+      <PluginMarket
+        installed={installed ?? []}
+        recent={recent}
+        preview={preview}
+        loading={busy?.kind === "browse" ? busy.url : null}
+        installing={busy?.kind === "install" ? busy.name : null}
+        busy={busy !== null}
+        notes={notes}
+        error={marketError}
+        onBrowse={(url, reference) => void browse(url, reference)}
+        onClose={() => setPreview(null)}
+        onInstall={(plugin, enableTools) => void install(plugin, enableTools)}
+      />
+    </div>
   );
 }

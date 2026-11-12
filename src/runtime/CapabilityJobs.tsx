@@ -95,7 +95,7 @@ export function CapabilityJobs() {
               : job.capability === "scheduled-work"
                 ? "Scheduled work in Settings > Commands after inspecting external state"
                 : job.capability === "mcp-setup"
-                  ? "MCP integrations in Settings > Commands"
+                  ? "Connectors in Settings > Plugins"
                   : job.capability === "vision"
                     ? "Describe attachment"
                     : job.capability === "audio-transcription"
