@@ -138,7 +138,8 @@ describe("labels and summaries", () => {
     expect(toolLabel("list_directory")).toBe("List folder");
     expect(toolLabel("write_text_file")).toBe("Write file");
     expect(toolLabel("app_set_theme")).toBe("App action");
-    expect(toolLabel("run_sandboxed_command")).toBe("run sandboxed command");
+    expect(toolLabel("run_sandboxed_command")).toBe("Run command");
+    expect(toolLabel("some_plugin_tool")).toBe("some plugin tool");
   });
 
   it("summarises results", () => {

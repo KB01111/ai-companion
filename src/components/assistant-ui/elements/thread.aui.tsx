@@ -385,9 +385,9 @@ const ThreadScrollToBottom: FC = () => {
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
-        className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
+        className="aui-thread-scroll-to-bottom group/scroll dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
       >
-        <ArrowDownIcon />
+        <ArrowDownIcon className="transition-transform duration-200 ease-(--ease-spring) group-hover/scroll:translate-y-0.5 motion-reduce:transition-none" />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -421,7 +421,7 @@ const ThreadSuggestionItem: FC = () => {
         >
           <span
             aria-hidden
-            className="text-muted-foreground/60 group-hover:text-foreground font-mono text-xs transition-colors motion-reduce:transition-none"
+            className="text-muted-foreground/60 group-hover:text-link font-mono text-xs transition-[color,translate] duration-200 ease-(--ease-spring) group-hover:translate-x-0.5 motion-reduce:transition-none"
           >
             {">"}
           </span>
@@ -444,14 +444,26 @@ function composerRimLevel(state: AgentVisualState, focused: boolean): number {
 /** The "assistant is working" indicator: a small plasma orb the overlay renders (CSS when it cannot). */
 const WorkingOrb: FC = () => {
   const fx = useFxRegion<HTMLSpanElement>({ kind: "orb", level: 1 });
+  // Named only while the backend reports thinking; tool calls narrate themselves in their group.
+  const thinking = useAgentVisual() === "thinking";
   return (
-    <span
-      {...fx}
-      role="status"
-      data-slot="aui_assistant-message-indicator"
-      aria-label="Assistant is working"
-      className="ms-0.5 inline-block size-3.5 align-middle"
-    />
+    <span className="inline-flex items-center gap-2 align-middle">
+      <span
+        {...fx}
+        role="status"
+        data-slot="aui_assistant-message-indicator"
+        aria-label="Assistant is working"
+        className="ms-0.5 inline-block size-3.5"
+      />
+      {thinking && (
+        <span
+          aria-hidden
+          className="shimmer animate-fade text-muted-foreground text-xs motion-reduce:animate-none"
+        >
+          Thinking
+        </span>
+      )}
+    </span>
   );
 };
 
@@ -830,7 +842,7 @@ const UserMessage: FC = () => {
       <OwnedUserAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
           <MessagePrimitive.Parts components={{ File: UserFilePart, Image: UserImagePart }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">

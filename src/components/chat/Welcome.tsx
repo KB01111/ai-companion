@@ -8,6 +8,8 @@ import {
 } from "@/features/settings/providers-store";
 import { openSettings } from "@/features/window-controls/window-state";
 
+import { greeting } from "./greeting";
+
 export function Welcome() {
   const providers = useProviders();
   const load = useProviderLoadState();
@@ -19,7 +21,10 @@ export function Welcome() {
         <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
           A little space to think
         </p>
-        <h2 className="text-2xl font-semibold tracking-tight">How can I help?</h2>
+        <h2 className="text-2xl font-semibold tracking-tight">
+          {greeting(new Date().getHours())}{" "}
+          <span className="text-muted-foreground">How can I help?</span>
+        </h2>
       </div>
       {load.error ? (
         <>
