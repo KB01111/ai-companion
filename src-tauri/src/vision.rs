@@ -99,7 +99,7 @@ pub async fn describe_inputs(
 
 pub fn native_images(provider: &str, model: &str) -> bool {
     let model = model.to_ascii_lowercase();
-    (provider == "anthropic"
+    ((provider == "anthropic" || provider == "accounts")
         && ["claude-3", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4"].iter().any(|s| model.starts_with(s)))
         || ["gpt-4o", "gpt-4.1", "gpt-5", "o4-mini"].iter().any(|s| model.starts_with(s))
         || model == "o3"

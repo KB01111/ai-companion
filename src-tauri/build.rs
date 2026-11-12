@@ -88,6 +88,8 @@ const COMMANDS: &[&str] = &[
     "test_provider",
     "list_models",
     "set_provider_endpoint",
+    "account_proxy_status",
+    "account_proxy_action",
     "list_conversations",
     "conversation_page",
     "archived_conversation_page",

@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   listModels: vi.fn(),
   updateSettings: vi.fn(),
   listProviders: vi.fn(),
+  accountProxyStatus: vi.fn(),
 }));
 vi.mock("@assistant-ui/react", () => ({ useAuiState: () => undefined }));
 vi.mock("@/lib/tauri", () => ({ api: h, errorMessage: (e: unknown) => String(e) }));
@@ -24,6 +25,7 @@ const provider = {
 beforeEach(async () => {
   Object.values(h).forEach((fn) => fn.mockReset());
   h.listProviders.mockResolvedValue([provider]);
+  h.accountProxyStatus.mockResolvedValue({ supported: false });
   h.testProvider.mockResolvedValue("Connected");
   h.saveApiKey.mockResolvedValue(undefined);
   h.listModels.mockResolvedValue([
@@ -60,4 +62,25 @@ it("does not save or discover models after a failed connectivity test", async ()
   await screen.findByRole("alert");
   expect(h.saveApiKey).not.toHaveBeenCalled();
   expect(h.listModels).not.toHaveBeenCalled();
+});
+it("explains the accounts provider as a local server with a client key, and its account risk", async () => {
+  h.listProviders.mockResolvedValue([
+    {
+      id: "accounts",
+      label: "Accounts",
+      hasKey: false,
+      endpoint: "http://127.0.0.1:8317/v1",
+      defaultEndpoint: "http://127.0.0.1:8317/v1",
+      customEndpoint: false,
+    },
+  ]);
+  await refreshProviders();
+  render(<ProviderSettings />);
+  expect(screen.getByText(/ChatGPT, Claude, Grok or Meta AI sign-in/)).toBeInTheDocument();
+  expect(screen.getByText(/an account can be limited or closed/)).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText("Accounts client key"), "local-client-key");
+  await userEvent.click(screen.getByRole("button", { name: "Test and choose model" }));
+  await screen.findByLabelText("Accounts chat model");
+  expect(h.testProvider).toHaveBeenCalledWith("accounts", "local-client-key");
+  expect(h.saveApiKey).toHaveBeenCalledWith("accounts", "local-client-key");
 });

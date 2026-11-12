@@ -107,6 +107,8 @@ export const commands = {
 	 *  `None` restores the default.
 	 */
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
+	accountProxyStatus: () => typedError<AccountProxyStatus, CommandError>(__TAURI_INVOKE("account_proxy_status")),
+	accountProxyAction: (action: AccountProxyAction) => typedError<AccountProxyStatus, CommandError>(__TAURI_INVOKE("account_proxy_action", { action })),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
 	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
 	archivedConversationPage: (after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("archived_conversation_page", { after })),
@@ -169,6 +171,28 @@ export const events = {
 /* Types */
 /**  The colour accent: it sets the hue of the interface and the colours of the aurora and effects. */
 export type Accent = "aurora" | "ember" | "forest" | "rose" | "graphite";
+
+export type AccountProxyAction = 
+/**  Download (once), configure and start. Replaces any Accounts key and address saved before. */
+{ type: "setUp" } | { type: "start" } | { type: "stop" } | { type: "signIn"; service: AccountService } | 
+/**  Stop and delete the program, its configuration, the saved sign-ins and the client key. */
+{ type: "remove" };
+
+export type AccountProxyStatus = {
+	/**  False on anything but Windows x64, where there is no pinned build. */
+	supported: boolean,
+	version: string,
+	downloadBytes: number,
+	installed: boolean,
+	/**  Set up by this app (a port was chosen and a client key saved). */
+	configured: boolean,
+	running: boolean,
+	port: number | null,
+	/**  Service names that have a saved sign-in, for example `codex`, `claude`, `xai`. */
+	signedIn: string[],
+};
+
+export type AccountService = "chatgpt" | "claude" | "grok" | "meta";
 
 export type Action = { type: "navigate"; url: string } | { type: "click"; element: string } | { type: "fill"; element: string; text: string } | { type: "invoke"; element: string } | { type: "value"; element: string; text: string };
 
@@ -880,7 +904,13 @@ export type Project = {
 	libraryId: string,
 };
 
-export type ProviderId = "openai" | "anthropic" | "openrouter";
+export type ProviderId = "openai" | "anthropic" | "openrouter" | 
+/**
+ *  The user's own ChatGPT, Claude, Grok or Meta AI sign-ins, reached through a local
+ *  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
+ *  logins; this app only ever has the proxy's own client key.
+ */
+"accounts";
 
 export type ProviderStatus = {
 	id: ProviderId,

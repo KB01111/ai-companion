@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
+import { ManagedAccounts } from "./ManagedAccounts";
 import { refreshProviders, useProviders, useProviderLoadState } from "./providers-store";
 import { updateSettings } from "./settings-store";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
@@ -22,7 +23,46 @@ const KEY_HELP: Record<ProviderId, string> = {
   openai: "Create a key in your OpenAI dashboard. Models are discovered automatically.",
   anthropic: "Create a key in the Anthropic Console. Models are discovered automatically.",
   openrouter: "One key reaches many vendors' models. Create it in your OpenRouter account.",
+  accounts:
+    "Use your own ChatGPT, Claude, Grok or Meta AI sign-in, paid or free, instead of an API key. The sign-ins stay in CLIProxyAPI, an open-source server you run on this PC. This app only talks to that server.",
 };
+
+/** The accounts provider is a local server the user runs, so it needs steps an API key does not. */
+function AccountsGuide() {
+  return (
+    <>
+      <ManagedAccounts />
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground select-none hover:text-foreground">
+          Run CLIProxyAPI yourself instead
+        </summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
+          <li>
+            Download CLIProxyAPI for Windows from{" "}
+            <span className="font-mono select-all">
+              github.com/router-for-me/CLIProxyAPI/releases
+            </span>{" "}
+            and unzip it.
+          </li>
+          <li>
+            In its <span className="font-mono">config.yaml</span>, set the host to{" "}
+            <span className="font-mono">127.0.0.1</span> so only this PC can reach it, and add a
+            client key of your own under <span className="font-mono">api-keys</span>.
+          </li>
+          <li>
+            Sign in to each account you want to use, following{" "}
+            <span className="font-mono select-all">help.router-for.me</span>, then start the server.
+          </li>
+          <li>Enter that client key here, then choose Test and choose model.</li>
+        </ol>
+      </details>
+      <p className="rounded-lg bg-warning/10 p-2 text-xs text-muted-foreground">
+        Each service decides whether its subscription may be used from other apps. Some restrict it,
+        and an account can be limited or closed for it. Check the terms of your plan first.
+      </p>
+    </>
+  );
+}
 
 function ProviderCard({ provider }: { provider: ProviderStatus }) {
   const conversationId = useAuiState((s) => s.threadListItem.remoteId);
@@ -34,6 +74,8 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
   const [endpoint, setEndpoint] = useState(provider.customEndpoint ? provider.endpoint : "");
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [model, setModel] = useState("");
+  const accounts = provider.id === "accounts";
+  const keyName = accounts ? "client key" : "API key";
 
   async function run<T>(
     kind: NonNullable<typeof busy>,
@@ -57,13 +99,16 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
         <h3 className="text-sm font-semibold">{provider.label}</h3>
         {provider.hasKey && (
           <span className="flex items-center gap-1 text-xs text-success">
-            <CheckCircle2 className="size-3.5" /> Key saved
+            <CheckCircle2 className="size-3.5" /> {accounts ? "Connected" : "Key saved"}
           </span>
         )}
       </div>
       <p className="text-xs text-muted-foreground">{KEY_HELP[provider.id]}</p>
+      {accounts && <AccountsGuide />}
       <p className="text-xs text-muted-foreground">
-        1. Enter a key. 2. Test the connection. 3. Choose your chat model.
+        {accounts
+          ? "Set up for me fills in the client key below. If you run CLIProxyAPI yourself: 1. Start it. 2. Enter its client key. 3. Test the connection and choose a model."
+          : "1. Enter a key. 2. Test the connection. 3. Choose your chat model."}
       </p>
 
       <div className="flex gap-2">
@@ -75,9 +120,13 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
             value={key}
             onChange={(e) => setKey(e.target.value)}
             placeholder={
-              provider.hasKey ? "Enter a new key to replace the saved one" : "Paste your API key"
+              provider.hasKey
+                ? "Enter a new key to replace the saved one"
+                : accounts
+                  ? "Paste the client key from config.yaml"
+                  : "Paste your API key"
             }
-            aria-label={`${provider.label} API key`}
+            aria-label={`${provider.label} ${keyName}`}
             className="h-8 pr-8 font-mono text-xs"
           />
           <button
@@ -280,8 +329,9 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
             </Button>
           </div>
           <p className="text-muted-foreground">
-            HTTPS only (plain HTTP is allowed for localhost). Use this for an OpenAI-compatible
-            local server.
+            {accounts
+              ? "Where CLIProxyAPI listens. Change it only if you moved it off the default port. HTTPS only (plain HTTP is allowed for localhost)."
+              : "HTTPS only (plain HTTP is allowed for localhost). Use this for an OpenAI-compatible local server."}
           </p>
         </div>
       </details>

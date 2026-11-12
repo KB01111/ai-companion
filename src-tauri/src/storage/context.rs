@@ -142,7 +142,8 @@ pub fn model_metadata(c: &Connection, conversation: &str) -> AppResult<ModelMeta
     };
     let known = provider.and_then(|p| crate::agent::providers::known_context(p, model));
     let reasoning = provider.is_some_and(|p| {
-        matches!(p, crate::agent::providers::ProviderId::OpenAi | crate::agent::providers::ProviderId::OpenRouter)
+        use crate::agent::providers::ProviderId as P;
+        matches!(p, P::OpenAi | P::OpenRouter | P::Accounts)
     }) && {
         let m = model.rsplit('/').next().unwrap_or(model);
         m.starts_with("gpt-5") || m == "o3" || m.starts_with("o3-") || m == "o4-mini" || m.starts_with("o4-mini-")

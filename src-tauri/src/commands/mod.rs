@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod analysis;
 pub mod app;
 pub mod assets;

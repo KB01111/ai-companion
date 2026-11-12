@@ -38,4 +38,9 @@ export function providerLabel(id: string | null | undefined): string {
   return providersStore.get().find((p) => p.id === id)?.label ?? (id ? String(id) : "No provider");
 }
 
-export const PROVIDER_ORDER: readonly ProviderId[] = ["openai", "anthropic", "openrouter"];
+export const PROVIDER_ORDER: readonly ProviderId[] = [
+  "openai",
+  "anthropic",
+  "openrouter",
+  "accounts",
+];
