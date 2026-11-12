@@ -197,9 +197,13 @@ async function compatibleRelease(env, upstream) {
       typeof platform.url !== "string"
     )
       continue;
-    let source;
+    // Release metadata is untrusted input. `new URL` accepts malformed percent-escapes ("%E0%A4%A",
+    // a trailing "%") that make decodeURIComponent throw; such a manifest is simply incompatible,
+    // and must not abort the scan and hide every older, valid release behind a 502.
+    let source, sourcePath;
     try {
       source = new URL(platform.url);
+      sourcePath = decodeURIComponent(source.pathname);
     } catch {
       continue;
     }
@@ -209,7 +213,7 @@ async function compatibleRelease(env, upstream) {
       source.password ||
       source.search ||
       source.hash ||
-      decodeURIComponent(source.pathname) !== `/${repository}/releases/download/v${version}/${name}`
+      sourcePath !== `/${repository}/releases/download/v${version}/${name}`
     )
       continue;
     const actualSignature = (

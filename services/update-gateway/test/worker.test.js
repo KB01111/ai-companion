@@ -278,8 +278,53 @@ test("rejects incompatible metadata, paths, signature and sizes", async () => {
     (r, m) => (m.pub_date = "2026-11-05T00:00:00"),
     (r, m) => (m.pub_date = "2026-02-30T00:00:00Z"),
     (r, m) => (m.platforms.linux = { signature, url: "https://evil.example" }),
+    // Malformed percent-escapes survive `new URL` but make decoding throw; skip, never crash.
+    (r, m) => (m.platforms["windows-x86_64"].url += "%E0%A4%A"),
+    (r, m) => (m.platforms["windows-x86_64"].url += "%"),
   ])
     assert.equal((await request("/updates/latest.json", fixtures(mutate))).status, 204);
+});
+test("a newer release with an undecodable download URL does not hide an older compatible one", async () => {
+  const newer = "0.2.3";
+  const newerName = `Helios.AI_${newer}_x64-setup.exe`;
+  const broken = {
+    id: 11,
+    tag_name: `v${newer}`,
+    draft: false,
+    prerelease: true,
+    assets: [
+      { id: 200, name: "latest.json", size: 1024 },
+      { id: 201, name: newerName, size: 5 },
+      { id: 202, name: newerName + ".sig", size: signature.length },
+    ],
+  };
+  const brokenManifest = {
+    version: newer,
+    pub_date: "2026-11-06T00:00:00Z",
+    platforms: {
+      "windows-x86_64": {
+        signature,
+        url: `https://github.com/KB01111/ai-companion/releases/download/v${newer}/Helios.AI_${newer}_x64-setup%E0%A4%A.exe`,
+      },
+    },
+  };
+  const fixture = fixtures();
+  const base = fixture.fetch;
+  fixture.fetch = async (url, init) => {
+    if (String(url).endsWith("/releases?per_page=10")) {
+      const releases = await (await base(url, init)).json();
+      return Response.json([broken, ...releases]);
+    }
+    if (String(url).endsWith("/assets/200")) return Response.json(brokenManifest);
+    return base(url, init);
+  };
+  const response = await request("/updates/latest.json", fixture);
+  assert.equal(response.status, 200);
+  const manifest = await response.json();
+  assert.equal(manifest.version, version);
+  assert.equal(manifest.platforms["windows-x86_64"].url, "https://updates.example/downloads/101");
+  // The broken release's signature asset is never fetched: it was rejected on its metadata.
+  assert.ok(fixture.calls.every((c) => !c.url.endsWith("/assets/202")));
 });
 test("streams only approved installer and strips credentials on CDN redirects", async () => {
   const fixture = fixtures();
