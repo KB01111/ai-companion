@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentProps, type ReactNode } from "react"
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CircleIcon as Circle } from "@phosphor-icons/react/dist/csr/Circle";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
+import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Button } from "@/components/ui/button";
@@ -109,9 +110,18 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
           </SidebarAction>
           <SidebarAction
             collapsed={collapsed}
+            label="Plugins"
+            icon={<Puzzle className="size-4 text-muted-foreground" />}
+            variant={settings.open && settings.section === "plugins" ? "secondary" : "ghost"}
+            onClick={() => openSettings("plugins")}
+          >
+            Plugins
+          </SidebarAction>
+          <SidebarAction
+            collapsed={collapsed}
             label="Settings"
             icon={<Settings className="size-4 text-muted-foreground" />}
-            variant={settings.open ? "secondary" : "ghost"}
+            variant={settings.open && settings.section !== "plugins" ? "secondary" : "ghost"}
             onClick={() => openSettings()}
           >
             Settings

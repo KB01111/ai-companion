@@ -51,6 +51,7 @@ pub enum Navigate {
 pub enum SettingsSection {
     General,
     Agent,
+    Plugins,
     Knowledge,
     Providers,
     Commands,

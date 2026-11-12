@@ -7,6 +7,7 @@ import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
 import { BooksIcon as Books } from "@phosphor-icons/react/dist/csr/Books";
+import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -30,6 +31,7 @@ import { CapabilitySettings } from "./CapabilitySettings";
 import { IntegrationSettings } from "./IntegrationSettings";
 import { PluginSettings } from "./PluginSettings";
 import { AutomationPanel } from "./AutomationPanel";
+import { SettingsGroup } from "./SettingsGroup";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
 const sections = [
   {
@@ -43,6 +45,12 @@ const sections = [
     label: "Agent",
     icon: Cpu,
     description: "Tune Prime, the runtime that drives your assistant.",
+  },
+  {
+    id: "plugins",
+    label: "Plugins",
+    icon: Puzzle,
+    description: "Add skills, prompts and connectors to Prime from a marketplace.",
   },
   {
     id: "knowledge",
@@ -179,6 +187,12 @@ export function SettingsDialog() {
             <TabsContent value="agent">
               <AgentSettings />
             </TabsContent>
+            <TabsContent value="plugins">
+              <div className="space-y-6 pb-4">
+                <PluginSettings />
+                <IntegrationSettings />
+              </div>
+            </TabsContent>
             <TabsContent value="knowledge">
               <KnowledgeSettings />
             </TabsContent>
@@ -187,11 +201,13 @@ export function SettingsDialog() {
               <CapabilitySettings />
             </TabsContent>
             <TabsContent value="commands">
-              <SandboxSettings />
-              <IntegrationSettings />
-              <PluginSettings />
-              <AutomationPanel />
-              <ScheduledWork manage />
+              <div className="space-y-6 pb-4">
+                <SettingsGroup title="Sandbox">
+                  <SandboxSettings />
+                </SettingsGroup>
+                <AutomationPanel />
+                <ScheduledWork manage />
+              </div>
             </TabsContent>
             <TabsContent value="graphics">
               <AppearanceSettings />

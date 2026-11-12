@@ -90,6 +90,7 @@ export function createInterfaceRegistry(
           .enum([
             "general",
             "agent",
+            "plugins",
             "knowledge",
             "providers",
             "commands",

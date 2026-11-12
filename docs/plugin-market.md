@@ -1,6 +1,7 @@
 # Plugin market (v1 design)
 
-Status: v1, implemented in `src-tauri/src/plugins/` and `src/features/settings/PluginSettings.tsx`.
+Status: v1, implemented in `src-tauri/src/plugins/`. The page is Settings > Plugins: `src/features/settings/PluginSettings.tsx`
+and `src/features/plugins/`.
 
 The market imports third-party plugin marketplaces (Claude Code and Codex formats) and installs only the parts
 that map onto things Helios already runs safely. Everything else is reported, never installed.
@@ -60,7 +61,7 @@ Caps: 16 skills, 32 commands, 8 MCP servers per plugin.
   apply unchanged. The install panel has an opt-in checkbox "enable discovered tools" (off by default); even when on,
   every call still goes through approval.
 - Credentials from a plugin are never stored: plugin-supplied header values are discarded. The user enters the key
-  (or runs the existing OAuth flow) in MCP integrations; the connector shows `credentialRequired` until then.
+  (or runs the existing OAuth flow) under Connectors on the same page; the connector shows `credentialRequired` until then.
 - Skills are offered to the model as a clearly labelled block in the system prompt: third-party reference
   instructions, untrusted, unable to grant permissions, change approvals or override the user. They are never written
   into the hash-verified Prime runtime directory. Total size in a prompt is capped (24 KiB); skills over budget are
