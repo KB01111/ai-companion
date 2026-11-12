@@ -98,6 +98,8 @@
     "allow-test-provider",
     "allow-list-models",
     "allow-set-provider-endpoint",
+    "allow-account-proxy-status",
+    "allow-account-proxy-action",
     "allow-list-conversations",
     "allow-create-conversation",
     "allow-select-profile-conversation",

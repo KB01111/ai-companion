@@ -192,6 +192,9 @@ export const api = {
     unwrap(commands.testProvider(provider, key)),
   listModels: (provider: Parameters<typeof commands.listModels>[0], refresh = false) =>
     unwrap(commands.listModels(provider, refresh)),
+  accountProxyStatus: () => unwrap(commands.accountProxyStatus()),
+  accountProxyAction: (action: Parameters<typeof commands.accountProxyAction>[0]) =>
+    unwrap(commands.accountProxyAction(action)),
   setProviderEndpoint: (
     provider: Parameters<typeof commands.setProviderEndpoint>[0],
     endpoint: string | null,

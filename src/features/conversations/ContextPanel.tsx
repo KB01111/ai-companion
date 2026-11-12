@@ -20,6 +20,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { putConversation } from "./conversation-store";
+import { PROVIDER_ORDER } from "@/features/settings/providers-store";
 import { historyRevision } from "@/runtime/shared-state";
 import { useStoreSelector } from "@/lib/store";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
@@ -441,7 +442,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
                         }
                       >
                         <option value="">Keep chat model</option>
-                        {["openai", "anthropic", "openrouter"].map((p) => (
+                        {PROVIDER_ORDER.map((p) => (
                           <option key={p}>{p}</option>
                         ))}
                       </select>

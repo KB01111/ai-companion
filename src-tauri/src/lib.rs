@@ -26,6 +26,7 @@ mod runtime_contract_tests;
 #[path = "../tests/workspace_context.rs"]
 mod workspace_contract_tests;
 
+pub mod accounts;
 pub mod agent;
 pub mod analysis;
 pub mod audio_input;
@@ -91,7 +92,7 @@ use crate::{
 /// The typed IPC contract: every command and event the frontend may use.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
-        analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
+        accounts::*, analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
         conversations::*, data::*, integrations::*, knowledge::*, media::*, plugins::*, providers::*, research::*,
         vector::*,
     };
@@ -181,6 +182,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             test_provider,
             list_models,
             set_provider_endpoint,
+            account_proxy_status,
+            account_proxy_action,
             list_conversations,
             conversation_page,
             archived_conversation_page,
@@ -485,6 +488,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(state::Http);
     app.manage(SandboxHandle(sandbox_backend));
     app.manage(runtime);
+    app.manage(accounts::AccountProxy::default());
+    commands::accounts::start_in_background(&handle);
     let background_runtime = app.state::<AgentRuntime>().inner().clone();
     schedules::recover(app.state::<Db>().inner(), storage::now_ms())?;
     schedules::executor::spawn(app.state::<Db>().inner().clone(), background_runtime, handle.clone());

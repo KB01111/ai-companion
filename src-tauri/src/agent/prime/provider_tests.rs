@@ -75,10 +75,21 @@ fn adapter(
     usage: Arc<Mutex<Vec<ProviderUsage>>>,
     retries: u32,
 ) -> Arc<PrimeProvider> {
+    let handle = ProviderHandle::new(ProviderId::OpenAi, "host-test-secret", Some(&server.uri())).unwrap();
+    adapter_for(handle, "host-model", ctx, budget, usage, retries)
+}
+fn adapter_for(
+    handle: ProviderHandle,
+    model: &str,
+    ctx: Arc<PrimeRunContext>,
+    budget: Arc<ProviderBudget>,
+    usage: Arc<Mutex<Vec<ProviderUsage>>>,
+    retries: u32,
+) -> Arc<PrimeProvider> {
     PrimeProvider::new(
         ctx,
-        ProviderHandle::new(ProviderId::OpenAi, "host-test-secret", Some(&server.uri())).unwrap(),
-        "host-model".into(),
+        handle,
+        model.into(),
         Arc::new(ProviderGuard::new(GuardConfig::disabled())),
         ProviderPolicy {
             max_retries: retries,
@@ -201,6 +212,73 @@ async fn prime_provider_host_route_credentials_settings_and_main_aux_usage() {
     assert_eq!(usage[1].purpose, CallPurpose::Compaction);
     assert_eq!(usage[0].input_tokens, Some(5));
     assert_eq!(usage[0].output_tokens, Some(2));
+}
+
+/// A signed-in account behind CLIProxyAPI is an ordinary host route to Prime: tools are offered,
+/// a tool call comes back typed, and the only credential that leaves is the proxy's client key.
+#[tokio::test]
+async fn prime_reaches_an_account_proxy_with_tools_and_only_its_client_key() {
+    let chunk = |delta: serde_json::Value, finish: Option<&str>| {
+        format!(
+            "data: {}
+
+",
+            serde_json::json!({"id":"reply","object":"chat.completion.chunk","created":1,"model":"claude-sonnet-4-5",
+                "choices":[{"index":0,"delta":delta,"finish_reason":finish}],
+                "usage": finish.map(|_| serde_json::json!({"prompt_tokens":9,"completion_tokens":4,"total_tokens":13}))})
+        )
+    };
+    let body = chunk(serde_json::json!({"role":"assistant","content":null}), None)
+        + &chunk(
+            serde_json::json!({"tool_calls":[{"index":0,"id":"call_acct","type":"function",
+                "function":{"name":"write_text_file","arguments":"{\"path\":\"out.txt\"}"}}]}),
+            None,
+        )
+        + &chunk(serde_json::json!({}), Some("tool_calls"))
+        + "data: [DONE]
+
+";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (_root, _scratch, ctx) = context();
+    let usage = Arc::new(Mutex::new(vec![]));
+    let handle =
+        ProviderHandle::new(ProviderId::Accounts, "proxy-client-key", Some(&format!("{}/v1", server.uri()))).unwrap();
+    let budget = ProviderBudget::new("budget".into(), 10, 100_000, 10);
+    let adapter = adapter_for(handle, "claude-sonnet-4-5", ctx, budget, usage.clone(), 0);
+    let mut context = request();
+    context.tools = vec![pa_agent::stream::ToolDefinition {
+        name: "write_text_file".into(),
+        description: "Write a file in the workspace".into(),
+        parameters: serde_json::json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}),
+    }];
+    let mut stream = adapter.stream(CallPurpose::Main, model(), context, Default::default()).await.unwrap();
+    while stream.next_event().await.is_some() {}
+    let message = stream.result().await.unwrap();
+    assert_eq!(message.stop_reason, pa_agent::types::StopReason::ToolUse, "{:?}", message.error_message);
+    let calls: Vec<_> = message
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            pa_agent::types::AssistantContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "write_text_file");
+    assert_eq!(calls[0].arguments, serde_json::json!({"path":"out.txt"}));
+
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests[0].headers.get("authorization").unwrap(), "Bearer proxy-client-key");
+    let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(sent["model"], "claude-sonnet-4-5");
+    assert_eq!(sent["tools"][0]["function"]["name"], "write_text_file");
+    assert_eq!(usage.lock().unwrap()[0].input_tokens, Some(9));
 }
 
 #[tokio::test]

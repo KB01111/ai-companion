@@ -52,7 +52,12 @@ import { setModelPickerOpen } from "./picker-state";
 
 const provider = (id: ProviderStatus["id"], hasKey: boolean): ProviderStatus => ({
   id,
-  label: { openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter" }[id],
+  label: {
+    openai: "OpenAI",
+    anthropic: "Anthropic",
+    openrouter: "OpenRouter",
+    accounts: "Accounts",
+  }[id],
   hasKey,
   endpoint: "https://example.test/v1",
   defaultEndpoint: "https://example.test/v1",
@@ -265,7 +270,18 @@ describe("ModelSelector", () => {
     expect(tabs.getByRole("tab", { name: /OpenAI/ })).toContainElement(
       screen.getAllByLabelText("key saved")[0]!,
     );
-    expect(screen.getAllByLabelText("no key")).toHaveLength(2);
+    // Anthropic, OpenRouter and the accounts provider, which has a tab even before it is set up.
+    expect(screen.getAllByLabelText("no key")).toHaveLength(3);
+  });
+
+  it("offers to connect accounts instead of asking for an API key", async () => {
+    providersStore.set([provider("openai", true), provider("accounts", false)]);
+    render(<ModelSelector />);
+    await openPicker();
+    await userEvent.click(screen.getByRole("tab", { name: /Accounts/ }));
+    expect(screen.getByText(/ChatGPT, Claude, Grok or Meta AI sign-in/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect accounts" })).toBeInTheDocument();
+    expect(h.api.listModels).not.toHaveBeenCalledWith("accounts", expect.anything());
   });
 
   it("warns that switching provider mid-conversation affects only later messages", async () => {

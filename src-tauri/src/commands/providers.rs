@@ -100,7 +100,7 @@ pub async fn remove_api_key(
 
 /// A random, non-secret generation separates opaque provider context across accounts. Commit it
 /// before touching the credential store: a failed credential write must also invalidate old state.
-fn replace_key(
+pub(crate) fn replace_key(
     conn: &mut rusqlite::Connection,
     secrets: &dyn crate::security::secrets::SecretStore,
     provider: ProviderId,
@@ -179,6 +179,24 @@ pub async fn list_models(
     }
 }
 
+/// Save (or with `None`, clear) a provider's base URL and drop its cached model list.
+pub(crate) fn store_endpoint(
+    conn: &mut rusqlite::Connection,
+    provider: ProviderId,
+    endpoint: Option<String>,
+) -> AppResult<()> {
+    let tx = conn.transaction()?;
+    let mut map = kv::get::<HashMap<String, String>>(&tx, ENDPOINTS_KEY)?.unwrap_or_default();
+    match endpoint {
+        Some(e) => map.insert(provider.as_str().to_string(), e),
+        None => map.remove(provider.as_str()),
+    };
+    kv::set(&tx, ENDPOINTS_KEY, &map)?;
+    kv::clear_models(&tx, provider.as_str())?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Point a provider at a different base URL (for example an OpenAI-compatible local server).
 /// `None` restores the default.
 #[tauri::command]
@@ -193,20 +211,7 @@ pub async fn set_provider_endpoint(
     if let Some(e) = &cleaned {
         validate_endpoint(e)?;
     }
-    runtime
-        .profile_operation(move |c| {
-            let tx = c.transaction()?;
-            let mut map = kv::get::<HashMap<String, String>>(&tx, ENDPOINTS_KEY)?.unwrap_or_default();
-            match cleaned {
-                Some(e) => map.insert(provider.as_str().to_string(), e),
-                None => map.remove(provider.as_str()),
-            };
-            kv::set(&tx, ENDPOINTS_KEY, &map)?;
-            kv::clear_models(&tx, provider.as_str())?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await?;
+    runtime.profile_operation(move |c| store_endpoint(c, provider, cleaned)).await?;
     crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
     Ok(())
 }

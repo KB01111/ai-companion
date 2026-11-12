@@ -71,7 +71,12 @@ impl ProviderError {
     pub fn not_configured(provider: ProviderId) -> Self {
         Self::new(
             ProviderErrorKind::NotConfigured,
-            format!("No API key is configured for {}. Add one in Settings.", provider.label()),
+            match provider {
+                ProviderId::Accounts => {
+                    "Accounts are not connected. Add your CLIProxyAPI client key in Settings.".to_string()
+                }
+                _ => format!("No API key is configured for {}. Add one in Settings.", provider.label()),
+            },
         )
     }
 
@@ -216,16 +221,21 @@ pub enum ProviderId {
     OpenAi,
     Anthropic,
     OpenRouter,
+    /// The user's own ChatGPT, Claude, Grok or Meta AI sign-ins, reached through a local
+    /// [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
+    /// logins; this app only ever has the proxy's own client key.
+    Accounts,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 3] = [Self::OpenAi, Self::Anthropic, Self::OpenRouter];
+    pub const ALL: [ProviderId; 4] = [Self::OpenAi, Self::Anthropic, Self::OpenRouter, Self::Accounts];
 
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
             Self::OpenRouter => "openrouter",
+            Self::Accounts => "accounts",
         }
     }
 
@@ -234,6 +244,7 @@ impl ProviderId {
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Anthropic",
             Self::OpenRouter => "OpenRouter",
+            Self::Accounts => "Accounts",
         }
     }
 
@@ -246,6 +257,7 @@ impl ProviderId {
             Self::OpenAi => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::Accounts => "http://127.0.0.1:8317/v1",
         }
     }
 }
@@ -262,6 +274,10 @@ pub struct ModelInfo {
 /// explicit user overrides take precedence; unknown/local IDs keep the visible fallback.
 pub fn known_context(provider: ProviderId, model: &str) -> Option<u32> {
     let m = model.rsplit('/').next().unwrap_or(model);
+    if provider == ProviderId::Accounts {
+        // One server, several vendors' models: recognise each family by its own name.
+        return known_context(ProviderId::Anthropic, m).or_else(|| known_context(ProviderId::OpenAi, m));
+    }
     match provider {
         ProviderId::Anthropic
             if m.starts_with("claude-3")
@@ -331,6 +347,11 @@ impl ProviderHandle {
                     config = config.with_base_url(b.clone());
                 }
                 Client::OpenAi { client: Box::new(config.client()), custom_endpoint: base.is_some() }
+            }
+            ProviderId::Accounts => {
+                let base = base.unwrap_or_else(|| self.id.default_endpoint().to_string());
+                let config = OpenAIConfig::new(self.api_key.clone()).with_base_url(base);
+                Client::OpenAi { client: Box::new(config.client()), custom_endpoint: true }
             }
             ProviderId::OpenRouter => {
                 let mut config = OpenAIConfig::with_key(&OPENROUTER, self.api_key.clone());
@@ -418,7 +439,10 @@ impl ProviderHandle {
             Client::Anthropic(client) => client.verify().await,
         }
         .map_err(|e| ProviderError::from_rig(&e))?;
-        Ok(format!("Connected to {}. The API key was accepted.", self.id.label()))
+        Ok(match self.id {
+            ProviderId::Accounts => "Connected to CLIProxyAPI. Its client key was accepted.".to_string(),
+            id => format!("Connected to {}. The API key was accepted.", id.label()),
+        })
     }
 }
 
@@ -538,7 +562,41 @@ mod tests {
         assert!(!narrows_to_chat_models(ProviderId::OpenAi, Some("http://localhost:1234/v1")));
         assert!(!narrows_to_chat_models(ProviderId::Anthropic, None));
         assert!(!narrows_to_chat_models(ProviderId::OpenRouter, None));
+        assert!(!narrows_to_chat_models(ProviderId::Accounts, None), "account models keep the proxy's names");
         assert!(!is_openai_chat_model("llama-3.1-8b-instruct"), "the name filter alone would have hidden this");
+    }
+
+    #[tokio::test]
+    async fn an_account_proxy_lists_every_vendor_s_models_and_checks_its_client_key() {
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [
+                    {"id":"gpt-5-codex","object":"model","created":1,"owned_by":"openai"},
+                    {"id":"claude-sonnet-4-5","object":"model","created":1,"owned_by":"anthropic"},
+                    {"id":"grok-4","object":"model","created":1,"owned_by":"xai"},
+                    {"id":"muse-spark","object":"model","created":1,"owned_by":"meta"}
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let handle =
+            ProviderHandle::new(ProviderId::Accounts, "client-key", Some(&format!("{}/v1", server.uri()))).unwrap();
+        let ids: Vec<String> = handle.list_models().await.unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["claude-sonnet-4-5", "gpt-5-codex", "grok-4", "muse-spark"]);
+        assert!(handle.verify().await.unwrap().contains("CLIProxyAPI"));
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests.iter().all(|r| r.headers.get("authorization").unwrap() == "Bearer client-key"));
+
+        // Nothing listening: the user is told the proxy is unreachable, not that a key is wrong.
+        let stopped = ProviderHandle::new(ProviderId::Accounts, "client-key", Some("http://127.0.0.1:9/v1")).unwrap();
+        assert_eq!(stopped.verify().await.unwrap_err().kind, ProviderErrorKind::Network);
     }
 
     #[test]
@@ -548,6 +606,10 @@ mod tests {
             let model = handle.completion_model("some-model");
             assert_eq!(model.id(), Some("some-model"), "{id:?}");
         }
+        assert!(crate::security::endpoint::validate_endpoint(ProviderId::Accounts.default_endpoint()).is_ok());
+        assert_eq!(known_context(ProviderId::Accounts, "claude-sonnet-4-5"), Some(200_000));
+        assert_eq!(known_context(ProviderId::Accounts, "gpt-5-codex"), Some(200_000));
+        assert_eq!(known_context(ProviderId::Accounts, "grok-4"), None);
         // A custom OpenAI endpoint switches to the Chat Completions route.
         let handle = ProviderHandle::new(ProviderId::OpenAi, "k", Some("http://127.0.0.1:9/v1")).unwrap();
         assert_eq!(handle.completion_model("local").id(), Some("local"));

@@ -22,6 +22,7 @@ const PROVIDER_LABEL: Record<ProviderId, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic",
   openrouter: "OpenRouter",
+  accounts: "Accounts",
 };
 
 const PRESETS = [

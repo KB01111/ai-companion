@@ -13,7 +13,7 @@ on its own.
 │ commands/  app · chat · conversations · providers                                               │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ agent/runtime    run loop (Rig) · history · frontend tools · cancellation · retries             │
-│ agent/providers  Rig clients (OpenAI, Anthropic, OpenRouter) · circuit breaker + rate limiter   │
+│ agent/providers  Rig clients (OpenAI, Anthropic, OpenRouter, Accounts) · breaker + rate limiter │
 │ agent/permissions approvals: one-shot, hash-bound, expiring                                     │
 │ agent/tools      list/read/write (workspace-confined) · run_sandboxed_command (mxc-sdk)         │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
@@ -88,6 +88,45 @@ app adds approvals, persistence and the UI protocol on top. Official OpenAI uses
 **custom OpenAI endpoint** uses Chat Completions, which local servers implement far more widely, and its model list is
 shown exactly as the server reports it (OpenAI's own list is narrowed to chat models). Rig and provider errors are
 mapped to one error type with a kind (`auth`, `rate_limited`, `network`, …), a redacted message and retry hints.
+
+### Accounts (bring your own subscription)
+
+The fourth provider, **Accounts**, lets a ChatGPT, Claude, Grok or Meta AI sign-in (paid or free) stand in for an API
+key. The sign-ins are held by [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (MIT), which serves every
+signed-in account's models on one OpenAI-compatible endpoint, by default `http://127.0.0.1:8317/v1`. To this app it is
+an OpenAI-compatible server: Chat Completions, the model list exactly as served, and one credential, the proxy's own
+client key, in Credential Manager. The app never sees an account password and never sends the client key anywhere but
+the configured endpoint.
+
+The user can run CLIProxyAPI themselves, or choose **Set up for me** (`accounts/`, Windows x64). That optional path
+follows the other optional runtimes: nothing is downloaded until the user asks, and the release archive plus the two
+files taken from it (the program and its licence) are pinned by SHA-256 in
+[`account-proxy.lock.json`](../src-tauri/account-proxy.lock.json), which is compiled in. The download follows
+redirects only to GitHub's own asset hosts, and the installed program is checked against the pin again before every
+start. Setup then:
+
+- picks port 8317, or a free one if it is taken, and saves the matching address for the provider;
+- generates a client key, saves it as the Accounts key in Credential Manager, and writes it to the server's
+  `config.yaml` in the app's data folder (the one place it is on disk, since the server reads it from there);
+- rewrites that file before every start so the server listens on `127.0.0.1` only, with its management interface,
+  downloaded control panel, plugins, network discovery and request logging off;
+- starts the server hidden inside a job object, so it ends with the app, and starts it again at the next launch.
+
+Each sign-in button runs CLIProxyAPI's own login for that service (`-codex-login`, `-claude-login`, `-xai-login`,
+`-meta-login`) in a console window; it opens the user's browser and saves the sign-in under
+`account-proxy/accounts`. The app reads only the service name from those files, to show which accounts are signed in.
+**Remove** deletes the program, its configuration, the sign-ins and the client key. To move to a newer CLIProxyAPI,
+download its Windows x64 archive, check it against the release's `checksums.txt`, and run
+`python scripts/prepare-account-proxy-pin.py <version> <archive>`.
+
+Because it is a normal `ProviderId`, a run on an account goes through the same guard, retries, context budget,
+approvals and audit trail as any other, on Rig, on a harness and on Prime, and plugins, integrations and interface
+tools are offered to it the same way. Three things differ: embeddings are refused (the proxy serves chat models),
+context limits and image support are recognised from the model's name as the proxy reports it, and OpenAI-only
+capability services (speech, images, transcription) still need an OpenAI key.
+
+Whether a subscription may be used from another app is each service's decision, and some restrict it. Settings says
+so next to the setup steps.
 
 Rig 0.45 needs Rust 1.97.1; the project builds on 1.95 (`rust-toolchain.toml`), hence 0.44.
 
