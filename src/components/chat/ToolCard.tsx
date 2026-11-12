@@ -5,9 +5,7 @@ import { ProhibitIcon as Ban } from "@phosphor-icons/react/dist/csr/Prohibit";
 import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
 import { CaretRightIcon as ChevronRight } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { ClockIcon as Clock } from "@phosphor-icons/react/dist/csr/Clock";
-import { FolderOpenIcon as FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { HandPalmIcon as Hand } from "@phosphor-icons/react/dist/csr/HandPalm";
-import { WrenchIcon as Wrench } from "@phosphor-icons/react/dist/csr/Wrench";
 import { useState, type ReactNode } from "react";
 
 import { ApprovalCard } from "@/features/approvals/ApprovalCard";
@@ -17,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { isWebTool, str, summarize, toolLabel } from "./tool-labels";
 import { SourcePanel } from "./SourcePanel";
+import { ToolKindIcon, ToolScene } from "./ToolActivity";
 import { WebSearchAnimation } from "./WebSearchAnimation";
 import { GlobeIcon as Globe } from "@phosphor-icons/react/dist/csr/Globe";
 import type { Citation } from "@/bindings";
@@ -33,7 +32,7 @@ function pretty(value: unknown): string {
 function Row({ icon, tone, children }: { icon: ReactNode; tone: string; children: ReactNode }) {
   return (
     <div className={cn("flex items-center gap-2", tone)}>
-      <span className="shrink-0 [&_svg]:size-3.5">{icon}</span>
+      <span className="shrink-0 [&_svg:not(.tool-scene)]:size-3.5">{icon}</span>
       <span className="min-w-0 truncate">{children}</span>
     </div>
   );
@@ -53,6 +52,8 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   const messageId = useAuiState((s) => s.message.id);
   const live = useToolLive(toolCallId, messageId);
   const [open, setOpen] = useState(false);
+  // Only a call seen running here marks its finish; history loads in already settled.
+  const [sawRunning] = useState(result === undefined);
   // A running tool gets a soft edge glow; the approval card draws its own.
   const fx = useFxRegion<HTMLDivElement>({ kind: "rim", level: result === undefined ? 0.6 : 0 });
 
@@ -113,7 +114,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
           isWebTool(toolName) ? (
             <Globe className="animate-pulse" />
           ) : (
-            <Wrench className="animate-pulse" />
+            <ToolScene toolName={toolName} className="w-6" />
           )
         }
         tone="text-muted-foreground"
@@ -147,13 +148,10 @@ export const ToolCard: ToolCallMessagePartComponent = ({
     status = (
       <Row
         icon={
-          toolName === "list_directory" ? (
-            <FolderOpen />
-          ) : isWebTool(toolName) ? (
-            <Globe />
-          ) : (
-            <Check />
-          )
+          <span className="tool-done" data-fresh={sawRunning ? "" : undefined}>
+            <ToolKindIcon toolName={toolName} />
+            <Check weight="bold" className="tool-done-check" />
+          </span>
         }
         tone="text-muted-foreground"
       >
@@ -172,7 +170,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
       >
         <ChevronRight
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-(--ease-spring)",
             open && "rotate-90",
           )}
         />

@@ -96,19 +96,28 @@ function ToolGroupRoot({
 function ToolGroupTrigger({
   count,
   active = false,
+  label: customLabel,
+  detail,
+  icon,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   count: number;
   active?: boolean;
+  /** Replaces the default "N tool calls" wording. */
+  label?: string | undefined;
+  /** Quieter text after the label, e.g. what the running call is acting on. */
+  detail?: string | undefined;
+  /** Replaces the spinner while active. */
+  icon?: React.ReactNode;
 }) {
-  const label = `${count} tool ${count === 1 ? "call" : "calls"}`;
+  const label = customLabel || `${count} tool ${count === 1 ? "call" : "calls"}`;
 
   return (
     <CollapsibleTrigger
       data-slot="tool-group-trigger"
       className={cn(
-        "aui-tool-group-trigger group/trigger flex origin-left items-center gap-2 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-group-trigger group/trigger flex max-w-full min-w-0 origin-left items-center gap-2 text-sm transition-[color,scale] active:scale-[0.98]",
         "group-data-[variant=ghost]/tool-group-root:text-muted-foreground group-data-[variant=ghost]/tool-group-root:hover:text-foreground group-data-[variant=ghost]/tool-group-root:py-1.5",
         "group-data-[variant=outline]/tool-group-root:w-full group-data-[variant=outline]/tool-group-root:px-4",
         "group-data-[variant=muted]/tool-group-root:w-full group-data-[variant=muted]/tool-group-root:px-4",
@@ -116,16 +125,19 @@ function ToolGroupTrigger({
       )}
       {...props}
     >
-      {active && (
+      {active && icon}
+      {active && !icon && (
         <LoaderIcon
           data-slot="tool-group-trigger-loader"
           className="aui-tool-group-trigger-loader size-3 shrink-0 animate-spin [animation-duration:0.6s]"
         />
       )}
       <span
+        // Keyed so a new activity fades in instead of swapping in place.
+        key={label}
         data-slot="tool-group-trigger-label"
         className={cn(
-          "aui-tool-group-trigger-label-wrapper inline-block text-start text-xs leading-none font-medium",
+          "aui-tool-group-trigger-label-wrapper animate-fade inline-block shrink-0 text-start text-xs leading-none font-medium",
           "group-data-[variant=ghost]/tool-group-root:font-normal",
           "group-data-[variant=outline]/tool-group-root:grow",
           "group-data-[variant=muted]/tool-group-root:grow",
@@ -134,6 +146,14 @@ function ToolGroupTrigger({
       >
         {label}
       </span>
+      {detail && (
+        <span
+          data-slot="tool-group-trigger-detail"
+          className="text-muted-foreground/70 min-w-0 truncate text-xs leading-none"
+        >
+          {detail}
+        </span>
+      )}
       <ChevronDownIcon
         data-slot="tool-group-trigger-chevron"
         className={cn(
