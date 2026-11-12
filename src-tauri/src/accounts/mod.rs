@@ -297,6 +297,8 @@ pub struct AccountProxyStatus {
     pub version: String,
     pub download_bytes: u64,
     pub installed: bool,
+    /// The program is there but does not match the pin. Repair downloads it again and keeps the sign-ins.
+    pub damaged: bool,
     /// Set up by this app (a port was chosen and a client key saved).
     pub configured: bool,
     pub running: bool,
@@ -318,7 +320,14 @@ pub struct AccountProxy {
 impl AccountProxy {
     pub async fn status(&self, profile: &Path) -> AccountProxyStatus {
         let mut running = self.running.lock().await;
-        self.status_locked(profile, &mut running)
+        let mut status = self.status_locked(profile, &mut running);
+        if status.installed {
+            let profile = profile.to_path_buf();
+            let intact =
+                tokio::task::spawn_blocking(move || verify_with(&profile, manifest()).is_ok()).await.unwrap_or(false);
+            status.damaged = !intact;
+        }
+        status
     }
     fn status_locked(&self, profile: &Path, running: &mut Option<Running>) -> AccountProxyStatus {
         let m = manifest();
@@ -331,6 +340,7 @@ impl AccountProxy {
             version: m.version.clone(),
             download_bytes: m.size,
             installed: program(profile, m).join(EXECUTABLE).is_file(),
+            damaged: false,
             configured: port.is_some(),
             running: running.is_some(),
             port,
@@ -358,9 +368,23 @@ impl AccountProxy {
             install_with(profile, m, &download_client()?).await?;
         }
         let port = choose_port()?;
-        crate::storage::recovery::atomic_write(&state_path(profile), &serde_json::to_vec(&SavedState { port })?)?;
-        start_locked(profile, client_key, &mut running).await?;
+        // The port is recorded only once the server answers, so a failed setup leaves nothing
+        // behind that makes the panel look set up.
+        start_locked(profile, port, client_key, &mut running).await?;
+        if let Err(error) =
+            crate::storage::recovery::atomic_write(&state_path(profile), &serde_json::to_vec(&SavedState { port })?)
+        {
+            stop_locked(&mut running).await;
+            return Err(error);
+        }
         Ok(port)
+    }
+
+    /// Undo a setup whose client key could not be kept: stop the server and forget its port.
+    pub async fn abandon_setup(&self, profile: &Path) {
+        let mut running = self.running.lock().await;
+        stop_locked(&mut running).await;
+        let _ = std::fs::remove_file(state_path(profile));
     }
 
     pub async fn start(&self, profile: &Path, client_key: &str) -> AppResult<()> {
@@ -368,7 +392,21 @@ impl AccountProxy {
         if running.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(None))) {
             return Ok(());
         }
-        start_locked(profile, client_key, &mut running).await
+        let port = saved_port(profile).ok_or_else(not_set_up)?;
+        start_locked(profile, port, client_key, &mut running).await
+    }
+
+    /// Download the pinned files again over a missing or changed program and start it. Saved
+    /// sign-ins and settings are kept.
+    pub async fn repair(&self, profile: &Path, client_key: &str) -> AppResult<()> {
+        if !supported() {
+            return Err(AppError::InvalidInput("The managed account server is available on Windows x64 only.".into()));
+        }
+        let mut running = self.running.lock().await;
+        stop_locked(&mut running).await;
+        let port = saved_port(profile).ok_or_else(not_set_up)?;
+        install_with(profile, manifest(), &download_client()?).await?;
+        start_locked(profile, port, client_key, &mut running).await
     }
 
     pub async fn stop(&self) {
@@ -412,7 +450,7 @@ impl AccountProxy {
         // A restart makes the server read the new sign-in whether or not it watches the folder.
         if outcome.is_ok() && running.is_some() {
             stop_locked(&mut running).await;
-            start_locked(profile, client_key, &mut running).await?;
+            start_locked(profile, port, client_key, &mut running).await?;
         }
         outcome
     }
@@ -453,8 +491,7 @@ async fn stop_locked(running: &mut Option<Running>) {
         let _ = Box::into_pin(current.child.kill()).await;
     }
 }
-async fn start_locked(profile: &Path, client_key: &str, running: &mut Option<Running>) -> AppResult<()> {
-    let port = saved_port(profile).ok_or_else(not_set_up)?;
+async fn start_locked(profile: &Path, port: u16, client_key: &str, running: &mut Option<Running>) -> AppResult<()> {
     let executable = verified(profile).await?;
     write_config(profile, port, client_key)?;
     let mut command = tokio::process::Command::new(executable);

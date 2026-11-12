@@ -8,7 +8,10 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::{
     accounts::{self, AccountProxy, AccountProxyStatus, AccountService},
-    agent::{providers::ProviderId, runtime::AgentRuntime},
+    agent::{
+        providers::{endpoint_overrides, ProviderId},
+        runtime::AgentRuntime,
+    },
     error::{AppError, AppResult, CmdResult},
     security::secrets::provider_account,
     state::Secrets,
@@ -23,6 +26,8 @@ pub enum AccountProxyAction {
     /// Download (once), configure and start. Replaces any Accounts key and address saved before.
     SetUp,
     Start,
+    /// Download the pinned program again over a changed one. Keeps the sign-ins and the key.
+    Repair,
     Stop,
     SignIn {
         service: AccountService,
@@ -65,18 +70,26 @@ pub async fn account_proxy_action(
             let store = secrets.0.clone();
             let saved = runtime
                 .profile_operation(move |c| {
+                    let previous = endpoint_overrides(c)?.remove(provider.as_str());
                     store_endpoint(c, provider, accounts::endpoint_override(port))?;
-                    replace_key(c, store.as_ref(), provider, Some(&key))
+                    if let Err(error) = replace_key(c, store.as_ref(), provider, Some(&key)) {
+                        // Keep the address that was saved before when the key cannot be kept.
+                        let _ = store_endpoint(c, provider, previous);
+                        return Err(error);
+                    }
+                    Ok(())
                 })
                 .await;
             if let Err(error) = saved {
-                // A server whose key the app could not keep is of no use; do not leave it running.
-                proxy.stop().await;
+                // A server whose key the app could not keep is of no use: stop it and forget the
+                // port so the panel offers Set up again.
+                proxy.abandon_setup(&profile.0).await;
                 return Err(error.into());
             }
             crate::shared_state::SharedStateChanged::Providers.broadcast(&app);
         }
         AccountProxyAction::Start => proxy.start(&profile.0, &saved_key(&secrets)?).await?,
+        AccountProxyAction::Repair => proxy.repair(&profile.0, &saved_key(&secrets)?).await?,
         AccountProxyAction::Stop => proxy.stop().await,
         AccountProxyAction::SignIn { service } => {
             proxy.sign_in(&profile.0, &saved_key(&secrets)?, service).await?;

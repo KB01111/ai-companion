@@ -174,7 +174,9 @@ export type Accent = "aurora" | "ember" | "forest" | "rose" | "graphite";
 
 export type AccountProxyAction = 
 /**  Download (once), configure and start. Replaces any Accounts key and address saved before. */
-{ type: "setUp" } | { type: "start" } | { type: "stop" } | { type: "signIn"; service: AccountService } | 
+{ type: "setUp" } | { type: "start" } | 
+/**  Download the pinned program again over a changed one. Keeps the sign-ins and the key. */
+{ type: "repair" } | { type: "stop" } | { type: "signIn"; service: AccountService } | 
 /**  Stop and delete the program, its configuration, the saved sign-ins and the client key. */
 { type: "remove" };
 
@@ -184,6 +186,8 @@ export type AccountProxyStatus = {
 	version: string,
 	downloadBytes: number,
 	installed: boolean,
+	/**  The program is there but does not match the pin. Repair downloads it again and keeps the sign-ins. */
+	damaged: boolean,
 	/**  Set up by this app (a port was chosen and a client key saved). */
 	configured: boolean,
 	running: boolean,

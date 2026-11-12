@@ -99,7 +99,7 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
         <h3 className="text-sm font-semibold">{provider.label}</h3>
         {provider.hasKey && (
           <span className="flex items-center gap-1 text-xs text-success">
-            <CheckCircle2 className="size-3.5" /> {accounts ? "Connected" : "Key saved"}
+            <CheckCircle2 className="size-3.5" /> Key saved
           </span>
         )}
       </div>

@@ -41,7 +41,11 @@ fn the_compiled_pin_names_one_official_release_and_the_program_inside_it() {
     let m = manifest();
     let prefix = format!("https://github.com/router-for-me/CLIProxyAPI/releases/download/v{}/", m.version);
     assert!(m.url.starts_with(&prefix) && m.url.ends_with("_windows_amd64.zip"), "{}", m.url);
-    assert_eq!(m.sha256.len(), 64);
+    // Digests written down from the release's own checksums.txt and from the program inside it. A
+    // changed pin must change these on purpose, with the new release checked by hand.
+    assert_eq!(m.version, "8.0.67");
+    assert_eq!(m.sha256, "7863ad44d3b75c7c4af7bcae3d87e28c9bb2985a47295dba6d110e33c9e51077");
+    assert_eq!(m.files[EXECUTABLE].sha256, "562f90dfc7f4948d5036996bb7c7a6e6ab699cc353adc00ebb5206010036e57e");
     assert!(m.size > 1_000_000);
     assert_eq!(m.files.keys().map(String::as_str).collect::<Vec<_>>(), ["LICENSE", EXECUTABLE]);
     assert!(m.files.values().all(|f| f.sha256.len() == 64 && f.size > 0));
@@ -173,6 +177,18 @@ async fn an_unset_server_reports_itself_and_refuses_to_start_or_sign_in() {
         Err(AppError::NotConfigured(_))
     ));
     proxy.remove(profile.path()).await.unwrap();
+}
+
+#[tokio::test]
+async fn abandoning_a_setup_forgets_its_port_so_set_up_is_offered_again() {
+    let profile = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root(profile.path())).unwrap();
+    std::fs::write(state_path(profile.path()), r#"{"port":8317}"#).unwrap();
+    let proxy = AccountProxy::default();
+    assert!(proxy.status(profile.path()).await.configured);
+    proxy.abandon_setup(profile.path()).await;
+    let status = proxy.status(profile.path()).await;
+    assert!(!status.configured && status.port.is_none());
 }
 
 #[test]

@@ -86,3 +86,23 @@ it("stays out of the way where there is no pinned build", async () => {
   await waitFor(() => expect(h.accountProxyStatus).toHaveBeenCalled());
   expect(container).toBeEmptyDOMElement();
 });
+
+it("offers repair, not start, when the installed server fails its checksum", async () => {
+  h.accountProxyStatus.mockResolvedValue({ ...running, running: false, damaged: true });
+  h.accountProxyAction.mockResolvedValue(running);
+  render(<ManagedAccounts />);
+  expect(await screen.findByText(/does not match the checksum/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Repair" }));
+  expect(h.accountProxyAction).toHaveBeenCalledWith({ type: "repair" });
+  expect(await screen.findByText("Running on this PC")).toBeInTheDocument();
+});
+
+it("shows a failed first status check and lets the user try again", async () => {
+  h.accountProxyStatus.mockRejectedValueOnce(new Error("backend unavailable"));
+  h.accountProxyStatus.mockResolvedValue(fresh);
+  render(<ManagedAccounts />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("backend unavailable");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Set up for me" })).toBeInTheDocument();
+});

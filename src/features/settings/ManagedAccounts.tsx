@@ -16,7 +16,7 @@ const SERVICES: { id: AccountService; label: string; kind: string }[] = [
   { id: "meta", label: "Meta AI", kind: "meta" },
 ];
 
-type Busy = "setUp" | "start" | "stop" | "remove" | AccountService | null;
+type Busy = "setUp" | "start" | "repair" | "stop" | "remove" | AccountService | null;
 
 /**
  * The optional one-click path for the Accounts provider: this app downloads a pinned CLIProxyAPI,
@@ -29,18 +29,33 @@ export function ManagedAccounts() {
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
     void api
       .accountProxyStatus()
-      .then((s) => live && setStatus(s))
-      .catch(() => undefined);
+      .then((s) => {
+        if (!live) return;
+        setLoadError(null);
+        setStatus(s);
+      })
+      .catch((e: unknown) => live && setLoadError(errorMessage(e)));
     return () => {
       live = false;
     };
-  }, []);
+  }, [attempt]);
 
+  if (!status && loadError)
+    return (
+      <div role="alert" className="space-y-2 rounded-lg border p-3 text-xs">
+        <p className="text-destructive">Could not check the managed account server: {loadError}</p>
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+          Try again
+        </Button>
+      </div>
+    );
   if (!status?.supported) return null;
 
   async function run(kind: NonNullable<Busy>, action: AccountProxyAction, done: string | null) {
@@ -105,7 +120,16 @@ export function ManagedAccounts() {
               <span className="text-muted-foreground"> · CLIProxyAPI {status.version}</span>
             </p>
             <div className="flex gap-2">
-              {status.running ? (
+              {status.damaged ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== null}
+                  onClick={() => void run("repair", { type: "repair" }, "Repaired and running.")}
+                >
+                  {spinner("repair")} Repair
+                </Button>
+              ) : status.running ? (
                 <Button
                   size="sm"
                   variant="outline"
@@ -141,6 +165,12 @@ export function ManagedAccounts() {
               </Button>
             </div>
           </div>
+          {status.damaged && (
+            <p role="status" className="text-xs text-muted-foreground">
+              The installed server does not match the checksum built into this app, so it will not
+              start. Repair downloads it again and keeps your sign-ins.
+            </p>
+          )}
           {confirmRemove && (
             <p role="status" className="text-xs text-muted-foreground">
               This deletes the server, its settings and every account sign-in saved in it.
