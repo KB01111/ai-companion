@@ -1,4 +1,4 @@
-import { useAuiState } from "@assistant-ui/react";
+import { useAuiState, type AssistantState } from "@assistant-ui/react";
 import { useState, type FC, type PropsWithChildren } from "react";
 
 import type { ThreadGroupPart } from "@/components/assistant-ui/elements/thread.aui";
@@ -11,6 +11,32 @@ import { useApprovalPending } from "@/runtime/approvals-store";
 
 import { ToolScene } from "./ToolActivity";
 import { activityLabel, activityTarget, summarizeGroup } from "./tool-labels";
+
+type Parts = AssistantState["message"]["parts"];
+type ToolCall = Extract<Parts[number], { type: "tool-call" }>;
+
+/** The group's tool calls, in order. */
+function toolCalls(parts: Parts, indices: readonly number[]): ToolCall[] {
+  return indices.flatMap((index) => {
+    const part = parts[index];
+    return part?.type === "tool-call" ? [part] : [];
+  });
+}
+
+/** The latest call that has no result yet. */
+function inFlight(parts: Parts, indices: readonly number[]): ToolCall | undefined {
+  return toolCalls(parts, indices).findLast((call) => call.result === undefined);
+}
+
+/** What the calls did, counting only those that returned without an error as done. */
+function summaryOf(parts: Parts, indices: readonly number[]): string {
+  return summarizeGroup(
+    toolCalls(parts, indices).map((call) => ({
+      toolName: call.toolName,
+      ok: call.result !== undefined && !call.isError,
+    })),
+  );
+}
 
 /**
  * A run of tool calls, collapsed to one line by default. It opens by itself while one of its calls
@@ -32,41 +58,22 @@ export const ToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
   const running = group.status.type === "running";
   const needsAttention = group.counts.requiresAction > 0 || (approvalPending && running);
   // Selectors return strings so the trigger only re-renders when what it says changes.
-  const current = useAuiState((s) => {
-    for (let i = group.indices.length - 1; i >= 0; i -= 1) {
-      const part = s.message.parts[group.indices[i]!];
-      if (part?.type === "tool-call" && part.result === undefined) return part.toolName;
-    }
-    return undefined;
-  });
-  const target = useAuiState((s) => {
-    for (let i = group.indices.length - 1; i >= 0; i -= 1) {
-      const part = s.message.parts[group.indices[i]!];
-      if (part?.type === "tool-call" && part.result === undefined) return activityTarget(part.args);
-    }
-    return undefined;
-  });
-  const summary = useAuiState((s) =>
-    summarizeGroup(
-      group.indices.flatMap((index) => {
-        const part = s.message.parts[index];
-        return part?.type === "tool-call"
-          ? [{ toolName: part.toolName, ok: part.result !== undefined && !part.isError }]
-          : [];
-      }),
-    ),
-  );
-  const live = running && current !== undefined;
+  const current = useAuiState((s) => inFlight(s.message.parts, group.indices)?.toolName);
+  const target = useAuiState((s) => activityTarget(inFlight(s.message.parts, group.indices)?.args));
+  const summary = useAuiState((s) => summaryOf(s.message.parts, group.indices));
+  // Running with a call in flight: narrate it. Running between calls: the default count.
+  const line =
+    running && current !== undefined
+      ? {
+          label: activityLabel(current),
+          detail: target,
+          icon: <ToolScene toolName={current} className="w-7" />,
+        }
+      : { label: running ? undefined : summary };
 
   return (
     <ToolGroupRoot variant="ghost" open={open || needsAttention} onOpenChange={setOpen}>
-      <ToolGroupTrigger
-        count={group.indices.length}
-        active={running}
-        label={live ? activityLabel(current) : running ? undefined : summary}
-        detail={live ? target : undefined}
-        icon={live ? <ToolScene toolName={current} className="w-7" /> : undefined}
-      />
+      <ToolGroupTrigger count={group.indices.length} active={running} {...line} />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
   );
