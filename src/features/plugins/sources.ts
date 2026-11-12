@@ -8,7 +8,9 @@ export interface Source {
 
 /**
  * Marketplaces offered before the user has opened any. Listing one here grants it nothing: it is
- * fetched, pinned and reported exactly like an address the user typed.
+ * fetched, pinned and reported exactly like an address the user typed. Only list a marketplace whose
+ * plugins the importer reads correctly: it ignores per-entry `skills` lists, so repositories that
+ * point many plugins at one root (such as anthropics/skills) must not be suggested.
  */
 export const SUGGESTED: readonly Source[] = [
   {
@@ -16,7 +18,6 @@ export const SUGGESTED: readonly Source[] = [
     name: "Claude plugins",
     note: "Official",
   },
-  { url: "https://github.com/anthropics/skills", name: "Agent skills", note: "Official" },
 ];
 
 const RECENT_KEY = "helios.plugin-marketplaces";
