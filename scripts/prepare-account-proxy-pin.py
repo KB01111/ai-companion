@@ -14,7 +14,8 @@ import zipfile
 version = sys.argv[1]
 archive = pathlib.Path(sys.argv[2]).resolve(strict=True)
 name = f"CLIProxyAPI_{version}_windows_amd64.zip"
-assert archive.name == name, f"expected {name}"
+if archive.name != name:
+    sys.exit(f"expected {name}, got {archive.name}")
 # Only these two are installed. The example config and readmes stay in the archive.
 wanted = ("cli-proxy-api.exe", "LICENSE")
 files = {}
