@@ -32,6 +32,12 @@ describe("tool kinds", () => {
     expect(toolKind(name)).toBe(kind);
   });
 
+  it("recognises the image-edit and Python tools", () => {
+    expect(toolKind("edit_image")).toBe("image");
+    expect(toolKind("python_repl")).toBe("analysis");
+    expect(activityLabel("edit_image")).toBe("Editing an image");
+  });
+
   it("says what a running call is doing", () => {
     expect(activityLabel("tavily_search")).toBe("Searching the web");
     expect(activityLabel("tavily_extract")).toBe("Reading a web page");

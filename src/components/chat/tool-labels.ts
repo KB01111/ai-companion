@@ -12,6 +12,8 @@ const LABELS: Record<string, string> = {
   prime_contained_command: "Run command",
   run_shell: "Run command",
   run_python_analysis: "Run analysis",
+  python_repl: "Run Python",
+  edit_image: "Edit image",
   search_knowledge_base: "Search knowledge base",
   generate_image: "Generate image",
   propose_memory: "Suggest a memory",
@@ -44,8 +46,10 @@ const KINDS: Record<string, ToolKind> = {
   prime_contained_command: "command",
   run_shell: "command",
   run_python_analysis: "analysis",
+  python_repl: "analysis",
   search_knowledge_base: "knowledge",
   generate_image: "image",
+  edit_image: "image",
   propose_memory: "memory",
   add_note: "memory",
 };
@@ -72,6 +76,7 @@ const ACTIVITY: Record<ToolKind, string> = {
 /** What a running tool call is doing, as a short present-tense phrase. */
 export function activityLabel(name: string): string {
   if (name === "tavily_extract") return "Reading a web page";
+  if (name === "edit_image") return "Editing an image";
   const kind = toolKind(name);
   // Integration tools are namespaced ("server__tool"), which leaves runs of spaces.
   return kind === "generic"

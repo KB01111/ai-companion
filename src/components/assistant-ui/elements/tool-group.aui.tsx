@@ -137,7 +137,9 @@ function ToolGroupTrigger({
         key={label}
         data-slot="tool-group-trigger-label"
         className={cn(
-          "aui-tool-group-trigger-label-wrapper animate-fade inline-block shrink-0 text-start text-xs leading-none font-medium",
+          // Shrinks only after the detail has given up its room; the padding keeps descenders
+          // inside the clip that truncation adds.
+          "aui-tool-group-trigger-label-wrapper animate-fade -my-0.5 inline-block min-w-0 truncate py-0.5 text-start text-xs leading-none font-medium",
           "group-data-[variant=ghost]/tool-group-root:font-normal",
           "group-data-[variant=outline]/tool-group-root:grow",
           "group-data-[variant=muted]/tool-group-root:grow",
@@ -149,7 +151,7 @@ function ToolGroupTrigger({
       {detail && (
         <span
           data-slot="tool-group-trigger-detail"
-          className="text-muted-foreground/70 min-w-0 truncate text-xs leading-none"
+          className="text-muted-foreground/70 -my-0.5 min-w-0 shrink-[99] truncate py-0.5 text-xs leading-none"
         >
           {detail}
         </span>

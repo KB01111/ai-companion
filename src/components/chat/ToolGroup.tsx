@@ -28,13 +28,17 @@ function inFlight(parts: Parts, indices: readonly number[]): ToolCall | undefine
   return toolCalls(parts, indices).findLast((call) => call.result === undefined);
 }
 
-/** What the calls did, counting only those that returned without an error as done. */
+/**
+ * What the calls did. A call is done when it returned without an error and failed when it is
+ * marked as an error. One with neither is left out: saved history drops a `null` result, so a
+ * call that succeeded with nothing to return looks the same as one that was cut short, and the
+ * line should neither claim it nor report it as a failure.
+ */
 function summaryOf(parts: Parts, indices: readonly number[]): string {
   return summarizeGroup(
-    toolCalls(parts, indices).map((call) => ({
-      toolName: call.toolName,
-      ok: call.result !== undefined && !call.isError,
-    })),
+    toolCalls(parts, indices)
+      .filter((call) => call.isError || call.result !== undefined)
+      .map((call) => ({ toolName: call.toolName, ok: !call.isError })),
   );
 }
 

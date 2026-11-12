@@ -68,6 +68,13 @@ describe("ToolGroup", () => {
     expect(screen.getByText("2 tool calls")).toBeInTheDocument();
   });
 
+  it("neither claims nor fails a settled call that has no result", () => {
+    // Saved history drops a null result, so this is also what a quiet success looks like.
+    render(<Harness status="complete" pending />);
+    expect(screen.getByText("Searched the web")).toBeInTheDocument();
+    expect(screen.queryByText(/not completed/)).not.toBeInTheDocument();
+  });
+
   it("says what the calls did once the group has finished", () => {
     const { container } = render(<Harness status="complete" pending={false} />);
     expect(screen.getByText("Searched the web, read 1 file")).toBeInTheDocument();
