@@ -28,6 +28,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
   const configured = providers.filter((p) => p.hasKey).length;
   const { shortcut } = useSettings();
   const settings = useSettingsDialog();
+  const onPlugins = settings.open && settings.section === "plugins";
   const [activeShortcut, setActiveShortcut] = useState<string>();
   const providerStatus = configured
     ? `${configured} provider${configured === 1 ? "" : "s"} configured`
@@ -112,7 +113,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
             collapsed={collapsed}
             label="Plugins"
             icon={<Puzzle className="size-4 text-muted-foreground" />}
-            variant={settings.open && settings.section === "plugins" ? "secondary" : "ghost"}
+            variant={onPlugins ? "secondary" : "ghost"}
             onClick={() => openSettings("plugins")}
           >
             Plugins
@@ -121,7 +122,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
             collapsed={collapsed}
             label="Settings"
             icon={<Settings className="size-4 text-muted-foreground" />}
-            variant={settings.open && settings.section !== "plugins" ? "secondary" : "ghost"}
+            variant={settings.open && !onPlugins ? "secondary" : "ghost"}
             onClick={() => openSettings()}
           >
             Settings
