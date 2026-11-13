@@ -26,7 +26,9 @@ const SETTINGS_SECTIONS = [
   "knowledge",
   "providers",
   "commands",
+  "tools",
   "graphics",
+  "shortcuts",
   "data",
   "about",
 ] as const;

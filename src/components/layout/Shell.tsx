@@ -1,6 +1,5 @@
 import { useAui, useAuiState } from "@assistant-ui/react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { handleChatShortcut } from "@/features/conversations/chat-shortcuts";
 import { settingsStore, updateSettings, useSettings } from "@/features/settings/settings-store";
@@ -8,7 +7,14 @@ import { CompanionThread } from "@/components/chat/CompanionThread";
 import { ConversationDrawer } from "@/features/conversations/ConversationDrawer";
 import { NoticeHost } from "@/features/notices/NoticeHost";
 import { SettingsDialog } from "@/features/settings/SettingsDialog";
-import { closeSettings, useSettingsDialog } from "@/features/window-controls/window-state";
+import { CommandPalette, type PaletteActions } from "@/features/command-palette/CommandPalette";
+import { Keys } from "@/features/shortcuts/Keys";
+import { SHORTCUT_GROUPS } from "@/features/shortcuts/shortcuts";
+import {
+  closeSettings,
+  openSettings,
+  useSettingsDialog,
+} from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
 import { useWindowChrome } from "@/features/window-controls/use-window-chrome";
 import { AuroraBackground } from "@/graphics/AuroraBackground";
@@ -60,6 +66,22 @@ export function Shell() {
     if (!companion && window.matchMedia("(min-width: 960px)").matches) toggleSidebar();
     else setHistoryOpen((v) => !v);
   }, [companion, toggleSidebar]);
+  const searchConversations = useCallback(() => {
+    if (!companion && window.matchMedia("(min-width: 960px)").matches) {
+      if (sidebarCollapsed) {
+        pendingSidebarSearchFocus.current = true;
+        setSidebarCollapsed(false);
+      } else focusSidebarSearch();
+    } else {
+      setHistorySearch(true);
+      setHistoryOpen(true);
+    }
+  }, [companion, focusSidebarSearch, setSidebarCollapsed, sidebarCollapsed]);
+  // The main window has a Shortcuts page; the companion has no settings view, so it gets a dialog.
+  const showShortcuts = useCallback(() => {
+    if (companion) setHelpOpen(true);
+    else openSettings("shortcuts");
+  }, [companion]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) =>
       handleChatShortcut(event, {
@@ -72,29 +94,21 @@ export function Shell() {
             document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus(),
           );
         },
-        search: () => {
-          if (!companion && window.matchMedia("(min-width: 960px)").matches) {
-            if (sidebarCollapsed) {
-              pendingSidebarSearchFocus.current = true;
-              setSidebarCollapsed(false);
-            } else focusSidebarSearch();
-          } else {
-            setHistorySearch(true);
-            setHistoryOpen(true);
-          }
-        },
-        help: () => setHelpOpen(true),
+        search: searchConversations,
+        help: showShortcuts,
       });
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [
-    companion,
-    focusSidebarSearch,
-    newConversation,
-    setSidebarCollapsed,
-    sidebarCollapsed,
-    toggleHistory,
-  ]);
+  }, [newConversation, searchConversations, showShortcuts, toggleHistory]);
+  const paletteActions = useMemo<PaletteActions>(
+    () => ({
+      newConversation,
+      searchConversations,
+      toggleSidebar: toggleHistory,
+      showShortcuts,
+    }),
+    [newConversation, searchConversations, showShortcuts, toggleHistory],
+  );
   return (
     <div
       data-window-role={companion ? "companion" : "main"}
@@ -145,29 +159,15 @@ export function Shell() {
         onClose={() => setHistoryOpen(false)}
       />
       <NoticeHost />
-      <Button
-        variant="ghost"
-        size="sm"
-        className="absolute bottom-0 right-1 z-20 h-5 px-1 text-[10px] text-muted-foreground"
-        aria-label="Keyboard shortcuts"
-        onClick={() => setHelpOpen(true)}
-      >
-        Shortcuts
-      </Button>
+      <CommandPalette actions={paletteActions} />
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
         <DialogContent aria-describedby={undefined}>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <dl className="grid grid-cols-2 gap-2 text-sm">
-            {[
-              ["Ctrl+N", "New chat"],
-              ["Ctrl+K", "Search conversations"],
-              ["Ctrl+L", "Focus message"],
-              ["Ctrl+B", "Toggle sidebar"],
-              ["Ctrl+/", "Shortcut help"],
-            ].map(([key, label]) => (
-              <div key={key} className="contents">
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
+            {SHORTCUT_GROUPS.flatMap((group) => group.items).map(({ keys, label }) => (
+              <div key={keys} className="contents">
                 <dt>
-                  <kbd>{key}</kbd>
+                  <Keys keys={keys} />
                 </dt>
                 <dd>{label}</dd>
               </div>

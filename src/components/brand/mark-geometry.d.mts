@@ -59,7 +59,7 @@ export const TILE: {
 export function polar(radius: number, degrees: number, cx?: number, cy?: number): Point;
 export function arcPath(arc: Pick<MarkArc, "r" | "from" | "to">): string;
 export function sparkCenter(spark: Pick<MarkSpark, "orbit" | "angle">): Point;
-export function sparkPath(spark: Pick<MarkSpark, "r" | "orbit" | "angle">, steps?: number): string;
+export function sparkPath(spark: Pick<MarkSpark, "r" | "orbit" | "angle">): string;
 export function gradientAt(x: number, y: number): number[];
 export function hexToRgb(hex: string): number[];
 export function markSvg(variant?: MarkVariant, options?: { tile?: boolean; size?: number }): string;

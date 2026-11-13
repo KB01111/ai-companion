@@ -41,9 +41,7 @@ function inArc(arc, gx, gy) {
 
 function inSpark(spark, gx, gy) {
   const c = sparkCenter(spark);
-  const x = Math.abs(gx - c.x);
-  const y = Math.abs(gy - c.y);
-  return x ** (2 / 3) + y ** (2 / 3) <= spark.r ** (2 / 3);
+  return Math.hypot(gx - c.x, gy - c.y) <= spark.r;
 }
 
 /** Whether the mark inks the grid position (0 or 1). */

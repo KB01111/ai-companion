@@ -9,6 +9,7 @@ import {
 import { openSettings } from "@/features/window-controls/window-state";
 
 import { greeting } from "./greeting";
+import { StarterPrompts } from "./StarterPrompts";
 
 export function Welcome() {
   const providers = useProviders();
@@ -44,10 +45,13 @@ export function Welcome() {
           Loading your providers…
         </p>
       ) : ready ? (
-        <p className="max-w-xs text-sm leading-6 text-muted-foreground">
-          A question, an idea, a project. Start here, or call up the companion from any app with
-          your activation shortcut.
-        </p>
+        <>
+          <p className="max-w-xs text-sm leading-6 text-muted-foreground">
+            A question, an idea, a project. Start here, or call up the companion from any app with
+            your activation shortcut.
+          </p>
+          <StarterPrompts />
+        </>
       ) : (
         <>
           <p className="max-w-xs text-sm leading-6 text-muted-foreground">

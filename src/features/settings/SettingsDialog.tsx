@@ -9,6 +9,8 @@ import { CpuIcon as Cpu } from "@phosphor-icons/react/dist/csr/Cpu";
 import { BooksIcon as Books } from "@phosphor-icons/react/dist/csr/Books";
 import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { ShieldIcon as Shield } from "@phosphor-icons/react/dist/csr/Shield";
+import { KeyboardIcon as Keyboard } from "@phosphor-icons/react/dist/csr/Keyboard";
+import { WrenchIcon as Wrench } from "@phosphor-icons/react/dist/csr/Wrench";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -33,6 +35,8 @@ import { PluginSettings } from "./PluginSettings";
 import { AutomationPanel } from "./AutomationPanel";
 import { SettingsGroup } from "./SettingsGroup";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
+import { ShortcutSettings } from "./ShortcutSettings";
+import { ToolSettings } from "./ToolSettings";
 const sections = [
   {
     id: "general",
@@ -71,10 +75,22 @@ const sections = [
     description: "Control the commands your assistant can propose.",
   },
   {
+    id: "tools",
+    label: "Tools",
+    icon: Wrench,
+    description: "See what your assistant can do, and what it asks you about first.",
+  },
+  {
     id: "graphics",
     label: "Appearance",
     icon: Brush,
     description: "Choose your theme and background.",
+  },
+  {
+    id: "shortcuts",
+    label: "Shortcuts",
+    icon: Keyboard,
+    description: "Every keyboard shortcut in one place.",
   },
   {
     id: "data",
@@ -208,6 +224,12 @@ export function SettingsDialog() {
                 <AutomationPanel />
                 <ScheduledWork manage />
               </div>
+            </TabsContent>
+            <TabsContent value="tools">
+              <ToolSettings />
+            </TabsContent>
+            <TabsContent value="shortcuts">
+              <ShortcutSettings />
             </TabsContent>
             <TabsContent value="graphics">
               <AppearanceSettings />

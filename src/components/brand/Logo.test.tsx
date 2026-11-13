@@ -23,7 +23,7 @@ const states: AgentVisualState[] = [
 beforeEach(() => agentVisualStore.set("idle"));
 afterEach(() => vi.restoreAllMocks());
 
-const svgOf = (container: HTMLElement) => container.querySelector("svg")!;
+const svgOf = (container: HTMLElement) => container.querySelector<HTMLElement>(".helios-logo")!;
 const reducedMotion = (matches: boolean) =>
   vi.spyOn(window, "matchMedia").mockReturnValue({ matches } as MediaQueryList);
 
@@ -62,7 +62,7 @@ it("renders a complete, still mark under reduced motion, with no intro or state 
   const { container } = render(<Logo intro />);
   const svg = svgOf(container);
   expect(svg).toHaveAttribute("data-logo-state", "static");
-  for (const part of ["core", "arc-inner", "arc-outer", "spark"]) {
+  for (const part of ["core", "arc-outer", "spark"]) {
     expect(svg.querySelector(`[data-part="${part}"]`), part).not.toBeNull();
   }
   expect(svg.querySelectorAll("[style*=animation]")).toHaveLength(0);
@@ -105,9 +105,8 @@ it("draws the shared geometry in the shared brand colours", () => {
   expect(stops).toContain(BRAND.orchid);
 });
 
-it("drops the inner ribbon and the spark in the small variant", () => {
+it("drops the spark in the small variant", () => {
   const { container } = render(<Logo variant="small" />);
-  expect(container.querySelector('[data-part="arc-inner"]')).toBeNull();
   expect(container.querySelector('[data-part="spark"]')).toBeNull();
   expect(container.querySelector('[data-part="arc-outer"]')).not.toBeNull();
 });
@@ -115,7 +114,7 @@ it("drops the inner ribbon and the spark in the small variant", () => {
 it("puts the mark on a CSS tile instead of a bitmap", () => {
   const { container } = render(<LogoTile interactive />);
   expect(container.querySelector("img")).toBeNull();
-  expect(container.querySelector(".logo-tile svg.helios-logo")).toHaveAttribute(
+  expect(container.querySelector(".logo-tile .helios-logo")).toHaveAttribute(
     "data-logo-interactive",
   );
 });
