@@ -55,7 +55,9 @@ pub enum SettingsSection {
     Knowledge,
     Providers,
     Commands,
+    Tools,
     Graphics,
+    Shortcuts,
     Data,
     About,
 }

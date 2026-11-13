@@ -40,27 +40,26 @@ export const GRADIENT = {
 };
 
 /**
- * The glyph: a sun core, two aurora ribbons that open on opposite sides, and a spark in the gap of
- * the outer ribbon. Each part is separate so <Logo> can animate it on its own.
+ * The glyph: a sun, one orbit ring, and a companion (the spark) travelling in the ring's gap.
+ * Three round shapes and nothing else, so it stays calm next to text and survives small sizes.
+ * Each part is separate so <Logo> can animate it on its own.
  *
  * `extent` is the largest distance of any part from the centre; renderers scale the grid so the
- * extent fills a fixed share of the tile. The small variant drops the inner ribbon and the spark
- * and thickens the rest so it still reads at 16px (stroke >= 9% of the grid).
+ * extent fills a fixed share of the tile. The small variant drops the spark and thickens the ring
+ * so it still reads at 16px (stroke >= 9% of the grid).
  */
 export const MARK = {
   full: {
-    extent: 29.6,
-    core: { r: 8.2, hot: 0.55 },
-    arcs: [
-      { id: "arc-inner", r: 15.8, width: 4.4, from: 195, to: 435 },
-      { id: "arc-outer", r: 23.6, width: 5.4, from: 20, to: 290 },
-    ],
-    spark: { r: 6, orbit: 23.6, angle: 335 },
+    extent: 27.2,
+    core: { r: 10, hot: 0.4 },
+    // The gap is 68 degrees wide and centred on the spark, at the upper right.
+    arcs: [{ id: "arc-outer", r: 23, width: 5.6, from: 350, to: 642 }],
+    spark: { r: 4.2, orbit: 23, angle: 316 },
   },
   small: {
     extent: 24.8,
-    core: { r: 9.2, hot: 0 },
-    arcs: [{ id: "arc-outer", r: 21.6, width: 6.4, from: 18, to: 296 }],
+    core: { r: 9.6, hot: 0 },
+    arcs: [{ id: "arc-outer", r: 21.6, width: 6.4, from: 350, to: 642 }],
     spark: null,
   },
 };
@@ -82,7 +81,7 @@ export function polar(radius, degrees, cx = CENTER, cy = CENTER) {
   return { x: cx + radius * Math.cos(a), y: cy + radius * Math.sin(a) };
 }
 
-/** SVG path data for one ribbon arc (stroke it with round caps). */
+/** SVG path data for one ring arc (stroke it with round caps). */
 export function arcPath({ r, from, to }) {
   const start = polar(r, from);
   const end = polar(r, to);
@@ -95,29 +94,14 @@ export function sparkCenter({ orbit, angle }) {
 }
 
 /**
- * SVG path data for the spark, a four-pointed star (an astroid) at its place on the grid. The
- * coordinates are absolute (not a translated shape) so the userSpaceOnUse gradient lines up with
- * the other parts.
+ * SVG path data for the spark, a round dot at its place on the grid. The coordinates are absolute
+ * (not a translated shape) so the userSpaceOnUse gradient lines up with the other parts.
  */
-export function sparkPath(spark, steps = 14) {
+export function sparkPath(spark) {
   const { r } = spark;
   const at = sparkCenter(spark);
-  const pts = [];
-  for (let q = 0; q < 4; q++) {
-    for (let i = 0; i < steps; i++) {
-      const t = (i / steps) * (Math.PI / 2);
-      const c = Math.cos(t) ** 3;
-      const s = Math.sin(t) ** 3;
-      const [x, y] = [
-        [c, s],
-        [-s, c],
-        [-c, -s],
-        [s, -c],
-      ][q];
-      pts.push(`${round(at.x + x * r)} ${round(at.y + y * r)}`);
-    }
-  }
-  return `M${pts.join("L")}Z`;
+  const [left, right, y] = [round(at.x - r), round(at.x + r), round(at.y)];
+  return `M${right} ${y}A${r} ${r} 0 1 1 ${left} ${y}A${r} ${r} 0 1 1 ${right} ${y}Z`;
 }
 
 /** Colour of the diagonal gradient at a grid position, as [r, g, b] 0-255. */

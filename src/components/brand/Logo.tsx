@@ -12,6 +12,7 @@ import {
   GRID,
   MARK,
   arcPath,
+  sparkCenter,
   sparkPath,
   type MarkVariant,
 } from "./mark-geometry.mjs";
@@ -34,17 +35,22 @@ export interface LogoProps {
   animation?: AgentVisualState | "none";
   /** Draw the mark on when it mounts (arcs first, then the core). */
   intro?: boolean;
-  /** Spin the ribbons up on hover. Needs a pointer-reachable (not window-drag) host. */
+  /** Spin the orbit up on hover. Needs a pointer-reachable (not window-drag) host. */
   interactive?: boolean;
-  /** The small variant is one heavy ribbon and a core, for 32px and below. */
+  /** The small variant is a heavier ring and the sun, without the spark, for 32px and below. */
   variant?: MarkVariant;
 }
 
 /**
- * The Helios mark: a sun core, two aurora ribbons and a spark. The geometry and brand colours come
+ * The Helios mark: a sun, an orbit ring and a companion spark in the ring's gap. The geometry and brand colours come
  * from mark-geometry.mjs (shared with the raster icons); the motion is CSS keyframes in
  * styles/index.css, selected by `data-logo-state`, so it stops with reduced motion, forced colours
  * and a hidden window like every other animation.
+ *
+ * Each part is its own stacked layer: a plain <span> holding one <svg>, and the keyframes only
+ * move or fade those spans. A transform animation on an SVG element (the outer <svg> included)
+ * makes the browser restyle, and inside an SVG also lay out, the page on every frame; on an HTML
+ * box it is handed to the compositor and costs nothing on the main thread. The mark animates all the time (it breathes while idle), so that matters.
  */
 export function Logo({
   className,
@@ -70,64 +76,83 @@ export function Logo({
   const hot = `${id}-h`;
   const halo = `${id}-a`;
   const spark = shape.spark;
+  const viewBox = `0 0 ${GRID} ${GRID}`;
+  const sparkAt = spark ? sparkCenter(spark) : null;
   return (
-    <svg
-      viewBox={`0 0 ${GRID} ${GRID}`}
+    <span
       aria-hidden
-      focusable="false"
       className={cn("helios-logo size-6", className)}
-      fill="none"
       data-logo-state={state}
       data-logo-variant={variant}
       data-logo-interactive={interactive ? "" : undefined}
     >
-      <defs>
-        <linearGradient
-          id={gradient}
-          x1={GRADIENT.x1}
-          y1={GRADIENT.y1}
-          x2={GRADIENT.x2}
-          y2={GRADIENT.y2}
-          gradientUnits="userSpaceOnUse"
-        >
-          {GRADIENT.stops.map(([offset], i) => (
-            <stop key={offset} offset={offset} style={{ stopColor: STOP_COLORS[i] }} />
-          ))}
-        </linearGradient>
-        <radialGradient id={hot}>
-          <stop offset="0" stopColor={BRAND.hot} stopOpacity={shape.core.hot} />
-          <stop offset="1" stopColor={BRAND.hot} stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id={halo}>
-          <stop offset="0.5" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0" />
-          <stop offset="0.78" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0.6" />
-          <stop offset="1" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <circle data-part="halo" cx={CENTER} cy={CENTER} r="34" fill={`url(#${halo})`} />
+      <svg width="0" height="0" className="absolute" focusable="false">
+        <defs>
+          <linearGradient
+            id={gradient}
+            x1={GRADIENT.x1}
+            y1={GRADIENT.y1}
+            x2={GRADIENT.x2}
+            y2={GRADIENT.y2}
+            gradientUnits="userSpaceOnUse"
+          >
+            {GRADIENT.stops.map(([offset], i) => (
+              <stop key={offset} offset={offset} style={{ stopColor: STOP_COLORS[i] }} />
+            ))}
+          </linearGradient>
+          <radialGradient id={hot}>
+            <stop offset="0" stopColor={BRAND.hot} stopOpacity={shape.core.hot} />
+            <stop offset="1" stopColor={BRAND.hot} stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id={halo}>
+            <stop offset="0.5" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0" />
+            <stop offset="0.78" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0.6" />
+            <stop offset="1" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+      </svg>
+      <span data-part="halo">
+        <svg viewBox={viewBox} focusable="false">
+          <circle cx={CENTER} cy={CENTER} r="34" fill={`url(#${halo})`} />
+        </svg>
+      </span>
       {shape.arcs.map((arc) => (
-        <g key={arc.id} data-part={arc.id}>
-          <path
-            d={arcPath(arc)}
-            pathLength={1}
-            stroke={`url(#${gradient})`}
-            strokeWidth={arc.width}
-            strokeLinecap="round"
-          />
-        </g>
+        <span key={arc.id} data-part={arc.id}>
+          <svg viewBox={viewBox} fill="none" focusable="false">
+            <path
+              d={arcPath(arc)}
+              pathLength={1}
+              stroke={`url(#${gradient})`}
+              strokeWidth={arc.width}
+              strokeLinecap="round"
+            />
+          </svg>
+        </span>
       ))}
-      {spark ? (
-        <g data-part="spark">
-          <path data-part="spark-star" d={sparkPath(spark)} fill={`url(#${gradient})`} />
-        </g>
+      {spark && sparkAt ? (
+        <span data-part="spark">
+          <span
+            data-part="spark-star"
+            // The spark scales about its own centre, not the middle of the mark.
+            style={{
+              transformOrigin: `${(sparkAt.x / GRID) * 100}% ${(sparkAt.y / GRID) * 100}%`,
+            }}
+          >
+            <svg viewBox={viewBox} focusable="false">
+              <path d={sparkPath(spark)} fill={`url(#${gradient})`} />
+            </svg>
+          </span>
+        </span>
       ) : null}
-      <g data-part="core">
-        <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${gradient})`} />
-        {shape.core.hot > 0 ? (
-          <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${hot})`} />
-        ) : null}
-      </g>
-    </svg>
+      <span data-part="core">
+        <svg viewBox={viewBox} focusable="false">
+          <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${gradient})`} />
+          {shape.core.hot > 0 ? (
+            <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${hot})`} />
+          ) : null}
+        </svg>
+      </span>
+    </span>
   );
 }
 

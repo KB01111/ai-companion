@@ -196,6 +196,25 @@ export function AboutSettings() {
           </div>
         )}
       </Field>
+      <Field
+        id="quit"
+        label="Quit Helios AI"
+        hint="Closing a window keeps Helios AI running in the tray. Quitting stops it, the activation shortcut and any scheduled work."
+        control={
+          <Button
+            id="quit"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void Promise.resolve(api.quitApp()).catch((e: unknown) =>
+                notify("error", errorMessage(e)),
+              )
+            }
+          >
+            Quit
+          </Button>
+        }
+      />
     </div>
   );
 }

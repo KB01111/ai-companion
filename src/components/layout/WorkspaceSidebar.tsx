@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CircleIcon as Circle } from "@phosphor-icons/react/dist/csr/Circle";
+import { CommandIcon } from "@phosphor-icons/react/dist/csr/Command";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
@@ -17,6 +18,8 @@ import { useProviders } from "@/features/settings/providers-store";
 import { useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
+import { openPalette } from "@/features/command-palette/palette-store";
+import { PALETTE_SHORTCUT } from "@/features/shortcuts/shortcuts";
 
 interface WorkspaceSidebarProps {
   collapsed: boolean;
@@ -108,6 +111,17 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
                 {activeShortcut}
               </kbd>
             )}
+          </SidebarAction>
+          <SidebarAction
+            collapsed={collapsed}
+            label="Commands"
+            icon={<CommandIcon className="size-4 text-muted-foreground" />}
+            onClick={openPalette}
+          >
+            <span className="flex-1 text-left">Commands</span>
+            <kbd className="rounded-md border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {PALETTE_SHORTCUT}
+            </kbd>
           </SidebarAction>
           <SidebarAction
             collapsed={collapsed}

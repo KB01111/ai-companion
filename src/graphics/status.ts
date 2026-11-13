@@ -1,4 +1,4 @@
-import { Store, useStore } from "@/lib/store";
+import { Store, useStore, useStoreSelector } from "@/lib/store";
 
 /**
  * - `webgpu-worker`: rendering on an OffscreenCanvas in a Web Worker (the UI thread stays free).
@@ -38,6 +38,16 @@ export const initialGraphicsStatus: GraphicsStatus = {
 
 export const graphicsStatusStore = new Store<GraphicsStatus>(initialGraphicsStatus);
 
+/** The whole status, including the frame counters the worker reports about twice a second. */
 export function useGraphicsStatus(): GraphicsStatus {
   return useStore(graphicsStatusStore);
+}
+
+/**
+ * Just the renderer mode. Components that only care which path is drawing must use this: the
+ * full status changes with every frame-rate report, and subscribing to it re-rendered the
+ * composer and every tool card twice a second while nothing was happening.
+ */
+export function useGraphicsMode(): RendererMode {
+  return useStoreSelector(graphicsStatusStore, (status) => status.mode);
 }

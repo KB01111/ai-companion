@@ -71,13 +71,13 @@ it("keeps the brand hex values in step with the aurora tokens", () => {
   expect(GRADIENT.stops.map(([, hex]) => hex)).toEqual([BRAND.teal, BRAND.indigo, BRAND.orchid]);
 });
 
-it("keeps the small variant legible at 16px: a heavy ribbon, a big core, no fine detail", () => {
+it("keeps the small variant legible at 16px: a heavy ring, a big core, no fine detail", () => {
   const small = MARK.small;
   expect(small.spark).toBeNull();
   expect(small.arcs).toHaveLength(1);
   for (const arc of small.arcs) expect(arc.width / GRID).toBeGreaterThanOrEqual(0.09);
-  // The full mark keeps its detail: both ribbons and the spark.
-  expect(MARK.full.arcs.map((a) => a.id)).toEqual(["arc-inner", "arc-outer"]);
+  // The full mark is the same ring with the spark in its gap.
+  expect(MARK.full.arcs.map((a) => a.id)).toEqual(["arc-outer"]);
   expect(MARK.full.spark).not.toBeNull();
 });
 
@@ -95,8 +95,8 @@ it("fits every part inside the declared extent and leaves the tile its safe marg
   expect(TILE.margin.full).toBeLessThanOrEqual(0.12);
 });
 
-it("builds arcs that start and end on their radius, and a four-point spark", () => {
-  const arc = MARK.full.arcs[1]!;
+it("builds arcs that start and end on their radius, and a round spark", () => {
+  const arc = MARK.full.arcs[0]!;
   const d = arcPath(arc);
   const start = polar(arc.r, arc.from);
   const end = polar(arc.r, arc.to);
@@ -105,9 +105,14 @@ it("builds arcs that start and end on their radius, and a four-point spark", () 
   // The spark is an absolute path around its own centre, so it shares the mark's gradient space.
   const spark = MARK.full.spark!;
   const centre = sparkCenter(spark);
-  expect(sparkPath(spark).startsWith(`M${round2(centre.x + spark.r)} ${round2(centre.y)}L`)).toBe(
+  expect(sparkPath(spark).startsWith(`M${round2(centre.x + spark.r)} ${round2(centre.y)}A`)).toBe(
     true,
   );
+  // It sits in the middle of the ring's gap, clear of both round caps.
+  const gap = 360 - (arc.to - arc.from);
+  expect(spark.angle).toBe((arc.to + gap / 2) % 360);
+  const clearance = ((gap / 2) * Math.PI * arc.r) / 180 - arc.width / 2 - spark.r;
+  expect(clearance).toBeGreaterThan(spark.r);
 });
 
 it("samples the gradient between its stops", () => {

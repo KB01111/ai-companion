@@ -1073,14 +1073,21 @@ html:not([data-window-visible="true"]) *::after {
 }
 .helios-logo {
   --logo-halo: var(--aurora-2, #648eed);
-  overflow: visible;
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
 }
+/* One stacked layer per part. Only whole layers are animated (transform and opacity), which the
+   compositor does without restyling or laying out the page; see Logo.tsx. */
 .helios-logo [data-part] {
-  transform-origin: 32px 32px;
+  position: absolute;
+  inset: 0;
 }
-.helios-logo [data-part="spark-star"] {
-  transform-box: fill-box;
-  transform-origin: center;
+.helios-logo [data-part] > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 .helios-logo [data-part="halo"] {
   opacity: 0;
@@ -1089,11 +1096,6 @@ html:not([data-window-visible="true"]) *::after {
 @keyframes logo-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@keyframes logo-spin-rev {
-  to {
-    transform: rotate(-360deg);
   }
 }
 @keyframes logo-breathe {
@@ -1221,24 +1223,17 @@ html:not([data-window-visible="true"]) *::after {
   }
 }
 
-/* idle: the core breathes slowly and the ribbons shimmer faintly. */
+/* idle: the core breathes slowly and the ring shimmers faintly. */
 .helios-logo[data-logo-state="idle"] [data-part="core"] {
   animation: logo-breathe 4.2s ease-in-out infinite;
 }
-.helios-logo[data-logo-state="idle"] [data-part^="arc"] path {
+.helios-logo[data-logo-state="idle"] [data-part^="arc"] {
   animation: logo-shimmer 6s ease-in-out infinite;
 }
-.helios-logo[data-logo-state="idle"] [data-part="arc-inner"] path {
-  animation-delay: -3s;
-}
 
-/* thinking: the ribbons counter-rotate at different speeds and the spark orbits. */
-.helios-logo[data-logo-state="thinking"] [data-part="arc-outer"] {
-  animation: logo-spin 7s linear infinite;
-}
-.helios-logo[data-logo-state="thinking"] [data-part="arc-inner"] {
-  animation: logo-spin-rev 4.4s linear infinite;
-}
+/* thinking: the ring and the spark in its gap orbit the sun together, easing in and out. The two
+   always share one animation: at different speeds the spark would run over the ring. */
+.helios-logo[data-logo-state="thinking"] [data-part="arc-outer"],
 .helios-logo[data-logo-state="thinking"] [data-part="spark"] {
   animation: logo-spin 2.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
@@ -1246,37 +1241,38 @@ html:not([data-window-visible="true"]) *::after {
   animation: logo-breathe 2.6s ease-in-out infinite;
 }
 
-/* streaming: the core beats in rhythm and the ribbons flow faster. */
+/* streaming: the core beats in rhythm and the orbit turns steadily. */
 .helios-logo[data-logo-state="streaming"] [data-part="core"] {
   animation: logo-beat 1s ease-in-out infinite;
 }
-.helios-logo[data-logo-state="streaming"] [data-part="arc-outer"] {
+.helios-logo[data-logo-state="streaming"] [data-part="arc-outer"],
+.helios-logo[data-logo-state="streaming"] [data-part="spark"] {
   animation: logo-spin 3.2s linear infinite;
 }
-.helios-logo[data-logo-state="streaming"] [data-part="arc-inner"] {
-  animation: logo-spin-rev 2.2s linear infinite;
-}
 
-/* tool: the spark blinks and the outer ribbon scans round. */
+/* tool: the spark blinks and the orbit scans round. */
 .helios-logo[data-logo-state="tool"] [data-part="spark-star"] {
   animation: logo-blink 0.7s ease-in-out infinite;
 }
-.helios-logo[data-logo-state="tool"] [data-part="arc-outer"] {
+.helios-logo[data-logo-state="tool"] [data-part="arc-outer"],
+.helios-logo[data-logo-state="tool"] [data-part="spark"] {
   animation: logo-scan 1.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 .helios-logo[data-logo-state="tool"] [data-part="core"] {
   animation: logo-breathe 3s ease-in-out infinite;
 }
 
-/* awaiting-approval: an amber halo pulses and the spark turns amber; the ribbons hold still. */
+/* awaiting-approval: an amber halo pulses and the spark turns amber; the ring holds still. */
 .helios-logo[data-logo-state="awaiting-approval"] {
   --logo-halo: var(--warning, #edb345);
 }
 .helios-logo[data-logo-state="awaiting-approval"] [data-part="halo"] {
   animation: logo-halo-pulse 1.8s ease-in-out infinite;
 }
-.helios-logo[data-logo-state="awaiting-approval"] [data-part="spark-star"] {
+.helios-logo[data-logo-state="awaiting-approval"] [data-part="spark-star"] path {
   fill: var(--warning, #edb345);
+}
+.helios-logo[data-logo-state="awaiting-approval"] [data-part="spark-star"] {
   animation: logo-blink 1.8s ease-in-out infinite;
 }
 
@@ -1300,14 +1296,14 @@ html:not([data-window-visible="true"]) *::after {
   stroke: var(--destructive, #f66c6d);
 }
 .helios-logo[data-logo-state="error"] [data-part="core"] circle:first-child,
-.helios-logo[data-logo-state="error"] [data-part="spark-star"] {
+.helios-logo[data-logo-state="error"] [data-part="spark-star"] path {
   fill: var(--destructive, #f66c6d);
 }
 .helios-logo[data-logo-state="error"] [data-part="halo"] {
   animation: logo-ripple 0.9s var(--ease-out) 1 both;
 }
 
-/* hover (interactive hosts only): the ribbons spin up once. */
+/* hover (interactive hosts only): the orbit spins up once. */
 @keyframes logo-spin-up {
   from {
     transform: rotate(0);
@@ -1316,29 +1312,16 @@ html:not([data-window-visible="true"]) *::after {
     transform: rotate(360deg);
   }
 }
-@keyframes logo-spin-up-rev {
-  from {
-    transform: rotate(0);
-  }
-  to {
-    transform: rotate(-360deg);
-  }
-}
-.helios-logo[data-logo-interactive]:hover [data-part="arc-outer"] {
+.helios-logo[data-logo-interactive]:hover [data-part="arc-outer"],
+.helios-logo[data-logo-interactive]:hover [data-part="spark"] {
   animation: logo-spin-up 0.8s var(--ease-out) 1;
 }
-.helios-logo[data-logo-interactive]:hover [data-part="arc-inner"] {
-  animation: logo-spin-up-rev 0.8s var(--ease-out) 1;
-}
 
-/* intro: the ribbons draw on, then the core fades in and the spark pops. The dash pattern is
+/* intro: the ring draws on, then the core fades in and the spark pops. The dash pattern is
    pathLength-relative ("1 2" never shows a stray cap dot) and ends fully drawn. */
 .helios-logo[data-logo-state="intro"] [data-part^="arc"] path {
   stroke-dasharray: 1 2;
   animation: logo-draw 0.7s var(--ease-out) both;
-}
-.helios-logo[data-logo-state="intro"] [data-part="arc-inner"] path {
-  animation-delay: 0.18s;
 }
 .helios-logo[data-logo-state="intro"] [data-part="core"] {
   animation: logo-core-in 0.45s var(--ease-out) 0.45s both;
