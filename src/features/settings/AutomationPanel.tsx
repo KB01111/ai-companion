@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import type { Action, ActionPreview, AutomationState, NativeTarget } from "@/bindings";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
+import { unchanged } from "@/lib/unchanged";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -28,7 +29,7 @@ function OwnedAutomationPanel({ owner }: { owner: string | null }) {
       api
         .automationState(owner)
         .then((v) => {
-          if (active) setState(v);
+          if (active) setState(unchanged<AutomationState | null>(v));
         })
         .catch((e: unknown) => {
           if (active) setError(errorMessage(e));

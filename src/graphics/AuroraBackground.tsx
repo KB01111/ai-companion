@@ -10,7 +10,7 @@ import { useForcedColors, useIdle, usePrefersReducedMotion, useResolvedTheme } f
 import { useAuroraPalette } from "./palette";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
-import { graphicsStatusStore, useGraphicsStatus, type GraphicsStatus } from "./status";
+import { graphicsStatusStore, useGraphicsMode, type GraphicsStatus } from "./status";
 
 /** No input for this long (while the agent is idle) drops the background to a low frame rate. */
 const IDLE_AFTER_MS = 30_000;
@@ -64,7 +64,7 @@ export function AuroraBackground() {
   const settings = useSettings();
   const visible = useWindowVisible();
   const visual = useAgentVisual();
-  const status = useGraphicsStatus();
+  const mode = useGraphicsMode();
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
   const theme = useResolvedTheme(settings.theme);
@@ -128,7 +128,7 @@ export function AuroraBackground() {
   useEffect(() => controllerRef.current?.setVisual(visual), [visual]);
   useEffect(() => controllerRef.current?.setSuspended(!visible), [visible]);
 
-  const gpuActive = status.mode === "webgpu-worker" || status.mode === "webgpu-main";
+  const gpuActive = mode === "webgpu-worker" || mode === "webgpu-main";
   return (
     <>
       <div
@@ -136,7 +136,7 @@ export function AuroraBackground() {
         aria-hidden
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
       >
-        {!forcedColors && !gpuActive && status.mode !== "off" && (
+        {!forcedColors && !gpuActive && mode !== "off" && (
           <CssBackdrop animated={!reducedMotion && visible} />
         )}
         {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}

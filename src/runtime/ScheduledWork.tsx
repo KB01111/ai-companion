@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DiffView } from "@/features/approvals/DiffView";
 import { api, errorMessage } from "@/lib/tauri";
+import { unchanged } from "@/lib/unchanged";
 import type { ConversationSummary, Schedule, ScheduleAction, ScheduleState } from "@/bindings";
 
 export function ScheduledWork({ manage = false }: { manage?: boolean }) {
@@ -17,7 +18,7 @@ export function ScheduledWork({ manage = false }: { manage?: boolean }) {
   const refresh = useCallback(async () => {
     if (typeof api.scheduleState !== "function") return;
     try {
-      setState(await api.scheduleState());
+      setState(unchanged(await api.scheduleState()));
     } catch (e) {
       setError(errorMessage(e));
     }

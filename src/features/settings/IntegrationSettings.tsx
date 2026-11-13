@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip, Disclosure } from "@/features/plugins/parts";
 import { api, errorMessage } from "@/lib/tauri";
+import { unchanged } from "@/lib/unchanged";
 
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
@@ -61,7 +62,7 @@ export function IntegrationSettings() {
     [busy, setBusy] = useState(false);
   const refresh = useCallback(async () => {
     try {
-      setConnectors(await api.integrationState());
+      setConnectors(unchanged(await api.integrationState()));
     } catch (e) {
       setError(errorMessage(e));
     }

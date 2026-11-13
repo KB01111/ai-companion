@@ -7,6 +7,7 @@ import { useWindowVisible } from "@/features/window-controls/window-state";
 import { useStore } from "@/lib/store";
 import { unsavedRevision } from "./shared-state";
 import { closedTemporaryChats } from "./temporary-lifecycle";
+import { unchanged } from "@/lib/unchanged";
 import { runtimeProgress } from "./context-notices";
 
 const visibleAnswer = (answer: UnsavedRun) =>
@@ -56,7 +57,7 @@ export function UnsavedAnswers({
       void pendingAnswers()
         .then((pending) => {
           if (mounted) {
-            setAnswers(pending.filter(visibleAnswer));
+            setAnswers(unchanged(pending.filter(visibleAnswer)));
             setLoadError(undefined);
           }
         })
