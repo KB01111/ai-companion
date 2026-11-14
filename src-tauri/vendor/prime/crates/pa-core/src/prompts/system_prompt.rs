@@ -51,8 +51,8 @@ impl PromptSegment {
 
 /// The assembled prompt plus its per-layer breakdown. `cached_prefix_len` is
 /// the byte length of the static prefix: `assembled[..cached_prefix_len]` is
-/// byte-identical across every session that shares the same custom-prompt
-/// and model-selection inputs.
+/// byte-identical across every session that shares the same custom-prompt,
+/// model-selection, and tool-capability inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemPromptBreakdown {
     pub segments: Vec<PromptSegment>,
@@ -61,13 +61,14 @@ pub struct SystemPromptBreakdown {
 }
 
 /// Inputs for one session's prompt. Static inputs (`custom_prompt`,
-/// `model_prompt_extras`) select the cached prefix; everything else feeds
+/// `model_prompt_extras`, and Python tool availability) select the cached prefix; everything else feeds
 /// the dynamic tail.
 #[derive(Debug, Default)]
 pub struct BuildSystemPromptOptions<'a> {
     /// Replaces the layered static prefix with user text. The dynamic tail
     /// still applies.
     pub custom_prompt: Option<String>,
+    /// Applied only with Python available: shipped model guidance may require REPL tools.
     pub model_prompt_extras: Option<&'a str>,
     /// Whether the resolved model accepts image input, when known.
     pub vision_capable: Option<bool>,
@@ -97,6 +98,8 @@ pub struct BuildSystemPromptOptions<'a> {
     /// daemonless print host or a daemon worker); a daemonless session
     /// without one cannot spawn at all.
     pub can_spawn: bool,
+    /// Whether the kernel has a `bash.completed` handler (also enables bounded await).
+    pub bash_completion_notices: bool,
     /// Enabled user-configured generic MCP servers.
     pub generic_mcp_servers: Vec<String>,
 }
@@ -111,6 +114,12 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> String {
 #[must_use]
 pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemPromptBreakdown {
     let mut segments: Vec<PromptSegment> = Vec::new();
+    let tools: Vec<&str> = options
+        .selected_tools
+        .clone()
+        .unwrap_or_else(|| vec![pa_types::ai::PYTHON_TOOL_NAME]);
+    let has_ipython = tools.contains(&pa_types::ai::PYTHON_TOOL_NAME);
+    let has_file_access = has_ipython || tools.contains(&"bash");
 
     // The static prefix: the user's replacement prompt, or the layered files.
     match options.custom_prompt.as_deref() {
@@ -119,6 +128,13 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
                 "custom",
                 "--system-prompt",
                 custom.to_string(),
+            ));
+        }
+        _ if !has_ipython => {
+            segments.push(PromptSegment::static_segment(
+                "core",
+                "session tool policy",
+                "# prime-agent harness\n\nUse only the tools explicitly provided in this session.".to_string(),
             ));
         }
         _ => {
@@ -155,18 +171,13 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
     // The dynamic tail, in fixed order: packages -> project context ->
     // skills inventory -> MCP servers -> environment -> session role ->
     // additional guidance -> appended prompt.
-    let tools: Vec<&str> = options
-        .selected_tools
-        .clone()
-        .unwrap_or_else(|| vec![pa_types::ai::PYTHON_TOOL_NAME]);
-    let has_ipython = tools.contains(&pa_types::ai::PYTHON_TOOL_NAME);
-    let has_file_access = has_ipython || tools.contains(&"bash");
-
-    segments.push(PromptSegment::dynamic_segment(
-        "packages",
-        "kernel bootstrap defaults",
-        packages_section(),
-    ));
+    if has_ipython {
+        segments.push(PromptSegment::dynamic_segment(
+            "packages",
+            "kernel bootstrap defaults",
+            packages_section(),
+        ));
+    }
 
     let context = context_files_section(&options.context_files);
     if !context.is_empty() {
@@ -205,7 +216,7 @@ pub fn system_prompt_breakdown(options: &BuildSystemPromptOptions) -> SystemProm
     segments.push(PromptSegment::dynamic_segment(
         "environment",
         "session configuration",
-        environment_section(options),
+        environment_section(options, has_ipython),
     ));
 
     let role = session_role_section(options, has_ipython);
@@ -268,7 +279,7 @@ fn context_files_section(context_files: &[(String, String)]) -> String {
     lines.join("\n")
 }
 
-fn environment_section(options: &BuildSystemPromptOptions) -> String {
+fn environment_section(options: &BuildSystemPromptOptions, has_ipython: bool) -> String {
     let cwd = options.cwd.replace('\\', "/");
     let messages_path = options
         .messages_path
@@ -281,38 +292,54 @@ fn environment_section(options: &BuildSystemPromptOptions) -> String {
         format!("Conversation log: {messages_path}"),
     ];
     match options.vision_capable {
-        Some(true) => lines.push(
+        Some(true) => lines.push(if has_ipython {
             "Image input: this model can see images; `attach_image` loads them into context."
-                .to_string(),
-        ),
-        Some(false) => lines.push(
-            "Image input: this model cannot see images; `attach_image` errors for it.".to_string(),
-        ),
+        } else {
+            "Image input: this model can see images."
+        }.to_string()),
+        Some(false) => lines.push(if has_ipython {
+            "Image input: this model cannot see images; `attach_image` errors for it."
+        } else {
+            "Image input: this model cannot see images."
+        }.to_string()),
         None => {}
     }
     lines.join("\n")
 }
 
+fn has_python_skill(options: &BuildSystemPromptOptions, import_name: &str) -> bool {
+    options.skills.iter().any(|skill| {
+        !skill.disable_model_invocation
+            && skill.is_python()
+            && skill
+                .python
+                .as_ref()
+                .is_some_and(|python| python.import_name == import_name)
+    })
+}
+
 fn session_role_section(options: &BuildSystemPromptOptions, has_ipython: bool) -> String {
     let depth = options.rlm_depth.unwrap_or(0);
+    let can_message = has_ipython && has_python_skill(options, "agent_message");
     let mut lines = vec![format!(
         "Recursive agent depth: {depth}{}",
         if depth == 0 { " (root)" } else { " (not root)" }
     )];
     if options.daemonless {
-        lines.push(if options.can_spawn {
-            "This session has no daemon: heartbeats never fire, and background `bash()` completions wake you with a queued `[bash-done]` turn; the run waits for live background commands and your subagents before it exits. Subagent replies and exit notices still wake you."
-                .to_string()
-        } else {
-            "This session has no daemon: `rlm.spawn` is unavailable, heartbeats never fire, and background `bash()` completions wake you with a queued `[bash-done]` turn."
-                .to_string()
-        });
+        lines.push("This session has no daemon: heartbeats never fire.".to_string());
     }
     if has_ipython {
-        lines.push(
-            "`await bash(cmd)` waits at most 1 second. If the command is still running, it returns a snapshot: `r.running` is True, `r.exit_code` is None, `r.output` is the output so far, and `r.handle` is the live handle. A completed result has `r.running` False and an integer `r.exit_code`. The command keeps running after a snapshot; end the turn and collect the final result on the `[bash-done]` notification."
-                .to_string(),
-        );
+        if options.bash_completion_notices {
+            lines.push(
+                "Background `bash()` completions wake you with a queued `[bash-done]` turn. `await bash(cmd)` waits at most 1 second. If the command is still running, it returns a snapshot: `r.running` is True, `r.exit_code` is None, `r.output` is the output so far, and `r.handle` is the live handle. A completed result has `r.running` False and an integer `r.exit_code`. The command keeps running after a snapshot; end the turn and collect the final result on the `[bash-done]` notification."
+                    .to_string(),
+            );
+        } else {
+            lines.push(
+                "No background shell completion notices are wired. `await bash(cmd)` waits for completion, subject to the cell timeout. Keep the handle and poll it in later cells if you start background work; do not rely on a background completion wake."
+                    .to_string(),
+            );
+        }
         lines.push(
             "Do not run long blocking work in a cell; start long Python work as an asyncio task and check on it in later cells."
                 .to_string(),
@@ -323,8 +350,29 @@ fn session_role_section(options: &BuildSystemPromptOptions, has_ipython: bool) -
                 .to_string(),
         );
     }
-    if options.allow_recursion == Some(false) {
-        lines.push("Subagent spawning is disabled in this session.".to_string());
+    if has_ipython && options.can_spawn && options.allow_recursion != Some(false) {
+        lines.push("Subagent spawning is available within this session's host limits; use `rlm.collect` to retrieve child results.".to_string());
+    } else {
+        lines.push("Subagent spawning is disabled in this session; `rlm.spawn` is unavailable.".to_string());
+    }
+    if can_message {
+        lines.push(
+            "- `agent_message.send(message: str, *, receiver_role: Literal[\"parent\", \"sibling\", \"child\"], receiver_name: str | None) -> dict`: send a message to the receiver; returns a receipt with the message id and a delivery status (delivered or queued); all root sessions are siblings; `send(\"all\", broadcast_message)` broadcasts to the family roster and returns `{receipts: [...]}`"
+                .to_string(),
+        );
+    } else {
+        lines.push("Agent messaging is unavailable in this session.".to_string());
+        if has_ipython {
+            lines.push(
+                "Child tasks complete with a final answer; parents retrieve results using `rlm.collect`.".to_string(),
+            );
+        }
+    }
+    if has_ipython && has_python_skill(options, "agent_observe") {
+        lines.push(
+            "- `agent_observe.list_agents() -> dict`: list nuclear family\n- `agent_observe.get_agent(target: str) -> dict`: one agent's status detail\n- `agent_observe.recent_messages(target: str, limit: int = 8, max_chars: int = 800) -> dict`: transcript preview; `limit` errors outside [1-50], `max_chars` outside [80-2000]"
+                .to_string(),
+        );
     }
     if depth > 0 {
         lines.push(format!(
@@ -335,9 +383,13 @@ fn session_role_section(options: &BuildSystemPromptOptions, has_ipython: bool) -
             lines.push(
                 "Your final message is this state's output, which the factory reads; do not message the parent.".to_string(),
             );
-        } else if has_ipython {
+        } else if can_message {
             lines.push(
                 "When a task calls for an answer, reply explicitly with `await agent_message.send(message, receiver_role=\"parent\")`. Not every message or task needs a reply; continue cleanup after sending and go idle normally.".to_string(),
+            );
+        } else {
+            lines.push(
+                "Complete your task with a final answer. Your parent retrieves that final answer using `rlm.collect`; do not wait to send a message.".to_string(),
             );
         }
         if has_ipython {
@@ -558,6 +610,109 @@ mod tests {
         let mut bare = base_options();
         bare.daemonless = true;
         assert!(!build_system_prompt(&bare).contains("completions do not wake you"));
+    }
+
+    #[test]
+    fn shell_completion_contract_is_independent_of_child_availability() {
+        for notices in [false, true] {
+            for can_spawn in [false, true] {
+                let mut options = base_options();
+                options.daemonless = true;
+                options.can_spawn = can_spawn;
+                options.bash_completion_notices = notices;
+                let prompt = build_system_prompt(&options);
+                assert_eq!(prompt.contains("Subagent spawning is available"), can_spawn);
+                assert_eq!(prompt.contains("waits at most 1 second"), notices);
+                assert_eq!(prompt.contains("No background shell completion notices are wired"), !notices);
+                assert_eq!(prompt.contains("waits for completion, subject to the cell timeout"), !notices);
+                assert_eq!(prompt.contains("queued `[bash-done]` turn"), notices);
+            }
+        }
+    }
+
+    #[test]
+    fn denied_python_omits_repl_instructions_packages_and_programmatic_skills() {
+        let mut options = base_options();
+        options.selected_tools = Some(vec![]);
+        options.can_spawn = true;
+        options.bash_completion_notices = true;
+        options.generic_mcp_servers = vec!["remote".into()];
+        let prompt = build_system_prompt(&options);
+        assert!(prompt.contains("This session has no Python REPL"));
+        assert!(!prompt.contains("The prime-agent harness has one tool"));
+        assert!(!prompt.contains("await bash"));
+        assert!(!prompt.contains("Subagent spawning is available"));
+        assert!(!prompt.contains("Pre-installed Python packages"));
+        assert!(!prompt.contains("Install additional packages"));
+        assert!(!prompt.contains("<available_skills>"));
+        assert!(!prompt.contains("# Generic MCP Connections"));
+    }
+
+    #[test]
+    fn real_glm_model_guidance_requires_python() {
+        let agent_dir = tempfile::tempdir().unwrap();
+        let selector = Some("prime-inference/internal/glm-5.3-fast");
+        for resolution in [
+            crate::prompts::model_prompts::load_shipped_model_prompts(selector),
+            crate::prompts::model_prompts::load_model_prompts(selector, agent_dir.path()),
+        ] {
+            assert!(resolution.errors.is_empty(), "{:?}", resolution.errors);
+            let extras = resolution.extras.expect("the shipped GLM rule must resolve");
+            assert!(extras.contains("bash(cmd)") && extras.contains("ipython"));
+            for python_allowed in [false, true] {
+                let mut options = base_options();
+                options.selected_tools = Some(if python_allowed {
+                    vec![pa_types::ai::PYTHON_TOOL_NAME]
+                } else {
+                    vec![]
+                });
+                options.model_prompt_extras = Some(&extras);
+                let breakdown = system_prompt_breakdown(&options);
+                assert_eq!(breakdown.assembled.contains(&extras), python_allowed);
+                assert_eq!(
+                    breakdown.segments.iter().any(|part| part.name == "model-prompts"),
+                    python_allowed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn child_communication_requires_visible_executable_skills() {
+        for executable in [false, true] {
+            for hidden in [false, true] {
+                for python_allowed in [false, true] {
+                    let mut options = base_options();
+                    options.rlm_depth = Some(1);
+                    options.selected_tools = Some(if python_allowed {
+                        vec![pa_types::ai::PYTHON_TOOL_NAME]
+                    } else {
+                        vec![]
+                    });
+                    options.skills = vec![
+                        skill("agent-message", executable.then_some("agent_message")),
+                        skill("agent-observe", executable.then_some("agent_observe")),
+                    ];
+                    for skill in &mut options.skills {
+                        skill.disable_model_invocation = hidden;
+                    }
+                    let available = python_allowed && executable && !hidden;
+                    let prompt = build_system_prompt(&options);
+                    assert_eq!(prompt.contains("- `agent_message.send("), available);
+                    assert_eq!(prompt.contains("- `agent_observe.list_agents("), available);
+                    assert_eq!(
+                        prompt.contains("reply explicitly with `await agent_message.send("),
+                        available
+                    );
+                    assert_eq!(prompt.contains("Complete your task with a final answer."), !available);
+                    assert_eq!(
+                        prompt.contains("Your parent retrieves that final answer using `rlm.collect`"),
+                        !available
+                    );
+                    assert!(!prompt.contains("they arrive only via agent_message"));
+                }
+            }
+        }
     }
 
     #[test]

@@ -1,9 +1,17 @@
 //! Public-web research only. Chat endpoint policies deliberately remain separate.
 use crate::error::{AppError, AppResult};
+use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    future::Future,
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
+
+const MAX_SOURCES: usize = 5;
+const TARGET_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -100,6 +108,12 @@ fn client() -> AppResult<reqwest::Client> {
 /// Resolve and pin every hop to the checked public address. Never carry credentials or load
 /// response bodies. This is a purpose-specific preflight; local chat endpoints stay supported.
 pub async fn check_target(value: &str) -> AppResult<String> {
+    tokio::time::timeout(TARGET_TIMEOUT, check_target_hops(value))
+        .await
+        .map_err(|_| AppError::InvalidInput("Research source validation timed out. Try another source.".into()))?
+}
+
+async fn check_target_hops(value: &str) -> AppResult<String> {
     let mut url = public_url(value)?;
     for _ in 0..=3 {
         let host =
@@ -213,39 +227,43 @@ async fn research_at(
 }
 
 async fn sources(response: Value, extract: bool, validate_dns: bool) -> AppResult<Vec<Source>> {
+    validated_sources(response, extract, |url| async move {
+        if validate_dns { check_target(&url).await } else { Ok(url) }
+    }).await
+}
+
+async fn validated_sources<F, Fut>(response: Value, extract: bool, validate: F) -> AppResult<Vec<Source>>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = AppResult<String>>,
+{
     let rows = response["results"]
         .as_array()
         .ok_or_else(|| AppError::InvalidInput("Research service returned unexpected results.".into()))?;
-    let mut out = Vec::new();
-    for row in rows.iter().take(5) {
-        let Some(url) = row["url"].as_str() else { continue };
-        if public_url(url).is_err() {
-            continue;
-        }
-        let url = if validate_dns {
-            match check_target(url).await {
-                Ok(v) => v,
-                Err(_) => continue,
+    // At most five preflights run concurrently; one slow source cannot exhaust the whole research budget.
+    let candidates = stream::iter(rows.iter().take(MAX_SOURCES).map(|row| {
+        let validate = &validate;
+        async move {
+            let url = row["url"].as_str()?;
+            public_url(url).ok()?;
+            let excerpt: String = row[if extract { "raw_content" } else { "content" }]
+                .as_str()?
+                .chars()
+                .take(12_000)
+                .collect();
+            if excerpt.trim().is_empty() {
+                return None;
             }
-        } else {
-            url.into()
-        };
-        let excerpt: String = row[if extract { "raw_content" } else { "content" }]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(12_000)
-            .collect();
-        if excerpt.is_empty() {
-            continue;
+            let url = tokio::time::timeout(TARGET_TIMEOUT, validate(url.to_string())).await.ok()?.ok()?;
+            Some(Source {
+                title: row["title"].as_str().unwrap_or(&url).chars().take(300).collect(),
+                url,
+                excerpt,
+                retrieved_at: crate::storage::now_ms(),
+            })
         }
-        out.push(Source {
-            title: row["title"].as_str().unwrap_or(&url).chars().take(300).collect(),
-            url,
-            excerpt,
-            retrieved_at: crate::storage::now_ms(),
-        });
-    }
+    })).buffered(MAX_SOURCES);
+    let out: Vec<Source> = candidates.filter_map(|source| async move { source }).collect().await;
     if out.is_empty() {
         return Err(AppError::InvalidInput(
             "No readable public sources passed validation. Try a different query or URL.".into(),
@@ -257,6 +275,67 @@ async fn sources(response: Value, extract: bool, validate_dns: bool) -> AppResul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn slow_source_validation_preserves_other_results_in_service_order() {
+        // Replace only the public-network boundary to exercise timeout isolation without live DNS.
+        let response = json!({"results":[
+            {"url":"https://example.com/slow", "content":"Unavailable"},
+            {"url":"https://example.com/first", "content":"First"},
+            {"url":"https://example.com/second", "content":"Second"}
+        ]});
+        let started = tokio::time::Instant::now();
+        let result = validated_sources(response, false, |url| async move {
+            if url.ends_with("/slow") {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            Ok(url)
+        }).await.unwrap();
+        assert_eq!(result.iter().map(|s| s.excerpt.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
+        assert!(tokio::time::Instant::now() - started <= TARGET_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn source_validation_is_concurrent_bounded_and_filters_before_network() {
+        let called = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = called.clone();
+        let response = json!({"results":[
+            {"url":"http://127.0.0.1/private", "content":"Private"},
+            {"url":"https://example.com/empty", "content":""},
+            {"url":"https://example.com/first", "content":"x".repeat(12_001), "title":"t".repeat(301)},
+            {"url":"https://example.com/second", "content":"Second"},
+            {"url":"https://example.com/third", "content":"Third"},
+            {"url":"https://example.com/ignored", "content":"Outside limit"}
+        ]});
+        let started = tokio::time::Instant::now();
+        let result = validated_sources(response, false, move |url| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                Ok(url)
+            }
+        }).await.unwrap();
+        assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0].excerpt.len(), 12_000);
+        assert_eq!(result[0].title.len(), 300);
+        assert!(tokio::time::Instant::now() - started < Duration::from_secs(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn all_timed_out_or_rejected_sources_fail_without_unvalidated_citations() {
+        let response = json!({"results":[
+            {"url":"https://example.com/slow", "raw_content":"Not validated"},
+            {"url":"https://example.com/rejected", "raw_content":"Rejected"}
+        ]});
+        let error = validated_sources(response, true, |url| async move {
+            if url.ends_with("/slow") {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            Err(AppError::Security("Rejected test network boundary".into()))
+        }).await.unwrap_err();
+        assert!(error.to_string().contains("No readable public sources"));
+    }
+
     #[test]
     fn source_dns_and_redirect_policy_refuses_mixed_answers_and_private_hops() {
         let public = "93.184.216.34:443".parse::<SocketAddr>().unwrap();

@@ -159,10 +159,19 @@ pub async fn create_conversation(
     model: Option<String>,
 ) -> CmdResult<ConversationSummary> {
     let current = settings.get();
-    let provider = provider.map(|p| p.as_str().to_string()).or(current.default_provider.clone());
-    let model = model.or(current.default_model.clone());
+    let provider = provider.map(|p| p.as_str().to_string());
     let id = uuid::Uuid::new_v4().to_string();
-    let conv = db.call(move |c| conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)).await?;
+    let conv = db.call(move |c| {
+        let (provider, model) = agent_profiles::new_conversation_model(
+            c,
+            AgentProfileId::Personal,
+            provider.as_deref(),
+            model.as_deref(),
+            current.default_provider.as_deref(),
+            current.default_model.as_deref(),
+        )?;
+        conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)
+    }).await?;
     crate::shared_state::SharedStateChanged::history(&app, &conv.id, false);
     let id = conv.id.clone();
     let main = caller.label() == crate::windows::companion::MAIN;

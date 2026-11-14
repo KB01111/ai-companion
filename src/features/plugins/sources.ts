@@ -9,8 +9,7 @@ export interface Source {
 /**
  * Marketplaces offered before the user has opened any. Listing one here grants it nothing: it is
  * fetched, pinned and reported exactly like an address the user typed. Only list a marketplace whose
- * plugins the importer reads correctly: it ignores per-entry `skills` lists, so repositories that
- * point many plugins at one root (such as anthropics/skills) must not be suggested.
+ * plugins the importer reads correctly, including its per-entry component selectors.
  */
 export const SUGGESTED: readonly Source[] = [
   {

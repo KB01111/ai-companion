@@ -107,15 +107,27 @@ enum Source {
     Invalid,
 }
 
-fn rel_root(path: &str) -> Option<String> {
-    let p = path.trim().trim_start_matches("./").trim_end_matches('/');
-    if p == "." || p.is_empty() {
-        return Some(String::new());
-    }
-    if p.starts_with('/') || p.contains("..") || p.contains('\\') || p.contains(':') {
+fn relative_path(path: &str) -> Option<String> {
+    if path.is_empty()
+        || path.len() > 512
+        || path.starts_with('/')
+        || path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '%' | '?' | '#' | '*' | '[' | ']'))
+    {
         return None;
     }
-    Some(format!("{p}/"))
+    if matches!(path, "." | "./") {
+        return Some(String::new());
+    }
+    let path = path.strip_prefix("./").unwrap_or(path);
+    let path = path.strip_suffix('/').unwrap_or(path);
+    if path.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+        return None;
+    }
+    Some(path.to_string())
+}
+
+fn rel_root(path: &str) -> Option<String> {
+    relative_path(path).map(|p| if p.is_empty() { p } else { format!("{p}/") })
 }
 
 fn source_of(entry: &Value) -> Source {
@@ -140,8 +152,15 @@ fn source_of(entry: &Value) -> Source {
     }
 }
 
-fn first_text(a: &Archive, paths: &[String]) -> Option<(String, String)> {
-    paths.iter().find_map(|p| a.files.get(p).and_then(|b| String::from_utf8(b.clone()).ok()).map(|t| (p.clone(), t)))
+fn read_json(a: &Archive, path: &str) -> Result<Value, String> {
+    let bytes = a.files.get(path).ok_or_else(|| {
+        if a.names.iter().any(|n| n == path) {
+            format!("{path} was not retained because of archive read limits (256 KiB per file, 32 MiB total).")
+        } else {
+            format!("{path} is missing from the archive.")
+        }
+    })?;
+    serde_json::from_slice(bytes).map_err(|_| format!("{path} is not valid JSON (or not UTF-8)."))
 }
 
 fn comp(
@@ -174,7 +193,7 @@ pub fn analyze(a: &Archive, entry: &Value) -> Analysis {
         Source::External(desc) => {
             preview.source = desc.clone();
             preview.warnings.push(format!(
-                "{desc} lives outside this marketplace repository. Version 1 only imports plugins stored inside the marketplace repository, so nothing from this plugin can be installed."
+                "{desc} has not been fetched and pinned for this analysis. Use the online marketplace preview to review supported external sources; nothing from this source is imported here."
             ));
         }
         Source::Local(root) => {
@@ -209,25 +228,47 @@ impl Plugin<'_> {
         let full = format!("{}{prefix}", self.root);
         self.a.names.iter().filter(|n| n.starts_with(&full)).collect()
     }
-}
-
-fn read_manifest(a: &Archive, root: &str, p: &mut PluginPreview) -> Option<Value> {
-    let paths: Vec<String> = [".claude-plugin/plugin.json", "plugin.json", ".codex-plugin/plugin.json"]
-        .iter()
-        .map(|m| format!("{root}{m}"))
-        .collect();
-    let (path, text) = first_text(a, &paths)?;
-    match serde_json::from_str(&text) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            p.warnings.push(format!("{path} is not valid JSON; the marketplace entry's metadata is used instead."));
-            None
+    fn declaration(&self, key: &str, p: &mut PluginPreview) -> Option<&Value> {
+        let manifest = self.manifest.as_ref().and_then(|m| m.get(key));
+        if let Some(entry) = self.entry.get(key) {
+            // Entry selectors must not be broadened by a shared root's manifest.
+            if manifest.is_some_and(|m| m != entry) {
+                p.warnings.push(format!(
+                    "The marketplace entry's {key} declaration overrides the plugin manifest's declaration."
+                ));
+            }
+            Some(entry)
+        } else {
+            manifest
         }
     }
 }
 
+fn read_manifest(a: &Archive, root: &str) -> Result<Option<Value>, String> {
+    for file in [".claude-plugin/plugin.json", "plugin.json", ".codex-plugin/plugin.json"] {
+        let path = format!("{root}{file}");
+        if !a.files.contains_key(&path) && !a.names.contains(&path) {
+            continue;
+        }
+        let value = read_json(a, &path)?;
+        if !value.is_object() {
+            return Err(format!("{path} must contain a JSON object."));
+        }
+        return Ok(Some(value));
+    }
+    Ok(None)
+}
+
 fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, payload: &mut Payload) {
-    let manifest = read_manifest(a, root, p);
+    let manifest = match read_manifest(a, root) {
+        Ok(manifest) => manifest,
+        Err(reason) => {
+            p.warnings.push(format!(
+                "{reason} Nothing is imported because component declarations could not be read safely."
+            ));
+            return;
+        }
+    };
     if let Some(m) = &manifest {
         if let Some(v) = m["version"].as_str() {
             p.version = Some(line(v, 40));
@@ -264,37 +305,110 @@ fn skill_skip_reason(body: &str, installed: usize, duplicate: bool) -> Option<St
     }
 }
 
-fn collect_skills(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
-    let skills_dir = format!("{}skills/", plugin.root);
-    let mut files_per_dir: BTreeMap<String, usize> = BTreeMap::new();
-    let mut with_skill_file: Vec<String> = vec![];
-    for n in plugin.a.names.iter().filter(|n| n.starts_with(&skills_dir)) {
-        let Some((dir, file)) = n[skills_dir.len()..].split_once('/') else { continue };
-        if file == "SKILL.md" {
-            with_skill_file.push(dir.to_string());
-        }
-        *files_per_dir.entry(dir.to_string()).or_default() += 1;
+fn selector_path(path: &str, field: &str, p: &mut PluginPreview) -> Option<String> {
+    let resolved = relative_path(path);
+    if resolved.is_none() {
+        p.warnings.push(format!(
+            "The {field} selector \"{}\" is unsafe or unsupported; use a literal path inside the plugin root (no traversal, absolute paths or globs).",
+            line(path, 120)
+        ));
     }
-    with_skill_file.sort();
+    resolved
+}
+
+fn declared_paths(value: &Value, field: &str, p: &mut PluginPreview) -> Vec<String> {
+    let values = value.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(value));
+    values
+        .iter()
+        .filter_map(|v| {
+            if let Some(path) = v.as_str() {
+                selector_path(path, field, p)
+            } else {
+                p.warnings.push(format!(
+                    "The {field} declaration requires a path string or an array of path strings; this value was ignored."
+                ));
+                None
+            }
+        })
+        .collect()
+}
+
+fn markdown_files(plugin: &Plugin, field: &str, p: &mut PluginPreview) -> BTreeMap<String, String> {
+    let declaration = plugin.declaration(field, p);
+    let paths = declaration.map(|v| declared_paths(v, field, p)).unwrap_or_else(|| vec![field.to_string()]);
+    let skill = field == "skills";
+    let mut selected = BTreeMap::new();
+    for path in paths {
+        let full = format!("{}{path}", plugin.root);
+        let directory = if path.is_empty() { plugin.root.to_string() } else { format!("{full}/") };
+        let direct_skill = format!("{directory}SKILL.md");
+        let is_component = |name: &str| {
+            if skill {
+                name == "SKILL.md" || name.ends_with("/SKILL.md")
+            } else {
+                name.ends_with(".md")
+            }
+        };
+        let direct_file = plugin.a.names.contains(&full);
+        let skill_directory = skill && declaration.is_some() && plugin.a.names.contains(&direct_skill);
+        let mut matched = false;
+        for name in &plugin.a.names {
+            let Some(relative) = name.strip_prefix(plugin.root) else { continue };
+            if relative_path(relative).as_deref() != Some(relative) || !is_component(name) {
+                continue;
+            }
+            let include = if direct_file {
+                name == &full
+            } else if skill_directory {
+                name == &direct_skill
+            } else if let Some(tail) = name.strip_prefix(&directory) {
+                !skill || declaration.is_some() || tail.split('/').count() == 2
+            } else {
+                false
+            };
+            if !include {
+                continue;
+            }
+            matched = true;
+            let label = if skill {
+                name.strip_suffix("/SKILL.md").and_then(|dir| dir.rsplit('/').next()).unwrap_or("skill").to_string()
+            } else {
+                let relative = relative.strip_prefix("commands/").unwrap_or(relative);
+                relative.strip_suffix(".md").unwrap_or(relative).replace('/', ":")
+            };
+            selected.entry(name.clone()).or_insert(label);
+        }
+        if !matched && declaration.is_some() {
+            p.warnings.push(format!(
+                "The {field} selector \"{}\" matched no {} files (missing or unsupported path); no conventional fallback was used.",
+                line(&path, 120), if skill { "SKILL.md" } else { "Markdown" }
+            ));
+        }
+    }
+    selected
+}
+
+fn collect_skills(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
     let mut seen = std::collections::HashSet::new();
-    for dir in &with_skill_file {
-        let bundled = files_per_dir.get(dir).copied().unwrap_or(1).saturating_sub(1);
+    for (path, dir) in markdown_files(plugin, "skills", p) {
+        let prefix = path.strip_suffix("SKILL.md").unwrap_or("");
+        let bundled = plugin.a.names.iter().filter(|n| n.starts_with(prefix) && *n != &path).count();
         let note = if bundled > 0 {
             format!(" {bundled} bundled file(s) (scripts or references) are not installed.")
         } else {
             String::new()
         };
-        let Some(text) = plugin.text(&format!("{skills_dir}{dir}/SKILL.md")) else {
+        let Some(text) = plugin.text(&path) else {
             p.components.push(comp(
                 ComponentKind::Skill,
-                dir.clone(),
+                line(&dir, 64),
                 ComponentStatus::Skipped,
-                "SKILL.md is missing, too large (over 256 KiB) or not UTF-8 text.",
+                "SKILL.md was not retained due to archive read limits (256 KiB per file, 32 MiB total), or is not UTF-8 text.",
             ));
             continue;
         };
         let (fm, body) = frontmatter(&text);
-        let name = fm.get("name").map(|n| line(n, 64)).filter(|n| !n.is_empty()).unwrap_or_else(|| line(dir, 64));
+        let name = fm.get("name").map(|n| line(n, 64)).filter(|n| !n.is_empty()).unwrap_or_else(|| line(&dir, 64));
         let description = fm
             .get("description")
             .map(|d| line(d, 500))
@@ -336,19 +450,15 @@ fn command_skip_reason(body: &str, installed: usize, duplicate: bool) -> Option<
 
 /// Slash commands become prompt presets.
 fn collect_commands(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
-    let commands_dir = format!("{}commands/", plugin.root);
-    let mut commands: Vec<&String> =
-        plugin.names_under("commands/").into_iter().filter(|n| n.ends_with(".md")).collect();
-    commands.sort();
     let mut seen = std::collections::HashSet::new();
-    for path in commands {
-        let name = line(&path[commands_dir.len()..path.len() - 3].replace('/', ":"), 80);
-        let Some(text) = plugin.text(path) else {
+    for (path, name) in markdown_files(plugin, "commands", p) {
+        let name = line(&name, 80);
+        let Some(text) = plugin.text(&path) else {
             p.components.push(comp(
                 ComponentKind::Command,
                 name,
                 ComponentStatus::Skipped,
-                "The file is too large (over 256 KiB) or not UTF-8 text.",
+                "The file was not retained due to archive read limits (256 KiB per file, 32 MiB total), or is not UTF-8 text.",
             ));
             continue;
         };
@@ -452,47 +562,78 @@ fn list_skipped(p: &mut PluginPreview, kind: ComponentKind, names: Vec<String>, 
     }
 }
 
-/// Server definitions from `.mcp.json`, `mcp.json`, and inline `mcpServers` (first definition of a name wins).
-fn declared_servers(plugin: &Plugin, p: &mut PluginPreview) -> Vec<(String, Value)> {
-    let mut servers: Vec<(String, Value)> = vec![];
-    let mut collect = |v: &Value| {
-        for (n, c) in server_map(v) {
-            if !servers.iter().any(|(e, _)| *e == n) {
-                servers.push((n, c));
-            }
-        }
+fn merge_servers(value: &Value, origin: &str, servers: &mut Vec<(String, Value)>, p: &mut PluginPreview) {
+    let map = value.get("mcpServers").unwrap_or(value);
+    let Some(map) = map.as_object() else {
+        p.warnings.push(format!("{origin} must contain a JSON object of MCP server definitions."));
+        return;
     };
-    for f in [".mcp.json", "mcp.json"] {
-        if let Some(b) = plugin.a.files.get(&format!("{}{f}", plugin.root)) {
-            match serde_json::from_slice::<Value>(b) {
-                Ok(v) => collect(&v),
-                Err(_) => p.warnings.push(format!("{f} is not valid JSON.")),
-            }
+    for (name, cfg) in map {
+        if !cfg.is_object() {
+            p.components.push(comp(
+                ComponentKind::McpServer,
+                line(name, 60),
+                ComponentStatus::Skipped,
+                format!("The MCP server definition in {origin} is not a JSON object."),
+            ));
+        } else if servers.iter().any(|(existing, _)| existing == name) {
+            p.warnings.push(format!(
+                "Duplicate MCP server \"{}\" in {origin} was ignored; the first definition wins.",
+                line(name, 60)
+            ));
+        } else {
+            servers.push((name.clone(), cfg.clone()));
         }
     }
-    for holder in [plugin.manifest.as_ref(), Some(plugin.entry)].into_iter().flatten() {
-        match &holder["mcpServers"] {
-            Value::Object(_) => collect(&holder["mcpServers"]),
-            Value::String(path) => {
-                let file = format!("{}{}", plugin.root, path.trim_start_matches("./"));
-                match plugin.a.files.get(&file).and_then(|b| serde_json::from_slice::<Value>(b).ok()) {
-                    Some(v) => collect(&v),
-                    None => p.warnings.push(format!(
-                        "The MCP configuration file {} could not be read; only .mcp.json and mcp.json are supported.",
-                        line(path, 80)
-                    )),
+}
+
+fn read_servers(plugin: &Plugin, path: &str, servers: &mut Vec<(String, Value)>, p: &mut PluginPreview) {
+    if !path.ends_with(".json") {
+        p.warnings.push(format!(
+            "The MCP configuration path {} is unsupported; only JSON files are read.",
+            line(path, 120)
+        ));
+        return;
+    }
+    match read_json(plugin.a, path) {
+        Ok(value) => merge_servers(&value, path, servers, p),
+        Err(reason) => p.warnings.push(reason),
+    }
+}
+
+/// Explicit declarations select the configuration; conventional discovery is only for undeclared MCP.
+fn declared_servers(plugin: &Plugin, p: &mut PluginPreview) -> Vec<(String, Value)> {
+    let mut servers = vec![];
+    if let Some(value) = plugin.declaration("mcpServers", p) {
+        let values = value.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(value));
+        for value in values {
+            match value {
+                Value::Object(_) => merge_servers(value, "mcpServers", &mut servers, p),
+                Value::String(path) => {
+                    if let Some(path) = selector_path(path, "mcpServers", p) {
+                        read_servers(plugin, &format!("{}{path}", plugin.root), &mut servers, p);
+                    }
                 }
+                _ => p.warnings.push(
+                    "The mcpServers declaration requires a JSON path, an inline server object, or an array of those; this value was ignored.".into()
+                ),
             }
-            _ => {}
+        }
+    } else {
+        for file in [".mcp.json", "mcp.json"] {
+            let path = format!("{}{file}", plugin.root);
+            if plugin.a.files.contains_key(&path) || plugin.a.names.contains(&path) {
+                read_servers(plugin, &path, &mut servers, p);
+            }
         }
     }
     servers
 }
 
 fn collect_mcp(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
-    for (i, (name, cfg)) in declared_servers(plugin, p).into_iter().enumerate() {
+    for (name, cfg) in declared_servers(plugin, p) {
         let label = line(&name, 60);
-        let result = if i >= MAX_SERVERS {
+        let result = if payload.servers.len() >= MAX_SERVERS {
             Err(format!("A plugin may install at most {MAX_SERVERS} MCP servers."))
         } else {
             server_def(&name, &cfg)
@@ -505,13 +646,6 @@ fn collect_mcp(plugin: &Plugin, p: &mut PluginPreview, payload: &mut Payload) {
             Err(reason) => p.components.push(comp(ComponentKind::McpServer, label, ComponentStatus::Skipped, reason)),
         }
     }
-}
-
-fn server_map(v: &Value) -> Vec<(String, Value)> {
-    let Some(obj) = v.get("mcpServers").and_then(Value::as_object).or_else(|| v.as_object()) else {
-        return vec![];
-    };
-    obj.iter().filter(|(_, c)| c.is_object()).map(|(n, c)| (n.clone(), c.clone())).collect()
 }
 
 fn private_host(host: &str) -> bool {
@@ -568,7 +702,7 @@ fn custom_header_error(name: &str) -> String {
 /// Header values from the plugin are never read.
 fn auth_requirements(cfg: &Value) -> Result<(Option<String>, bool), String> {
     let mut header: Option<String> = None;
-    let mut oauth = !cfg["oauth"].is_null();
+    let mut oauth = !cfg["oauth"].is_null() && cfg["oauth"].as_bool() != Some(false);
     if let Some(h) = cfg["headers"].as_object() {
         let names: Vec<String> = h.keys().map(|k| k.to_ascii_lowercase()).collect();
         if let Some(other) = names.iter().find(|n| !HEADERS.contains(&n.as_str())) {
@@ -622,16 +756,16 @@ pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String
         other => return Err(format!("Unknown transport \"{}\".", line(other, 30))),
     }
     let endpoint = remote_endpoint(cfg)?;
-    let (mut header, oauth) = auth_requirements(cfg)?;
+    let (header, oauth) = auth_requirements(cfg)?;
+    if oauth {
+        return Err("Declares OAuth authentication. Plugin connectors cannot use OAuth while restricted to public-network endpoints: OAuth discovery and token requests do not enforce that SSRF protection. This server is not installed.".into());
+    }
     let mut detail = format!(
         "Remote MCP server at {}{}. Tools are discovered disabled; every call needs your approval.",
         endpoint.host_str().unwrap_or(""),
         endpoint.path().trim_end_matches('/')
     );
-    if oauth {
-        detail.push_str(" It uses OAuth: set its issuer and client ID in MCP integrations before it can connect.");
-        header = None;
-    } else if let Some(h) = &header {
+    if let Some(h) = &header {
         detail.push_str(&format!(
             " It needs a credential for the {h} header; the plugin's own value is discarded and you enter it yourself."
         ));
@@ -642,7 +776,10 @@ pub fn server_def(name: &str, cfg: &Value) -> Result<(ServerDef, String), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::fetch;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
 
     fn archive(files: &[(&str, &str)], extra: &[&str]) -> Archive {
         let mut a = Archive { sha: "a".repeat(40), ..Default::default() };
@@ -698,8 +835,8 @@ mod tests {
         ] {
             assert!(server_def("a", &bad).is_err(), "{bad}");
         }
-        let oauth = server_def("a", &json!({"type":"streamable-http","url":"https://a.example.com/mcp","extensions":{"com.openai":{"auth":{"type":"oauth"}}}})).unwrap();
-        assert!(oauth.1.contains("OAuth") && oauth.0.header.is_none());
+        let oauth = server_def("a", &json!({"type":"streamable-http","url":"https://a.example.com/mcp","extensions":{"com.openai":{"auth":{"type":"oauth"}}}})).unwrap_err();
+        assert!(oauth.contains("OAuth") && oauth.contains("SSRF"));
     }
 
     #[test]
@@ -796,6 +933,297 @@ Duplicate of an installed skill",
             assert!(!r.preview.installable, "{src}");
             assert!(!r.preview.warnings.is_empty());
         }
+    }
+
+    #[test]
+    fn shared_root_entries_select_disjoint_components() {
+        let a = archive(
+            &[
+                (".claude-plugin/marketplace.json", r#"{"plugins":[
+                    {"name":"one","source":"./","skills":["./skills/one"],"commands":["./commands/one.md"],"mcpServers":"./config/one.json"},
+                    {"name":"two","source":"./","skills":["./skills/two/SKILL.md"],"commands":"./commands/two.md","mcpServers":["./config/two.json"]}
+                ]}"#),
+                ("skills/one/SKILL.md", "First skill"),
+                ("skills/two/SKILL.md", "Second skill"),
+                ("skills/unselected/SKILL.md", "Must not leak"),
+                ("commands/one.md", "First command"),
+                ("commands/two.md", "Second command"),
+                ("commands/unselected.md", "Must not leak"),
+                (".mcp.json", r#"{"unselected":{"url":"https://other.example.com/mcp"}}"#),
+                ("config/one.json", r#"{"mcpServers":{"one":{"url":"https://one.example.com/mcp"}}}"#),
+                ("config/two.json", r#"{"two":{"url":"https://two.example.com/mcp"}}"#),
+            ],
+            &[],
+        );
+        let m = read_marketplace(&a).unwrap();
+        for (entry, name) in m.entries.iter().zip(["one", "two"]) {
+            let r = analyze(&a, entry);
+            assert_eq!(r.payload.skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), [name]);
+            assert_eq!(r.payload.presets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), [name]);
+            assert_eq!(r.payload.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), [name]);
+            assert!(r.preview.warnings.is_empty(), "{:?}", r.preview.warnings);
+        }
+    }
+
+    #[test]
+    fn manifest_custom_paths_and_entry_overlay_are_confined() {
+        let a = archive(
+            &[
+                ("p/.claude-plugin/plugin.json", r#"{"version":"2","skills":"./guides","commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#),
+                ("p/guides/one/SKILL.md", "One"),
+                ("p/guides/two/SKILL.md", "Two"),
+                ("p/prompts/review.md", "Review"),
+                ("p/prompts/nested/fix.md", "Fix"),
+                ("p/settings/remote.json", r#"{"mcpServers":{"custom":{"url":"https://custom.example.com/mcp"}}}"#),
+                ("p/skills/unselected/SKILL.md", "Not selected"),
+                ("p/commands/unselected.md", "Not selected"),
+                ("p/.mcp.json", r#"{"unselected":{"url":"https://other.example.com/mcp"}}"#),
+                ("p-sibling/guides/escape/SKILL.md", "Outside root"),
+            ],
+            &[],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p"}));
+        assert_eq!(r.payload.skills.len(), 2);
+        assert_eq!(
+            r.payload.presets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["prompts:nested:fix", "prompts:review"]
+        );
+        assert_eq!(r.payload.servers[0].name, "custom");
+        let selected = analyze(&a, &json!({"name":"p","source":"./p","skills":["./guides/one"],"commands":[],"mcpServers":{}}));
+        assert_eq!(selected.payload.skills.len(), 1);
+        assert_eq!(selected.payload.skills[0].name, "one");
+        assert!(selected.payload.presets.is_empty() && selected.payload.servers.is_empty());
+        assert_eq!(selected.preview.version.as_deref(), Some("2"));
+        assert_eq!(selected.preview.warnings.iter().filter(|w| w.contains("overrides")).count(), 3);
+    }
+
+    #[test]
+    fn unsafe_selectors_never_fall_back_to_conventional_discovery() {
+        let a = archive(
+            &[
+                ("p/skills/default/SKILL.md", "Default skill"),
+                ("p/commands/default.md", "Default command"),
+                ("p/.mcp.json", r#"{"default":{"url":"https://default.example.com/mcp"}}"#),
+                ("outside/SKILL.md", "Outside skill"),
+                ("outside.md", "Outside command"),
+                ("outside.json", r#"{"outside":{"url":"https://outside.example.com/mcp"}}"#),
+            ],
+            &[],
+        );
+        for bad in [
+            "../outside", "./../outside", "./../../outside", "/outside", ".//outside", "a/../outside",
+            "a/./outside", "a//outside", "a\\outside", "C:/outside", "%2e%2e/outside", "a\n/outside", "./skills/*", "",
+        ] {
+            let r = analyze(&a, &json!({"name":"p","source":"./p","skills":bad,"commands":bad,"mcpServers":bad}));
+            assert!(!r.preview.installable, "{bad:?}");
+            assert_eq!(r.preview.warnings.iter().filter(|w| w.contains("unsafe")).count(), 3, "{:?}", r.preview.warnings);
+        }
+        for bad in [Value::Null, json!(false), json!(42), json!([false])] {
+            let r = analyze(&a, &json!({"name":"p","source":"./p","skills":bad,"commands":bad,"mcpServers":bad}));
+            assert!(!r.preview.installable, "{bad}");
+            assert!(r.preview.warnings.len() >= 3);
+        }
+        let empty = analyze(&a, &json!({"name":"p","source":"./p","skills":[],"commands":[],"mcpServers":[]}));
+        assert!(!empty.preview.installable);
+    }
+
+    #[test]
+    fn unsafe_local_roots_are_not_normalized_into_another_plugin() {
+        let a = archive(&[("outside/commands/leak.md", "Do not import")], &[]);
+        for root in ["./../outside", ".//outside", "././outside", "./a/../../outside", "./%2e%2e/outside", "./a\n/outside"] {
+            let r = analyze(&a, &json!({"name":"p","source":root}));
+            assert!(!r.preview.installable, "{root:?}");
+        }
+    }
+
+    #[test]
+    fn selectors_deduplicate_and_keep_valid_siblings_of_invalid_paths() {
+        let a = archive(
+            &[("p/custom/s/SKILL.md", "Skill"), ("p/prompts/review.md", "Review")],
+            &[],
+        );
+        let entry = json!({"name":"p","source":"./p","skills":["../outside","./custom","./custom/s/SKILL.md"],"commands":["./prompts","./prompts/review.md"]});
+        let r = analyze(&a, &entry);
+        assert_eq!((r.payload.skills.len(), r.payload.presets.len()), (1, 1));
+        assert!(r.preview.warnings.iter().any(|w| w.contains("unsafe")));
+        assert_eq!(r.preview.report_hash, analyze(&a, &entry).preview.report_hash);
+    }
+
+    #[test]
+    fn command_names_and_payload_hashes_are_independent_of_selector_shape() {
+        let a = archive(
+            &[
+                ("p/prompts/api/review.md", "Review API"),
+                ("p/prompts/ui/review.md", "Review UI"),
+                ("p/commands/api/review.md", "Review API"),
+                ("p/commands/ui/review.md", "Review UI"),
+                ("p-sibling/prompts/api/review.md", "Outside plugin"),
+            ],
+            &[],
+        );
+        for prefix in ["prompts", "commands"] {
+            let expected = if prefix == "commands" {
+                ["api:review", "ui:review"]
+            } else {
+                ["prompts:api:review", "prompts:ui:review"]
+            };
+            let baseline = analyze(&a, &json!({"name":"p","source":"./p","commands":format!("./{prefix}")}));
+            assert_eq!(baseline.payload.presets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), expected);
+            let baseline_payload = serde_json::to_vec(&baseline.payload).unwrap();
+            let baseline_hash = Sha256::digest(&baseline_payload);
+            for selectors in [
+                json!([format!("./{prefix}/ui/review.md"), format!("./{prefix}/api/review.md")]),
+                json!([format!("./{prefix}/api"), format!("./{prefix}/ui")]),
+                json!([format!("./{prefix}/ui/review.md"), format!("./{prefix}"), format!("./{prefix}/api/review.md")]),
+            ] {
+                let selected = analyze(&a, &json!({"name":"p","source":"./p","commands":selectors}));
+                assert_eq!(selected.payload.presets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), expected);
+                assert!(selected.preview.warnings.is_empty());
+                assert!(selected.preview.components.iter().all(|c| c.status == ComponentStatus::Installs));
+                let payload = serde_json::to_vec(&selected.payload).unwrap();
+                assert_eq!(payload, baseline_payload);
+                assert_eq!(Sha256::digest(&payload), baseline_hash);
+                assert_eq!(selected.preview.report_hash, baseline.preview.report_hash);
+            }
+        }
+    }
+
+    #[test]
+    fn missing_unretained_and_invalid_selected_files_are_reported_truthfully() {
+        let a = archive(
+            &[("p/settings/bad.json", "not json"), ("p/settings/shape.json", "[]")],
+            &["p/guides/s/SKILL.md", "p/prompts/large.md", "p/settings/large.json"],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p","skills":["./missing","./guides/s"],"commands":["./missing.md","./prompts/large.md"],"mcpServers":["./settings/missing.json","./settings/large.json","./settings/bad.json","./settings/shape.json"]}));
+        assert!(!r.preview.installable);
+        assert_eq!(r.preview.components.iter().filter(|c| c.status == ComponentStatus::Skipped).count(), 2);
+        let warnings = r.preview.warnings.join(" ");
+        for expected in ["missing", "not retained", "not valid JSON", "object"] {
+            assert!(warnings.contains(expected), "{warnings}");
+        }
+        assert!(!warnings.contains("only .mcp.json and mcp.json are supported"));
+        assert!(r.preview.components.iter().all(|c| c.detail.contains("archive read limits")));
+    }
+
+    #[test]
+    fn unreadable_or_non_object_manifest_fails_closed() {
+        for body in ["not json", "[]", "null"] {
+            let a = archive(
+                &[("p/.claude-plugin/plugin.json", body), ("p/plugin.json", "{}"), ("p/skills/leak/SKILL.md", "Do not import")],
+                &[],
+            );
+            let r = analyze(&a, &json!({"name":"p","source":"./p"}));
+            assert!(!r.preview.installable, "{body}");
+            assert!(r.preview.warnings.iter().any(|w| w.contains("Nothing")));
+        }
+        let a = archive(&[("p/commands/leak.md", "Do not import")], &["p/.claude-plugin/plugin.json"]);
+        assert!(!analyze(&a, &json!({"name":"p","source":"./p"})).preview.installable);
+    }
+
+    #[test]
+    fn selected_mcp_supports_inline_maps_and_counts_only_installable_servers() {
+        let mut servers = serde_json::Map::new();
+        for i in 0..MAX_SERVERS {
+            servers.insert(format!("a-local-{i}"), json!({"command":"npx"}));
+        }
+        servers.insert("z-remote".into(), json!({"url":"https://remote.example.com/mcp"}));
+        let r = analyze(&archive(&[], &[]), &json!({"name":"p","source":".","mcpServers":servers}));
+        assert_eq!(r.payload.servers.len(), 1);
+        assert_eq!(r.payload.servers[0].name, "z-remote");
+    }
+
+    #[test]
+    fn oauth_required_servers_are_skipped_without_disabling_public_network_safety() {
+        for auth in [
+            json!({"oauth":{}}),
+            json!({"extensions":{"com.openai":{"auth":{"type":"oauth"}}}}),
+            json!({"extensions":{"com.openai":{"auth":{"type":"mixed"}}}}),
+        ] {
+            let mut cfg = json!({"url":"https://auth.example.com/mcp"});
+            cfg.as_object_mut().unwrap().extend(auth.as_object().unwrap().clone());
+            let r = analyze(&archive(&[], &[]), &json!({"name":"p","source":".","mcpServers":{"auth":cfg}}));
+            assert!(!r.preview.installable);
+            assert!(r.payload.servers.is_empty());
+            assert_eq!(r.preview.components[0].status, ComponentStatus::Skipped);
+            assert!(r.preview.components[0].detail.contains("OAuth"));
+            assert!(r.preview.components[0].detail.contains("public-network"));
+            assert!(!r.preview.components[0].detail.contains("set its issuer"));
+        }
+    }
+
+    #[test]
+    fn real_archive_parser_keeps_custom_selectors_bounded_and_subdir_confined() {
+        let oversized = "x".repeat(fetch::MAX_FILE_BYTES as usize + 1);
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (path, text) in [
+            ("package/.claude-plugin/plugin.json", r#"{"skills":["./guides/s"],"commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#),
+            ("package/guides/s/SKILL.md", "Custom skill"),
+            ("package/prompts/review.md", "Custom prompt"),
+            ("package/prompts/oversized.md", oversized.as_str()),
+            ("package/settings/remote.json", r#"{"remote":{"url":"https://remote.example.com/mcp"}}"#),
+            ("package/skills/unselected/SKILL.md", "Not selected"),
+            ("sibling/prompts/leak.md", "Outside plugin"),
+        ] {
+            writer.start_file(format!("repo-sha/{path}"), options).unwrap();
+            writer.write_all(text.as_bytes()).unwrap();
+        }
+        let a = fetch::read_archive(&"a".repeat(40), writer.finish().unwrap().into_inner()).unwrap();
+        let confined = a.confined("package").unwrap();
+        let r = analyze(&confined, &json!({"name":"p","source":"."}));
+        assert_eq!((r.payload.skills.len(), r.payload.presets.len(), r.payload.servers.len()), (1, 1, 1));
+        assert_eq!(r.payload.presets[0].name, "prompts:review");
+        assert!(r.preview.components.iter().any(|c| c.name == "prompts:oversized" && c.status == ComponentStatus::Skipped));
+        let escape = analyze(&confined, &json!({"name":"p","source":".","commands":"../sibling/prompts"}));
+        assert!(escape.payload.presets.is_empty());
+        assert!(escape.preview.warnings.iter().any(|w| w.contains("unsafe")));
+    }
+
+    #[test]
+    fn declarations_only_replace_their_component_kind() {
+        let a = archive(
+            &[
+                ("p/.codex-plugin/plugin.json", r#"{"skills":[],"commands":null}"#),
+                ("p/skills/hidden/SKILL.md", "Hidden skill"),
+                ("p/commands/hidden.md", "Hidden command"),
+                ("p/.mcp.json", r#"{"remote":{"url":"https://remote.example.com/mcp"}}"#),
+            ],
+            &[],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p"}));
+        assert!(r.payload.skills.is_empty() && r.payload.presets.is_empty());
+        assert_eq!(r.payload.servers.len(), 1);
+        assert!(r.preview.warnings.iter().any(|w| w.contains("commands")));
+    }
+
+    #[test]
+    fn undeclared_conventions_keep_skill_depth_and_command_names() {
+        let a = archive(
+            &[
+                ("p/skills/SKILL.md", "Not a conventional skill directory"),
+                ("p/skills/s/SKILL.md", "Conventional skill"),
+                ("p/skills/s/references/nested/SKILL.md", "Not another conventional skill"),
+                ("p/commands/nested/review.md.md", "Conventional command"),
+            ],
+            &[],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p"}));
+        assert_eq!(r.payload.skills.len(), 1);
+        assert_eq!(r.payload.skills[0].name, "s");
+        assert_eq!(r.payload.presets[0].name, "nested:review.md");
+    }
+
+    #[test]
+    fn mcp_arrays_accept_inline_and_file_maps_with_explicit_duplicate_warnings() {
+        let a = archive(
+            &[("p/config/remote.json", r#"{"mcpServers":{"same":{"url":"https://second.example.com/mcp"},"other":{"url":"https://other.example.com/mcp"},"bad":false}}"#)],
+            &[],
+        );
+        let r = analyze(&a, &json!({"name":"p","source":"./p","mcpServers":[{"same":{"url":"https://first.example.com/mcp","oauth":false}},"./config/remote.json"]}));
+        assert_eq!(r.payload.servers.len(), 2);
+        assert_eq!(r.payload.servers[0].endpoint, "https://first.example.com/mcp");
+        assert!(r.preview.warnings.iter().any(|w| w.contains("Duplicate MCP server")));
+        assert!(r.preview.components.iter().any(|c| c.name == "bad" && c.status == ComponentStatus::Skipped));
     }
 
     #[test]

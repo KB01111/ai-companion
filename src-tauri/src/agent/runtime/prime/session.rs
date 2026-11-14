@@ -93,6 +93,7 @@ impl OwnedSession {
                 namespace: policy.namespace,
                 state: python_state.clone(),
             })),
+            python_tool_enabled: Some(policy.python_allowed),
             tools: host_tools,
             allow_recursion: Some(policy.children.is_some()),
             rlm_depth: policy.children.as_ref().map(|host| host.depth),

@@ -16,6 +16,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use specta::Type;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -149,16 +150,209 @@ pub struct InstallRequest {
     pub enable_tools: bool,
 }
 
+const MAX_EXTERNAL_REVIEWS: usize = 20;
+const EXTERNAL_REPORT_PREFIX: &str = "github-v1:";
+const EXTERNAL_PENDING_REPORT: &str = "github-pending-v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Provenance {
+    marketplace_url: String,
+    marketplace_sha: String,
+    source_url: String,
+    source_sha: String,
+    source_subdir: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredReport {
+    components: Vec<ComponentReport>,
+    warnings: Vec<String>,
+    provenance: Provenance,
+}
+
+struct PreparedPlugin {
+    analysis: analyze::Analysis,
+    provenance: Provenance,
+}
+
+fn bind_report(
+    mut analysis: analyze::Analysis,
+    provenance: Provenance,
+    entry: &serde_json::Value,
+    external: bool,
+) -> PreparedPlugin {
+    let pending = analysis.preview.report_hash == EXTERNAL_PENDING_REPORT;
+    analysis.preview.report_hash.clear();
+    let digest = hex::encode(Sha256::digest(
+        serde_json::to_vec(&(&analysis.preview, &analysis.payload, &provenance, entry))
+            .expect("plugin report is JSON serializable"),
+    ));
+    analysis.preview.report_hash = if pending {
+        EXTERNAL_PENDING_REPORT.into()
+    } else if external {
+        format!("{EXTERNAL_REPORT_PREFIX}{}:{digest}", provenance.source_sha)
+    } else {
+        digest
+    };
+    PreparedPlugin { analysis, provenance }
+}
+
+fn unavailable(entry: &serde_json::Value, warning: String) -> analyze::Analysis {
+    let mut local = entry.clone();
+    local["source"] = serde_json::json!(".");
+    let mut analysis = analyze::analyze(&fetch::Archive::default(), &local);
+    analysis.preview.source = "Unavailable external source".into();
+    analysis.preview.installable = false;
+    analysis.preview.components.clear();
+    analysis.preview.warnings = vec![warning];
+    if matches!(fetch::plugin_source(entry), Ok(fetch::PluginSource::External(_))) {
+        // Pending reports are UI review affordances, never install authorizations.
+        analysis.preview.report_hash = EXTERNAL_PENDING_REPORT.into();
+    }
+    analysis.payload = Payload::default();
+    analysis
+}
+
+fn prepare_local(repo: &fetch::RepoRef, archive: &fetch::Archive, entry: &serde_json::Value) -> PreparedPlugin {
+    let analysis = match fetch::plugin_source(entry) {
+        Ok(fetch::PluginSource::Local) => analyze::analyze(archive, entry),
+        Ok(fetch::PluginSource::External(_)) => unavailable(
+            entry,
+            "This plugin lives outside this marketplace repository. Its GitHub source has not been fetched and pinned; use the online marketplace preview before installing.".into(),
+        ),
+        Ok(fetch::PluginSource::Unsupported(reason)) => unavailable(entry, reason.into()),
+        Err(e) => unavailable(entry, format!("{e} Nothing from this plugin can be installed.")),
+    };
+    let provenance = Provenance {
+        marketplace_url: repo.canonical_url(),
+        marketplace_sha: archive.sha.clone(),
+        source_url: repo.canonical_url(),
+        source_sha: archive.sha.clone(),
+        source_subdir: analysis.preview.source.clone(),
+    };
+    bind_report(analysis, provenance, entry, false)
+}
+
+fn prepare_external(
+    repo: &fetch::RepoRef,
+    marketplace: &fetch::Archive,
+    entry: &serde_json::Value,
+    source: &fetch::ExternalSource,
+    archive: &fetch::Archive,
+) -> AppResult<PreparedPlugin> {
+    if !fetch::valid_sha(&archive.sha) || source.sha.as_ref().is_some_and(|sha| sha != &archive.sha) {
+        return Err(report_changed());
+    }
+    let confined = archive.confined(&source.subdir)?;
+    let mut local = entry.clone();
+    local["source"] = serde_json::json!(".");
+    let mut analysis = analyze::analyze(&confined, &local);
+    let provenance = Provenance {
+        marketplace_url: repo.canonical_url(),
+        marketplace_sha: marketplace.sha.clone(),
+        source_url: source.repo.canonical_url(),
+        source_sha: archive.sha.clone(),
+        source_subdir: source.subdir.clone(),
+    };
+    analysis.preview.source = format!("{} @ {} /{}", provenance.source_url, provenance.source_sha, source.subdir);
+    analysis.preview.warnings.push(format!("Reviewed source: {}", analysis.preview.source));
+    Ok(bind_report(analysis, provenance, entry, true))
+}
+
+fn report_changed() -> AppError {
+    AppError::Security(
+        "The plugin content or source differs from the report you reviewed. Re-import the marketplace and review it again.".into(),
+    )
+}
+
+fn reviewed_source_sha(report: &str) -> AppResult<&str> {
+    let (sha, digest) =
+        report.strip_prefix(EXTERNAL_REPORT_PREFIX).and_then(|rest| rest.split_once(':')).ok_or_else(report_changed)?;
+    if !fetch::valid_sha(sha)
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(report_changed());
+    }
+    Ok(sha)
+}
+
+fn find_entry<'a>(market: &'a analyze::Marketplace, name: &str) -> AppResult<&'a serde_json::Value> {
+    let mut entries = market.entries.iter().filter(|e| analyze::entry_name(e).as_deref() == Some(name));
+    let entry =
+        entries.next().ok_or_else(|| AppError::NotFound("That plugin is no longer in the marketplace.".into()))?;
+    if entries.next().is_some() {
+        return Err(AppError::InvalidInput(
+            "The marketplace contains duplicate plugin names; this entry cannot be installed safely.".into(),
+        ));
+    }
+    Ok(entry)
+}
+
 /// Fetch and analyse a marketplace repository. Nothing is stored.
 pub async fn preview(
     url: &str,
     reference: Option<&str>,
     endpoints: &fetch::Endpoints,
 ) -> AppResult<MarketplacePreview> {
+    preview_selected(url, reference, None, endpoints).await
+}
+
+pub async fn preview_selected(
+    url: &str,
+    reference: Option<&str>,
+    plugin: Option<&str>,
+    endpoints: &fetch::Endpoints,
+) -> AppResult<MarketplacePreview> {
+    if plugin.is_some() && !reference.is_some_and(fetch::valid_sha) {
+        return Err(AppError::InvalidInput("Targeted review needs the full marketplace commit SHA shown in the preview.".into()));
+    }
     let repo = fetch::parse_repo_url(url)?;
     let sha = fetch::resolve_sha(&repo, reference, endpoints).await?;
     let archive = fetch::download(&repo, &sha, endpoints).await?;
-    preview_archive(&repo, &archive)
+    let market = analyze::read_marketplace(&archive)?;
+    let mut result = preview_archive(&repo, &archive)?;
+    if let Some(name) = plugin {
+        find_entry(&market, name)?;
+        result.plugins.retain(|p| p.name == name);
+    }
+    let entries = market.entries.iter().filter(|e| {
+        analyze::entry_name(e).is_some_and(|name| plugin.is_none_or(|selected| selected == name))
+    });
+    let mut external_reviews = 0;
+    for (entry, plugin) in entries.zip(&mut result.plugins) {
+        let Ok(fetch::PluginSource::External(source)) = fetch::plugin_source(entry) else { continue };
+        if external_reviews >= MAX_EXTERNAL_REVIEWS {
+            *plugin = unavailable(
+                entry,
+                format!(
+                    "This preview reached its limit of {MAX_EXTERNAL_REVIEWS} external source downloads. This plugin was not reviewed. Select Review source to review it separately before installing."
+                ),
+            )
+            .preview;
+            continue;
+        }
+        external_reviews += 1;
+        let reviewed = async {
+            let sha =
+                fetch::resolve_sha(&source.repo, source.sha.as_deref().or(source.reference.as_deref()), endpoints).await?;
+            let external = fetch::download_external(&source, &sha, entry, endpoints).await?;
+            prepare_external(&repo, &archive, entry, &source, &external)
+        }
+        .await;
+        *plugin = match reviewed {
+            Ok(prepared) => prepared.analysis.preview,
+            Err(e) => {
+                unavailable(
+                    entry,
+                    format!("The external GitHub source could not be reviewed: {e} Nothing from this plugin can be installed."),
+                )
+                .preview
+            }
+        };
+    }
+    Ok(result)
 }
 
 pub fn preview_archive(repo: &fetch::RepoRef, archive: &fetch::Archive) -> AppResult<MarketplacePreview> {
@@ -166,7 +360,7 @@ pub fn preview_archive(repo: &fetch::RepoRef, archive: &fetch::Archive) -> AppRe
     let mut plugins = vec![];
     for entry in &market.entries {
         if analyze::entry_name(entry).is_some() {
-            plugins.push(analyze::analyze(archive, entry).preview);
+            plugins.push(prepare_local(repo, archive, entry).analysis.preview);
         }
     }
     Ok(MarketplacePreview {
@@ -194,7 +388,21 @@ pub async fn install(
         return Err(AppError::InvalidInput("Install needs the full commit SHA that was reviewed.".into()));
     }
     let archive = fetch::download(&repo, &req.sha, endpoints).await?;
-    install_archive(db, registry, secrets, &repo, &archive, req).await
+    let market = analyze::read_marketplace(&archive)?;
+    let entry = find_entry(&market, &req.plugin)?;
+    let prepared = match fetch::plugin_source(entry)? {
+        fetch::PluginSource::External(source) => {
+            // The reviewed SHA travels in the opaque report token; never resolve the branch here.
+            let sha = reviewed_source_sha(&req.report_hash)?;
+            if source.sha.as_deref().is_some_and(|declared| declared != sha) {
+                return Err(report_changed());
+            }
+            let external = fetch::download_external(&source, sha, entry, endpoints).await?;
+            prepare_external(&repo, &archive, entry, &source, &external)?
+        }
+        _ => prepare_local(&repo, &archive, entry),
+    };
+    install_prepared(db, registry, secrets, market, prepared, req).await
 }
 
 pub async fn install_archive(
@@ -205,23 +413,31 @@ pub async fn install_archive(
     archive: &fetch::Archive,
     req: InstallRequest,
 ) -> AppResult<Vec<String>> {
+    if !fetch::valid_sha(&req.sha) || req.sha != archive.sha || fetch::parse_repo_url(&req.url)? != *repo {
+        return Err(report_changed());
+    }
     let market = analyze::read_marketplace(archive)?;
-    let entry = market
-        .entries
-        .iter()
-        .find(|e| analyze::entry_name(e).as_deref() == Some(req.plugin.as_str()))
-        .ok_or_else(|| AppError::NotFound("That plugin is no longer in the marketplace.".into()))?;
-    let analysis = analyze::analyze(archive, entry);
+    let entry = find_entry(&market, &req.plugin)?;
+    let prepared = prepare_local(repo, archive, entry);
+    install_prepared(db, registry, secrets, market, prepared, req).await
+}
+
+async fn install_prepared(
+    db: &Db,
+    registry: &Arc<Registry>,
+    secrets: &Arc<dyn SecretStore>,
+    market: analyze::Marketplace,
+    prepared: PreparedPlugin,
+    req: InstallRequest,
+) -> AppResult<Vec<String>> {
+    let PreparedPlugin { analysis, provenance } = prepared;
     if analysis.preview.report_hash != req.report_hash {
-        return Err(AppError::Security(
-            "The plugin content differs from the report you reviewed. Re-import the marketplace and review it again."
-                .into(),
-        ));
+        return Err(report_changed());
     }
     if !analysis.preview.installable {
         return Err(AppError::InvalidInput("This plugin has nothing Helios can install.".into()));
     }
-    let url = repo.canonical_url();
+    let url = provenance.marketplace_url.clone();
     let (u, n) = (url.clone(), req.plugin.clone());
     if db.with(|c| {
         Ok(c.query_row(
@@ -235,6 +451,9 @@ pub async fn install_archive(
         ));
     }
 
+    if !analysis.payload.servers.is_empty() {
+        registry.load_keys(db, &**secrets)?;
+    }
     for server in &analysis.payload.servers {
         reject_private_resolution(&server.endpoint).await?;
     }
@@ -261,12 +480,16 @@ pub async fn install_archive(
 
     let id = uuid::Uuid::new_v4().to_string();
     let stored = (|| -> AppResult<()> {
-        let report = serde_json::to_string(&(&analysis.preview.components, &analysis.preview.warnings))?;
+        let report = serde_json::to_string(&StoredReport {
+            components: analysis.preview.components.clone(),
+            warnings: analysis.preview.warnings.clone(),
+            provenance: provenance.clone(),
+        })?;
         db.with(|c| {
             let tx = c.transaction()?;
             tx.execute(
                 "INSERT INTO plugins(id,marketplace_url,marketplace_name,name,version,description,commit_sha,report_hash,report_json,enabled,installed_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,1,?10)",
-                params![id, url, market.name.clone().unwrap_or_else(|| repo.repo.clone()), analysis.preview.name, analysis.preview.version, analysis.preview.description, archive.sha, analysis.preview.report_hash, report, now_ms()],
+                params![id, url, market.name.clone().unwrap_or_else(|| url.rsplit('/').next().unwrap_or("marketplace").to_string()), analysis.preview.name, analysis.preview.version, analysis.preview.description, provenance.marketplace_sha, analysis.preview.report_hash, report, now_ms()],
             )?;
             for s in &analysis.payload.skills {
                 tx.execute("INSERT INTO plugin_skills VALUES(?1,?2,?3,?4)", params![id, s.name, s.description, s.body])?;
@@ -294,7 +517,13 @@ pub async fn install_archive(
         .await;
         match found {
             Ok(Ok(())) => {
-                let tools = integrations::get(db, cid).map(|c| c.tools).unwrap_or_default();
+                let tools = match integrations::get(db, cid) {
+                    Ok(connector) => connector.tools,
+                    Err(_) => {
+                        notes.push(format!("{}: discovery completed, but the saved tools could not be read. Check MCP integrations before retrying.", server.name));
+                        continue;
+                    }
+                };
                 // The plugin is already installed, so a failure here is reported, never returned as an install failure.
                 let failed = if req.enable_tools {
                     tools.iter().filter(|t| registry.permission(db, cid, &t.native_name, true).is_err()).count()
@@ -312,13 +541,16 @@ pub async fn install_archive(
                     tools.len()
                 ));
             }
-            _ => notes.push(format!(
-                "{}: tools could not be discovered yet (it may need a credential). Add the credential in MCP integrations, then use Discover tools.",
-                server.name
-            )),
+            Ok(Err(_)) => notes.push(discovery_failure_note(&server.name, false)),
+            Err(_) => notes.push(discovery_failure_note(&server.name, true)),
         }
     }
     Ok(notes)
+}
+
+fn discovery_failure_note(server: &str, timed_out: bool) -> String {
+    let outcome = if timed_out { "timed out" } else { "failed or was rejected" };
+    format!("{server}: tool discovery {outcome}. No tools were enabled. Check the endpoint, network/security restrictions, credentials and server compatibility in MCP integrations, then use Discover tools.")
 }
 
 /// A hostname that resolves to a local or private address would let a plugin reach the user's network.
@@ -370,15 +602,46 @@ pub async fn set_enabled(
     if !exists {
         return Err(AppError::NotFound("Plugin no longer exists.".into()));
     }
-    for cid in connector_ids(db, plugin_id)? {
-        let Ok(mut c) = integrations::get(db, &cid) else { continue };
-        if enabled && !c.enabled {
+    let ids = connector_ids(db, plugin_id)?;
+    if !enabled {
+        // Local text must stop immediately, even if credential cleanup fails on a connector.
+        db.with(|c| {
+            c.execute("UPDATE plugins SET enabled=0 WHERE id=?1", [plugin_id])?;
+            Ok(())
+        })?;
+        let mut failed = false;
+        for cid in ids {
+            match registry.revoke(db, &**secrets, &cid, false).await {
+                Ok(()) => {}
+                Err(AppError::NotFound(_)) => {
+                    if secrets.delete(&integrations::account(&cid)).is_err() {
+                        failed = true;
+                    }
+                }
+                Err(_) => failed = true,
+            }
+            registry.cancel(&cid);
+            if registry.drain(None, Some(&cid)).await.is_err() {
+                failed = true;
+            }
+        }
+        if failed {
+            return Err(AppError::Security("The plugin was disabled, but some connector or credential cleanup failed. Check MCP integrations and retry disabling to finish cleanup.".into()));
+        }
+        return Ok(());
+    }
+    if !ids.is_empty() {
+        registry.load_keys(db, &**secrets)?;
+    }
+    for cid in ids {
+        let mut c = match integrations::get(db, &cid) {
+            Ok(c) => c,
+            Err(AppError::NotFound(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        if !c.enabled {
             c.enabled = true;
             registry.configure(db, &**secrets, c, None)?;
-        } else if !enabled {
-            // Same as "Revoke access": disables the connector and clears its saved credential. This also
-            // runs for a connector already disabled in MCP integrations, so no credential survives.
-            registry.revoke(db, &**secrets, &cid, false).await?;
         }
     }
     db.with(|c| {
@@ -427,7 +690,10 @@ pub fn list_installed(db: &Db) -> AppResult<Vec<InstalledPlugin>> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut out = vec![];
         for (id, name, version, description, marketplace_url, marketplace_name, commit_sha, enabled, installed_at, report) in rows {
-            let (components, warnings): (Vec<ComponentReport>, Vec<String>) = serde_json::from_str(&report)?;
+            let (components, warnings) = match serde_json::from_str::<StoredReport>(&report) {
+                Ok(report) => (report.components, report.warnings),
+                Err(_) => serde_json::from_str::<(Vec<ComponentReport>, Vec<String>)>(&report)?,
+            };
             let skills = c
                 .prepare("SELECT name,description,length(body) FROM plugin_skills WHERE plugin_id=?1 ORDER BY name")?
                 .query_map([&id], |r| Ok(SkillView { name: r.get(0)?, description: r.get(1)?, chars: r.get::<_, i64>(2)? as u32 }))?

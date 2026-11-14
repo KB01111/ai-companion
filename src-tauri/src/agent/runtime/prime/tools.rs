@@ -115,6 +115,12 @@ impl Tool for ScopedNative {
     fn spec(&self) -> &ToolSpec {
         self.tool.spec()
     }
+    fn name(&self) -> &str {
+        self.tool.name()
+    }
+    fn description(&self) -> &str {
+        self.tool.description()
+    }
     fn cancellation(&self) -> Option<CancellationToken> {
         Some(self.cancel.clone())
     }
@@ -225,6 +231,10 @@ impl AgentTool for HostTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrations::{client::Registry, native_name, store, Connector, RemoteTool, Transport};
+    use rusqlite::OptionalExtension;
+    use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+
     struct PartialTool(ToolSpec, Arc<AtomicUsize>);
     #[async_trait::async_trait]
     impl Tool for PartialTool {
@@ -289,6 +299,99 @@ mod tests {
             |part| matches!(part,MessagePart::ToolCall {tool_call_id,is_error:true,..} if tool_call_id=="original")
         ));
     }
+    #[tokio::test]
+    async fn dynamic_mcp_identity_survives_scoping_and_exact_broker_approval() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(|request: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                if body.get("id").is_none() {
+                    return ResponseTemplate::new(202);
+                }
+                let result = match body["method"].as_str().unwrap() {
+                    "initialize" => json!({
+                        "protocolVersion":body["params"]["protocolVersion"],
+                        "capabilities":{"tools":{}},"serverInfo":{"name":"owned","version":"1"}
+                    }),
+                    "tools/call" => {
+                        assert_eq!(body["params"]["name"], "echo");
+                        assert_eq!(body["params"]["arguments"], json!({"text":"owned input"}));
+                        json!({"content":[{"type":"text","text":"owned remote result"}]})
+                    }
+                    other => panic!("unexpected MCP request: {other}"),
+                };
+                ResponseTemplate::new(200)
+                    .insert_header("mcp-session-id", "owned")
+                    .set_body_json(json!({"jsonrpc":"2.0","id":body["id"],"result":result}))
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).respond_with(ResponseTemplate::new(405)).mount(&server).await;
+        Mock::given(method("DELETE")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+
+        let (_assets, _scratch, shared, base, _) = fixture();
+        let connector_id = uuid::Uuid::new_v4().to_string();
+        let name = native_name(&connector_id, "echo");
+        let schema = json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]});
+        store(&shared.db, &Connector {
+            id: connector_id,
+            title: "Owned MCP fixture".into(),
+            transport: Transport::Https { endpoint: format!("{}/mcp", server.uri()), header: None },
+            oauth: None,
+            public_network_only: false,
+            enabled: true,
+            revision: 1,
+            tools: vec![RemoteTool {
+                name: "echo".into(), native_name: name.clone(), description: "Dynamic remote description".into(),
+                schema: schema.clone(), enabled: true,
+            }],
+        }).unwrap();
+        let registry = Arc::new(Registry::default());
+        let native = registry.tools(&shared.db, Arc::new(crate::security::secrets::MemoryStore::default()), "conv")
+            .pop().unwrap();
+        assert_eq!(native.spec().name, "mcp_remote");
+        let scoped = ScopedNative {
+            tool: native.clone(), cancel: shared.token.child_token(),
+            context: base.context.clone(), budget: base.budget.clone(),
+        };
+        assert_eq!(scoped.name(), name);
+        assert_eq!(scoped.description(), native.description());
+        assert_eq!(scoped.spec().input_schema, schema);
+        assert!(!scoped.definition_is_static());
+
+        let tool = Arc::new(HostTool {
+            shared: shared.clone(), target: Target::Native(native), context: base.context.clone(),
+            budget: base.budget.clone(), namespace: None,
+        });
+        assert_eq!(tool.name(), name);
+        assert_eq!(tool.description(), "Dynamic remote description");
+        assert_eq!(tool.parameters(), &schema);
+        let pending = tool.execute("remote".into(), json!({"text":"owned input"}), AbortSignal::never(), Arc::new(|_| {}));
+        let (approval, hash) = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let row = shared.db.with(|conn| {
+                    Ok(conn.query_row(
+                        "SELECT id,params_hash FROM approvals WHERE tool_call_id='remote' AND state='pending'",
+                        [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+                    ).optional()?)
+                }).unwrap();
+                if let Some(row) = row { break row; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("the real MCP tool must reach broker approval under its dynamic identity");
+        assert!(server.received_requests().await.unwrap().is_empty(), "no transport before exact approval");
+        shared.inner.approvals.resolve(&approval, "remote", &hash, Decision::Approve).unwrap();
+        let result = pending.await.unwrap();
+        assert!(!result.is_error);
+        assert!(result.details.to_string().contains("owned remote result"));
+        shared.drain_native_work().await;
+        assert!(shared.parts().iter().any(|part| matches!(part,
+            MessagePart::ToolCall { tool_call_id, tool_name, result: Some(_), is_error: false, .. }
+            if tool_call_id == "remote" && tool_name == &name
+        )));
+        registry.drain(Some("conv"), None).await.unwrap();
+    }
+
     #[tokio::test]
     async fn cancelled_prime_action_cannot_execute_or_cancel_the_parent() {
         let (_assets, _scratch, shared, tool, effects) = fixture();

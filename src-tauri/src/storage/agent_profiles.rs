@@ -154,6 +154,32 @@ pub fn conversation_profile(conn: &Connection, conversation: &str) -> AppResult<
         .ok_or_else(|| AppError::NotFound("Conversation is missing.".into()))
 }
 
+pub fn new_conversation_model(
+    conn: &Connection,
+    profile: AgentProfileId,
+    provider: Option<&str>,
+    model: Option<&str>,
+    default_provider: Option<&str>,
+    default_model: Option<&str>,
+) -> AppResult<(Option<String>, Option<String>)> {
+    let invalid = || AppError::InvalidInput("Choose a provider and model together, or clear both.".into());
+    if provider.is_some() != model.is_some() {
+        return Err(invalid());
+    }
+    let defaults = get(conn, profile)?;
+    let (provider, model) = if provider.is_some() {
+        (provider, model)
+    } else if defaults.provider.is_some() || defaults.model.is_some() {
+        (defaults.provider.as_deref(), defaults.model.as_deref())
+    } else {
+        (default_provider, default_model)
+    };
+    if provider.is_some() != model.is_some() {
+        return Err(invalid());
+    }
+    Ok((provider.map(str::to_string), model.map(str::to_string)))
+}
+
 pub fn select_for_window(
     conn: &Connection,
     owner: &str,
@@ -190,12 +216,12 @@ pub fn select_for_window(
     let selected = match selected {
         Some(chat) => chat,
         None => {
-            let defaults = get(&tx, profile)?;
+            let (provider, model) = new_conversation_model(&tx, profile, None, None, default_provider, default_model)?;
             super::conversations::create_for_profile(
                 &tx,
                 &uuid::Uuid::new_v4().to_string(),
-                defaults.provider.as_deref().or(default_provider),
-                defaults.model.as_deref().or(default_model),
+                provider.as_deref(),
+                model.as_deref(),
                 None,
                 profile,
             )?
@@ -210,6 +236,28 @@ pub fn select_for_window(
 mod tests {
     use super::super::{Db, MIGRATIONS};
     use super::{select_for_window, AgentProfileId};
+
+    #[test]
+    fn new_chat_model_defaults_prefer_explicit_choice_then_profile_then_application() {
+        let db = Db::open_in_memory().unwrap();
+        db.with(|conn| {
+            let resolve = |provider, model| super::new_conversation_model(
+                conn, AgentProfileId::Personal, provider, model, Some("openai"), Some("application-model"),
+            );
+            assert_eq!(resolve(None, None)?, (Some("openai".into()), Some("application-model".into())));
+            conn.execute("UPDATE agent_profiles SET provider='anthropic', model='profile-model' WHERE id='personal'", [])?;
+            let (provider, model) = resolve(None, None)?;
+            let chat = super::super::conversations::create(conn, "normal-new-chat", provider.as_deref(), model.as_deref(), None)?;
+            assert_eq!(chat.provider.as_deref(), Some("anthropic"));
+            assert_eq!(chat.model.as_deref(), Some("profile-model"));
+            assert_eq!(resolve(Some("openrouter"), Some("chosen"))?, (Some("openrouter".into()), Some("chosen".into())));
+            assert!(resolve(Some("openai"), None).is_err());
+            assert!(resolve(None, Some("chosen")).is_err());
+            conn.execute("UPDATE agent_profiles SET model='updated-profile-model' WHERE id='personal'", [])?;
+            assert_eq!(super::super::conversations::get(conn, &chat.id)?.model.as_deref(), Some("profile-model"));
+            Ok(())
+        }).unwrap();
+    }
 
     #[test]
     fn bounded_literal_retrieval_ranks_before_limiting_and_keeps_workspace_scope() {

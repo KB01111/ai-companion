@@ -21,13 +21,20 @@ pub fn plugin_state(db: State<'_, Db>) -> CmdResult<Vec<InstalledPlugin>> {
 pub struct PluginPreviewRequest {
     pub url: String,
     pub reference: Option<String>,
+    pub plugin: Option<String>,
 }
 
 /// Fetch a marketplace repository pinned to a commit SHA and report what would install. Nothing is stored.
 #[tauri::command]
 #[specta::specta]
 pub async fn plugin_preview(request: PluginPreviewRequest) -> CmdResult<MarketplacePreview> {
-    Ok(plugins::preview(&request.url, request.reference.as_deref(), &Endpoints::default()).await?)
+    Ok(plugins::preview_selected(
+        &request.url,
+        request.reference.as_deref(),
+        request.plugin.as_deref(),
+        &Endpoints::default(),
+    )
+    .await?)
 }
 
 #[derive(Deserialize, Type)]
@@ -49,11 +56,6 @@ pub async fn plugin_action(
 ) -> CmdResult<Vec<String>> {
     let registry = runtime.integrations();
     let (db, secrets) = (db.inner().clone(), secrets.0.clone());
-    // Credential-store access is only needed when connectors are created, discovered or re-enabled.
-    // Disabling or uninstalling must keep working when the OS credential store is unavailable.
-    if matches!(action, PluginAction::Install { .. } | PluginAction::SetEnabled { enabled: true, .. }) {
-        registry.load_keys(&db, &*secrets)?;
-    }
     Ok(match action {
         PluginAction::Install { request } => {
             plugins::install(&db, &registry, &secrets, &Endpoints::default(), request).await?

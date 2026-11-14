@@ -106,6 +106,7 @@ async fn engine_runs_tool_loop_and_persists() {
         host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
         on_late_sent_agent_message: None,
@@ -225,6 +226,7 @@ async fn spawned_child_prompt_stamps_its_depth() {
         host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
         on_late_sent_agent_message: None,
@@ -307,6 +309,7 @@ async fn oauth_creds_unlock_generic_mcp_gating_in_new_sessions() {
             host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
             on_late_sent_agent_message: None,
@@ -504,6 +507,7 @@ async fn create_session_appends_missing_resume_settings_rows() {
         host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
         on_late_sent_agent_message: None,
@@ -894,6 +898,7 @@ async fn late_receipts_recorded_before_the_row_lands_apply_on_landing() {
         host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
         on_late_sent_agent_message: None,

@@ -141,6 +141,15 @@ pub fn list(db: &Db) -> AppResult<Vec<Connector>> {
 pub fn get(db: &Db, id: &str) -> AppResult<Connector> {
     list(db)?.into_iter().find(|c| c.id == id).ok_or_else(|| AppError::NotFound("Connector no longer exists.".into()))
 }
+fn owner_enabled(db: &Db, id: &str) -> AppResult<bool> {
+    db.with(|c| {
+        Ok(c.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM plugin_connectors pc LEFT JOIN plugins p ON p.id=pc.plugin_id WHERE pc.connector_id=?1 AND (p.enabled IS NULL OR p.enabled<>1))",
+            [id],
+            |r| r.get(0),
+        )?)
+    })
+}
 pub fn store(db: &Db, c: &Connector) -> AppResult<()> {
     validate(c)?;
     db.with(|db| {

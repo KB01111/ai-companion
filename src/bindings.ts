@@ -860,6 +860,7 @@ export type PluginPreview = {
 export type PluginPreviewRequest = {
 	url: string,
 	reference: string | null,
+	plugin: string | null,
 };
 
 export type Presentation = "panel" | "compact" | "expanded";

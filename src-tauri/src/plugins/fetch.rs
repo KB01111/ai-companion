@@ -4,6 +4,7 @@
 //! and the archive is then downloaded *by SHA*, so what is reviewed is exactly what is installed.
 //! The archive is read in memory; nothing is extracted to disk.
 use crate::error::{AppError, AppResult};
+use serde_json::Value;
 use std::{collections::HashMap, io::Read};
 
 pub const MAX_ARCHIVE_BYTES: usize = 40 * 1024 * 1024;
@@ -33,7 +34,7 @@ impl RepoRef {
     }
 }
 
-/// Every file path in the archive (repository-relative) and the contents of the few the importer reads.
+/// Repository-relative file paths and bounded Markdown/JSON contents for component analysis.
 #[derive(Debug, Default)]
 pub struct Archive {
     pub sha: String,
@@ -89,17 +90,129 @@ fn valid_ref(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalSource {
+    pub repo: RepoRef,
+    pub reference: Option<String>,
+    pub sha: Option<String>,
+    pub subdir: String,
+}
+
+pub enum PluginSource {
+    Local,
+    External(ExternalSource),
+    Unsupported(&'static str),
+}
+
+fn relative_path(path: &str) -> Option<String> {
+    if path.starts_with('/') {
+        return None;
+    }
+    let path = path.strip_prefix("./").unwrap_or(path).trim_end_matches('/');
+    if path.is_empty() || path == "." {
+        return Some(String::new());
+    }
+    if path.len() > 512
+        || path.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '%' | '?' | '#'))
+        || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return None;
+    }
+    Some(path.to_string())
+}
+
+/// External source parsing never returns untrusted URLs or credentials in errors.
+pub fn plugin_source(entry: &Value) -> AppResult<PluginSource> {
+    let invalid = || AppError::InvalidInput("The external GitHub source, ref, SHA or subdirectory is invalid.".into());
+    let source = &entry["source"];
+    let (repo, reference, sha, subdir) = match source {
+        Value::String(s) if s == "." || s.starts_with("./") => return Ok(PluginSource::Local),
+        Value::String(s) => (parse_repo_url(s)?, None, None, String::new()),
+        Value::Object(o) => {
+            let kind = o.get("source").and_then(Value::as_str).unwrap_or("local");
+            match kind {
+                "local" | "path" => return Ok(PluginSource::Local),
+                "npm" => {
+                    return Ok(PluginSource::Unsupported(
+                        "npm packages are not supported; no package code is downloaded or run.",
+                    ))
+                }
+                "github" | "url" | "git-subdir" => {}
+                _ => {
+                    return Ok(PluginSource::Unsupported(
+                        "This source type is not supported. Only local paths and public GitHub HTTPS repositories can be imported.",
+                    ))
+                }
+            }
+            let repo = if kind == "github" {
+                let slug = o.get("repo").and_then(Value::as_str).ok_or_else(invalid)?;
+                let parts: Vec<_> = slug.split('/').collect();
+                if parts.len() != 2 || !parts.iter().all(|part| segment_ok(part)) {
+                    return Err(invalid());
+                }
+                parse_repo_url(&format!("https://github.com/{slug}"))?
+            } else {
+                parse_repo_url(o.get("url").and_then(Value::as_str).ok_or_else(invalid)?)?
+            };
+            let string = |key: &str| -> AppResult<Option<String>> {
+                match o.get(key) {
+                    None => Ok(None),
+                    Some(Value::String(s)) => Ok(Some(s.clone())),
+                    _ => Err(invalid()),
+                }
+            };
+            let reference = string("ref")?;
+            if reference.as_deref().is_some_and(|r| !valid_ref(r)) {
+                return Err(invalid());
+            }
+            let sha = string("sha")?.map(|s| s.to_ascii_lowercase());
+            if sha.as_deref().is_some_and(|s| !valid_sha(s)) {
+                return Err(invalid());
+            }
+            let path = string("path")?;
+            if kind == "git-subdir" && path.as_deref().is_none_or(str::is_empty) {
+                return Err(invalid());
+            }
+            let subdir = relative_path(path.as_deref().unwrap_or(".")).ok_or_else(invalid)?;
+            (repo, reference, sha, subdir)
+        }
+        _ => return Err(invalid()),
+    };
+    Ok(PluginSource::External(ExternalSource { repo, reference, sha, subdir }))
+}
+
+impl Archive {
+    /// Rebase a subdirectory before analysis so selectors cannot read its siblings or parent.
+    pub fn confined(&self, subdir: &str) -> AppResult<Self> {
+        let root = relative_path(subdir)
+            .ok_or_else(|| AppError::InvalidInput("The plugin subdirectory is invalid.".into()))?;
+        let prefix = if root.is_empty() { root } else { format!("{root}/") };
+        let rebase = |name: &str| -> Option<String> {
+            let relative = name.strip_prefix(prefix.as_str())?;
+            if relative.is_empty() || relative_path(relative).as_deref() != Some(relative) {
+                return None;
+            }
+            Some(relative.to_string())
+        };
+        Ok(Self {
+            sha: self.sha.clone(),
+            names: self.names.iter().filter_map(|n| rebase(n)).collect(),
+            files: self.files.iter().filter_map(|(n, b)| rebase(n).map(|n| (n, b.clone()))).collect(),
+        })
+    }
+}
+
 fn client(endpoints: &Endpoints) -> AppResult<reqwest::Client> {
-    let hosts: Vec<String> = [&endpoints.api, &endpoints.codeload]
+    let origins: Vec<url::Origin> = [&endpoints.api, &endpoints.codeload]
         .iter()
         .filter_map(|u| url::Url::parse(u).ok())
-        .filter_map(|u| u.host_str().map(str::to_owned))
+        .map(|u| u.origin())
         .collect();
     reqwest::Client::builder()
         .user_agent("helios-plugin-market")
         .timeout(std::time::Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            let allowed = attempt.url().host_str().is_some_and(|h| hosts.iter().any(|a| a == h));
+            let allowed = origins.contains(&attempt.url().origin());
             if attempt.previous().len() >= 3 || !allowed {
                 attempt.stop()
             } else {
@@ -124,7 +237,7 @@ pub async fn resolve_sha(repo: &RepoRef, reference: Option<&str>, endpoints: &En
         return Err(AppError::InvalidInput("The branch, tag or commit contains unsupported characters.".into()));
     }
     let url = format!("{}/repos/{}/{}/commits/{}", endpoints.api, repo.owner, repo.repo, reference);
-    let resp = client(endpoints)?
+    let mut resp = client(endpoints)?
         .get(url)
         .header("Accept", "application/vnd.github.sha")
         .send()
@@ -142,24 +255,44 @@ pub async fn resolve_sha(repo: &RepoRef, reference: Option<&str>, endpoints: &En
         }
         _ => return Err(network("GitHub returned an error.")),
     }
-    let body = resp.text().await.map_err(|_| network("Could not read GitHub's reply."))?;
-    let sha = body.trim().to_ascii_lowercase();
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| network("Could not read GitHub's reply."))? {
+        if body.len() + chunk.len() > 128 {
+            return Err(AppError::InvalidInput("GitHub returned an unexpected commit identifier.".into()));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let sha = String::from_utf8_lossy(&body).trim().to_ascii_lowercase();
     if !valid_sha(&sha) {
         return Err(AppError::InvalidInput("GitHub returned an unexpected commit identifier.".into()));
     }
     Ok(sha)
 }
 
-/// Predicate for the files whose contents the importer needs. Everything else is only counted.
+/// Retain bounded text candidates even when a manifest selects a nonstandard component path.
 pub fn wanted(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if matches!(name, "marketplace.json" | "plugin.json" | "mcp.json" | ".mcp.json" | "SKILL.md") {
-        return true;
-    }
-    (path.starts_with("commands/") || path.contains("/commands/")) && name.ends_with(".md")
+    path.ends_with(".md") || path.ends_with(".json")
 }
 
 pub async fn download(repo: &RepoRef, sha: &str, endpoints: &Endpoints) -> AppResult<Archive> {
+    download_scoped(repo, sha, endpoints, None).await
+}
+
+pub async fn download_external(
+    source: &ExternalSource,
+    sha: &str,
+    entry: &Value,
+    endpoints: &Endpoints,
+) -> AppResult<Archive> {
+    download_scoped(&source.repo, sha, endpoints, Some((&source.subdir, entry))).await
+}
+
+async fn download_scoped(
+    repo: &RepoRef,
+    sha: &str,
+    endpoints: &Endpoints,
+    context: Option<(&str, &Value)>,
+) -> AppResult<Archive> {
     if !valid_sha(sha) {
         return Err(AppError::InvalidInput("A full 40-character commit SHA is required.".into()));
     }
@@ -178,40 +311,130 @@ pub async fn download(repo: &RepoRef, sha: &str, endpoints: &Endpoints) -> AppRe
         }
         bytes.extend_from_slice(&chunk);
     }
-    read_archive(sha, bytes)
+    read_archive_scoped(sha, bytes, context)
 }
 
 pub fn read_archive(sha: &str, bytes: Vec<u8>) -> AppResult<Archive> {
+    read_archive_scoped(sha, bytes, None)
+}
+
+const MARKETPLACES: [&str; 2] = [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"];
+const MANIFESTS: [&str; 3] = [".claude-plugin/plugin.json", "plugin.json", ".codex-plugin/plugin.json"];
+
+fn retain_files(
+    zip: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>,
+    archive: &mut Archive,
+    candidates: &[(usize, String, u64)],
+    total: &mut u64,
+    include: impl Fn(&str) -> bool,
+) -> AppResult<()> {
+    for (index, path, size) in candidates {
+        if !include(path) || archive.files.contains_key(path) || *size > MAX_FILE_BYTES || *total + *size > MAX_TOTAL_READ {
+            continue;
+        }
+        let mut file = zip.by_index(*index)
+            .map_err(|_| AppError::InvalidInput("The repository archive could not be read.".into()))?;
+        let mut data = Vec::with_capacity(*size as usize);
+        file.by_ref().take(MAX_FILE_BYTES + 1).read_to_end(&mut data)
+            .map_err(|_| AppError::InvalidInput("The repository archive could not be read.".into()))?;
+        if data.len() as u64 <= MAX_FILE_BYTES && *total + data.len() as u64 <= MAX_TOTAL_READ {
+            *total += data.len() as u64;
+            archive.files.insert(path.clone(), data);
+        }
+    }
+    Ok(())
+}
+
+fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)>) -> AppResult<Archive> {
     let bad = || AppError::InvalidInput("The repository archive could not be read.".into());
+    if bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(bad());
+    }
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| bad())?;
     if zip.len() > MAX_ENTRIES {
         return Err(AppError::InvalidInput("The repository has more than 20,000 files, so it was not read.".into()));
     }
+    let root = context.map(|(path, _)| relative_path(path).ok_or_else(bad)).transpose()?
+        .map(|path| if path.is_empty() { path } else { format!("{path}/") });
     let mut archive = Archive { sha: sha.into(), ..Default::default() };
-    let mut total = 0u64;
+    let mut candidates = vec![];
     for i in 0..zip.len() {
-        let mut file = zip.by_index(i).map_err(|_| bad())?;
-        if file.is_dir() {
+        let file = zip.by_index(i).map_err(|_| bad())?;
+        if file.is_dir() || file.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
             continue;
         }
-        let Some(enclosed) = file.enclosed_name() else { continue };
-        let full = enclosed.to_string_lossy().replace('\\', "/");
+        if file.enclosed_name().is_none() {
+            continue;
+        }
+        let full = file.name();
+        if full.contains('\\') || full.split('/').any(|part| part == "." || part == "..") {
+            continue;
+        }
         // The first component is the `<repo>-<sha>` wrapper directory.
         let Some((_, path)) = full.split_once('/') else { continue };
-        if path.is_empty() {
+        if path.is_empty() || relative_path(path).as_deref() != Some(path)
+            || root.as_ref().is_some_and(|root| !path.starts_with(root.as_str())) {
             continue;
         }
-        let path = path.to_string();
-        if wanted(&path) && file.size() <= MAX_FILE_BYTES && total + file.size() <= MAX_TOTAL_READ {
-            let mut data = Vec::with_capacity(file.size() as usize);
-            file.by_ref().take(MAX_FILE_BYTES + 1).read_to_end(&mut data).map_err(|_| bad())?;
-            if data.len() as u64 <= MAX_FILE_BYTES {
-                total += data.len() as u64;
-                archive.files.insert(path.clone(), data);
+        if wanted(path) {
+            candidates.push((i, path.to_string(), file.size()));
+        }
+        archive.names.push(path.to_string());
+    }
+
+    // ZIP order must not let unrelated documentation consume the analysis budget first.
+    let mut total = 0;
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| MARKETPLACES.contains(&p))?;
+    let scopes: Vec<(String, Value)> = if let Some((_, entry)) = context {
+        vec![(root.unwrap_or_default(), entry.clone())]
+    } else if let Ok(market) = super::analyze::read_marketplace(&archive) {
+        market.entries.into_iter().filter_map(|entry| {
+            if !matches!(plugin_source(&entry), Ok(PluginSource::Local)) {
+                return None;
+            }
+            let path = entry["source"].as_str().or_else(|| entry["source"]["path"].as_str())?;
+            let root = relative_path(path)?;
+            Some((if root.is_empty() { root } else { format!("{root}/") }, entry))
+        }).collect()
+    } else {
+        let mut roots = std::collections::BTreeSet::from([String::new()]);
+        for path in &archive.names {
+            for manifest in MANIFESTS {
+                if let Some(root) = path.strip_suffix(manifest) {
+                    if root.is_empty() || root.ends_with('/') {
+                        roots.insert(root.to_string());
+                        break;
+                    }
+                }
             }
         }
-        archive.names.push(path);
+        roots.into_iter().map(|root| (root, Value::Null)).collect()
+    };
+    let manifests: std::collections::HashSet<String> = scopes.iter()
+        .flat_map(|(root, _)| MANIFESTS.map(|path| format!("{root}{path}"))).collect();
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| manifests.contains(p))?;
+    let mut selectors = vec![];
+    for (root, entry) in &scopes {
+        let manifest = MANIFESTS.iter().find_map(|path| archive.files.get(&format!("{root}{path}")))
+            .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
+        for field in ["skills", "commands", "mcpServers"] {
+            let Some(value) = entry.get(field).or_else(|| manifest.as_ref().and_then(|m| m.get(field))) else { continue };
+            let values = value.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(value));
+            for value in values {
+                if let Some(path) = value.as_str().and_then(relative_path) {
+                    selectors.push(format!("{root}{path}").trim_end_matches('/').to_string());
+                }
+            }
+        }
     }
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| selectors.iter().any(|s| {
+        s.is_empty() || p == s.as_str() || p.strip_prefix(s.as_str()).is_some_and(|tail| tail.starts_with('/'))
+    }))?;
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| {
+        (p.ends_with(".md") && p.split('/').any(|part| matches!(part, "skills" | "commands")))
+            || matches!(p.rsplit('/').next(), Some(".mcp.json" | "mcp.json"))
+    })?;
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |_| true)?;
     Ok(archive)
 }
 

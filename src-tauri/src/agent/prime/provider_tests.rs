@@ -116,6 +116,73 @@ async fn finish(
 }
 
 #[tokio::test]
+async fn content_filter_fails_closed_without_retrying_or_reporting_completion() {
+    for tool_call in [false, true] {
+        let server = MockServer::start().await;
+        let delta = if tool_call {
+            serde_json::json!({"role":"assistant","tool_calls":[{"index":0,"id":"blocked-call","type":"function",
+                "function":{"name":"blocked_tool","arguments":"{}"}}]})
+        } else {
+            serde_json::json!({"role":"assistant","content":"partial filtered text"})
+        };
+        let chunk = |delta: serde_json::Value, finish: Option<&str>| format!("data: {}\n\n", serde_json::json!({
+            "id":"filtered","object":"chat.completion.chunk","created":1,"model":"host-model",
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}],
+            "usage":finish.map(|_| serde_json::json!({"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}))
+        }));
+        let body = chunk(delta, None) + &chunk(serde_json::json!({}), Some("content_filter")) + "data: [DONE]\n\n";
+        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+            .expect(1).mount(&server).await;
+        let (_root, _scratch, ctx) = context();
+        let usage = Arc::new(Mutex::new(vec![]));
+        let owner = adapter(&server, ctx, ProviderBudget::new("budget".into(), 3, 100_000, 3), usage.clone(), 2);
+        let mut context = request();
+        if tool_call {
+            context.tools = vec![pa_agent::stream::ToolDefinition {
+                name: "blocked_tool".into(),
+                description: "A proposed call in a filtered response must not be admitted".into(),
+                parameters: serde_json::json!({"type":"object","properties":{}}),
+            }];
+        }
+        let mut stream = owner.stream(CallPurpose::Main, model(), context, Default::default()).await.unwrap();
+        while stream.next_event().await.is_some() {}
+        let terminal = stream.result().await.unwrap();
+        owner.drain().await.unwrap();
+        assert_eq!(terminal.stop_reason, pa_agent::types::StopReason::Error);
+        assert!(terminal.error_message.is_some());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        let entries = usage.lock().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].completed);
+        assert_eq!(entries[0].input_tokens, Some(5));
+        assert_eq!(entries[0].output_tokens, Some(2));
+    }
+}
+
+#[tokio::test]
+async fn oversized_native_turn_context_is_rejected_before_transport_or_budget_reservation() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).respond_with(reply()).expect(2).mount(&server).await;
+    let (_root, _scratch, ctx) = context();
+    let usage = Arc::new(Mutex::new(vec![]));
+    let owner = adapter(&server, ctx, ProviderBudget::new("budget".into(), 2, 100_000, 2), usage.clone(), 0);
+    let native = finish(&owner, CallPurpose::Main, Default::default()).await;
+    assert_eq!(native.stop_reason, pa_agent::types::StopReason::Stop);
+    assert!(native.diagnostics.as_ref().unwrap().iter().any(|item| item.kind == "helios_native_turn"));
+    let mut oversized = request();
+    oversized.messages.extend((0..33).map(|_| pa_agent::types::Message::Assistant(native.clone())));
+    let error = match owner.stream(CallPurpose::Main, model(), oversized, Default::default()).await {
+        Ok(_) => panic!("native context over the hard cap must be rejected"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("host turn count limit"), "{error}");
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(finish(&owner, CallPurpose::Main, Default::default()).await.stop_reason, pa_agent::types::StopReason::Stop);
+    owner.drain().await.unwrap();
+    assert_eq!(usage.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn native_audio_requires_host_declaration_and_never_sends_compaction_annotations() {
     use base64::Engine;
     use pa_agent::types::{AudioContent, HostMediaBudget, Message, UserContent, UserMessage, UserPart};

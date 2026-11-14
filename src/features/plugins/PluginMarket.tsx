@@ -22,6 +22,10 @@ import { SUGGESTED, repoPath, type Source } from "./sources";
 const PAGE = 24;
 type Show = "ready" | "all";
 
+function needsReview(plugin: PluginPreview): boolean {
+  return plugin.reportHash === "github-pending-v1";
+}
+
 interface PluginMarketProps {
   installed: InstalledPlugin[];
   /** Marketplaces opened before on this device. */
@@ -31,6 +35,7 @@ interface PluginMarketProps {
   loading: string | null;
   /** The plugin being installed, if any. */
   installing: string | null;
+  reviewing: string | null;
   /** True while anything on the page is writing, so two actions never overlap. */
   busy: boolean;
   /** What the backend said after each install in this marketplace, by plugin name. */
@@ -38,6 +43,7 @@ interface PluginMarketProps {
   error: string;
   onBrowse: (url: string, reference: string | null) => void;
   onClose: () => void;
+  onReview: (plugin: PluginPreview) => void;
   onInstall: (plugin: PluginPreview, enableTools: boolean) => void;
 }
 
@@ -47,11 +53,13 @@ export function PluginMarket({
   preview,
   loading,
   installing,
+  reviewing,
   busy,
   notes,
   error,
   onBrowse,
   onClose,
+  onReview,
   onInstall,
 }: PluginMarketProps) {
   const [url, setUrl] = useState("");
@@ -181,9 +189,11 @@ export function PluginMarket({
           preview={preview}
           installed={installed}
           installing={installing}
+          reviewing={reviewing}
           busy={busy}
           notes={notes}
           onClose={onClose}
+          onReview={onReview}
           onInstall={onInstall}
         />
       )}
@@ -196,17 +206,21 @@ function Shelf({
   preview,
   installed,
   installing,
+  reviewing,
   busy,
   notes,
   onClose,
+  onReview,
   onInstall,
 }: Pick<
   PluginMarketProps,
-  "installed" | "installing" | "busy" | "notes" | "onClose" | "onInstall"
+  "installed" | "installing" | "reviewing" | "busy" | "notes" | "onClose" | "onReview" | "onInstall"
 > & {
   preview: MarketplacePreview;
 }) {
   const ready = preview.plugins.filter((plugin) => plugin.installable).length;
+  const pending = preview.plugins.filter(needsReview).length;
+  const unsupported = preview.plugins.length - ready - pending;
   const [show, setShow] = useState<Show>(ready > 0 ? "ready" : "all");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE);
@@ -240,8 +254,8 @@ function Shelf({
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             {plural(ready, "plugin")} ready to install
-            {preview.plugins.length > ready &&
-              ` · ${preview.plugins.length - ready} kept elsewhere, not importable yet`}
+            {pending > 0 && ` · ${pending} awaiting source review`}
+            {unsupported > 0 && ` · ${unsupported} not importable`}
           </p>
         </div>
         <Button
@@ -255,8 +269,9 @@ function Shelf({
         </Button>
       </div>
       <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
-        Pinned to commit {preview.commitSha.slice(0, 12)}. Install fetches exactly this commit again
-        and stops if anything differs from what is shown here.
+        Pinned to commit {preview.commitSha.slice(0, 12)}. External source review uses this marketplace
+        commit. Install fetches the marketplace and any reviewed source at their exact commits,
+        and stops if anything differs from the report.
       </p>
 
       {preview.plugins.length > 0 && (
@@ -357,6 +372,20 @@ function Shelf({
                         {installing === plugin.name && <Loader className="animate-spin" />}
                         {installing === plugin.name ? "Installing" : "Install"}
                       </Button>
+                    ) : needsReview(plugin) ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-label={`Review source for ${plugin.name}`}
+                        disabled={busy}
+                        onClick={() => {
+                          setExpanded(plugin.name);
+                          onReview(plugin);
+                        }}
+                      >
+                        {reviewing === plugin.name && <Loader className="animate-spin" />}
+                        {reviewing === plugin.name ? "Reviewing" : "Review source"}
+                      </Button>
                     ) : (
                       <Chip>Not importable</Chip>
                     )}
@@ -368,7 +397,7 @@ function Shelf({
                       label={`What ${plugin.name} installs`}
                       onToggle={() => setExpanded(open ? null : plugin.name)}
                     >
-                      {plugin.installable ? "What installs" : "Why not"}
+                      {plugin.installable ? "What installs" : needsReview(plugin) ? "Source review" : "Why not"}
                     </Disclosure>
                   </div>
                   {open && (

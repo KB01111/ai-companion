@@ -12,6 +12,7 @@ import { api, errorMessage } from "@/lib/tauri";
 /** What is in flight. One action at a time, so two writes can never race each other. */
 type Busy =
   | { kind: "browse"; url: string }
+  | { kind: "review"; name: string }
   | { kind: "install"; name: string }
   | { kind: "change"; id: string }
   | null;
@@ -42,14 +43,13 @@ export function PluginSettings() {
     };
   }, []);
 
-  /** Re-read what is installed after a write, and tell the composer its prompts may have changed. */
+  /** An action can fail after writing, so always refresh authoritative state and prompt consumers. */
   async function refresh() {
     try {
       setInstalled(await api.pluginState());
     } catch (reason) {
-      setError(errorMessage(reason));
+      setError((previous) => [previous, errorMessage(reason)].filter(Boolean).join(" "));
     } finally {
-      // The write already happened, so the composer reloads even if this read failed.
       notifyPluginsChanged();
     }
   }
@@ -58,10 +58,46 @@ export function PluginSettings() {
     setBusy({ kind: "browse", url });
     setMarketError("");
     try {
-      const next = await api.pluginPreview({ url, reference });
+      const next = await api.pluginPreview({ url, reference, plugin: null });
       setPreview(next);
       setNotes({});
       setRecent(rememberRecent({ url: next.url, name: next.name }));
+    } catch (reason) {
+      setMarketError(errorMessage(reason));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function review(plugin: PluginPreview) {
+    if (!preview) return;
+    const market = preview;
+    setBusy({ kind: "review", name: plugin.name });
+    setMarketError("");
+    try {
+      const next = await api.pluginPreview({
+        url: market.url,
+        reference: market.commitSha,
+        plugin: plugin.name,
+      });
+      const reviewed = next.plugins[0];
+      if (
+        next.url !== market.url ||
+        next.commitSha !== market.commitSha ||
+        next.plugins.length !== 1 ||
+        !reviewed ||
+        reviewed.name !== plugin.name
+      ) {
+        throw new Error("Source review did not match the displayed marketplace commit.");
+      }
+      setPreview((current) =>
+        current && current.url === market.url && current.commitSha === market.commitSha
+          ? {
+              ...current,
+              plugins: current.plugins.map((entry) => entry.name === plugin.name ? reviewed : entry),
+            }
+          : current,
+      );
     } catch (reason) {
       setMarketError(errorMessage(reason));
     } finally {
@@ -85,10 +121,10 @@ export function PluginSettings() {
         },
       });
       setNotes((all) => ({ ...all, [plugin.name]: said }));
-      await refresh();
     } catch (reason) {
       setMarketError(errorMessage(reason));
     } finally {
+      await refresh();
       setBusy(null);
     }
   }
@@ -98,10 +134,10 @@ export function PluginSettings() {
     setError("");
     try {
       await api.pluginAction(action);
-      await refresh();
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
+      await refresh();
       setBusy(null);
     }
   }
@@ -182,11 +218,13 @@ export function PluginSettings() {
         preview={preview}
         loading={busy?.kind === "browse" ? busy.url : null}
         installing={busy?.kind === "install" ? busy.name : null}
+        reviewing={busy?.kind === "review" ? busy.name : null}
         busy={busy !== null}
         notes={notes}
         error={marketError}
         onBrowse={(url, reference) => void browse(url, reference)}
         onClose={() => setPreview(null)}
+        onReview={(plugin) => void review(plugin)}
         onInstall={(plugin, enableTools) => void install(plugin, enableTools)}
       />
     </div>
