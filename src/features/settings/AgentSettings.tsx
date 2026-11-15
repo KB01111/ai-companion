@@ -89,7 +89,8 @@ function DelegationMap({ on }: { on: boolean }) {
 
 export function AgentSettings() {
   const settings = useSettings();
-  const [draft, setDraft] = useState<Partial<Limits>>({});
+  const [draft, setDraft] = useState<Partial<Limits & { computerUseSteps: number }>>({});
+  const computerUseSteps = draft.computerUseSteps ?? settings.computerUseSteps;
   const change = (patch: SettingsPatch) => {
     void updateSettings(patch)
       .catch((error: unknown) => notify("error", errorMessage(error)))
@@ -235,6 +236,41 @@ export function AgentSettings() {
             />
           </div>
         </div>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Computer use"
+        description="Applies when the assistant operates apps or browser pages for you. Approvals follow the agent profile: with full accept, actions run without asking."
+      >
+        <Field
+          id="computer-use-steps"
+          label="Computer-use step budget"
+          hint="Each look at the screen and each click or keystroke is one step, so these runs need more room than a normal answer."
+          control={<span className="setting-value">{computerUseSteps}</span>}
+        >
+          <Slider
+            id="computer-use-steps"
+            aria-label="Computer-use step budget"
+            min={PRIME_LIMITS.computerUseSteps.min}
+            max={PRIME_LIMITS.computerUseSteps.max}
+            step={PRIME_LIMITS.computerUseSteps.step}
+            value={[computerUseSteps]}
+            onValueChange={([value]) => setDraft((d) => ({ ...d, computerUseSteps: value }))}
+            onValueCommit={([value]) => value !== undefined && change({ computerUseSteps: value })}
+          />
+        </Field>
+        <Field
+          id="computer-use-screenshots"
+          label="Send screenshots to the model"
+          hint="Lets a vision-capable model see the screen, which helps with apps that expose little to accessibility. Whatever is on screen is then sent to your model provider. Off: the model reads only the list of on-screen controls, and screenshots stay on this device."
+          control={
+            <Switch
+              id="computer-use-screenshots"
+              checked={settings.computerUseScreenshots}
+              onCheckedChange={(value) => change({ computerUseScreenshots: value })}
+            />
+          }
+        />
       </SettingsGroup>
 
       <SettingsGroup title="Reach">

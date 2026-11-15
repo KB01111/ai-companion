@@ -87,6 +87,18 @@ it("turns delegation and web search on and off", async () => {
   expect(update).toHaveBeenLastCalledWith({ webSearchEnabled: false });
 });
 
+it("keeps screenshots local by default and saves the computer-use limits", async () => {
+  render(<AgentSettings />);
+  const screenshots = screen.getByRole("switch", { name: "Send screenshots to the model" });
+  expect(screenshots).not.toBeChecked();
+  await userEvent.click(screenshots);
+  expect(update).toHaveBeenLastCalledWith({ computerUseScreenshots: true });
+  const steps = screen.getByRole("slider", { name: "Computer-use step budget" });
+  steps.focus();
+  fireEvent.keyDown(steps, { key: "ArrowRight" });
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({ computerUseSteps: 45 }));
+});
+
 it("puts a rejected change back and explains why", async () => {
   update.mockRejectedValueOnce("the step budget must be between 4 and 24");
   render(<AgentSettings />);

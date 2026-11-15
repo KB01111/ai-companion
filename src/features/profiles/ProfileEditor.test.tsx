@@ -47,6 +47,14 @@ it("saves the displayed profile revision, mode and explicit tool grants without 
     }),
   );
 });
+it("says what the approval mode means for computer use", () => {
+  render(<ProfileEditor profile={profile} tools={[]} busy={false} save={vi.fn()} />);
+  expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Approval mode"), { target: { value: "full-accept" } });
+  expect(screen.getByRole("note")).toHaveTextContent("without asking");
+  fireEvent.change(screen.getByLabelText("Approval mode"), { target: { value: "task-approval" } });
+  expect(screen.getByRole("note")).toHaveTextContent("after you approve the first action");
+});
 it("does not allow overlapping replacements while the host drains previous work", () => {
   render(<ProfileEditor profile={profile} tools={[]} busy={true} save={vi.fn()} />);
   expect(screen.getByRole("button", { name: "Save profile settings and grants" })).toBeDisabled();

@@ -39,6 +39,12 @@ export type Settings = {
   primeStallTimeoutSecs: number;
   primeRetries: number;
   primeSubagents: boolean;
+  /** Whether computer-use screenshots may go to a vision-capable model. Off by default. */
+  computerUseScreenshots: boolean;
+  /** Step budget for runs that drive the desktop or a browser. */
+  computerUseSteps: number;
+  /** Built-in tools switched off in Settings > Tools. */
+  disabledTools: string[];
   /** Whether Personal chats may search the knowledge base (Settings > Knowledge). */
   knowledgeBaseEnabled: boolean;
   knowledgeBaseResults: number;
@@ -74,6 +80,9 @@ export const DEFAULT_SETTINGS: Settings = {
   primeStallTimeoutSecs: 120,
   primeRetries: 2,
   primeSubagents: true,
+  computerUseScreenshots: false,
+  computerUseSteps: 40,
+  disabledTools: [],
   knowledgeBaseEnabled: false,
   knowledgeBaseResults: 4,
   lastConversationId: null,
@@ -110,6 +119,9 @@ export function normalizeSettings(raw: AppSettings): Settings {
     primeStallTimeoutSecs: raw.primeStallTimeoutSecs ?? d.primeStallTimeoutSecs,
     primeRetries: raw.primeRetries ?? d.primeRetries,
     primeSubagents: raw.primeSubagents ?? d.primeSubagents,
+    computerUseScreenshots: raw.computerUseScreenshots ?? d.computerUseScreenshots,
+    computerUseSteps: raw.computerUseSteps ?? d.computerUseSteps,
+    disabledTools: raw.disabledTools ?? d.disabledTools,
     knowledgeBaseEnabled: raw.knowledgeBaseEnabled ?? d.knowledgeBaseEnabled,
     knowledgeBaseResults: raw.knowledgeBaseResults ?? d.knowledgeBaseResults,
     lastConversationId: raw.lastConversationId ?? null,

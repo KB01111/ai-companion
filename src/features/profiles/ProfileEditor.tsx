@@ -48,6 +48,15 @@ export function ProfileEditor({
         Applying changes to the original repository, pushing, publishing, approving memories, and
         expanding grants always require your explicit action.
       </p>
+      {mode !== "review-each-action" && (
+        <p role="note" className="text-xs text-muted-foreground">
+          This mode also covers computer use:{" "}
+          {mode === "full-accept"
+            ? "the assistant may operate apps and browser pages on this computer without asking."
+            : "after you approve the first action, the assistant may keep operating apps and browser pages for the rest of that task."}{" "}
+          You can stop a run at any time.
+        </p>
+      )}
       <label className="flex items-center gap-2">
         <input
           type="checkbox"

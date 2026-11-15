@@ -101,6 +101,9 @@ async fn harness() -> Harness {
         retry_base_delay: Duration::from_millis(20),
         subagents: true,
         guard: GuardConfig::default(),
+        model_images: false,
+        computer_use_steps: 40,
+        disabled_tools: Vec::new(),
     };
     let rt = AgentRuntime::new(db.clone(), secrets, Arc::new(ToolRegistry::builtin()), None, cfg);
     Harness { rt, db, server, workspace }

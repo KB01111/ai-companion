@@ -396,7 +396,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let settings = Arc::new(SettingsStore::load(db.clone())?);
     let settings_app = handle.clone();
     settings.on_commit(Arc::new(move |revision, settings| {
-        shared_state::SharedStateChanged::Settings { revision, settings }.broadcast(&settings_app);
+        shared_state::SharedStateChanged::Settings { revision, settings: Box::new(settings) }.broadcast(&settings_app);
     }));
     let credential_namespace = environment::read_string("CREDENTIAL_NAMESPACE")?;
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringStore::from_namespace(credential_namespace.as_deref())?);
@@ -468,6 +468,10 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
             ));
             config.max_retries = u32::from(s.prime_retries.clamp(*retries.start(), *retries.end()));
             config.subagents = s.prime_subagents;
+            config.model_images = s.computer_use_screenshots;
+            let cu = settings::COMPUTER_USE_STEPS;
+            config.computer_use_steps = usize::from(s.computer_use_steps.clamp(*cu.start(), *cu.end()));
+            config.disabled_tools = s.disabled_tools.clone();
         })
     });
 

@@ -118,6 +118,28 @@ pub(crate) fn annotate_user_media(user: &mut pa_agent::types::UserMessage, model
     Ok(())
 }
 
+/// Screenshots from tool results the model still sees. Older ones describe a screen that has
+/// since changed, and resending every one on each step would make long runs grow quadratically.
+pub(super) const RECENT_TOOL_IMAGES: usize = 3;
+
+/// Replaces all but the newest `keep` tool-result images with a short text note.
+pub(super) fn prune_tool_images(messages: &mut [Message], keep: usize) {
+    let mut seen = 0;
+    for message in messages.iter_mut().rev() {
+        let Message::ToolResult(result) = message else { continue };
+        for part in result.content.iter_mut().rev() {
+            if matches!(part, ToolResultContent::Image(_)) {
+                seen += 1;
+                if seen > keep {
+                    *part = ToolResultContent::text(
+                        "[Earlier screenshot removed to save context. Observe again if you need the current screen.]",
+                    );
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn measure(context: &LlmContext, model: &str) -> AppResult<u64> {
     // Stream into a counter instead of allocating a second copy of the complete
     // media-bearing context merely to measure it.
@@ -209,6 +231,34 @@ mod tests {
         assert!(pa_core::session_engine::compaction::estimate_tokens(&stored) < 20_000);
         assert!(measure(&context(user), "gpt-4.1").unwrap() < 20_000);
     }
+    #[test]
+    fn only_the_newest_tool_screenshots_stay_in_context() {
+        use pa_agent::types::ToolResultMessage;
+        let shot = |n: &str| ToolResultContent::Image(ImageContent { data: n.into(), mime_type: "image/jpeg".into() });
+        let result = |content| {
+            Message::ToolResult(
+                serde_json::from_value::<ToolResultMessage>(serde_json::json!({
+                    "toolCallId":"c","toolName":"t","content":content,"isError":false,"timestamp":0
+                }))
+                .unwrap(),
+            )
+        };
+        let mut messages: Vec<Message> =
+            (0..5).map(|i| result(serde_json::to_value(vec![shot(&format!("img{i}"))]).unwrap())).collect();
+        prune_tool_images(&mut messages, 3);
+        let images: Vec<String> = messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::ToolResult(r) => r.content.iter().find_map(|p| match p {
+                    ToolResultContent::Image(i) => Some(i.data.clone()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, ["img2", "img3", "img4"]);
+    }
+
     #[test]
     fn media_hints_cannot_discount_text_or_make_invalid_audio_admissible() {
         let mut user = UserMessage {

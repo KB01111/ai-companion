@@ -116,6 +116,13 @@ pub struct RuntimeConfig {
     pub subagents: bool,
     /// Circuit breaker and rate limiter in front of each provider (tokio-prompt-orchestrator).
     pub guard: GuardConfig,
+    /// Whether screenshots captured by computer-use tools may be sent to a vision-capable model.
+    /// Off until the user opts in; when off, the model receives only the text result.
+    pub model_images: bool,
+    /// Step limit used instead of `max_steps` when the run offers computer-use tools.
+    pub computer_use_steps: usize,
+    /// Tools the user switched off in Settings > Tools. Never offered to the model.
+    pub disabled_tools: Vec<String>,
 }
 
 #[cfg(test)]
@@ -507,6 +514,9 @@ impl Default for RuntimeConfig {
             retry_base_delay: Duration::from_millis(800),
             subagents: true,
             guard: GuardConfig::default(),
+            model_images: false,
+            computer_use_steps: 40,
+            disabled_tools: Vec::new(),
         }
     }
 }
@@ -2608,6 +2618,7 @@ impl RunTask {
                 .is_ok_and(|profile| profile == crate::storage::agent_profiles::AgentProfileId::Personal);
         tools.retain(|tool| {
             (personal || tool.name() != super::tools::knowledge::NAME)
+                && !self.shared.config.disabled_tools.iter().any(|name| name == tool.name())
                 && tool.available()
                 && self.allowed_tools.as_ref().is_none_or(|names| names.iter().any(|n| n == tool.name()))
         });

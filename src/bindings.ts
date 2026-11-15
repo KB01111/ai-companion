@@ -326,6 +326,15 @@ export type AppSettings = {
 	primeRetries?: number,
 	/**  Whether a run may delegate to bounded child agents. They never receive wider authority. */
 	primeSubagents?: boolean,
+	/**
+	 *  Whether screenshots taken by computer-use tools may be sent to a vision-capable model.
+	 *  Off by default: screen content then stays on this device and the model sees only text.
+	 */
+	computerUseScreenshots?: boolean,
+	/**  Steps a run that drives the desktop or a browser may take, instead of `prime_max_steps`. */
+	computerUseSteps?: number,
+	/**  Built-in tools the user switched off. They are never offered to the model. */
+	disabledTools?: string[],
 	/**  Whether Personal chats may search the knowledge base. Off until the user opts in. */
 	knowledgeBaseEnabled?: boolean,
 	/**  Passages one knowledge search returns to the model. */
@@ -1036,6 +1045,9 @@ export type SettingsPatch = {
 	primeStallTimeoutSecs?: number | null,
 	primeRetries?: number | null,
 	primeSubagents?: boolean | null,
+	computerUseScreenshots?: boolean | null,
+	computerUseSteps?: number | null,
+	disabledTools?: string[] | null,
 	knowledgeBaseEnabled?: boolean | null,
 	knowledgeBaseResults?: number | null,
 	lastConversationId?: string | null,

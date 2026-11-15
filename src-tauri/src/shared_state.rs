@@ -12,7 +12,8 @@ use tauri_specta::Event;
 #[derive(Debug, Clone, Serialize, Type, Event)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SharedStateChanged {
-    Settings { revision: u64, settings: AppSettings },
+    // Boxed: settings are far larger than the other variants. Serializes identically.
+    Settings { revision: u64, settings: Box<AppSettings> },
     Providers,
     History { conversation_id: String, deleted: bool },
     Unsaved,

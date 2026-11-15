@@ -317,7 +317,14 @@ impl RunTask {
 
     fn prime_provider(&self, context: Arc<PrimeRunContext>) -> AppResult<(Arc<PrimeProvider>, u32)> {
         let budget_id = context.identity().budget_id.clone();
-        let execution_limit = u32::try_from(self.shared.config.max_steps)
+        // Driving a desktop or browser takes many small observe/act steps; those runs get the
+        // separate computer-use budget. Every other run keeps the normal step limit.
+        let steps = if self.registered_tools.iter().any(|tool| tool.computer_use()) {
+            self.shared.config.computer_use_steps
+        } else {
+            self.shared.config.max_steps
+        };
+        let execution_limit = u32::try_from(steps)
             .ok()
             .filter(|limit| *limit > 0)
             .ok_or_else(|| AppError::InvalidInput("Prime requires a bounded, nonzero step limit.".into()))?;

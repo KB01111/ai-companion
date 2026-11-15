@@ -11,6 +11,7 @@ pub mod fs;
 pub mod images;
 pub mod knowledge;
 pub mod memory;
+pub mod model_images;
 pub mod research;
 pub mod sandbox;
 
@@ -257,6 +258,12 @@ pub trait Tool: Send + Sync {
     /// Only native implementations with effects confined to the run's private checkout/scratch
     /// opt in. Remote tools, approvals of memory and changes to host settings remain exact actions.
     fn contained_task_work(&self) -> bool {
+        false
+    }
+    /// Host-owned computer-use tools (desktop and browser drivers) opt in. Only they may return
+    /// model-only screenshots (sent only when the run allows it; see `model_images`), and a run
+    /// that offers them uses the larger computer-use step budget.
+    fn computer_use(&self) -> bool {
         false
     }
     fn name(&self) -> &str {

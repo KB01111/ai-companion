@@ -106,6 +106,13 @@ impl RunShared {
     }
 }
 
+/// A completed native tool result plus the images the model may see. The images were removed
+/// from `value` before it was persisted or emitted; they live only for the model's next turn.
+pub(super) struct ToolOutput {
+    pub(super) value: Value,
+    pub(super) images: Vec<crate::agent::tools::model_images::ModelImage>,
+}
+
 impl RunShared {
     /// Dispatch owns the guard and task before its receiving future can be dropped.
     pub(super) fn start_native_tool(
@@ -115,6 +122,29 @@ impl RunShared {
         name: String,
         args: Value,
     ) -> oneshot::Receiver<Result<Value, BrokerError>> {
+        self.dispatch_native_tool(call_id, tool, name, args, |output| output.value)
+    }
+
+    /// Like `start_native_tool`, but keeps the model-only images a tool returned.
+    #[cfg_attr(not(all(windows, feature = "prime-runtime")), allow(dead_code))]
+    pub(super) fn start_native_tool_with_images(
+        self: &Arc<Self>,
+        call_id: String,
+        tool: Arc<dyn Tool>,
+        name: String,
+        args: Value,
+    ) -> oneshot::Receiver<Result<ToolOutput, BrokerError>> {
+        self.dispatch_native_tool(call_id, tool, name, args, |output| output)
+    }
+
+    fn dispatch_native_tool<T: Send + 'static>(
+        self: &Arc<Self>,
+        call_id: String,
+        tool: Arc<dyn Tool>,
+        name: String,
+        args: Value,
+        finish: fn(ToolOutput) -> T,
+    ) -> oneshot::Receiver<Result<T, BrokerError>> {
         let (tx, rx) = oneshot::channel();
         if self.token.is_cancelled() {
             let _ = tx.send(Err(BrokerError::cancelled("Run stopped")));
@@ -140,7 +170,7 @@ impl RunShared {
         work.push(tokio::spawn(async move {
             let _active = active;
             let outcome = shared.run_tool(&call_id, tool, &name, args).await;
-            let _ = tx.send(outcome);
+            let _ = tx.send(outcome.map(finish));
         }));
         rx
     }
@@ -170,7 +200,19 @@ impl RunShared {
     }
 
     /// Common native broker: the originating call ID is fixed before any wait.
-    async fn run_tool(&self, id: &str, tool: Arc<dyn Tool>, name: &str, args: Value) -> Result<Value, BrokerError> {
+    /// Whether model-only images from tools may go to this run's model: the user opted in and the
+    /// selected model takes images natively.
+    fn model_images_allowed(&self) -> bool {
+        self.config.model_images && crate::vision::native_images(&self.provider, &self.model_name)
+    }
+
+    async fn run_tool(
+        &self,
+        id: &str,
+        tool: Arc<dyn Tool>,
+        name: &str,
+        args: Value,
+    ) -> Result<ToolOutput, BrokerError> {
         let action = ActionCancellation::new(&self.token, tool.cancellation());
         let cancel = &action.token;
         // Keep version allocation, publication and its checkpoint in one ordered image action.
@@ -211,7 +253,7 @@ impl RunShared {
             Some(tokio::select! {
                 biased;
                 _ = cancel.cancelled() => return Err(BrokerError::cancelled("Run stopped")),
-                guard = self.approval_policy.task.lock() => guard,
+                guard = self.approval_policy.grant_for(tool.as_ref()).lock() => guard,
             })
         } else {
             None
@@ -246,13 +288,23 @@ impl RunShared {
 
         if let Gate::RequireApproval(mut preview) = gate {
             let hash = if task_grant.is_some() {
-                preview.action = "Allow contained work for this task".into();
+                let computer = tool.computer_use();
+                preview.action = if computer {
+                    "Allow computer use for this task".into()
+                } else {
+                    "Allow contained work for this task".into()
+                };
                 preview.params.push(crate::agent::tools::PreviewField {
                     label: "Reviewed task grant".into(),
                     value: self.approval_policy.scope.to_string(),
                 });
-                preview.effect = "Allow file changes and contained execution within this task's private checkout and scratch, tool grants and budgets until the task ends. Applying original-repository changes, pushing, publishing, memory approval and expanded grants require separate explicit action.".into();
-                crate::agent::tools::hash_params(&json!({"action":params,"taskGrant":self.approval_policy.scope}))
+                preview.effect = if computer {
+                    "Allow the assistant to read and operate apps and browser pages on this computer for the rest of this task, starting with this action. You can stop the run at any time. File, memory and other actions still ask separately.".into()
+                } else {
+                    "Allow file changes and contained execution within this task's private checkout and scratch, tool grants and budgets until the task ends. Applying original-repository changes, pushing, publishing, memory approval and expanded grants require separate explicit action.".into()
+                };
+                let grant = if computer { "computerUseGrant" } else { "taskGrant" };
+                crate::agent::tools::hash_params(&json!({"action":params,grant:self.approval_policy.scope}))
             } else {
                 crate::agent::tools::hash_params(&params)
             };
@@ -384,7 +436,21 @@ impl RunShared {
         if cancel.is_cancelled() {
             return Err(BrokerError::cancelled("Run stopped"));
         }
-        let result = tool.execute(&params, &ctx, cancel).await;
+        let mut result = tool.execute(&params, &ctx, cancel).await;
+        // Image bytes never reach storage, audit or the interface, whichever tool returned them.
+        let images = match result.as_mut() {
+            Ok(value) => crate::agent::tools::model_images::take(value),
+            Err(_) => Vec::new(),
+        };
+        let images = if tool.computer_use() && self.model_images_allowed() && !images.is_empty() {
+            tokio::task::spawn_blocking(move || {
+                images.iter().filter_map(crate::agent::tools::model_images::normalize).collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let reported_error =
             result.as_ref().ok().and_then(|value| tool.outcome_error(value)).map(|message| redact(&message));
         drop(execution_access);
@@ -439,7 +505,7 @@ impl RunShared {
                 } else {
                     self.emit(AgentEventPayload::ToolCompleted { tool_call_id: id.clone(), result: value.clone() });
                 }
-                Ok(value)
+                Ok(ToolOutput { value, images })
             }
             Err(e) => {
                 let (kind, err) = classify(&e);

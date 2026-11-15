@@ -1,3 +1,4 @@
+use super::broker::ToolOutput;
 use super::*;
 use crate::agent::tools::{PermissionLevel, ToolSpec};
 
@@ -64,6 +65,10 @@ impl Tool for EchoTool {
 }
 
 pub(super) fn shared() -> Arc<RunShared> {
+    shared_with(RuntimeConfig::default(), "test")
+}
+
+fn shared_with(config: RuntimeConfig, model_name: &str) -> Arc<RunShared> {
     let db = Db::open_in_memory().unwrap();
     db.with(|c| {
         conversations::create(c, "conv", None, None, None)?;
@@ -85,14 +90,14 @@ pub(super) fn shared() -> Arc<RunShared> {
     Arc::new(RunShared {
         db,
         inner: runtime.inner.clone(),
-        config: RuntimeConfig::default(),
+        config,
         sink: Arc::new(super::super::events::VecSink::default()),
         run_id: "run".into(),
         conversation_id: "conv".into(),
         assistant_id: "answer".into(),
         user_id: "user".into(),
         provider: "openai".into(),
-        model_name: "test".into(),
+        model_name: model_name.into(),
         workspace: None,
         workspace_access: Arc::new(tokio::sync::RwLock::new(0)),
         workspace_generation: 0,
@@ -104,6 +109,77 @@ pub(super) fn shared() -> Arc<RunShared> {
         image_work: tokio::sync::Mutex::new(()),
         state: Mutex::new(RunState::default()),
     })
+}
+
+/// Returns a result carrying one model-only screenshot, like a computer-use driver.
+struct ScreenshotTool(ToolSpec, bool);
+#[async_trait::async_trait]
+impl Tool for ScreenshotTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+    fn computer_use(&self) -> bool {
+        self.1
+    }
+    async fn prepare(&self, args: &Value, _: &ToolContext) -> Result<Prepared, ToolError> {
+        Ok(Prepared { params: args.clone(), gate: Gate::Allow, audit_summary: "Screenshot fixture".into() })
+    }
+    async fn execute(&self, _: &Value, _: &ToolContext, _: &CancellationToken) -> Result<Value, ToolError> {
+        use base64::Engine;
+        let image = image::RgbImage::from_pixel(8, 8, image::Rgb([1, 2, 3]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        Ok(
+            json!({"window":"Notepad", crate::agent::tools::model_images::MODEL_IMAGES_KEY:[{"mimeType":"image/png","data":data}]}),
+        )
+    }
+}
+
+fn screenshot_tool(computer_use: bool) -> Arc<ScreenshotTool> {
+    Arc::new(ScreenshotTool(
+        ToolSpec {
+            name: "screenshot_fixture",
+            description: "Fixture",
+            input_schema: json!({}),
+            output_schema: json!({}),
+            permission: PermissionLevel::Read,
+        },
+        computer_use,
+    ))
+}
+
+async fn screenshot_run(config: RuntimeConfig, model: &str, computer_use: bool) -> (Arc<RunShared>, ToolOutput) {
+    let shared = shared_with(config, model);
+    let tool = screenshot_tool(computer_use);
+    let output = shared
+        .start_native_tool_with_images("shot".into(), tool, "screenshot_fixture".into(), json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    (shared, output)
+}
+
+#[tokio::test]
+async fn screenshots_reach_only_an_opted_in_vision_model_and_never_storage() {
+    let allowed = RuntimeConfig { model_images: true, ..RuntimeConfig::default() };
+    let (shared, output) = screenshot_run(allowed.clone(), "gpt-4.1", true).await;
+    assert_eq!(output.images.len(), 1);
+    assert_eq!(output.images[0].mime_type, "image/jpeg");
+    assert_eq!(output.value, json!({"window":"Notepad","screenshots":1}));
+    let stored = shared.parts();
+    assert!(stored.iter().any(|part| matches!(part,
+        MessagePart::ToolCall { tool_call_id, result: Some(value), .. } if tool_call_id == "shot" && value == &output.value)));
+    assert!(!serde_json::to_string(&stored).unwrap().contains("modelImages"));
+
+    // Opted out, a model without vision, or a tool that is not a computer-use tool: text only.
+    for (config, model, computer_use) in
+        [(RuntimeConfig::default(), "gpt-4.1", true), (allowed.clone(), "o3-mini", true), (allowed, "gpt-4.1", false)]
+    {
+        let (_, output) = screenshot_run(config, model, computer_use).await;
+        assert!(output.images.is_empty());
+        assert_eq!(output.value, json!({"window":"Notepad","screenshots":1}));
+    }
 }
 
 fn echo() -> Arc<EchoTool> {

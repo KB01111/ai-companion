@@ -47,6 +47,8 @@ const MAX_MAX_FPS: u16 = 1000;
 pub const PRIME_STEPS: std::ops::RangeInclusive<u8> = 4..=24;
 pub const PRIME_STALL_SECS: std::ops::RangeInclusive<u16> = 30..=600;
 pub const PRIME_RETRIES: std::ops::RangeInclusive<u8> = 0..=4;
+/// Step budget for runs that drive the desktop or a browser: each observe or act is one step.
+pub const COMPUTER_USE_STEPS: std::ops::RangeInclusive<u16> = 10..=200;
 /// Passages a knowledge search may return; the upper bound is the store's own limit.
 pub const KNOWLEDGE_RESULTS: std::ops::RangeInclusive<u8> = 1..=10;
 
@@ -126,6 +128,13 @@ pub struct AppSettings {
     pub prime_retries: u8,
     /// Whether a run may delegate to bounded child agents. They never receive wider authority.
     pub prime_subagents: bool,
+    /// Whether screenshots taken by computer-use tools may be sent to a vision-capable model.
+    /// Off by default: screen content then stays on this device and the model sees only text.
+    pub computer_use_screenshots: bool,
+    /// Steps a run that drives the desktop or a browser may take, instead of `prime_max_steps`.
+    pub computer_use_steps: u16,
+    /// Built-in tools the user switched off. They are never offered to the model.
+    pub disabled_tools: Vec<String>,
     /// Whether Personal chats may search the knowledge base. Off until the user opts in.
     pub knowledge_base_enabled: bool,
     /// Passages one knowledge search returns to the model.
@@ -165,6 +174,9 @@ impl Default for AppSettings {
             prime_stall_timeout_secs: 120,
             prime_retries: 2,
             prime_subagents: true,
+            computer_use_screenshots: false,
+            computer_use_steps: 40,
+            disabled_tools: Vec::new(),
             knowledge_base_enabled: false,
             knowledge_base_results: 4,
             last_conversation_id: None,
@@ -204,6 +216,9 @@ pub struct SettingsPatch {
     pub prime_stall_timeout_secs: Option<u16>,
     pub prime_retries: Option<u8>,
     pub prime_subagents: Option<bool>,
+    pub computer_use_screenshots: Option<bool>,
+    pub computer_use_steps: Option<u16>,
+    pub disabled_tools: Option<Vec<String>>,
     pub knowledge_base_enabled: Option<bool>,
     pub knowledge_base_results: Option<u8>,
     pub last_conversation_id: Option<String>,
@@ -299,6 +314,29 @@ impl AppSettings {
         }
         if let Some(v) = patch.prime_subagents {
             self.prime_subagents = v;
+        }
+        if let Some(v) = patch.computer_use_screenshots {
+            self.computer_use_screenshots = v;
+        }
+        if let Some(v) = patch.computer_use_steps {
+            if !COMPUTER_USE_STEPS.contains(&v) {
+                return Err(AppError::InvalidInput("the computer-use step budget must be between 10 and 200".into()));
+            }
+            self.computer_use_steps = v;
+        }
+        if let Some(mut v) = patch.disabled_tools {
+            if v.len() > 128
+                || v.iter().any(|name| {
+                    name.is_empty()
+                        || name.len() > 64
+                        || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                })
+            {
+                return Err(AppError::InvalidInput("disabled tools must be at most 128 valid tool names".into()));
+            }
+            v.sort();
+            v.dedup();
+            self.disabled_tools = v;
         }
         if let Some(v) = patch.knowledge_base_enabled {
             self.knowledge_base_enabled = v;
@@ -622,6 +660,37 @@ mod tests {
             assert!(s.apply(patch).is_err());
         }
         assert_eq!(s.prime_max_steps, 16);
+    }
+
+    #[test]
+    fn computer_use_defaults_keep_screenshots_local_and_bound_the_step_budget() {
+        let old: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert_eq!((old.computer_use_screenshots, old.computer_use_steps), (false, 40));
+        let mut s = AppSettings::default();
+        s.apply(SettingsPatch {
+            computer_use_screenshots: Some(true),
+            computer_use_steps: Some(120),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!((s.computer_use_screenshots, s.computer_use_steps), (true, 120));
+        for steps in [0, 9, 201] {
+            assert!(s.apply(SettingsPatch { computer_use_steps: Some(steps), ..Default::default() }).is_err());
+        }
+        assert_eq!(s.computer_use_steps, 120);
+    }
+
+    #[test]
+    fn disabled_tools_are_validated_sorted_and_deduplicated() {
+        let mut s = AppSettings::default();
+        assert!(s.disabled_tools.is_empty());
+        let names = ["write_text_file", "list_directory", "write_text_file"].map(String::from).to_vec();
+        s.apply(SettingsPatch { disabled_tools: Some(names), ..Default::default() }).unwrap();
+        assert_eq!(s.disabled_tools, ["list_directory", "write_text_file"]);
+        for bad in [vec![String::new()], vec!["a b".into()], vec!["x".repeat(65)], vec!["t".into(); 129]] {
+            assert!(s.apply(SettingsPatch { disabled_tools: Some(bad), ..Default::default() }).is_err());
+        }
+        assert_eq!(s.disabled_tools.len(), 2);
     }
 
     #[test]

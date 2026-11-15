@@ -389,6 +389,9 @@ fn config() -> RuntimeConfig {
         subagents: true,
         // The real default guard, so every test below also shows it stays out of the way.
         guard: GuardConfig::default(),
+        model_images: false,
+        computer_use_steps: 40,
+        disabled_tools: Vec::new(),
     }
 }
 
