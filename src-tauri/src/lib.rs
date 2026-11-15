@@ -112,6 +112,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             automation_windows,
             automation_control,
             automation_preview,
+            computer_drivers,
+            computer_driver_action,
             integration_state,
             integration_action,
             plugin_state,
@@ -472,6 +474,14 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
             let cu = settings::COMPUTER_USE_STEPS;
             config.computer_use_steps = usize::from(s.computer_use_steps.clamp(*cu.start(), *cu.end()));
             config.disabled_tools = s.disabled_tools.clone();
+            config.drivers = automation::drivers::tool::Selection {
+                desktop: match s.desktop_driver {
+                    settings::DesktopDriverChoice::Off => None,
+                    settings::DesktopDriverChoice::AgentDesktop => Some(automation::drivers::DriverId::AgentDesktop),
+                    settings::DesktopDriverChoice::CuaDriver => Some(automation::drivers::DriverId::CuaDriver),
+                },
+                browser: s.browser_driver,
+            };
         })
     });
 

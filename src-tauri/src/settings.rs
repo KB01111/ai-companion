@@ -81,6 +81,15 @@ pub enum SandboxBackendChoice {
     IsolationSession,
 }
 
+/// Which installed driver, if any, may operate native apps on the user's desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesktopDriverChoice {
+    Off,
+    AgentDesktop,
+    CuaDriver,
+}
+
 /// Reference drivers retained only for the host contract test suite.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -135,6 +144,10 @@ pub struct AppSettings {
     pub computer_use_steps: u16,
     /// Built-in tools the user switched off. They are never offered to the model.
     pub disabled_tools: Vec<String>,
+    /// Desktop computer-use driver offered to the assistant. Off until the user picks one.
+    pub desktop_driver: DesktopDriverChoice,
+    /// Whether the assistant may use agent-browser in its own isolated browser.
+    pub browser_driver: bool,
     /// Whether Personal chats may search the knowledge base. Off until the user opts in.
     pub knowledge_base_enabled: bool,
     /// Passages one knowledge search returns to the model.
@@ -177,6 +190,8 @@ impl Default for AppSettings {
             computer_use_screenshots: false,
             computer_use_steps: 40,
             disabled_tools: Vec::new(),
+            desktop_driver: DesktopDriverChoice::Off,
+            browser_driver: false,
             knowledge_base_enabled: false,
             knowledge_base_results: 4,
             last_conversation_id: None,
@@ -219,6 +234,8 @@ pub struct SettingsPatch {
     pub computer_use_screenshots: Option<bool>,
     pub computer_use_steps: Option<u16>,
     pub disabled_tools: Option<Vec<String>>,
+    pub desktop_driver: Option<DesktopDriverChoice>,
+    pub browser_driver: Option<bool>,
     pub knowledge_base_enabled: Option<bool>,
     pub knowledge_base_results: Option<u8>,
     pub last_conversation_id: Option<String>,
@@ -337,6 +354,12 @@ impl AppSettings {
             v.sort();
             v.dedup();
             self.disabled_tools = v;
+        }
+        if let Some(v) = patch.desktop_driver {
+            self.desktop_driver = v;
+        }
+        if let Some(v) = patch.browser_driver {
+            self.browser_driver = v;
         }
         if let Some(v) = patch.knowledge_base_enabled {
             self.knowledge_base_enabled = v;

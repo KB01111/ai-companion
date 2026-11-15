@@ -1,7 +1,7 @@
 //! Configured MCP connectors. Remote metadata is never connection-health evidence.
 pub mod client;
 pub mod oauth;
-mod transport;
+pub(crate) mod transport;
 use crate::{
     error::{AppError, AppResult},
     storage::Db,

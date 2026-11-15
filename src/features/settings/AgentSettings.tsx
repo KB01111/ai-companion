@@ -12,6 +12,7 @@ import { useStore } from "@/lib/store";
 import { errorMessage } from "@/lib/tauri";
 import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
+import { ComputerDrivers } from "./ComputerDrivers";
 import { Field } from "./Field";
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
@@ -242,6 +243,7 @@ export function AgentSettings() {
         title="Computer use"
         description="Applies when the assistant operates apps or browser pages for you. Approvals follow the agent profile: with full accept, actions run without asking."
       >
+        <ComputerDrivers />
         <Field
           id="computer-use-steps"
           label="Computer-use step budget"

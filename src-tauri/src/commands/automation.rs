@@ -152,6 +152,39 @@ pub async fn automation_control(
         )
         .await?)
 }
+/// The pinned computer-use drivers and whether each is installed.
+#[tauri::command]
+#[specta::specta]
+pub fn computer_drivers(profile: State<'_, DataProfile>) -> CmdResult<Vec<automation::drivers::DriverStatus>> {
+    Ok(automation::drivers::status(&profile.0))
+}
+
+#[derive(Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum DriverAction {
+    /// Download the pinned release from GitHub, verify every file and install it.
+    Install { id: automation::drivers::DriverId },
+    /// Delete the driver and its private home folder.
+    Remove { id: automation::drivers::DriverId },
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn computer_driver_action(
+    profile: State<'_, DataProfile>,
+    action: DriverAction,
+) -> CmdResult<Vec<automation::drivers::DriverStatus>> {
+    let profile = profile.0.clone();
+    match action {
+        DriverAction::Install { id } => {
+            automation::drivers::install::install(&profile, id, &tokio_util::sync::CancellationToken::new()).await?
+        }
+        DriverAction::Remove { id } => automation::drivers::install::remove(&profile, id)
+            .map_err(|_| AppError::InvalidInput("The driver is in use. Stop running chats and try again.".into()))?,
+    }
+    Ok(automation::drivers::status(&profile))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn automation_preview(

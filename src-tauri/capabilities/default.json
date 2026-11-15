@@ -21,6 +21,8 @@
     "allow-automation-windows",
     "allow-automation-control",
     "allow-automation-preview",
+    "allow-computer-drivers",
+    "allow-computer-driver-action",
     "allow-integration-state",
     "allow-integration-action",
     "allow-plugin-state",

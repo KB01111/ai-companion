@@ -104,6 +104,7 @@ async fn harness() -> Harness {
         model_images: false,
         computer_use_steps: 40,
         disabled_tools: Vec::new(),
+        drivers: Default::default(),
     };
     let rt = AgentRuntime::new(db.clone(), secrets, Arc::new(ToolRegistry::builtin()), None, cfg);
     Harness { rt, db, server, workspace }

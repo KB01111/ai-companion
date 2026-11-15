@@ -1,6 +1,7 @@
 import type {
   Accent,
   AppSettings,
+  DesktopDriverChoice,
   GraphicsProfile,
   Presentation,
   SandboxBackendChoice,
@@ -45,6 +46,10 @@ export type Settings = {
   computerUseSteps: number;
   /** Built-in tools switched off in Settings > Tools. */
   disabledTools: string[];
+  /** Desktop computer-use driver the assistant may use. */
+  desktopDriver: DesktopDriverChoice;
+  /** Whether the assistant may browse with agent-browser. */
+  browserDriver: boolean;
   /** Whether Personal chats may search the knowledge base (Settings > Knowledge). */
   knowledgeBaseEnabled: boolean;
   knowledgeBaseResults: number;
@@ -83,6 +88,8 @@ export const DEFAULT_SETTINGS: Settings = {
   computerUseScreenshots: false,
   computerUseSteps: 40,
   disabledTools: [],
+  desktopDriver: "off",
+  browserDriver: false,
   knowledgeBaseEnabled: false,
   knowledgeBaseResults: 4,
   lastConversationId: null,
@@ -122,6 +129,8 @@ export function normalizeSettings(raw: AppSettings): Settings {
     computerUseScreenshots: raw.computerUseScreenshots ?? d.computerUseScreenshots,
     computerUseSteps: raw.computerUseSteps ?? d.computerUseSteps,
     disabledTools: raw.disabledTools ?? d.disabledTools,
+    desktopDriver: raw.desktopDriver ?? d.desktopDriver,
+    browserDriver: raw.browserDriver ?? d.browserDriver,
     knowledgeBaseEnabled: raw.knowledgeBaseEnabled ?? d.knowledgeBaseEnabled,
     knowledgeBaseResults: raw.knowledgeBaseResults ?? d.knowledgeBaseResults,
     lastConversationId: raw.lastConversationId ?? null,

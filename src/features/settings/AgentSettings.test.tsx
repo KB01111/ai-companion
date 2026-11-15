@@ -4,7 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/tauri", () => ({
-  api: { updateSettings: update, getSettings: vi.fn() },
+  api: {
+    updateSettings: update,
+    getSettings: vi.fn(),
+    computerDrivers: vi.fn().mockResolvedValue([]),
+    computerDriverAction: vi.fn(),
+  },
   errorMessage: String,
 }));
 

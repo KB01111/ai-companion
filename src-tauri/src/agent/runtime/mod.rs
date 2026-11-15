@@ -123,6 +123,8 @@ pub struct RuntimeConfig {
     pub computer_use_steps: usize,
     /// Tools the user switched off in Settings > Tools. Never offered to the model.
     pub disabled_tools: Vec<String>,
+    /// Computer-use drivers the user selected (each is offered only once installed).
+    pub drivers: crate::automation::drivers::tool::Selection,
 }
 
 #[cfg(test)]
@@ -517,6 +519,7 @@ impl Default for RuntimeConfig {
             model_images: false,
             computer_use_steps: 40,
             disabled_tools: Vec::new(),
+            drivers: Default::default(),
         }
     }
 }
@@ -2550,6 +2553,12 @@ impl RunTask {
                 self.shared.conversation_id.clone(),
                 observe,
             )));
+        }
+        // Selected, installed computer-use drivers. Saved chats only: a driver acts on the real desktop.
+        if !self.shared.conversation_id.starts_with("temporary-") {
+            if let Ok(Some(profile)) = self.shared.inner.db.profile_path() {
+                tools.extend(crate::automation::drivers::tool::tools(&profile, self.shared.config.drivers));
+            }
         }
         tools.extend(self.shared.inner.mcp.tools(
             &self.shared.inner.db,

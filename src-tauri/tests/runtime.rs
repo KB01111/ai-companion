@@ -392,6 +392,7 @@ fn config() -> RuntimeConfig {
         model_images: false,
         computer_use_steps: 40,
         disabled_tools: Vec::new(),
+        drivers: Default::default(),
     }
 }
 

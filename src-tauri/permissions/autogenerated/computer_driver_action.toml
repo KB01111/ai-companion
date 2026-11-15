@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-driver-action"
+description = "Enables the computer_driver_action command without any pre-configured scope."
+commands.allow = ["computer_driver_action"]
+
+[[permission]]
+identifier = "deny-computer-driver-action"
+description = "Denies the computer_driver_action command without any pre-configured scope."
+commands.deny = ["computer_driver_action"]
