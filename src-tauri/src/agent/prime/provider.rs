@@ -64,10 +64,18 @@ pub(crate) struct ProviderBudget {
     id: String,
     remaining: Mutex<(u32, u64)>,
     remaining_main_turns: AtomicU32,
+    /// Native provider turns one context may replay: never fewer than the historical 32, and
+    /// enough for every call this budget allows (long computer-use runs need more).
+    native_turn_limit: usize,
 }
 impl ProviderBudget {
     pub(crate) fn new(id: String, calls: u32, tokens: u64, main_turns: u32) -> Arc<Self> {
-        Arc::new(Self { id, remaining: Mutex::new((calls, tokens)), remaining_main_turns: AtomicU32::new(main_turns) })
+        Arc::new(Self {
+            id,
+            remaining: Mutex::new((calls, tokens)),
+            remaining_main_turns: AtomicU32::new(main_turns),
+            native_turn_limit: (calls as usize).max(32),
+        })
     }
     fn reserve_main_turn(&self) -> anyhow::Result<()> {
         self.remaining_main_turns
@@ -322,7 +330,8 @@ impl PrimeProvider {
         message
     }
 
-    fn request(&self, context: LlmContext, options: &StreamRequestOptions) -> AppResult<(CompletionRequest, u64)> {
+    fn request(&self, mut context: LlmContext, options: &StreamRequestOptions) -> AppResult<(CompletionRequest, u64)> {
+        super::media_budget::prune_tool_images(&mut context.messages, super::media_budget::RECENT_TOOL_IMAGES);
         let native_count: usize = context
             .messages
             .iter()
@@ -337,7 +346,7 @@ impl PrimeProvider {
                 _ => 0,
             })
             .sum();
-        if native_count > 32 {
+        if native_count > self.budget.native_turn_limit {
             return Err(bad("Prime native provider context exceeds the host turn count limit."));
         }
         // Bound serialized memory independently from typed image token exposure.

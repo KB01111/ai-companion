@@ -1,12 +1,17 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const listTools = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/tauri", () => ({ api: { listTools }, errorMessage: (e: Error) => e.message }));
+const updateSettings = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/tauri", () => ({
+  api: { listTools, updateSettings, getSettings: vi.fn() },
+  errorMessage: (e: Error) => e.message,
+}));
 
 import { settingsDialogStore } from "@/features/window-controls/window-state";
 
+import { DEFAULT_SETTINGS, settingsStore } from "./settings-store";
 import { ToolSettings } from "./ToolSettings";
 
 const tools = [
@@ -18,6 +23,21 @@ const tools = [
 beforeEach(() => {
   listTools.mockReset().mockResolvedValue(tools);
   settingsDialogStore.set({ open: true, section: "tools" });
+  settingsStore.set(DEFAULT_SETTINGS);
+  updateSettings
+    .mockReset()
+    .mockImplementation((patch: object) => Promise.resolve({ ...settingsStore.get(), ...patch }));
+});
+
+it("switches a tool off and back on", async () => {
+  render(<ToolSettings />);
+  const toggle = await screen.findByRole("switch", { name: "Offer Write file to the assistant" });
+  expect(toggle).toBeChecked();
+  await userEvent.click(toggle);
+  expect(updateSettings).toHaveBeenLastCalledWith({ disabledTools: ["write_text_file"] });
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  await userEvent.click(toggle);
+  expect(updateSettings).toHaveBeenLastCalledWith({ disabledTools: [] });
 });
 
 it("groups tools by whether they need an approval", async () => {

@@ -3,11 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { PermissionLevel, ToolInfo } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { toolLabel } from "@/components/chat/tool-labels";
+import { notify } from "@/features/notices/notice-store";
 import { openSettings } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { SettingsGroup } from "./SettingsGroup";
+import { updateSettings, useSettings } from "./settings-store";
 
 const GROUPS: readonly { permission: PermissionLevel; title: string; description: string }[] = [
   {
@@ -28,6 +31,13 @@ export function ToolSettings() {
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const { disabledTools } = useSettings();
+  const setEnabled = (name: string, enabled: boolean) => {
+    const next = enabled ? disabledTools.filter((item) => item !== name) : [...disabledTools, name];
+    void updateSettings({ disabledTools: next }).catch((e: unknown) =>
+      notify("error", errorMessage(e)),
+    );
+  };
   useEffect(() => {
     let active = true;
     void Promise.resolve()
@@ -92,12 +102,22 @@ export function ToolSettings() {
             aside={<span className="setting-value text-center text-xs">{items.length}</span>}
           >
             {items.map((tool) => (
-              <div key={tool.name} className="py-3">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-sm font-medium">{toolLabel(tool.name)}</span>
-                  <code className="text-[11px] text-muted-foreground">{tool.name}</code>
+              <div key={tool.name} className="flex items-start gap-3 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-sm font-medium">{toolLabel(tool.name)}</span>
+                    <code className="text-[11px] text-muted-foreground">{tool.name}</code>
+                  </div>
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                    {tool.description}
+                  </p>
                 </div>
-                <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{tool.description}</p>
+                <Switch
+                  className="mt-0.5 shrink-0"
+                  aria-label={`Offer ${toolLabel(tool.name)} to the assistant`}
+                  checked={!disabledTools.includes(tool.name)}
+                  onCheckedChange={(enabled) => setEnabled(tool.name, enabled)}
+                />
               </div>
             ))}
           </SettingsGroup>
@@ -107,8 +127,9 @@ export function ToolSettings() {
         <p className="py-3 text-sm text-muted-foreground">No tool matches “{query.trim()}”.</p>
       )}
       <p className="px-1 text-xs text-muted-foreground">
-        Which tools a chat is offered depends on its profile, its workspace folder and the services
-        you have connected. Plugins and connectors add their own tools.{" "}
+        Switched-off tools are never offered, from the next run on. Which of the others a chat is
+        offered depends on its profile, its workspace folder and the services you have connected.
+        Plugins and connectors add their own tools.{" "}
         <button
           type="button"
           className="text-link underline-offset-2 hover:underline"

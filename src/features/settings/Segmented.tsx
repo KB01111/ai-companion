@@ -9,6 +9,8 @@ interface SegmentedOption<T extends string | number> {
   hint?: ReactNode;
   /** Accessible name when the label is not plain text. */
   name?: string;
+  /** This option alone cannot be chosen right now. */
+  disabled?: boolean;
 }
 
 interface SegmentedProps<T extends string | number> {
@@ -49,7 +51,7 @@ export function Segmented<T extends string | number>({
           role="radio"
           aria-checked={option.value === value}
           aria-label={option.name}
-          disabled={disabled}
+          disabled={disabled || option.disabled}
           className="segmented-option"
           onClick={() => {
             if (option.value !== value) onChange(option.value);

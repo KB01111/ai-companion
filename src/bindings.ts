@@ -25,6 +25,9 @@ export const commands = {
 	automationWindows: (conversationId: string) => typedError<NativeTarget[], CommandError>(__TAURI_INVOKE("automation_windows", { conversationId })),
 	automationControl: (conversationId: string, action: AutomationControl) => typedError<string, CommandError>(__TAURI_INVOKE("automation_control", { conversationId, action })),
 	automationPreview: (conversationId: string, action: Action) => typedError<ActionPreview, CommandError>(__TAURI_INVOKE("automation_preview", { conversationId, action })),
+	/**  The pinned computer-use drivers and whether each is installed. */
+	computerDrivers: () => typedError<DriverStatus[], CommandError>(__TAURI_INVOKE("computer_drivers")),
+	computerDriverAction: (action: DriverAction) => typedError<DriverStatus[], CommandError>(__TAURI_INVOKE("computer_driver_action", { action })),
 	integrationState: () => typedError<ConnectorView[], CommandError>(__TAURI_INVOKE("integration_state")),
 	integrationAction: (action: IntegrationAction) => typedError<string, CommandError>(__TAURI_INVOKE("integration_action", { action })),
 	/**  Installed plugins with their stored compatibility reports. Reads only local state. */
@@ -326,6 +329,19 @@ export type AppSettings = {
 	primeRetries?: number,
 	/**  Whether a run may delegate to bounded child agents. They never receive wider authority. */
 	primeSubagents?: boolean,
+	/**
+	 *  Whether screenshots taken by computer-use tools may be sent to a vision-capable model.
+	 *  Off by default: screen content then stays on this device and the model sees only text.
+	 */
+	computerUseScreenshots?: boolean,
+	/**  Steps a run that drives the desktop or a browser may take, instead of `prime_max_steps`. */
+	computerUseSteps?: number,
+	/**  Built-in tools the user switched off. They are never offered to the model. */
+	disabledTools?: string[],
+	/**  Desktop computer-use driver offered to the assistant. Off until the user picks one. */
+	desktopDriver?: DesktopDriverChoice,
+	/**  Whether the assistant may use agent-browser in its own isolated browser. */
+	browserDriver?: boolean,
 	/**  Whether Personal chats may search the knowledge base. Off until the user opts in. */
 	knowledgeBaseEnabled?: boolean,
 	/**  Passages one knowledge search returns to the model. */
@@ -572,6 +588,9 @@ export type DeleteRequest = {
 	updatedAtMs: number | null,
 };
 
+/**  Which installed driver, if any, may operate native apps on the user's desktop. */
+export type DesktopDriverChoice = "off" | "agent-desktop" | "cua-driver";
+
 export type DiffPreview = {
 	unified: string,
 	added: number,
@@ -581,6 +600,24 @@ export type DiffPreview = {
 };
 
 export type Distance = "cosine";
+
+export type DriverAction = 
+/**  Download the pinned release from GitHub, verify every file and install it. */
+{ type: "install"; id: DriverId } | 
+/**  Delete the driver and its private home folder. */
+{ type: "remove"; id: DriverId };
+
+export type DriverId = "agent-desktop" | "cua-driver" | "agent-browser";
+
+export type DriverStatus = {
+	id: DriverId,
+	label: string,
+	version: string,
+	license: string,
+	source: string,
+	downloadBytes: number,
+	installed: boolean,
+};
 
 export type Element = {
 	id: string,
@@ -1036,6 +1073,11 @@ export type SettingsPatch = {
 	primeStallTimeoutSecs?: number | null,
 	primeRetries?: number | null,
 	primeSubagents?: boolean | null,
+	computerUseScreenshots?: boolean | null,
+	computerUseSteps?: number | null,
+	disabledTools?: string[] | null,
+	desktopDriver?: DesktopDriverChoice | null,
+	browserDriver?: boolean | null,
 	knowledgeBaseEnabled?: boolean | null,
 	knowledgeBaseResults?: number | null,
 	lastConversationId?: string | null,

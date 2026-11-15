@@ -38,6 +38,24 @@ it("saves a scoped connector credential and clears the password form", async () 
   expect(screen.getByText(/Every tool call requires approval/)).toBeInTheDocument();
 });
 
+it("saves a local program only after the user confirms it runs unsandboxed", async () => {
+  native.action.mockClear();
+  render(<IntegrationSettings />);
+  fireEvent.click(screen.getByRole("button", { name: "Add connector" }));
+  fireEvent.change(screen.getByLabelText("Connector name"), { target: { value: "Local" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Local program" }));
+  fireEvent.change(screen.getByLabelText("Absolute executable path"), {
+    target: { value: "C:\\Tools\\server.exe" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save connector" }));
+  expect(native.action).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("checkbox", { name: /I trust this program/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Save connector" }));
+  await waitFor(() =>
+    expect(native.action).toHaveBeenCalledWith(expect.objectContaining({ type: "save" })),
+  );
+});
+
 it("lists a connector's state and switches one of its tools", async () => {
   native.state.mockResolvedValue([
     {

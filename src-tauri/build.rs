@@ -18,6 +18,8 @@ const COMMANDS: &[&str] = &[
     "automation_windows",
     "automation_control",
     "automation_preview",
+    "computer_drivers",
+    "computer_driver_action",
     "integration_state",
     "integration_action",
     "plugin_state",

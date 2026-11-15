@@ -1,0 +1,73 @@
+{
+  "agent-desktop": {
+    "version": "1.3.1",
+    "url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.3.1/agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz",
+    "sha256": "6ee4b1e078f4e78792e79f16e32e4a78b9919464aa3c55629b7e27ed53a08c13",
+    "size": 1835706,
+    "format": "tar.gz",
+    "license": "Apache-2.0",
+    "source": "https://github.com/vercel-labs/agent-desktop",
+    "executable": "agent-desktop.exe",
+    "args": ["mcp"],
+    "files": {
+      "agent-desktop.exe": {
+        "sha256": "a7ef5e539fb97287a35eb9ed49d3803b4d6bd705bc4106eb28617229f9be679e",
+        "size": 4037120
+      }
+    }
+  },
+  "cua-driver": {
+    "version": "0.51.5",
+    "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.51.5/cua-driver-rs-0.51.5-windows-x86_64-binary.zip",
+    "sha256": "c1b4edbd972bda8d244ce4faedc4ea238bd2e13231784d60973cbe7edf33899e",
+    "size": 32362701,
+    "format": "zip",
+    "license": "MIT",
+    "source": "https://github.com/trycua/cua",
+    "executable": "cua-driver.exe",
+    "args": ["mcp"],
+    "files": {
+      "cua-driver.exe": {
+        "sha256": "6c8df2d905f7c1c9ac5f537d8a9cc28286bf48cf3cdf342fa38d8439b31a3600",
+        "size": 33307984
+      },
+      "cua-driver-uia.exe": {
+        "sha256": "3bd02556294c10ce0b91c8911e73be12d4f336aeeef57121c29bb79158cd44c5",
+        "size": 22002000
+      },
+      "cua-cursor-theme.exe": {
+        "sha256": "17f78fc30454bf6598ffadcce26e2dc1a12b2c72fb7c89db2cee15cf370cb987",
+        "size": 1836880
+      },
+      "cua_driver_sdk.dll": {
+        "sha256": "0de337a3eb01645f7970165c02937a6fd36804e5d918f10d2bc09bf7bcfdea04",
+        "size": 27512144
+      },
+      "cua_driver_node_runtime.node": {
+        "sha256": "421e1a0e5966b49262fbfac3e4176744b37711f1420938d19102f23265e1aa59",
+        "size": 637776
+      },
+      "cua_driver_abi.h": {
+        "sha256": "c17169f41da321baa5e7e953323c3ad660b00790176ba381e93189fba3506587",
+        "size": 7998
+      }
+    }
+  },
+  "agent-browser": {
+    "version": "0.43.0",
+    "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.43.0/agent-browser-win32-x64.exe",
+    "sha256": "ebcef5ebea93c7ccf0fe3f8c18eee908ae9174dfef8e52a3dda6f24a59f630dc",
+    "size": 20043776,
+    "format": "exe",
+    "license": "Apache-2.0",
+    "source": "https://github.com/vercel-labs/agent-browser",
+    "executable": "agent-browser.exe",
+    "args": ["mcp"],
+    "files": {
+      "agent-browser.exe": {
+        "sha256": "ebcef5ebea93c7ccf0fe3f8c18eee908ae9174dfef8e52a3dda6f24a59f630dc",
+        "size": 20043776
+      }
+    }
+  }
+}

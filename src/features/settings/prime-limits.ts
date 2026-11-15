@@ -6,6 +6,7 @@ export const PRIME_LIMITS = {
   steps: { min: 4, max: 24 },
   stall: { min: 30, max: 600, step: 30 },
   retries: { min: 0, max: 4 },
+  computerUseSteps: { min: 10, max: 200, step: 5 },
 } as const;
 
 type Pace = "quick" | "balanced" | "deep";

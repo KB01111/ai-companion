@@ -55,6 +55,9 @@ export const api = {
     conversationId: string,
     action: Parameters<typeof commands.automationPreview>[1],
   ) => unwrap(commands.automationPreview(conversationId, action)),
+  computerDrivers: () => unwrap(commands.computerDrivers()),
+  computerDriverAction: (action: Parameters<typeof commands.computerDriverAction>[0]) =>
+    unwrap(commands.computerDriverAction(action)),
   knowledgeState: () => unwrap(commands.knowledgeState()),
   knowledgeConfigure: (setup: Parameters<typeof commands.knowledgeConfigure>[0]) =>
     unwrap(commands.knowledgeConfigure(setup)),

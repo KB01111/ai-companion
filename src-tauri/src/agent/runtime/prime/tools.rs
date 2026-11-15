@@ -1,5 +1,6 @@
 //! Prime definitions dispatch explicit call IDs into the shared Helios broker.
 use super::*;
+use broker::ToolOutput;
 use pa_agent::{
     abort::AbortSignal,
     types::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolExecutionMode},
@@ -112,6 +113,9 @@ impl Tool for ScopedNative {
     fn contained_task_work(&self) -> bool {
         self.tool.contained_task_work()
     }
+    fn computer_use(&self) -> bool {
+        self.tool.computer_use()
+    }
     fn spec(&self) -> &ToolSpec {
         self.tool.spec()
     }
@@ -147,6 +151,21 @@ impl Tool for ScopedNative {
         self.tool.outcome_error(result)
     }
 }
+/// The text result first, then any model-only images the broker allowed for this run.
+fn result_content(
+    value: &Value,
+    images: Vec<crate::agent::tools::model_images::ModelImage>,
+) -> Vec<pa_agent::types::ToolResultContent> {
+    use pa_agent::types::{ImageContent, ToolResultContent};
+    std::iter::once(ToolResultContent::text(value.to_string()))
+        .chain(
+            images
+                .into_iter()
+                .map(|image| ToolResultContent::Image(ImageContent { data: image.data, mime_type: image.mime_type })),
+        )
+        .collect()
+}
+
 impl AgentTool for HostTool {
     fn name(&self) -> &str {
         match &self.target {
@@ -185,8 +204,9 @@ impl AgentTool for HostTool {
             Target::Frontend(_) => None,
         };
         let scope = CallScope::new(self.context.cancel(), signal, inner);
-        let pending = match &self.target {
-            Target::Native(tool) => self.shared.start_native_tool(
+        type Pending = BoxFut<'static, Result<Result<ToolOutput, BrokerError>, oneshot::error::RecvError>>;
+        let pending: Pending = match &self.target {
+            Target::Native(tool) => Box::pin(self.shared.start_native_tool_with_images(
                 id,
                 Arc::new(ScopedNative {
                     tool: tool.clone(),
@@ -196,7 +216,7 @@ impl AgentTool for HostTool {
                 }),
                 self.name().into(),
                 params,
-            ),
+            )),
             Target::Frontend(_) => {
                 if scope.cancel.is_cancelled() {
                     return Box::pin(async { anyhow::bail!("The originating Prime action ended") });
@@ -204,12 +224,13 @@ impl AgentTool for HostTool {
                 if let Err(error) = self.budget.reserve() {
                     return Box::pin(async move { Err(error) });
                 }
-                self.shared.start_frontend_tool(id, self.name().into(), params, Some(scope.cancel.clone()))
+                let rx = self.shared.start_frontend_tool(id, self.name().into(), params, Some(scope.cancel.clone()));
+                Box::pin(async move { rx.await.map(|r| r.map(|value| ToolOutput { value, images: Vec::new() })) })
             }
         };
         Box::pin(async move {
             let _scope = scope;
-            let value = pending
+            let ToolOutput { value, images } = pending
                 .await
                 .map_err(|_| anyhow::anyhow!("Host tool ended before its result was recorded."))?
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -217,7 +238,12 @@ impl AgentTool for HostTool {
                 Target::Native(tool) => tool.outcome_error(&value).is_some(),
                 Target::Frontend(_) => false,
             };
-            Ok(AgentToolResult { is_error, details: value.clone(), ..AgentToolResult::text(value.to_string()) })
+            Ok(AgentToolResult {
+                is_error,
+                details: value.clone(),
+                content: result_content(&value, images),
+                terminate: None,
+            })
         })
     }
 }

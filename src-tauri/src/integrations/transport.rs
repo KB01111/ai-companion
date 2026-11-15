@@ -23,7 +23,7 @@ fn failed() -> AppError {
         "MCP transport failed. Check setup; inspect external state before repeating an action.".into(),
     )
 }
-pub(super) struct Connection {
+pub(crate) struct Connection {
     service: RunningService<RoleClient, ()>,
     child: Option<Box<dyn ChildWrapper>>,
 }
@@ -42,42 +42,60 @@ impl Connection {
         }
     }
 }
+/// Starts a local MCP server with exactly the given environment (nothing inherited), no console
+/// window, inside a Job Object that is killed when the connection is dropped.
+pub(crate) async fn spawn_stdio(
+    program: &std::path::Path,
+    args: &[String],
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+    wire_limit: usize,
+    token: &CancellationToken,
+) -> AppResult<Connection> {
+    let mut command = tokio::process::Command::new(std::fs::canonicalize(program).map_err(|_| failed())?);
+    command.args(args).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.envs(env.iter().map(|(k, v)| (k, v)));
+    let mut command = CommandWrap::from(command);
+    command.wrap(KillOnDrop);
+    #[cfg(windows)]
+    {
+        use process_wrap::tokio::{CreationFlags, JobObject};
+        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+    }
+    let mut process = command.spawn().map_err(|_| failed())?;
+    let (Some(stdout), Some(stdin)) = (process.inner_mut().stdout().take(), process.inner_mut().stdin().take()) else {
+        let _ = Box::into_pin(process.kill()).await;
+        return Err(failed());
+    };
+    use rmcp::transport::async_rw::JsonRpcMessageCodec;
+    use tokio_util::codec::{FramedRead, FramedWrite};
+    let reader = FramedRead::new(stdout, JsonRpcMessageCodec::<ServerJsonRpcMessage>::new_with_max_length(wire_limit))
+        .take_while(|r| future::ready(r.is_ok()))
+        .map(|r| r.expect("checked message"));
+    let writer = FramedWrite::new(stdin, JsonRpcMessageCodec::<ClientJsonRpcMessage>::new_with_max_length(wire_limit));
+    let served = tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve((writer,reader)))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))};
+    match served {
+        Ok(service) => Ok(Connection { service, child: Some(process) }),
+        Err(e) => {
+            let _ = Box::into_pin(process.kill()).await;
+            let _ = process.wait().await;
+            Err(e)
+        }
+    }
+}
+
 pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &CancellationToken) -> AppResult<Connection> {
-    let mut child: Option<Box<dyn ChildWrapper>> = None;
     let result = match &c.transport {
         Transport::Stdio { program, args, secret_env } => {
-            let mut command = tokio::process::Command::new(std::fs::canonicalize(program).map_err(|_| failed())?);
-            command.args(args).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            let mut env = Vec::new();
             if let Some(root) = std::env::var_os("SystemRoot") {
-                command.env("SystemRoot", root);
+                env.push(("SystemRoot".into(), root));
             }
-            if let Some(env) = secret_env {
-                command.env(
-                    env,
-                    key.ok_or_else(|| AppError::NotConfigured("Save this connector's credential first.".into()))?,
-                );
+            if let Some(name) = secret_env {
+                let k = key.ok_or_else(|| AppError::NotConfigured("Save this connector's credential first.".into()))?;
+                env.push((name.into(), k.into()));
             }
-            let mut command = CommandWrap::from(command);
-            command.wrap(KillOnDrop);
-            #[cfg(windows)]
-            {
-                use process_wrap::tokio::{CreationFlags, JobObject};
-                use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-                command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
-            }
-            let mut process = command.spawn().map_err(|_| failed())?;
-            let stdout = process.inner_mut().stdout().take().ok_or_else(failed)?;
-            let stdin = process.inner_mut().stdin().take().ok_or_else(failed)?;
-            child = Some(process);
-            use rmcp::transport::async_rw::JsonRpcMessageCodec;
-            use tokio_util::codec::{FramedRead, FramedWrite};
-            let reader =
-                FramedRead::new(stdout, JsonRpcMessageCodec::<ServerJsonRpcMessage>::new_with_max_length(WIRE_LIMIT))
-                    .take_while(|r| future::ready(r.is_ok()))
-                    .map(|r| r.expect("checked message"));
-            let writer =
-                FramedWrite::new(stdin, JsonRpcMessageCodec::<ClientJsonRpcMessage>::new_with_max_length(WIRE_LIMIT));
-            tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve((writer,reader)))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))}
+            return spawn_stdio(std::path::Path::new(program), args, &env, WIRE_LIMIT, token).await;
         }
         Transport::Https { endpoint, header } => {
             let mut headers = reqwest::header::HeaderMap::new();
@@ -110,16 +128,7 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve(transport))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))}
         }
     };
-    match result {
-        Ok(service) => Ok(Connection { service, child }),
-        Err(e) => {
-            if let Some(mut child) = child {
-                let _ = Box::into_pin(child.kill()).await;
-                let _ = child.wait().await;
-            }
-            Err(e)
-        }
-    }
+    result.map(|service| Connection { service, child: None })
 }
 /// Whether the endpoint's host is an IP literal in a non-public range (names are checked by [`PublicOnly`]).
 pub(super) fn targets_private_literal(endpoint: &str) -> bool {
