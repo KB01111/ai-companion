@@ -140,6 +140,22 @@ pub(super) fn prune_tool_images(messages: &mut [Message], keep: usize) {
     }
 }
 
+/// The session messages with every tool-result screenshot replaced by a note, for checkpoints.
+pub(crate) fn without_tool_images(
+    mut messages: Vec<pa_agent::types::AgentMessage>,
+) -> Vec<pa_agent::types::AgentMessage> {
+    for message in &mut messages {
+        if let pa_agent::types::AgentMessage::Standard(Message::ToolResult(result)) = message {
+            for part in &mut result.content {
+                if matches!(part, ToolResultContent::Image(_)) {
+                    *part = ToolResultContent::text("[Screenshot not kept after the run.]");
+                }
+            }
+        }
+    }
+    messages
+}
+
 pub(super) fn measure(context: &LlmContext, model: &str) -> AppResult<u64> {
     // Stream into a counter instead of allocating a second copy of the complete
     // media-bearing context merely to measure it.

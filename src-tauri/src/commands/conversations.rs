@@ -379,6 +379,12 @@ pub async fn clear_workspace(
 pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
     let mut tools = runtime.tools().infos();
     tools.extend(crate::agent::tools::automation::catalog());
+    // Computer-use driver tools, so profiles with explicit grant lists can include them.
+    tools.extend(crate::automation::drivers::catalog::all().into_iter().map(|t| ToolInfo {
+        name: t.name.into(),
+        description: t.description.into(),
+        permission: t.permission,
+    }));
     tools.extend(runtime.integration_tools().into_iter().filter(|t| t.available()).map(|t| ToolInfo {
         name: t.name().into(),
         description: t.description().into(),

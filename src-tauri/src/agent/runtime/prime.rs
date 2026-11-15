@@ -292,7 +292,13 @@ impl RunTask {
                     if let Some(cache) = &finalization.state {
                         finalization.sealed = match owned.python_state.checkpoint() {
                             Ok(namespace) => cache
-                                .seal_with_namespace(engine.session.agent().state().await.messages, namespace)
+                                .seal_with_namespace(
+                                    // Screenshots are model-only and never outlive the run.
+                                    crate::agent::prime::media_budget::without_tool_images(
+                                        engine.session.agent().state().await.messages,
+                                    ),
+                                    namespace,
+                                )
                                 .await
                                 .map(Some)
                                 .map_err(|error| redact(&error.to_string())),

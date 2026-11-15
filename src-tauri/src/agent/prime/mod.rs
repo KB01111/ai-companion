@@ -11,7 +11,7 @@ pub(crate) mod host;
 #[cfg(test)]
 pub(crate) mod host_tests;
 mod launcher;
-mod media_budget;
+pub(crate) mod media_budget;
 #[cfg(all(test, feature = "prime-runtime-mxc-tests"))]
 mod mxc_tests;
 pub(crate) mod namespace;

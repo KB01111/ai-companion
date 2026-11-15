@@ -44,6 +44,10 @@ pub fn tools(profile: &Path, selection: Selection) -> Vec<Arc<dyn Tool>> {
     }
     let installed = status(profile);
     drivers.retain(|id| installed.iter().any(|s| s.id == *id && s.installed));
+    // agent-browser is useless without the app's own browser runtime; don't offer tools that fail.
+    if !crate::automation::runtime::location(profile).join("chrome-win64/chrome.exe").is_file() {
+        drivers.retain(|id| *id != DriverId::AgentBrowser);
+    }
     let sessions: Vec<_> = drivers.iter().map(|id| (*id, DriverSession::new(profile.to_path_buf(), *id))).collect();
     catalog::all()
         .into_iter()

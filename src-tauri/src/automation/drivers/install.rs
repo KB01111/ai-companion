@@ -102,8 +102,11 @@ pub fn remove(profile: &Path, id: DriverId) -> AppResult<()> {
     }
     safe(&root(profile))?;
     safe(&dir)?;
-    std::fs::remove_dir_all(&dir)?;
-    Ok(())
+    std::fs::remove_dir_all(&dir).map_err(|error| match error.raw_os_error() {
+        // ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION: a running driver holds its files open.
+        Some(5 | 32) => AppError::InvalidInput("The driver is in use. Stop running chats and try again.".into()),
+        _ => error.into(),
+    })
 }
 
 async fn download(m: &DriverManifest, to: &Path, token: &CancellationToken) -> AppResult<()> {

@@ -29,9 +29,20 @@ impl DriverSession {
         let program = tokio::task::spawn_blocking(move || install::verify(&profile, id, &check))
             .await
             .map_err(|_| failed())??;
+        if self.id == DriverId::AgentBrowser {
+            // The browser it will launch is checked file by file, not just found.
+            let (profile, check) = (self.profile.clone(), token.clone());
+            tokio::task::spawn_blocking(move || crate::automation::runtime::verify(&profile, &check))
+                .await
+                .map_err(|_| failed())??;
+        }
         let env = environment(&self.profile, self.id)?;
         if self.id == DriverId::CuaDriver {
-            disable_cua_telemetry(&program, &env).await?;
+            tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(failed()),
+                r = disable_cua_telemetry(&program, &env) => r?,
+            }
         }
         crate::integrations::transport::spawn_stdio(&program, &manifest(self.id).args, &env, WIRE_LIMIT, token).await
     }

@@ -27,16 +27,22 @@ export function ComputerDrivers() {
   const settings = useSettings();
   const [drivers, setDrivers] = useState<DriverStatus[] | null>(null);
   const [busy, setBusy] = useState<DriverId | null>(null);
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     void api
       .computerDrivers()
-      .then((value) => active && setDrivers(value))
-      .catch((e: unknown) => active && notify("error", errorMessage(e)));
+      .then((value) => {
+        if (!active) return;
+        setDrivers(value);
+        setLoadError(undefined);
+      })
+      .catch((e: unknown) => active && setLoadError(errorMessage(e)));
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
   const installed = (id: DriverId) => drivers?.some((d) => d.id === id && d.installed) ?? false;
   const act = (id: DriverId, type: "install" | "remove") => {
     setBusy(id);
@@ -86,7 +92,16 @@ export function ComputerDrivers() {
           />
         }
       />
-      {drivers === null ? (
+      {loadError && drivers === null ? (
+        <div className="space-y-2 py-3">
+          <p role="alert" className="text-xs text-destructive">
+            {loadError}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
+        </div>
+      ) : drivers === null ? (
         <p className="py-3 text-xs text-muted-foreground">Checking drivers…</p>
       ) : (
         <ul aria-label="Computer-use drivers" className="divide-y divide-border/60">

@@ -179,8 +179,7 @@ pub async fn computer_driver_action(
         DriverAction::Install { id } => {
             automation::drivers::install::install(&profile, id, &tokio_util::sync::CancellationToken::new()).await?
         }
-        DriverAction::Remove { id } => automation::drivers::install::remove(&profile, id)
-            .map_err(|_| AppError::InvalidInput("The driver is in use. Stop running chats and try again.".into()))?,
+        DriverAction::Remove { id } => automation::drivers::install::remove(&profile, id)?,
     }
     Ok(automation::drivers::status(&profile))
 }

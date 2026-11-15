@@ -229,10 +229,33 @@ fn text<'a>(args: &'a Map<String, Value>, key: &str) -> &'a str {
 }
 
 fn refuse_helios(args: &Map<String, Value>) -> Result<(), String> {
-    if ["app", "title", "name"].iter().any(|key| names_helios(text(args, key))) {
+    let by_name = ["app", "title", "name"].iter().any(|key| names_helios(text(args, key)));
+    let own = std::process::id();
+    let by_pid = args.get("pid").and_then(Value::as_u64).is_some_and(|pid| pid == u64::from(own));
+    let by_window = args.get("window_id").and_then(window_handle).and_then(window_process) == Some(own);
+    if by_name || by_pid || by_window {
         return Err("Helios's own windows are off limits.".into());
     }
     Ok(())
+}
+
+/// A window id as either driver writes it: a number, or agent-desktop's "w-<handle>".
+fn window_handle(value: &Value) -> Option<u64> {
+    value.as_u64().or_else(|| value.as_str()?.trim_start_matches("w-").parse().ok())
+}
+
+/// The process that owns a window handle, if the handle is a live window.
+#[cfg(windows)]
+fn window_process(handle: u64) -> Option<u32> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    // SAFETY: an arbitrary handle is safe to query; an invalid one returns thread id 0.
+    let thread = unsafe { GetWindowThreadProcessId(HWND(handle as usize as *mut _), Some(&mut pid)) };
+    (thread != 0).then_some(pid)
+}
+#[cfg(not(windows))]
+fn window_process(_: u64) -> Option<u32> {
+    None
 }
 
 fn refuse_unsafe_launch(args: &Map<String, Value>) -> Result<(), String> {
@@ -324,6 +347,10 @@ mod tests {
     fn helios_shells_system_shortcuts_and_odd_urls_are_refused() {
         assert!(prepare(&def("desktop_snapshot"), &json!({"app":"Helios AI"})).is_err());
         assert!(prepare(&def("desktop_focus_window"), &json!({"title":"helios-ai"})).is_err());
+        let own = std::process::id();
+        assert!(prepare(&def("cua_get_window_state"), &json!({"pid":own,"window_id":1})).is_err());
+        assert!(prepare(&def("cua_get_window_state"), &json!({"pid":own + 1,"window_id":0})).is_ok());
+        assert_eq!(window_handle(&json!("w-460350")), Some(460350));
         for app in ["powershell", "cmd.exe", "C:\\Windows\\System32\\notepad.exe", "Windows Terminal"] {
             assert!(prepare(&def("desktop_launch"), &json!({ "app": app })).is_err(), "{app}");
         }

@@ -51,6 +51,14 @@ it("starts off, and only offers drivers that are installed", async () => {
   expect(screen.getAllByText(/2 MB download from GitHub/)).toHaveLength(3);
 });
 
+it("shows a failed driver check with a retry instead of loading forever", async () => {
+  native.drivers.mockRejectedValueOnce("Profile unavailable");
+  render(<ComputerDrivers />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Profile unavailable");
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("list", { name: "Computer-use drivers" })).toBeInTheDocument();
+});
+
 it("installs a driver and then lets the user choose it", async () => {
   native.action.mockResolvedValue(status({ "agent-desktop": true }));
   render(<ComputerDrivers />);
