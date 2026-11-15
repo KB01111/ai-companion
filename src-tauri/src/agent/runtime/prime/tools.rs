@@ -1,5 +1,6 @@
 //! Prime definitions dispatch explicit call IDs into the shared Helios broker.
 use super::*;
+use broker::ToolOutput;
 use pa_agent::{
     abort::AbortSignal,
     types::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolExecutionMode},
@@ -112,6 +113,9 @@ impl Tool for ScopedNative {
     fn contained_task_work(&self) -> bool {
         self.tool.contained_task_work()
     }
+    fn computer_use(&self) -> bool {
+        self.tool.computer_use()
+    }
     fn spec(&self) -> &ToolSpec {
         self.tool.spec()
     }
@@ -153,6 +157,21 @@ impl Tool for ScopedNative {
         self.tool.outcome_error(result)
     }
 }
+/// The text result first, then any model-only images the broker allowed for this run.
+fn result_content(
+    value: &Value,
+    images: Vec<crate::agent::tools::model_images::ModelImage>,
+) -> Vec<pa_agent::types::ToolResultContent> {
+    use pa_agent::types::{ImageContent, ToolResultContent};
+    std::iter::once(ToolResultContent::text(value.to_string()))
+        .chain(
+            images
+                .into_iter()
+                .map(|image| ToolResultContent::Image(ImageContent { data: image.data, mime_type: image.mime_type })),
+        )
+        .collect()
+}
+
 impl AgentTool for HostTool {
     fn name(&self) -> &str {
         match &self.target {
@@ -191,8 +210,9 @@ impl AgentTool for HostTool {
             Target::Frontend(_) => None,
         };
         let scope = CallScope::new(self.context.cancel(), signal, inner);
-        let pending = match &self.target {
-            Target::Native(tool) => self.shared.start_native_tool(
+        type Pending = BoxFut<'static, Result<Result<ToolOutput, BrokerError>, oneshot::error::RecvError>>;
+        let pending: Pending = match &self.target {
+            Target::Native(tool) => Box::pin(self.shared.start_native_tool_with_images(
                 id,
                 Arc::new(ScopedNative {
                     tool: tool.clone(),
@@ -202,7 +222,7 @@ impl AgentTool for HostTool {
                 }),
                 self.name().into(),
                 params,
-            ),
+            )),
             Target::Frontend(_) => {
                 if scope.cancel.is_cancelled() {
                     return Box::pin(async { anyhow::bail!("The originating Prime action ended") });
@@ -210,12 +230,13 @@ impl AgentTool for HostTool {
                 if let Err(error) = self.budget.reserve() {
                     return Box::pin(async move { Err(error) });
                 }
-                self.shared.start_frontend_tool(id, self.name().into(), params, Some(scope.cancel.clone()))
+                let rx = self.shared.start_frontend_tool(id, self.name().into(), params, Some(scope.cancel.clone()));
+                Box::pin(async move { rx.await.map(|r| r.map(|value| ToolOutput { value, images: Vec::new() })) })
             }
         };
         Box::pin(async move {
             let _scope = scope;
-            let value = pending
+            let ToolOutput { value, images } = pending
                 .await
                 .map_err(|_| anyhow::anyhow!("Host tool ended before its result was recorded."))?
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
@@ -223,7 +244,12 @@ impl AgentTool for HostTool {
                 Target::Native(tool) => tool.outcome_error(&value).is_some(),
                 Target::Frontend(_) => false,
             };
-            Ok(AgentToolResult { is_error, details: value.clone(), ..AgentToolResult::text(value.to_string()) })
+            Ok(AgentToolResult {
+                is_error,
+                details: value.clone(),
+                content: result_content(&value, images),
+                terminate: None,
+            })
         })
     }
 }
@@ -333,26 +359,37 @@ mod tests {
         let connector_id = uuid::Uuid::new_v4().to_string();
         let name = native_name(&connector_id, "echo");
         let schema = json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]});
-        store(&shared.db, &Connector {
-            id: connector_id,
-            title: "Owned MCP fixture".into(),
-            transport: Transport::Https { endpoint: format!("{}/mcp", server.uri()), header: None },
-            oauth: None,
-            public_network_only: false,
-            enabled: true,
-            revision: 1,
-            tools: vec![RemoteTool {
-                name: "echo".into(), native_name: name.clone(), description: "Dynamic remote description".into(),
-                schema: schema.clone(), enabled: true,
-            }],
-        }).unwrap();
+        store(
+            &shared.db,
+            &Connector {
+                id: connector_id,
+                title: "Owned MCP fixture".into(),
+                transport: Transport::Https { endpoint: format!("{}/mcp", server.uri()), header: None },
+                oauth: None,
+                public_network_only: false,
+                enabled: true,
+                revision: 1,
+                tools: vec![RemoteTool {
+                    name: "echo".into(),
+                    native_name: name.clone(),
+                    description: "Dynamic remote description".into(),
+                    schema: schema.clone(),
+                    enabled: true,
+                }],
+            },
+        )
+        .unwrap();
         let registry = Arc::new(Registry::default());
-        let native = registry.tools(&shared.db, Arc::new(crate::security::secrets::MemoryStore::default()), "conv")
-            .pop().unwrap();
+        let native = registry
+            .tools(&shared.db, Arc::new(crate::security::secrets::MemoryStore::default()), "conv")
+            .pop()
+            .unwrap();
         assert_eq!(native.spec().name, "mcp_remote");
         let scoped = ScopedNative {
-            tool: native.clone(), cancel: shared.token.child_token(),
-            context: base.context.clone(), budget: base.budget.clone(),
+            tool: native.clone(),
+            cancel: shared.token.child_token(),
+            context: base.context.clone(),
+            budget: base.budget.clone(),
         };
         assert_eq!(scoped.name(), name);
         assert_eq!(scoped.description(), native.description());
@@ -360,25 +397,37 @@ mod tests {
         assert!(!scoped.definition_is_static());
 
         let tool = Arc::new(HostTool {
-            shared: shared.clone(), target: Target::Native(native), context: base.context.clone(),
-            budget: base.budget.clone(), namespace: None,
+            shared: shared.clone(),
+            target: Target::Native(native),
+            context: base.context.clone(),
+            budget: base.budget.clone(),
+            namespace: None,
         });
         assert_eq!(tool.name(), name);
         assert_eq!(tool.description(), "Dynamic remote description");
         assert_eq!(tool.parameters(), &schema);
-        let pending = tool.execute("remote".into(), json!({"text":"owned input"}), AbortSignal::never(), Arc::new(|_| {}));
+        let pending =
+            tool.execute("remote".into(), json!({"text":"owned input"}), AbortSignal::never(), Arc::new(|_| {}));
         let (approval, hash) = tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                let row = shared.db.with(|conn| {
-                    Ok(conn.query_row(
+                let row =
+                    shared
+                        .db
+                        .with(|conn| {
+                            Ok(conn.query_row(
                         "SELECT id,params_hash FROM approvals WHERE tool_call_id='remote' AND state='pending'",
                         [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
                     ).optional()?)
-                }).unwrap();
-                if let Some(row) = row { break row; }
+                        })
+                        .unwrap();
+                if let Some(row) = row {
+                    break row;
+                }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }).await.expect("the real MCP tool must reach broker approval under its dynamic identity");
+        })
+        .await
+        .expect("the real MCP tool must reach broker approval under its dynamic identity");
         assert!(server.received_requests().await.unwrap().is_empty(), "no transport before exact approval");
         shared.inner.approvals.resolve(&approval, "remote", &hash, Decision::Approve).unwrap();
         let result = pending.await.unwrap();

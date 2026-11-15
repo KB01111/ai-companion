@@ -186,7 +186,7 @@ async fn abandoning_a_setup_forgets_its_port_so_set_up_is_offered_again() {
     std::fs::write(state_path(profile.path()), r#"{"port":8317}"#).unwrap();
     let proxy = AccountProxy::default();
     assert!(proxy.status(profile.path()).await.configured);
-    proxy.abandon_setup(profile.path()).await;
+    proxy.abandon_setup(profile.path()).await.unwrap();
     let status = proxy.status(profile.path()).await;
     assert!(!status.configured && status.port.is_none());
 }

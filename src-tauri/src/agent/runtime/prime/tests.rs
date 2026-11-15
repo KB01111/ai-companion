@@ -76,12 +76,16 @@ async fn prime_prompt_and_schema_match_python_and_child_authority() {
                 subagents,
                 guard: GuardConfig::disabled(),
                 ..Default::default()
-            }).await;
+            })
+            .await;
             if !python_allowed {
-                fixture.db.with(|conn| {
-                    conn.execute("UPDATE agent_profiles SET tools_json='[]' WHERE id='personal'", [])?;
-                    Ok(())
-                }).unwrap();
+                fixture
+                    .db
+                    .with(|conn| {
+                        conn.execute("UPDATE agent_profiles SET tools_json='[]' WHERE id='personal'", [])?;
+                        Ok(())
+                    })
+                    .unwrap();
             }
             fixture.run().await;
             let answer = fixture.db.with(|conn| messages::get(conn, "prime-answer")).unwrap().unwrap();
@@ -89,12 +93,18 @@ async fn prime_prompt_and_schema_match_python_and_child_authority() {
             let requests = fixture.server.received_requests().await.unwrap();
             assert_eq!(requests.len(), 1);
             let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
-            let offered_python = body["tools"].as_array().is_some_and(|tools| tools.iter()
-                .any(|tool| tool["function"]["name"] == pa_types::ai::PYTHON_TOOL_NAME));
+            let offered_python = body["tools"].as_array().is_some_and(|tools| {
+                tools.iter().any(|tool| tool["function"]["name"] == pa_types::ai::PYTHON_TOOL_NAME)
+            });
             assert_eq!(offered_python, python_allowed);
-            let prompt = body["messages"].as_array().unwrap().iter()
+            let prompt = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
                 .filter(|message| message["role"] == "system")
-                .map(|message| message["content"].to_string()).collect::<Vec<_>>().join("\n");
+                .map(|message| message["content"].to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
             assert_eq!(prompt.contains("Subagent spawning is available"), python_allowed && subagents);
             assert!(!prompt.contains("waits at most 1 second"));
             assert!(!prompt.contains("completions wake you"));

@@ -161,17 +161,19 @@ pub async fn create_conversation(
     let current = settings.get();
     let provider = provider.map(|p| p.as_str().to_string());
     let id = uuid::Uuid::new_v4().to_string();
-    let conv = db.call(move |c| {
-        let (provider, model) = agent_profiles::new_conversation_model(
-            c,
-            AgentProfileId::Personal,
-            provider.as_deref(),
-            model.as_deref(),
-            current.default_provider.as_deref(),
-            current.default_model.as_deref(),
-        )?;
-        conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)
-    }).await?;
+    let conv = db
+        .call(move |c| {
+            let (provider, model) = agent_profiles::new_conversation_model(
+                c,
+                AgentProfileId::Personal,
+                provider.as_deref(),
+                model.as_deref(),
+                current.default_provider.as_deref(),
+                current.default_model.as_deref(),
+            )?;
+            conversations::create(c, &id, provider.as_deref(), model.as_deref(), None)
+        })
+        .await?;
     crate::shared_state::SharedStateChanged::history(&app, &conv.id, false);
     let id = conv.id.clone();
     let main = caller.label() == crate::windows::companion::MAIN;
@@ -388,6 +390,12 @@ pub async fn clear_workspace(
 pub fn list_tools(runtime: State<'_, AgentRuntime>) -> Vec<ToolInfo> {
     let mut tools = runtime.tools().infos();
     tools.extend(crate::agent::tools::automation::catalog());
+    // Computer-use driver tools, so profiles with explicit grant lists can include them.
+    tools.extend(crate::automation::drivers::catalog::all().into_iter().map(|t| ToolInfo {
+        name: t.name.into(),
+        description: t.description.into(),
+        permission: t.permission,
+    }));
     tools.extend(runtime.integration_tools().into_iter().filter(|t| t.available()).map(|t| ToolInfo {
         name: t.name().into(),
         description: t.description().into(),

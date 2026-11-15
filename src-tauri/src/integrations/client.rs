@@ -309,7 +309,9 @@ impl Registry {
         let _guard = self.control.lock().unwrap();
         let c = get(db, id)?;
         if !c.enabled || c.revision != revision || !owner_enabled(db, id)? {
-            return Err(AppError::Security("Connector or owning plugin revoked or changed. Prepare a new action.".into()));
+            return Err(AppError::Security(
+                "Connector or owning plugin revoked or changed. Prepare a new action.".into(),
+            ));
         }
         validate(&c)?;
         let token = cancel.child_token();

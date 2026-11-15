@@ -4,7 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/tauri", () => ({
-  api: { updateSettings: update, getSettings: vi.fn() },
+  api: {
+    updateSettings: update,
+    getSettings: vi.fn(),
+    computerDrivers: vi.fn().mockResolvedValue([]),
+    computerDriverAction: vi.fn(),
+  },
   errorMessage: String,
 }));
 
@@ -85,6 +90,18 @@ it("turns delegation and web search on and off", async () => {
   expect(update).toHaveBeenLastCalledWith({ primeSubagents: false });
   await userEvent.click(screen.getByRole("switch", { name: "Allow web search" }));
   expect(update).toHaveBeenLastCalledWith({ webSearchEnabled: false });
+});
+
+it("keeps screenshots local by default and saves the computer-use limits", async () => {
+  render(<AgentSettings />);
+  const screenshots = screen.getByRole("switch", { name: "Send screenshots to the model" });
+  expect(screenshots).not.toBeChecked();
+  await userEvent.click(screenshots);
+  expect(update).toHaveBeenLastCalledWith({ computerUseScreenshots: true });
+  const steps = screen.getByRole("slider", { name: "Computer-use step budget" });
+  steps.focus();
+  fireEvent.keyDown(steps, { key: "ArrowRight" });
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({ computerUseSteps: 45 }));
 });
 
 it("puts a rejected change back and explains why", async () => {

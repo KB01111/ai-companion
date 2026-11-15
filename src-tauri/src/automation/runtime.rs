@@ -39,7 +39,8 @@ pub fn session_directory(profile: &Path) -> AppResult<PathBuf> {
     std::fs::create_dir(&directory)?;
     Ok(directory)
 }
-fn safe(path: &Path) -> AppResult<()> {
+/// Refuses symlinks and reparse points (junctions), so a verified path cannot be redirected.
+pub(crate) fn safe(path: &Path) -> AppResult<()> {
     let m = std::fs::symlink_metadata(path)?;
     #[cfg(windows)]
     {
@@ -53,7 +54,7 @@ fn safe(path: &Path) -> AppResult<()> {
     }
     Ok(())
 }
-fn digest(path: &Path, token: &CancellationToken) -> AppResult<String> {
+pub(crate) fn digest(path: &Path, token: &CancellationToken) -> AppResult<String> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = [0u8; 65536];

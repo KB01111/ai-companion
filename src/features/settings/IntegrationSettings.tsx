@@ -387,6 +387,14 @@ export function IntegrationSettings() {
                 paths; keep secrets out of arguments. This trusted program runs with your user
                 permissions.
               </p>
+              {/* Remounts when the path changes, so a different program needs a fresh confirmation. */}
+              <label key={transport.program} className="flex items-start gap-2 text-xs font-medium">
+                <input type="checkbox" required className="mt-0.5" />
+                <span>
+                  I trust this program. It is not sandboxed: it can read and change anything my
+                  Windows account can, whenever the connector is enabled.
+                </span>
+              </label>
             </>
           )}
           {!config.oauth && (

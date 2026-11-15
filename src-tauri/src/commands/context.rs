@@ -111,6 +111,7 @@ async fn edit_context_owned(
     tools.push("propose_memory".into());
     tools.extend(crate::agent::tools::automation::NAMES.map(str::to_string));
     tools.extend(runtime.integration_tools().iter().map(|t| t.name().to_string()));
+    tools.extend(crate::automation::drivers::catalog::all().into_iter().map(|t| t.name.to_string()));
     tools.extend(["generate_image", "edit_image", "run_python_analysis"].map(str::to_string));
     tools.push("python_repl".into());
     tools.extend(

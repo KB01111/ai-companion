@@ -16,6 +16,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 pub mod browser;
+pub mod drivers;
 pub mod native;
 #[cfg(test)]
 #[path = "tests.rs"]
