@@ -188,7 +188,23 @@ fn names_helios(text: &str) -> bool {
 /// Rebuilds the arguments from the allowlist, applies our fixed values and refuses targets that
 /// are off limits. Returns a short reason on refusal.
 pub fn prepare(def: &ToolDef, args: &Value) -> Result<Value, String> {
-    let Some(given) = args.as_object() else { return Err("Arguments must be an object.".into()) };
+    let mut out = allowlisted(def, args)?;
+    refuse_helios(&out)?;
+    match def.name {
+        "desktop_launch" | "cua_launch_app" => refuse_unsafe_launch(&out)?,
+        "browser_open" => refuse_unsafe_url(&out)?,
+        "desktop_press" => refuse_system_shortcut(&out)?,
+        _ => {}
+    }
+    for (key, value) in &def.fixed {
+        out.insert((*key).to_string(), value.clone());
+    }
+    Ok(Value::Object(out))
+}
+
+/// Keeps only declared arguments; unknown or missing required ones are refused.
+fn allowlisted(def: &ToolDef, args: &Value) -> Result<Map<String, Value>, String> {
+    let given = args.as_object().ok_or("Arguments must be an object.")?;
     if args.to_string().len() > 16 * 1024 {
         return Err("Arguments are too large.".into());
     }
@@ -197,47 +213,52 @@ pub fn prepare(def: &ToolDef, args: &Value) -> Result<Value, String> {
     }
     let mut out = Map::new();
     for (name, _, required) in &def.params {
-        match given.get(*name) {
-            Some(Value::Null) | None if *required => return Err(format!("Missing argument: {name}.")),
-            Some(Value::Null) | None => {}
+        match given.get(*name).filter(|v| !v.is_null()) {
             Some(value) => {
                 out.insert((*name).to_string(), value.clone());
             }
+            None if *required => return Err(format!("Missing argument: {name}.")),
+            None => {}
         }
     }
-    for key in ["app", "title", "name"] {
-        if out.get(key).and_then(Value::as_str).is_some_and(names_helios) {
-            return Err("Helios's own windows are off limits.".into());
-        }
+    Ok(out)
+}
+
+fn text<'a>(args: &'a Map<String, Value>, key: &str) -> &'a str {
+    args.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn refuse_helios(args: &Map<String, Value>) -> Result<(), String> {
+    if ["app", "title", "name"].iter().any(|key| names_helios(text(args, key))) {
+        return Err("Helios's own windows are off limits.".into());
     }
-    if matches!(def.name, "desktop_launch" | "cua_launch_app") {
-        let app = out.get("app").or_else(|| out.get("name")).and_then(Value::as_str).unwrap_or_default();
-        let base = normal(app.rsplit(['\\', '/']).next().unwrap_or(app));
-        if app.contains(['\\', '/', ':']) || BLOCKED_LAUNCH.contains(&base.as_str()) {
-            return Err("Only installed apps can be started by name; shells and script hosts are blocked.".into());
-        }
+    Ok(())
+}
+
+fn refuse_unsafe_launch(args: &Map<String, Value>) -> Result<(), String> {
+    let app = if args.contains_key("app") { text(args, "app") } else { text(args, "name") };
+    let base = normal(app.rsplit(['\\', '/']).next().unwrap_or(app));
+    if app.contains(['\\', '/', ':']) || BLOCKED_LAUNCH.contains(&base.as_str()) {
+        return Err("Only installed apps can be started by name; shells and script hosts are blocked.".into());
     }
-    if def.name == "browser_open" {
-        let url = out.get("url").and_then(Value::as_str).unwrap_or_default();
-        let ok = url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
-        if !ok {
-            return Err("Only http and https pages can be opened.".into());
-        }
+    Ok(())
+}
+
+fn refuse_unsafe_url(args: &Map<String, Value>) -> Result<(), String> {
+    if !url::Url::parse(text(args, "url")).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) {
+        return Err("Only http and https pages can be opened.".into());
     }
-    if def.name == "desktop_press" {
-        let combo = out.get("combo").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
-        if combo.contains("win")
-            || combo.contains("meta")
-            || combo.contains("super")
-            || combo.contains("delete") && combo.contains("alt")
-        {
-            return Err("System shortcuts are blocked.".into());
-        }
+    Ok(())
+}
+
+fn refuse_system_shortcut(args: &Map<String, Value>) -> Result<(), String> {
+    let combo = text(args, "combo").to_ascii_lowercase();
+    let system = ["win", "meta", "super"].iter().any(|key| combo.contains(key))
+        || (combo.contains("delete") && combo.contains("alt"));
+    if system {
+        return Err("System shortcuts are blocked.".into());
     }
-    for (key, value) in &def.fixed {
-        out.insert((*key).to_string(), value.clone());
-    }
-    Ok(Value::Object(out))
+    Ok(())
 }
 
 #[cfg(test)]

@@ -113,6 +113,21 @@ pub(super) struct ToolOutput {
     pub(super) images: Vec<crate::agent::tools::model_images::ModelImage>,
 }
 
+/// What a dispatch hands back: the plain value, or the value with its model-only images.
+pub(super) trait NativeResult: Send + 'static {
+    fn from_output(output: ToolOutput) -> Self;
+}
+impl NativeResult for Value {
+    fn from_output(output: ToolOutput) -> Self {
+        output.value
+    }
+}
+impl NativeResult for ToolOutput {
+    fn from_output(output: ToolOutput) -> Self {
+        output
+    }
+}
+
 impl RunShared {
     /// Dispatch owns the guard and task before its receiving future can be dropped.
     pub(super) fn start_native_tool(
@@ -122,7 +137,7 @@ impl RunShared {
         name: String,
         args: Value,
     ) -> oneshot::Receiver<Result<Value, BrokerError>> {
-        self.dispatch_native_tool(call_id, tool, name, args, |output| output.value)
+        self.dispatch_native_tool(call_id, tool, name, args)
     }
 
     /// Like `start_native_tool`, but keeps the model-only images a tool returned.
@@ -134,16 +149,15 @@ impl RunShared {
         name: String,
         args: Value,
     ) -> oneshot::Receiver<Result<ToolOutput, BrokerError>> {
-        self.dispatch_native_tool(call_id, tool, name, args, |output| output)
+        self.dispatch_native_tool(call_id, tool, name, args)
     }
 
-    fn dispatch_native_tool<T: Send + 'static>(
+    fn dispatch_native_tool<T: NativeResult>(
         self: &Arc<Self>,
         call_id: String,
         tool: Arc<dyn Tool>,
         name: String,
         args: Value,
-        finish: fn(ToolOutput) -> T,
     ) -> oneshot::Receiver<Result<T, BrokerError>> {
         let (tx, rx) = oneshot::channel();
         if self.token.is_cancelled() {
@@ -170,7 +184,7 @@ impl RunShared {
         work.push(tokio::spawn(async move {
             let _active = active;
             let outcome = shared.run_tool(&call_id, tool, &name, args).await;
-            let _ = tx.send(outcome.map(finish));
+            let _ = tx.send(outcome.map(T::from_output));
         }));
         rx
     }
