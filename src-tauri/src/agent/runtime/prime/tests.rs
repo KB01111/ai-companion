@@ -69,6 +69,62 @@ async fn prime_never_offers_legacy_execution_backends_even_when_globally_availab
 }
 
 #[tokio::test]
+async fn prime_prompt_and_schema_match_python_and_child_authority() {
+    for python_allowed in [false, true] {
+        for subagents in [false, true] {
+            let fixture = ChatFixture::with_config(RuntimeConfig {
+                subagents,
+                guard: GuardConfig::disabled(),
+                ..Default::default()
+            })
+            .await;
+            if !python_allowed {
+                fixture
+                    .db
+                    .with(|conn| {
+                        conn.execute("UPDATE agent_profiles SET tools_json='[]' WHERE id='personal'", [])?;
+                        Ok(())
+                    })
+                    .unwrap();
+            }
+            fixture.run().await;
+            let answer = fixture.db.with(|conn| messages::get(conn, "prime-answer")).unwrap().unwrap();
+            assert_eq!(answer.status, MessageStatus::Complete, "{:?}", answer.error);
+            let requests = fixture.server.received_requests().await.unwrap();
+            assert_eq!(requests.len(), 1);
+            let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+            let offered_python = body["tools"].as_array().is_some_and(|tools| {
+                tools.iter().any(|tool| tool["function"]["name"] == pa_types::ai::PYTHON_TOOL_NAME)
+            });
+            assert_eq!(offered_python, python_allowed);
+            let prompt = body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|message| message["role"] == "system")
+                .map(|message| message["content"].to_string())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(prompt.contains("Subagent spawning is available"), python_allowed && subagents);
+            assert!(!prompt.contains("waits at most 1 second"));
+            assert!(!prompt.contains("completions wake you"));
+            assert!(!prompt.contains("completion notices collect the results"));
+            if python_allowed {
+                assert!(prompt.contains("No background shell completion notices are wired"));
+                assert!(prompt.contains("waits for completion, subject to the cell timeout"));
+            } else {
+                assert!(prompt.contains("This session has no Python REPL"));
+                assert!(!prompt.contains("The prime-agent harness has one tool"));
+                assert!(!prompt.contains("Pre-installed Python packages"));
+                assert!(!prompt.contains("empty Python namespace"));
+                assert!(!prompt.contains("Install additional packages"));
+                assert!(body["tools"].as_array().is_none_or(Vec::is_empty));
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn prime_uses_owned_semantic_memory_and_records_only_canonical_profile_revisions() {
     use crate::vector::{
         types::{Distance, EmbeddingConfig, UpsertRequest, VectorConfig},

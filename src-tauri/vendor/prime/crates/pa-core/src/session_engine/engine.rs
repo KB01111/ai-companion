@@ -27,6 +27,8 @@ const MCP_SETTLE_PER_SERVER_TIMEOUT_MS: u64 = 10_000;
 #[derive(Default)]
 pub struct SessionEngineConfig {
     pub python_tool_host: Option<Arc<dyn crate::tools::ipython::PythonToolHost>>,
+    /// `Some(false)` excludes Python, including host-supplied definitions. Defaults to enabled.
+    pub python_tool_enabled: Option<bool>,
     pub kernel_system_authority: Option<Arc<dyn crate::kernel::process::KernelSystemAuthority>>,
     pub kernel_launcher: Option<Arc<dyn crate::kernel::process::KernelProcessLauncher>>,
     pub kernel_host_request_authorizer:
@@ -587,6 +589,7 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
     // unbounded by design (#3523), so their cells are never interrupted.
     let cell_timeout_ms =
         super::runtime_wiring::arm_cell_timeout_ms(config.daemonless && !cfg!(feature = "embedded-host"), python_cell_timeout_ms);
+    let bash_completion_notices = handlers.get(crate::kernel::shared::BASH_COMPLETED_REQUEST_TYPE).is_some();
     let provisioner = super::runtime_wiring::kernel_provisioner(
         config.kernel_launcher.clone(),
         config.kernel_host_request_authorizer.clone(),
@@ -606,8 +609,13 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
         on_unavailable_skills,
         on_bootstrap_result,
     );
+    let can_spawn = config.allow_recursion != Some(false)
+        && (config.rlm_subagent_host.is_some()
+            || config.extra_host_handlers.as_ref().is_some_and(|handlers| handlers.get("rlm.run").is_some()));
     let mut tools = config.tools.clone();
-    if !tools.iter().any(|tool| tool.name() == PYTHON_TOOL_NAME) {
+    if config.python_tool_enabled == Some(false) {
+        tools.retain(|tool| tool.name() != PYTHON_TOOL_NAME);
+    } else if !tools.iter().any(|tool| tool.name() == PYTHON_TOOL_NAME) {
         let definition = crate::tools::ipython::create_ipython_tool_definition(
             &cwd.to_string_lossy(),
             super::runtime_wiring::ipython_tool_options(
@@ -697,7 +705,8 @@ pub async fn create_session(mut config: SessionEngineConfig) -> anyhow::Result<S
             rlm_depth: config.rlm_depth,
             factory_child: config.factory_child,
             daemonless: config.daemonless,
-            can_spawn: config.rlm_subagent_host.is_some(),
+            can_spawn,
+            bash_completion_notices,
             generic_mcp_servers,
             append_system_prompt: Some(resources.append_system_prompt.join("\n\n")),
             ..Default::default()

@@ -718,6 +718,37 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn owned_child_prompt_returns_final_answers_without_unwired_messaging() {
+        let (_assets, scratch, scoped, _origin) = fixture();
+        let child_dir = scratch.path().join("child");
+        std::fs::create_dir(&child_dir).unwrap();
+        let session = SessionManager::in_memory(scoped.host.context.cwd());
+        let context = scoped.host.context.child_session(session.get_session_id().into(), &child_dir).unwrap();
+        let provider = scoped.host.provider.for_child(context.clone()).unwrap();
+        let child = Host {
+            family: scoped.host.family.clone(),
+            context: context.clone(),
+            provider: provider.clone(),
+            child_id: Some("child".into()),
+            depth: 1,
+        };
+        let mut policy = child.family.policy.clone();
+        policy.provider = provider;
+        policy.namespace = Some("child".into());
+        policy.children = Some(child);
+        let owned = OwnedSession::create(policy, context, session, None).await.unwrap();
+        let prompt = &owned.engine.system_prompt;
+        assert!(owned.engine.skills.is_empty());
+        assert!(prompt.contains("Recursive agent depth: 1 (not root)"));
+        assert!(prompt.contains("Complete your task with a final answer."));
+        assert!(prompt.contains("Your parent retrieves that final answer using `rlm.collect`"));
+        assert!(!prompt.contains("agent_message"));
+        assert!(!prompt.contains("agent_observe"));
+        assert!(!prompt.contains("reply explicitly"));
+        owned.close().await;
+    }
+
+    #[tokio::test]
     async fn family_limits_depth_concurrency_and_model_grants_before_startup() {
         let (_assets, _scratch, mut scoped, _origin) = fixture();
         let first = scoped.host.family.slots.clone().try_acquire_owned().unwrap();

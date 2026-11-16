@@ -447,11 +447,15 @@ fn required_surface_tokens() -> BTreeSet<String> {
     required
 }
 
-/// Surface tokens documented in the core layer: bullet entries whose first
-/// backtick token is a lowercase module path.
+/// Surface tokens in a prompt with every bundled skill enabled, including
+/// capability-gated communication guidance.
 fn documented_surface_tokens() -> BTreeSet<String> {
     let mut documented = BTreeSet::new();
-    for line in CORE_LAYER.lines() {
+    let prompt = system_prompt_breakdown(&BuildSystemPromptOptions {
+        skills: sorted_bundled_skills(),
+        ..Default::default()
+    });
+    for line in prompt.assembled.lines() {
         let Some(rest) = line.trim_start().strip_prefix("- `") else {
             continue;
         };
@@ -475,7 +479,7 @@ fn documented_surface_tokens() -> BTreeSet<String> {
 }
 
 #[test]
-fn core_layer_documents_the_real_tool_surface() {
+fn prompt_documents_the_real_tool_surface() {
     let documented = documented_surface_tokens();
     let allowed = allowed_surface_tokens();
     let required = required_surface_tokens();
@@ -565,8 +569,7 @@ fn bundled_skills_match_the_ts_packaged_set() {
     );
 }
 
-/// The bounded-await contract renders wherever the Python REPL does: every session kind, daemon
-/// or daemonless, registers the bash completion notice the degrade relies on.
+/// Bounded await requires a wired completion notice, with or without a daemon.
 #[test]
 fn bounded_await_contract_renders_in_daemon_and_daemonless_sessions() {
     let mut options = BuildSystemPromptOptions {
@@ -574,6 +577,7 @@ fn bounded_await_contract_renders_in_daemon_and_daemonless_sessions() {
         messages_path: Some("/log.jsonl".to_string()),
         skills: sorted_bundled_skills(),
         selected_tools: Some(vec!["python_repl"]),
+        bash_completion_notices: true,
         ..Default::default()
     };
     for daemonless in [false, true] {
@@ -631,19 +635,9 @@ fn generic_mcp_skill_renders_in_the_prompt_inventory() {
 
 // Async turn discipline
 
-/// Since #3580 every session kind wakes on bash completion: daemonless runs
-/// get a queued `[bash-done]` turn, so the static usage layer must not carry
-/// the pre-#3580 rule to await commands before ending the turn — the
-/// no-polling rule right below it already ends turns on the done
-/// notification, and an unscoped await rule would contradict that wake.
 #[test]
-fn usage_layer_ends_turns_on_the_done_notification_not_an_await_rule() {
-    assert!(
-        !USAGE_LAYER.contains("await commands before ending the turn"),
-        "every session kind has completion notifications: the await-before-turn-end rule is stale"
-    );
-    assert!(
-        USAGE_LAYER.contains("end the turn and collect the result on the done notification"),
-        "the no-polling rule keeps the collect-on-notice turn-end contract"
-    );
+fn usage_layer_defers_shell_waiting_to_the_wired_completion_contract() {
+    assert!(USAGE_LAYER.contains("follow this session's shell completion contract"));
+    assert!(!USAGE_LAYER.contains("end the turn and collect the result on the done notification"));
+    assert!(!USAGE_LAYER.contains("await commands before ending the turn"));
 }

@@ -32,6 +32,7 @@ async fn scripted_engine(
         host_provider: None,
         kernel_system_authority: None,
         python_tool_host: None,
+        python_tool_enabled: None,
         #[cfg(feature = "embedded-host")]
         host_resources: None,
         on_late_sent_agent_message: None,
