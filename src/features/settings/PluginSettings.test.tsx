@@ -84,7 +84,11 @@ it("installs a plugin with one click, from the exact commit and report that were
   render(<PluginSettings />);
   await browse();
   await screen.findByText(/Pinned to commit 0123456789ab/);
-  expect(native.preview).toHaveBeenCalledWith({ url: "https://github.com/o/r", reference: null, plugin: null });
+  expect(native.preview).toHaveBeenCalledWith({
+    url: "https://github.com/o/r",
+    reference: null,
+    plugin: null,
+  });
   expect(screen.getByText("1 plugin ready to install · 1 not importable"));
   expect(native.action).not.toHaveBeenCalled();
 
@@ -169,7 +173,11 @@ it("pins a marketplace to a branch, tag or commit on request", async () => {
   fireEvent.change(screen.getByLabelText("Branch, tag or commit"), { target: { value: "v2" } });
   await browse();
   await waitFor(() =>
-    expect(native.preview).toHaveBeenCalledWith({ url: "https://github.com/o/r", reference: "v2", plugin: null }),
+    expect(native.preview).toHaveBeenCalledWith({
+      url: "https://github.com/o/r",
+      reference: "v2",
+      plugin: null,
+    }),
   );
 });
 
@@ -238,13 +246,18 @@ it("reviews a later external entry at the displayed marketplace SHA, then instal
     components: [{ kind: "command", name: "review", status: "installs", detail: "Prompt text" }],
     warnings: [],
   };
-  native.preview.mockResolvedValueOnce({
-    ...marketplace,
-    plugins: [marketplace.plugins[0], ...Array.from({ length: 21 }, (_, i) => ({
-      ...pending,
-      name: i === 20 ? "late-entry" : `entry-${i}`,
-    }))],
-  }).mockResolvedValueOnce({ ...marketplace, plugins: [reviewed] });
+  native.preview
+    .mockResolvedValueOnce({
+      ...marketplace,
+      plugins: [
+        marketplace.plugins[0],
+        ...Array.from({ length: 21 }, (_, i) => ({
+          ...pending,
+          name: i === 20 ? "late-entry" : `entry-${i}`,
+        })),
+      ],
+    })
+    .mockResolvedValueOnce({ ...marketplace, plugins: [reviewed] });
   render(<PluginSettings />);
   await browse();
   await screen.findByText("helper");
@@ -260,16 +273,18 @@ it("reviews a later external entry at the displayed marketplace SHA, then instal
   expect(screen.getByRole("button", { name: "Review source for entry-0" })).toBeInTheDocument();
   expect(native.action).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Install late-entry" }));
-  await waitFor(() => expect(native.action).toHaveBeenCalledWith({
-    type: "install",
-    request: {
-      url: marketplace.url,
-      sha,
-      plugin: "late-entry",
-      reportHash: reviewed.reportHash,
-      enableTools: false,
-    },
-  }));
+  await waitFor(() =>
+    expect(native.action).toHaveBeenCalledWith({
+      type: "install",
+      request: {
+        url: marketplace.url,
+        sha,
+        plugin: "late-entry",
+        reportHash: reviewed.reportHash,
+        enableTools: false,
+      },
+    }),
+  );
 });
 
 it("refreshes the authoritative disabled state and notifies the composer even when cleanup reports an error", async () => {
@@ -280,7 +295,9 @@ it("refreshes the authoritative disabled state and notifies the composer even wh
   render(<PluginSettings />);
   fireEvent.click(await screen.findByRole("switch", { name: "helper enabled" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("credential cleanup failed");
-  await waitFor(() => expect(screen.getByRole("switch", { name: "helper enabled" })).not.toBeChecked());
+  await waitFor(() =>
+    expect(screen.getByRole("switch", { name: "helper enabled" })).not.toBeChecked(),
+  );
   expect(screen.getByText("All off")).toBeInTheDocument();
   expect(changed).toHaveBeenCalledTimes(1);
   expect(native.state).toHaveBeenCalledTimes(2);
@@ -297,7 +314,9 @@ it("refreshes after install errors too, since a write may already have happened"
   await browse();
   fireEvent.click(await screen.findByRole("button", { name: "Install helper" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Install cleanup failed");
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Install helper" })).not.toBeInTheDocument());
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Install helper" })).not.toBeInTheDocument(),
+  );
   expect(changed).toHaveBeenCalledTimes(1);
   expect(native.state).toHaveBeenCalledTimes(2);
   window.removeEventListener("helios:plugins-changed", changed);
@@ -309,15 +328,19 @@ it("refuses to merge a source review from a different marketplace revision", asy
     name: "pending-entry",
     reportHash: "github-pending-v1",
   };
-  native.preview.mockResolvedValueOnce({ ...marketplace, plugins: [pending] }).mockResolvedValueOnce({
-    ...marketplace,
-    commitSha: "c".repeat(40),
-    plugins: [{ ...pending, installable: true, reportHash: "unreviewed" }],
-  });
+  native.preview
+    .mockResolvedValueOnce({ ...marketplace, plugins: [pending] })
+    .mockResolvedValueOnce({
+      ...marketplace,
+      commitSha: "c".repeat(40),
+      plugins: [{ ...pending, installable: true, reportHash: "unreviewed" }],
+    });
   render(<PluginSettings />);
   await browse();
   fireEvent.click(await screen.findByRole("button", { name: "Review source for pending-entry" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("did not match the displayed marketplace commit");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "did not match the displayed marketplace commit",
+  );
   expect(screen.queryByRole("button", { name: "Install pending-entry" })).not.toBeInTheDocument();
   expect(native.action).not.toHaveBeenCalled();
 });
@@ -332,7 +355,9 @@ it("refreshes authoritative state after uninstall errors without hiding the erro
   fireEvent.click(screen.getByRole("button", { name: "Uninstall helper…" }));
   fireEvent.click(screen.getByRole("button", { name: "Uninstall helper" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Uninstall cleanup failed");
-  await waitFor(() => expect(screen.queryByRole("switch", { name: "helper enabled" })).not.toBeInTheDocument());
+  await waitFor(() =>
+    expect(screen.queryByRole("switch", { name: "helper enabled" })).not.toBeInTheDocument(),
+  );
   expect(changed).toHaveBeenCalledTimes(1);
   expect(native.state).toHaveBeenCalledTimes(2);
   window.removeEventListener("helios:plugins-changed", changed);

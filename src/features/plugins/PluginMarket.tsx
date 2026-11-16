@@ -269,9 +269,9 @@ function Shelf({
         </Button>
       </div>
       <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
-        Pinned to commit {preview.commitSha.slice(0, 12)}. External source review uses this marketplace
-        commit. Install fetches the marketplace and any reviewed source at their exact commits,
-        and stops if anything differs from the report.
+        Pinned to commit {preview.commitSha.slice(0, 12)}. External source review uses this
+        marketplace commit. Install fetches the marketplace and any reviewed source at their exact
+        commits, and stops if anything differs from the report.
       </p>
 
       {preview.plugins.length > 0 && (
@@ -397,7 +397,11 @@ function Shelf({
                       label={`What ${plugin.name} installs`}
                       onToggle={() => setExpanded(open ? null : plugin.name)}
                     >
-                      {plugin.installable ? "What installs" : needsReview(plugin) ? "Source review" : "Why not"}
+                      {plugin.installable
+                        ? "What installs"
+                        : needsReview(plugin)
+                          ? "Source review"
+                          : "Why not"}
                     </Disclosure>
                   </div>
                   {open && (

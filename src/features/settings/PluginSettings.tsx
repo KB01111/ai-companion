@@ -94,7 +94,9 @@ export function PluginSettings() {
         current && current.url === market.url && current.commitSha === market.commitSha
           ? {
               ...current,
-              plugins: current.plugins.map((entry) => entry.name === plugin.name ? reviewed : entry),
+              plugins: current.plugins.map((entry) =>
+                entry.name === plugin.name ? reviewed : entry,
+              ),
             }
           : current,
       );
