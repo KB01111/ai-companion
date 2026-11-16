@@ -4,12 +4,13 @@ import { useSettings } from "@/features/settings/settings-store";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 import { cn } from "@/lib/utils";
 
-import { useAgentVisual } from "./agent-state";
+import { useAgentActivity, useAgentVisual } from "./agent-state";
 import { GraphicsController } from "./controller";
 import { useForcedColors, useIdle, usePrefersReducedMotion, useResolvedTheme } from "./hooks";
-import { useAuroraPalette } from "./palette";
+import { useAuroraPalette, useBackgroundLook } from "./palette";
 import { PerfOverlay } from "./PerfOverlay";
 import { rendererConfig } from "./performance/profile";
+import type { VisualActivity } from "./protocol";
 import { graphicsStatusStore, useGraphicsMode, type GraphicsStatus } from "./status";
 
 /** No input for this long (while the agent is idle) drops the background to a low frame rate. */
@@ -19,12 +20,44 @@ const patchStatus = (patch: Partial<GraphicsStatus>) =>
   graphicsStatusStore.update((s) => ({ ...s, ...patch }));
 
 /**
+ * Bubbles for the CSS backdrop: position across the window (%), diameter (px), rise time and
+ * start offset (s). Fixed rather than random so the layout is the same on every start.
+ */
+const CSS_BUBBLES: readonly (readonly [x: number, size: number, rise: number, delay: number])[] = [
+  [6, 14, 26, 0],
+  [14, 42, 38, 9],
+  [22, 8, 21, 4],
+  [31, 22, 30, 15],
+  [38, 64, 46, 2],
+  [47, 10, 24, 18],
+  [55, 28, 33, 7],
+  [63, 12, 22, 12],
+  [70, 52, 42, 20],
+  [78, 16, 28, 3],
+  [85, 34, 36, 11],
+  [92, 9, 20, 6],
+  [27, 18, 27, 22],
+  [66, 24, 31, 26],
+];
+
+/**
  * A lightweight, GPU-free background. Shown when WebGPU is unavailable or has failed, and as the
  * quiet static backdrop when effects are switched off, so the window looks finished either way.
  */
-function CssBackdrop({ animated }: { animated: boolean }) {
+function CssBackdrop({
+  animated,
+  activity = "none",
+}: {
+  animated: boolean;
+  activity?: VisualActivity;
+}) {
   return (
-    <div aria-hidden className="absolute inset-0 overflow-hidden opacity-70">
+    <div
+      aria-hidden
+      data-animated={animated || undefined}
+      data-activity={activity}
+      className="css-backdrop absolute inset-0 overflow-hidden"
+    >
       <div
         className={cn(
           "absolute -top-1/3 -left-1/4 h-[90%] w-[85%] rounded-full blur-3xl",
@@ -45,6 +78,22 @@ function CssBackdrop({ animated }: { animated: boolean }) {
             "radial-gradient(closest-side, color-mix(in oklch, var(--aurora-2) 38%, transparent), transparent)",
         }}
       />
+      {CSS_BUBBLES.map(([x, size, rise, delay]) => (
+        <span
+          key={`${x}-${size}`}
+          className="css-bubble"
+          style={
+            {
+              "--x": `${x}%`,
+              "--size": `${size}px`,
+              "--rise": `${rise}s`,
+              "--delay": `-${delay}s`,
+              "--lift": `-${Math.round((delay / 26) * 95)}vh`,
+            } as React.CSSProperties
+          }
+        />
+      ))}
+      <span className="css-sonar" />
     </div>
   );
 }
@@ -64,6 +113,8 @@ export function AuroraBackground() {
   const settings = useSettings();
   const visible = useWindowVisible();
   const visual = useAgentVisual();
+  const activity = useAgentActivity();
+  const look = useBackgroundLook();
   const mode = useGraphicsMode();
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
@@ -83,6 +134,7 @@ export function AuroraBackground() {
         reducedMotion,
         light: theme === "light",
         palette,
+        look,
       }),
     [
       settings.graphicsProfile,
@@ -92,14 +144,15 @@ export function AuroraBackground() {
       reducedMotion,
       theme,
       palette,
+      look,
     ],
   );
 
   // Latest values for the (re)start effect without making it depend on them.
-  const latest = useRef({ config, visual, visible });
+  const latest = useRef({ config, visual, activity, visible });
   // Written before the start effect below runs (layout effects precede passive ones).
   useLayoutEffect(() => {
-    latest.current = { config, visual, visible };
+    latest.current = { config, visual, activity, visible };
   });
 
   useEffect(() => {
@@ -108,11 +161,12 @@ export function AuroraBackground() {
       patchStatus({ mode: "off", fps: 0, frameMs: 0, quality: 0, failure: undefined });
       return;
     }
-    const { config: initial, visual: state, visible: shown } = latest.current;
+    const { config: initial, visual: state, activity: kind, visible: shown } = latest.current;
     const fxContainer = settings.uiEffects ? fxContainerRef.current : null;
     const controller = new GraphicsController(container, initial, patchStatus, fxContainer);
     controllerRef.current = controller;
     controller.setVisual(state);
+    controller.setActivity(kind);
     controller.setSuspended(!shown);
     void controller.start();
     return () => {
@@ -126,6 +180,7 @@ export function AuroraBackground() {
     patchStatus({ effectiveProfile: config.appliedProfile, targetFps: config.targetFps });
   }, [config]);
   useEffect(() => controllerRef.current?.setVisual(visual), [visual]);
+  useEffect(() => controllerRef.current?.setActivity(activity), [activity]);
   useEffect(() => controllerRef.current?.setSuspended(!visible), [visible]);
 
   const gpuActive = mode === "webgpu-worker" || mode === "webgpu-main";
@@ -137,7 +192,7 @@ export function AuroraBackground() {
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
       >
         {!forcedColors && !gpuActive && mode !== "off" && (
-          <CssBackdrop animated={!reducedMotion && visible} />
+          <CssBackdrop animated={!reducedMotion && visible} activity={activity} />
         )}
         {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}
         <PerfOverlay />

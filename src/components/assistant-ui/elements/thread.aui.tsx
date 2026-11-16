@@ -386,7 +386,7 @@ const ThreadScrollToBottom: FC = () => {
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
-        className="aui-thread-scroll-to-bottom group/scroll dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 disabled:invisible"
+        className="aui-thread-scroll-to-bottom group/scroll dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-full p-4 shadow-soft transition-[opacity,scale,background-color] duration-200 ease-(--ease-out) disabled:pointer-events-none disabled:scale-90 disabled:opacity-0 motion-reduce:transition-none"
       >
         <ArrowDownIcon className="transition-transform duration-200 ease-(--ease-spring) group-hover/scroll:translate-y-0.5 motion-reduce:transition-none" />
       </TooltipIconButton>
@@ -494,7 +494,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
         }}
-        className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) transition-[border-color] data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
+        className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
       >
         <ComposerAttachments />
         <ComposerPrimitive.Input
@@ -504,7 +504,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
               e.stopPropagation();
             }
           }}
-          placeholder="Send a message..."
+          placeholder="Message Helios…"
           className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={autoFocus}
@@ -593,10 +593,11 @@ const ComposerAction: FC = () => {
           <Button
             type="button"
             size="icon"
+            className="aui-composer-cancel size-7 rounded-full"
             aria-label="Stop responding"
             onClick={() => void run.stop()}
           >
-            <SquareIcon className="size-4" />
+            <SquareIcon className="size-3.5 fill-current" />
           </Button>
         )}
         <AuiIf condition={shouldShowComposerResume}>

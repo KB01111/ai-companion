@@ -30,6 +30,8 @@ pub enum Theme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
+    /// Near-black navy with drifting blue-white bubbles: the default since the Midnight theme.
+    Midnight,
     Aurora,
     Ember,
     Forest,
@@ -156,6 +158,9 @@ pub struct AppSettings {
     pub last_main_conversation_id: Option<String>,
     pub last_companion_conversation_id: Option<String>,
     pub main_geometry_migrated: bool,
+    /// Set once the Aurora-to-Midnight default switch has been applied, so a user who picks Aurora
+    /// again afterwards keeps it.
+    pub accent_default_migrated: bool,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub presentation: Presentation,
@@ -167,7 +172,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
-            accent: Accent::Aurora,
+            accent: Accent::Midnight,
             text_size: 0,
             sidebar_collapsed: false,
             graphics_enabled: true,
@@ -198,6 +203,7 @@ impl Default for AppSettings {
             last_main_conversation_id: None,
             last_companion_conversation_id: None,
             main_geometry_migrated: false,
+            accent_default_migrated: true,
             default_provider: None,
             default_model: None,
             presentation: Presentation::Panel,
@@ -410,6 +416,14 @@ pub fn load(conn: &rusqlite::Connection) -> AppResult<AppSettings> {
     if raw.get("lastMainConversationId").is_none() {
         settings.last_main_conversation_id = settings.last_conversation_id.clone();
     }
+    // Aurora was the default before Midnight. Settings saved before the switch move to the new
+    // default once; the flag is written with the next save, so choosing Aurora later sticks.
+    if raw.get("accentDefaultMigrated").is_none() {
+        if settings.accent == Accent::Aurora {
+            settings.accent = Accent::Midnight;
+        }
+        settings.accent_default_migrated = true;
+    }
     Ok(settings)
 }
 
@@ -595,7 +609,7 @@ mod tests {
         // Settings saved before these fields existed load with the defaults.
         db.with(|c| kv::set(c, KEY, &serde_json::json!({"theme":"light"}))).unwrap();
         let store = SettingsStore::load(db.clone()).unwrap();
-        assert_eq!(store.get().accent, Accent::Aurora);
+        assert_eq!(store.get().accent, Accent::Midnight);
         assert!(store.get().ui_effects);
         store
             .patch(SettingsPatch { accent: Some(Accent::Rose), ui_effects: Some(false), ..Default::default() })
@@ -607,6 +621,21 @@ mod tests {
         assert_eq!(serde_json::to_value(Accent::Graphite).unwrap(), "graphite");
         // An unknown accent in stored JSON is rejected rather than silently becoming another one.
         assert!(serde_json::from_str::<AppSettings>(r#"{"accent":"neon"}"#).is_err());
+    }
+
+    #[tokio::test]
+    async fn stored_aurora_moves_to_midnight_once_and_a_later_choice_sticks() {
+        let db = Db::open_in_memory().unwrap();
+        // Saved before Midnight existed: the old default moves to the new one.
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"accent":"aurora"}))).unwrap();
+        let store = SettingsStore::load(db.clone()).unwrap();
+        assert_eq!(store.get().accent, Accent::Midnight);
+        // Another preset chosen before the switch is left alone.
+        db.with(|c| kv::set(c, KEY, &serde_json::json!({"accent":"forest"}))).unwrap();
+        assert_eq!(db.with(|c| load(c)).unwrap().accent, Accent::Forest);
+        // Choosing Aurora after the switch survives a restart.
+        store.patch(SettingsPatch { accent: Some(Accent::Aurora), ..Default::default() }).await.unwrap();
+        assert_eq!(SettingsStore::load(db).unwrap().get().accent, Accent::Aurora);
     }
 
     #[tokio::test]

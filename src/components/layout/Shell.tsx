@@ -134,14 +134,14 @@ export function Shell() {
               ref={sidebar}
               data-sidebar-collapsed={sidebarCollapsed}
               className={cn(
-                "hidden shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none min-[960px]:block",
+                "workspace-sidebar-frame hidden shrink-0 overflow-hidden min-[960px]:block",
                 sidebarCollapsed ? "w-14" : "w-60",
               )}
             >
               <WorkspaceSidebar collapsed={sidebarCollapsed} onToggleCollapsed={toggleSidebar} />
             </div>
           )}
-          <div className="flex min-w-0 flex-1 flex-col bg-background/90">
+          <div className="flex min-w-0 flex-1 flex-col bg-(--veil-main)">
             <main
               data-selectable
               className={cn("min-h-0 flex-1", !companion && settingsOpen && "hidden")}

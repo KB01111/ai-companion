@@ -1,6 +1,12 @@
 import { GraphicsEngine } from "./engine/engine";
 import { fxRegistry, measureRegions } from "./fx-regions";
-import type { AgentVisualState, FromWorker, RendererConfig, ToWorker } from "./protocol";
+import type {
+  AgentVisualState,
+  FromWorker,
+  RendererConfig,
+  ToWorker,
+  VisualActivity,
+} from "./protocol";
 import type { GraphicsStatus } from "./status";
 
 type StatusPatch = Partial<GraphicsStatus>;
@@ -26,6 +32,7 @@ export class GraphicsController {
   private engine: GraphicsEngine | null = null;
   private config: RendererConfig;
   private visual: AgentVisualState = "idle";
+  private activity: VisualActivity = "none";
   private suspended = false;
   private destroyed = false;
   private resizeObserver: ResizeObserver | null = null;
@@ -66,6 +73,12 @@ export class GraphicsController {
   setVisual(state: AgentVisualState): void {
     this.visual = state;
     this.send({ t: "visual", state });
+  }
+
+  /** The running tool's kind, for tool-specific background effects ("none" when no tool runs). */
+  setActivity(activity: VisualActivity): void {
+    this.activity = activity;
+    this.send({ t: "activity", activity });
   }
 
   setConfig(config: RendererConfig): void {
@@ -203,6 +216,7 @@ export class GraphicsController {
   private onReady(mode: "webgpu-worker" | "webgpu-main", adapter: string): void {
     this.onStatus({ mode, adapter, failure: undefined });
     this.send({ t: "visual", state: this.visual });
+    this.send({ t: "activity", activity: this.activity });
     if (this.suspended) this.send({ t: "suspend" });
     this.resizeObserver = new ResizeObserver(() => {
       this.scheduleResize();
@@ -381,6 +395,9 @@ export class GraphicsController {
     switch (msg.t) {
       case "visual":
         engine.setVisual(msg.state);
+        break;
+      case "activity":
+        engine.setActivity(msg.activity);
         break;
       case "pointer":
         engine.setPointer(msg.pointer);

@@ -5,15 +5,16 @@ import type {
   Metrics,
   PointerState,
   RendererConfig,
+  VisualActivity,
 } from "../protocol";
-import { MAX_FX_REGIONS } from "../protocol";
+import { ACTIVITY_INDEX, MAX_FX_REGIONS } from "../protocol";
 
 import { FrameLoop } from "./frame-loop";
 import { FxRenderer, type FxDrawRegion } from "./fx-renderer";
 import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
-import { approach, StateSmoother } from "./state-params";
+import { approach, EffectSmoother, StateSmoother } from "./state-params";
 
 export interface EngineHost {
   metrics(metrics: Metrics): void;
@@ -55,6 +56,7 @@ export class GraphicsEngine {
   private config: RendererConfig | null = null;
   private size = { width: 1, height: 1 };
   private readonly smoother = new StateSmoother();
+  private readonly effect = new EffectSmoother();
   private readonly tuner = new QualityTuner();
   private readonly loop: FrameLoop;
   private suspended = false;
@@ -106,6 +108,17 @@ export class GraphicsEngine {
     if (this.isStatic()) {
       // No animation loop: jump straight to the new look and draw it once.
       this.smoother.step(10, false);
+      this.frame(0, false);
+    }
+  }
+
+  /** The running tool's kind: selects a tool-specific background effect, eased in and out. */
+  setActivity(activity: VisualActivity): void {
+    this.effect.set(ACTIVITY_INDEX[activity]);
+    if (this.isStatic()) {
+      // Reduced motion keeps the picture still, so no effect is drawn at all.
+      this.effect.set(0);
+      this.effect.step(0, false);
       this.frame(0, false);
     }
   }
@@ -263,6 +276,12 @@ export class GraphicsEngine {
     const moving = animate && !config.reducedMotion;
     const p = this.smoother.step(dt, moving);
     if (moving) this.time += dt;
+    // A still frame (reduced motion, a one-off redraw) shows no tool effect; an animated one eases.
+    if (moving) this.effect.step(dt, true);
+    else if (config.reducedMotion) {
+      this.effect.set(0);
+      this.effect.step(0, false);
+    }
     this.stepPointer(dt, moving);
     try {
       renderer.draw({
@@ -280,6 +299,11 @@ export class GraphicsEngine {
         palette: config.palette,
         pointer: this.pointer,
         time: this.time,
+        bubblePhase: this.smoother.bubblePhase,
+        bubbleLayers: this.tuner.current.bubbleLayers,
+        effect: this.effect.id,
+        effectAmount: this.effect.amount,
+        look: config.look,
       });
       this.drawFx(config, p, dt, moving);
     } catch (error) {

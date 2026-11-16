@@ -173,7 +173,9 @@ export const events = {
 
 /* Types */
 /**  The colour accent: it sets the hue of the interface and the colours of the aurora and effects. */
-export type Accent = "aurora" | "ember" | "forest" | "rose" | "graphite";
+export type Accent = 
+/**  Near-black navy with drifting blue-white bubbles: the default since the Midnight theme. */
+"midnight" | "aurora" | "ember" | "forest" | "rose" | "graphite";
 
 export type AccountProxyAction = 
 /**  Download (once), configure and start. Replaces any Accounts key and address saved before. */
@@ -350,6 +352,11 @@ export type AppSettings = {
 	lastMainConversationId?: string | null,
 	lastCompanionConversationId?: string | null,
 	mainGeometryMigrated?: boolean,
+	/**
+	 *  Set once the Aurora-to-Midnight default switch has been applied, so a user who picks Aurora
+	 *  again afterwards keeps it.
+	 */
+	accentDefaultMigrated?: boolean,
 	defaultProvider?: string | null,
 	defaultModel?: string | null,
 	presentation?: Presentation,

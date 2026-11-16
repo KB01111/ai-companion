@@ -3,7 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CUSTOM } from "@/copilot/ag-ui";
 
-import { agentVisualStore, applyVisualEvent, setAgentVisual, visualFor } from "./agent-state";
+import {
+  activityForTool,
+  agentActivityStore,
+  agentVisualStore,
+  applyVisualEvent,
+  setAgentVisual,
+  visualFor,
+} from "./agent-state";
 
 const ev = (e: object) => e as unknown as BaseEvent;
 const custom = (name: string, value: unknown = {}) => ev({ type: "CUSTOM", name, value });
@@ -71,5 +78,65 @@ describe("applyVisualEvent", () => {
     setAgentVisual("streaming");
     applyVisualEvent(ev({ type: "TEXT_MESSAGE_END" }));
     expect(agentVisualStore.get()).toBe("streaming");
+  });
+});
+
+describe("tool activity (the background effect follows the running tool)", () => {
+  const start = (id: string, name: string) =>
+    applyVisualEvent(ev({ type: "TOOL_CALL_START", toolCallId: id, toolCallName: name }));
+  const result = (id: string) =>
+    applyVisualEvent(ev({ type: "TOOL_CALL_RESULT", toolCallId: id, content: "" }));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setAgentVisual("idle");
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("maps tool kinds to effects, and gives unrecognised tools none", () => {
+    expect(activityForTool("tavily_search")).toBe("web");
+    expect(activityForTool("tavily_extract")).toBe("web");
+    expect(activityForTool("read_text_file")).toBe("scan");
+    expect(activityForTool("list_directory")).toBe("scan");
+    expect(activityForTool("search_knowledge_base")).toBe("scan");
+    expect(activityForTool("run_sandboxed_command")).toBe("compute");
+    expect(activityForTool("run_python_analysis")).toBe("compute");
+    expect(activityForTool("generate_image")).toBe("image");
+    expect(activityForTool("write_text_file")).toBe("none");
+    expect(activityForTool("server__some_tool")).toBe("none");
+  });
+
+  it("follows a call from start to result", () => {
+    applyVisualEvent(ev({ type: "RUN_STARTED" }));
+    start("a", "tavily_search");
+    expect(agentActivityStore.get()).toBe("web");
+    result("a");
+    expect(agentActivityStore.get()).toBe("none");
+  });
+
+  it("resolves an id-only start event from the call it announced", () => {
+    start("a", "run_shell");
+    applyVisualEvent(ev({ type: "TOOL_CALL_START", toolCallId: "b", toolCallName: "read_file" }));
+    applyVisualEvent(custom(CUSTOM.toolStarted, { toolCallId: "a" }));
+    expect(agentActivityStore.get()).toBe("compute");
+  });
+
+  it("keeps showing a call that is still running when a parallel one finishes", () => {
+    start("a", "tavily_search");
+    start("b", "generate_image");
+    result("b");
+    expect(agentActivityStore.get()).toBe("web");
+  });
+
+  it("clears when the run ends, fails or is cancelled", () => {
+    start("a", "tavily_search");
+    applyVisualEvent(custom(CUSTOM.final, { outcome: "completed" }));
+    expect(agentActivityStore.get()).toBe("none");
+    start("b", "tavily_search");
+    applyVisualEvent(ev({ type: "RUN_ERROR" }));
+    expect(agentActivityStore.get()).toBe("none");
+    start("c", "tavily_search");
+    setAgentVisual("idle");
+    expect(agentActivityStore.get()).toBe("none");
   });
 });

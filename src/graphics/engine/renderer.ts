@@ -1,4 +1,4 @@
-import type { CanvasLike, Palette } from "../protocol";
+import type { BackgroundLook, CanvasLike, Palette } from "../protocol";
 import { AURORA_WGSL } from "../shaders/aurora.wgsl";
 
 import type { GpuContext } from "./gpu-context";
@@ -21,6 +21,15 @@ export interface DrawParams {
   pointer: { x: number; y: number; strength: number };
   /** Wall-clock seconds, for effects that must not speed up or slow down with the agent state. */
   time: number;
+  /** The bubbles' own accumulated rise phase. */
+  bubblePhase: number;
+  /** Depth layers of bubbles (1 to 3), lowered by auto-tuning. */
+  bubbleLayers: number;
+  /** Tool-specific effect id (ACTIVITY_INDEX) and how strongly it is drawn (0..1). */
+  effect: number;
+  effectAmount: number;
+  /** The accent's curtain and bubble strength. */
+  look: BackgroundLook;
 }
 
 const UNIFORM_FLOATS = 32;
@@ -71,9 +80,15 @@ export class AuroraRenderer {
     u[10] = p.tint[2];
     u[11] = p.light ? 1 : 0;
     u[12] = Math.min(4, Math.max(2, Math.round(p.octaves)));
+    u[13] = Math.min(3, Math.max(1, Math.round(p.bubbleLayers)));
+    u[14] = p.effect;
+    u[15] = p.effectAmount;
     u.set(p.palette[0], 16);
+    u[19] = p.look.curtain;
     u.set(p.palette[1], 20);
+    u[23] = p.look.bubbles;
     u.set(p.palette[2], 24);
+    u[27] = p.bubblePhase;
     u[28] = p.pointer.x;
     u[29] = p.pointer.y;
     u[30] = p.pointer.strength;

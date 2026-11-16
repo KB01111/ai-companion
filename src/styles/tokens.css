@@ -23,6 +23,10 @@
   --aurora-2: oklch(0.66 0.15 265); /* indigo */
   --aurora-3: oklch(0.7 0.13 320); /* orchid */
   --gradient-brand: linear-gradient(135deg, var(--aurora-1), var(--aurora-2) 55%, var(--aurora-3));
+  /* How the background artwork is mixed, read by the render worker as numbers: the strength of
+     the flowing curtains and of the drifting bubbles. Midnight leans on the bubbles. */
+  --bg-curtain: 1;
+  --bg-bubbles: 0.6;
 
   /* Surfaces, light theme */
   --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
@@ -59,13 +63,24 @@
 
   --scroll-thumb: oklch(0 0 0 / 18%);
 
+  /* The panes over the animated background: mostly opaque so text stays easy to read, with
+     enough of the background showing through that the window feels alive. */
+  --veil-main: color-mix(in oklch, var(--background) 76%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 68%, transparent);
+  --code-number: oklch(0.52 0.13 55);
+
+  /* One focus treatment everywhere: a crisp ring and a soft glow in the same colour. */
+  --focus-ring: 0 0 0 2px var(--ring), 0 0 0 5px color-mix(in oklch, var(--ring) 22%, transparent);
+
   /* Motion. Reduced-motion users get 0ms via the media query below. */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   /* A small overshoot for things that slide into place (selection highlights). */
   --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 360ms;
+  --duration-slower: 560ms;
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-code: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
@@ -135,6 +150,10 @@
 
   --shadow-color: oklch(0 0 0 / 45%);
   --scroll-thumb: oklch(1 0 0 / 16%);
+
+  --veil-main: color-mix(in oklch, var(--background) 66%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 58%, transparent);
+  --code-number: oklch(0.82 0.11 75);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -142,10 +161,41 @@
     --duration-fast: 0ms;
     --duration-base: 0ms;
     --duration-slow: 0ms;
+    --duration-slower: 0ms;
   }
 }
 
-/* Accent presets (Settings > Appearance). `aurora` is the default and needs no overrides. */
+/* Accent presets (Settings > Appearance). The base values above are the Aurora preset; every
+   preset, including the default Midnight, is selected through `data-accent`. */
+
+/* Midnight: a near-black navy console home screen, a vivid blue for actions, and drifting
+   blue-white bubbles instead of curtains. */
+:root[data-accent="midnight"] {
+  --accent-h: 258;
+  --accent-k: 1.05;
+  --aurora-1: oklch(0.62 0.19 258); /* blue */
+  --aurora-2: oklch(0.88 0.06 230); /* ice */
+  --aurora-3: oklch(0.54 0.18 282); /* indigo */
+  --bg-curtain: 0.42;
+  --bg-bubbles: 1;
+}
+:root.dark[data-accent="midnight"] {
+  --surface-0: oklch(0.135 0.032 262);
+  --surface-1: oklch(0.168 0.036 262);
+  --surface-2: oklch(0.208 0.04 262);
+  --surface-3: oklch(0.258 0.044 262);
+  --popover: oklch(0.19 0.038 262);
+  --chrome-background: oklch(0.15 0.034 262);
+  --primary: oklch(0.56 0.2 258);
+  --ring: oklch(0.76 0.13 245);
+  --link: oklch(0.82 0.1 240);
+  --border: oklch(0.85 0.04 250 / 9%);
+  --input: oklch(0.85 0.04 250 / 12%);
+  /* The bubbles are the point of Midnight: thin rims and points that stay clear of text, so the
+     panes can be much lighter here. */
+  --veil-main: color-mix(in oklch, var(--background) 34%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 46%, transparent);
+}
 :root[data-accent="ember"] {
   --accent-h: 45;
   --aurora-1: oklch(0.8 0.14 85);

@@ -3,10 +3,26 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_PALETTE, oklchToSrgb } from "@/lib/color";
 
-import { useAuroraPalette } from "./palette";
+import { useAuroraPalette, useBackgroundLook } from "./palette";
+import { DEFAULT_LOOK } from "./performance/profile";
 
 afterEach(() => {
   for (const n of [1, 2, 3]) document.documentElement.style.removeProperty(`--aurora-${n}`);
+  document.documentElement.style.removeProperty("--bg-curtain");
+  document.documentElement.style.removeProperty("--bg-bubbles");
+});
+
+describe("useBackgroundLook", () => {
+  it("uses Midnight's mix until the accent says otherwise, and clamps to 0..1", async () => {
+    const { result } = renderHook(() => useBackgroundLook());
+    expect(result.current).toEqual(DEFAULT_LOOK);
+    await act(async () => {
+      document.documentElement.style.setProperty("--bg-curtain", "1");
+      document.documentElement.style.setProperty("--bg-bubbles", "3");
+      await Promise.resolve();
+    });
+    expect(result.current).toEqual({ curtain: 1, bubbles: 1 });
+  });
 });
 
 describe("useAuroraPalette", () => {

@@ -14,8 +14,10 @@ export interface VisualParams {
   flow: number;
   /** Slow breathing amplitude (the "thinking" pulse). */
   pulse: number;
-  /** Drifting particle density, used during tool execution. */
+  /** How many bubbles are out: always some, more while the assistant works. */
   particles: number;
+  /** How fast the bubbles rise; integrated separately so they never jump with the curtains. */
+  bubbleSpeed: number;
   tint: readonly [number, number, number];
   /** How far the colours lean toward `tint`. */
   tintAmount: number;
@@ -24,21 +26,39 @@ export interface VisualParams {
 const NO_TINT = [0, 0, 0] as const;
 
 export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
-  idle: { speed: 0.25, flow: 0.5, pulse: 0, particles: 0, tint: NO_TINT, tintAmount: 0 },
+  idle: {
+    speed: 0.25,
+    flow: 0.5,
+    pulse: 0,
+    particles: 0.35,
+    bubbleSpeed: 0.35,
+    tint: NO_TINT,
+    tintAmount: 0,
+  },
   thinking: {
     speed: 0.5,
     flow: 0.6,
     pulse: 0.8,
-    particles: 0,
+    particles: 0.55,
+    bubbleSpeed: 0.5,
     tint: [0.45, 0.6, 1.0],
     tintAmount: 0.18,
   },
-  streaming: { speed: 1.0, flow: 1.0, pulse: 0, particles: 0, tint: NO_TINT, tintAmount: 0 },
+  streaming: {
+    speed: 1.0,
+    flow: 1.0,
+    pulse: 0,
+    particles: 0.7,
+    bubbleSpeed: 0.6,
+    tint: NO_TINT,
+    tintAmount: 0,
+  },
   tool: {
     speed: 0.7,
     flow: 0.8,
     pulse: 0.2,
     particles: 1.0,
+    bubbleSpeed: 0.9,
     tint: [0.2, 0.9, 0.8],
     tintAmount: 0.3,
   },
@@ -46,7 +66,8 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     speed: 0.06,
     flow: 0.3,
     pulse: 0,
-    particles: 0,
+    particles: 0.25,
+    bubbleSpeed: 0.15,
     tint: [1.0, 0.72, 0.25],
     tintAmount: 0.3,
   },
@@ -54,7 +75,8 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     speed: 0.8,
     flow: 0.9,
     pulse: 0,
-    particles: 0.4,
+    particles: 0.85,
+    bubbleSpeed: 1.0,
     tint: [0.35, 0.9, 0.55],
     tintAmount: 0.25,
   },
@@ -62,7 +84,8 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     speed: 0.15,
     flow: 0.3,
     pulse: 0,
-    particles: 0,
+    particles: 0.15,
+    bubbleSpeed: 0.2,
     tint: [1.0, 0.35, 0.35],
     tintAmount: 0.35,
   },
@@ -84,6 +107,8 @@ export class StateSmoother {
   private target: VisualParams = STATE_PARAMS.idle;
   /** Accumulated animation phase; integrating speed avoids a jump when the speed changes. */
   phase = 0;
+  /** The bubbles' own accumulated phase. */
+  bubblePhase = 0;
 
   constructor(private readonly rate = 3.5) {}
 
@@ -105,6 +130,7 @@ export class StateSmoother {
       flow: approach(c.flow, t.flow, dtSeconds, r),
       pulse: approach(c.pulse, t.pulse, dtSeconds, r),
       particles: approach(c.particles, t.particles, dtSeconds, r),
+      bubbleSpeed: approach(c.bubbleSpeed, t.bubbleSpeed, dtSeconds, r),
       tint: [
         approach(c.tint[0], t.tint[0], dtSeconds, r),
         approach(c.tint[1], t.tint[1], dtSeconds, r),
@@ -112,7 +138,50 @@ export class StateSmoother {
       ],
       tintAmount: approach(c.tintAmount, t.tintAmount, dtSeconds, r),
     };
-    if (animate) this.phase += dtSeconds * this.current.speed;
+    if (animate) {
+      this.phase += dtSeconds * this.current.speed;
+      this.bubblePhase += dtSeconds * this.current.bubbleSpeed;
+    }
     return this.current;
+  }
+}
+
+/**
+ * Eases a tool-specific effect in and out. A new effect only replaces the current one once that
+ * has faded out, so two effects never pop into each other.
+ */
+export class EffectSmoother {
+  /** The effect being drawn (an ACTIVITY_INDEX value; 0 = none). */
+  id = 0;
+  /** How strongly it is drawn, 0..1. */
+  amount = 0;
+  private wanted = 0;
+
+  constructor(
+    private readonly fadeIn = 2.2,
+    private readonly fadeOut = 3.5,
+  ) {}
+
+  set(id: number): void {
+    this.wanted = id;
+  }
+
+  /** Advance by `dtSeconds`; with `animate` false, jump straight to the wanted effect. */
+  step(dtSeconds: number, animate = true): void {
+    if (!animate) {
+      this.id = this.wanted;
+      this.amount = this.wanted === 0 ? 0 : 1;
+      return;
+    }
+    if (this.id !== this.wanted) {
+      // Fade the old effect out first; swap once it is (nearly) gone.
+      if (this.amount >= 0.02) {
+        this.amount = approach(this.amount, 0, dtSeconds, this.fadeOut);
+        if (this.amount >= 0.02) return;
+      }
+      this.id = this.wanted;
+      this.amount = 0;
+    }
+    this.amount = approach(this.amount, this.id === 0 ? 0 : 1, dtSeconds, this.fadeIn);
   }
 }

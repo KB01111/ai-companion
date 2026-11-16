@@ -1,12 +1,19 @@
 import { DEFAULT_PALETTE } from "../../lib/color";
-import type { GraphicsProfileName, Palette, RendererConfig } from "../protocol";
+import type { BackgroundLook, GraphicsProfileName, Palette, RendererConfig } from "../protocol";
 
-/** Frame-rate target and render scale per profile. Targets, not guarantees. */
+/** Midnight's mix, used when the caller does not pass the accent's look. */
+export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42, bubbles: 1 };
+
+/**
+ * Frame-rate target and render scale per profile. Targets, not guarantees. The bubbles have thin
+ * rims and highlights, so the scale stays high enough to keep them crisp; auto-tuning still
+ * lowers it when the frame rate cannot be held.
+ */
 export const PROFILES: Record<GraphicsProfileName, { fps: number; scale: number }> = {
   ultra: { fps: 240, scale: 1 },
-  high: { fps: 120, scale: 0.8 },
-  balanced: { fps: 60, scale: 0.55 },
-  eco: { fps: 30, scale: 0.4 },
+  high: { fps: 120, scale: 0.9 },
+  balanced: { fps: 60, scale: 0.75 },
+  eco: { fps: 30, scale: 0.5 },
 };
 
 /** Frame rate while the user is away: the background is ambient, so it need not run flat out. */
@@ -34,12 +41,15 @@ export function rendererConfig(args: {
   light: boolean;
   /** Theme colours; the built-in aurora ramp when omitted. */
   palette?: Palette;
+  /** The accent's curtain/bubble mix; Midnight's when omitted. */
+  look?: BackgroundLook;
 }): RendererConfig & { appliedProfile: GraphicsProfileName } {
   const appliedProfile = args.profile;
   const { fps, scale } = PROFILES[appliedProfile];
   return {
     appliedProfile,
     palette: args.palette ?? DEFAULT_PALETTE,
+    look: args.look ?? DEFAULT_LOOK,
     intensity: Math.min(1, Math.max(0, args.intensity)),
     targetFps: args.reducedMotion ? 1 : effectiveFps(fps, args.maxFps ?? 0, args.idle ?? false),
     resolutionScale: scale,

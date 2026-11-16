@@ -111,17 +111,13 @@
     background: color-mix(in oklch, var(--ring) 38%, transparent);
     color: var(--foreground);
   }
+}
 
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
+/* Theme and accent changes cross-fade (see providers/theme.ts). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--duration-slower);
+  animation-timing-function: var(--ease-in-out);
 }
 
 @layer components {
@@ -206,6 +202,80 @@ html:not([data-window-visible="true"]) *::after {
   to {
     transform: translate3d(6%, 8%, 0) scale(1.08);
   }
+}
+
+/* ==== Background without the GPU (graphics/AuroraBackground.tsx, CssBackdrop) =====
+   Two soft colour fields and a handful of rising bubbles. Still unless data-animated is set; a
+   running web search adds a sonar pulse and other tools speed the bubbles up. */
+.css-backdrop {
+  opacity: 0.75;
+}
+@keyframes bubble-rise {
+  from {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  10%,
+  80% {
+    opacity: 1;
+  }
+  50% {
+    transform: translate3d(1.5rem, -55vh, 0);
+  }
+  to {
+    transform: translate3d(-0.5rem, -115vh, 0);
+    opacity: 0;
+  }
+}
+.css-bubble {
+  position: absolute;
+  left: var(--x);
+  bottom: calc(var(--size) * -1);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklch, var(--aurora-2) 45%, transparent);
+  background: radial-gradient(
+    circle at 35% 32%,
+    color-mix(in oklch, white 55%, transparent) 0,
+    color-mix(in oklch, var(--aurora-2) 22%, transparent) 30%,
+    color-mix(in oklch, var(--aurora-1) 10%, transparent) 70%
+  );
+  /* Still frame: spread the bubbles up the window instead of parking them below it. */
+  transform: translate3d(0, var(--lift), 0);
+}
+.css-backdrop[data-animated] .css-bubble {
+  animation: bubble-rise var(--rise) linear var(--delay) infinite;
+}
+.css-backdrop[data-animated]:is(
+    [data-activity="scan"],
+    [data-activity="compute"],
+    [data-activity="image"]
+  )
+  .css-bubble {
+  animation-duration: calc(var(--rise) * 0.5);
+}
+.css-sonar {
+  position: absolute;
+  left: 50%;
+  top: 70%;
+  width: 40vmin;
+  height: 40vmin;
+  margin: -20vmin 0 0 -20vmin;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in oklch, var(--aurora-2) 60%, transparent);
+  opacity: 0;
+}
+.css-backdrop[data-animated][data-activity="web"] .css-sonar {
+  animation: search-pulse 2.2s var(--ease-out) infinite;
+}
+html:not(.dark) .css-bubble {
+  border-color: color-mix(in oklch, var(--aurora-1) 40%, transparent);
+  background: radial-gradient(
+    circle at 35% 32%,
+    color-mix(in oklch, white 70%, transparent) 0,
+    color-mix(in oklch, var(--aurora-1) 16%, transparent) 60%
+  );
 }
 
 /* Two native windows, one visual system. The reading surface stays quiet over the aurora. */
@@ -385,6 +455,17 @@ html:not([data-window-visible="true"]) *::after {
   background: var(--card);
   box-shadow: var(--shadow-soft);
 }
+/* The message box lifts a little and takes a faint accent halo while you type. */
+[data-slot="aui_composer-shell"] {
+  transition:
+    border-color var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-slow) var(--ease-out);
+}
+[data-slot="aui_composer-shell"]:focus-within {
+  box-shadow:
+    var(--shadow-pop),
+    0 0 0 4px color-mix(in oklch, var(--ring) 12%, transparent);
+}
 [data-window-role="companion"] .aui-composer-input {
   font-size: var(--chat-text-size, 14px);
 }
@@ -410,9 +491,12 @@ html:not([data-window-visible="true"]) *::after {
   color: var(--success);
 }
 .aui-md .hljs-number,
-.aui-md .hljs-literal,
+.aui-md .hljs-literal {
+  color: var(--code-number);
+}
 .aui-md .hljs-title {
   color: var(--link);
+  font-weight: 500;
 }
 .aui-md .hljs-comment {
   color: var(--muted-foreground);
@@ -425,6 +509,24 @@ html:not([data-window-visible="true"]) *::after {
 .aui-composer-action-start > button {
   max-width: 100%;
 }
+/* In a narrow window (the companion) the composer's extras stay on one row that scrolls sideways,
+   fading out at the edge, instead of wrapping into a tall block that pushes the thread up. */
+@container (max-width: 40rem) {
+  .aui-composer-action-start {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+    padding-right: 1rem;
+  }
+  .aui-composer-action-start::-webkit-scrollbar {
+    display: none;
+  }
+  .aui-composer-action-start > * {
+    flex-shrink: 0;
+  }
+}
 .workspace-sidebar [data-slot="aui_thread-list-new"] {
   height: 2.5rem;
   margin-bottom: 0.75rem;
@@ -433,13 +535,11 @@ html:not([data-window-visible="true"]) *::after {
   background: var(--background);
   font-weight: 500;
 }
-.workspace-sidebar [data-slot="aui_thread-list-item"] {
-  height: 2.4rem;
-  border-radius: 0.625rem;
-}
 /* The active conversation carries a brand-gradient bar that grows in rather than snapping. */
 .workspace-sidebar [data-slot="aui_thread-list-item"] {
   position: relative;
+  height: 2.4rem;
+  border-radius: 0.625rem;
 }
 .workspace-sidebar [data-slot="aui_thread-list-item"]::before {
   content: "";
@@ -464,18 +564,17 @@ html:not([data-window-visible="true"]) *::after {
   opacity: 1;
   transform: translateX(0);
   transition:
-    opacity 200ms ease-out,
-    transform 200ms ease-out;
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
 }
 .workspace-sidebar[data-collapsed="true"] .sidebar-label {
   pointer-events: none;
   opacity: 0;
   transform: translateX(-0.5rem);
 }
-@media (prefers-reduced-motion: reduce) {
-  .workspace-sidebar .sidebar-label {
-    transition: none;
-  }
+/* The sidebar's width animates on the same clock as its labels (see Shell.tsx). */
+.workspace-sidebar-frame {
+  transition: width var(--duration-base) var(--ease-out);
 }
 /* ==== Settings ====================================================================
    One highlight slides between the sections (the same brand bar as the active conversation),
@@ -577,6 +676,50 @@ html:not([data-window-visible="true"]) *::after {
   --stagger-index: 7;
 }
 
+/* Accent presets: a chip per preset, the chosen one ringed in its own colours. */
+.accent-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem 0.375rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  font-size: 0.75rem;
+  outline: none;
+  transition:
+    background-color var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+.accent-option:hover {
+  border-color: color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+.accent-option:active {
+  transform: scale(0.97);
+}
+.accent-option:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+.accent-option[aria-checked="true"] {
+  border-color: color-mix(in oklch, var(--foreground) 35%, transparent);
+  background: var(--secondary);
+}
+.accent-swatch {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px oklch(1 0 0 / 18%);
+  transition: transform var(--duration-slow) var(--ease-spring);
+}
+.accent-option[aria-checked="true"] .accent-swatch {
+  transform: scale(1.2);
+  box-shadow:
+    inset 0 0 0 1px oklch(1 0 0 / 25%),
+    0 0 0 2px var(--background),
+    0 0 0 3.5px color-mix(in oklch, var(--foreground) 45%, transparent);
+}
+
 .segmented {
   position: relative;
   display: grid;
@@ -626,7 +769,7 @@ html:not([data-window-visible="true"]) *::after {
   transform: scale(0.97);
 }
 .segmented-option:focus-visible {
-  box-shadow: 0 0 0 2px var(--ring);
+  box-shadow: var(--focus-ring);
 }
 .segmented-option:disabled {
   opacity: 0.5;
@@ -865,7 +1008,7 @@ html:not([data-window-visible="true"]) *::after {
   color: var(--foreground);
 }
 .plugin-disclosure:focus-visible {
-  box-shadow: 0 0 0 2px var(--ring);
+  box-shadow: var(--focus-ring);
 }
 .plugin-disclosure svg {
   transition: transform var(--duration-slow) var(--ease-spring);
@@ -938,7 +1081,7 @@ html:not([data-window-visible="true"]) *::after {
   transform: scale(0.985);
 }
 .market-source:focus-visible {
-  box-shadow: 0 0 0 2px var(--ring);
+  box-shadow: var(--focus-ring);
 }
 .market-source:disabled {
   opacity: 0.6;
@@ -972,7 +1115,7 @@ html:not([data-window-visible="true"]) *::after {
 }
 .settings-select:focus-visible {
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px var(--ring);
+  box-shadow: var(--focus-ring);
 }
 @media (forced-colors: active) {
   .plugin-tile {
