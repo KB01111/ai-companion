@@ -272,8 +272,9 @@ describe("ModelSelector", () => {
     expect(tabs.getByRole("tab", { name: /OpenAI/ })).toContainElement(
       screen.getAllByLabelText("key saved")[0]!,
     );
-    // Anthropic, OpenRouter and the accounts provider, which has a tab even before it is set up.
-    expect(screen.getAllByLabelText("no key")).toHaveLength(3);
+    // Anthropic, OpenRouter, OpenCode Go, Command Code and the accounts provider, which has a tab
+    // even before it is set up.
+    expect(screen.getAllByLabelText("no key")).toHaveLength(5);
   });
 
   it("offers to connect accounts instead of asking for an API key", async () => {
