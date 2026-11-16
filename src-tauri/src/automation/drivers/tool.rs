@@ -38,17 +38,24 @@ pub struct Selection {
 /// The run's driver tools. Each selected driver gets one session, shared by its tools and ended
 /// when they are dropped with the run.
 pub fn tools(profile: &Path, selection: Selection) -> Vec<Arc<dyn Tool>> {
+    tools_with_registry(profile, selection, &session::Registry::default())
+}
+
+pub fn tools_with_registry(profile: &Path, selection: Selection, registry: &session::Registry) -> Vec<Arc<dyn Tool>> {
     let mut drivers: Vec<DriverId> = selection.desktop.into_iter().collect();
     if selection.browser {
         drivers.push(DriverId::AgentBrowser);
     }
     let installed = status(profile);
-    drivers.retain(|id| installed.iter().any(|s| s.id == *id && s.installed));
+    drivers.retain(|id| installed.iter().any(|s| s.id == *id && s.installed) && !registry.is_blocked(*id));
     // agent-browser is useless without the app's own browser runtime; don't offer tools that fail.
     if !crate::automation::runtime::location(profile).join("chrome-win64/chrome.exe").is_file() {
         drivers.retain(|id| *id != DriverId::AgentBrowser);
     }
     let sessions: Vec<_> = drivers.iter().map(|id| (*id, DriverSession::new(profile.to_path_buf(), *id))).collect();
+    for (_, session) in &sessions {
+        registry.register(session);
+    }
     catalog::all()
         .into_iter()
         .filter_map(|def| {

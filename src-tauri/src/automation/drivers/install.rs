@@ -104,7 +104,10 @@ pub fn remove(profile: &Path, id: DriverId) -> AppResult<()> {
     safe(&dir)?;
     std::fs::remove_dir_all(&dir).map_err(|error| match error.raw_os_error() {
         // ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION: a running driver holds its files open.
-        Some(5 | 32) => AppError::InvalidInput("The driver is in use. Stop running chats and try again.".into()),
+        Some(5 | 32) => AppError::InvalidInput(
+            "The driver files are still in use. Use Force exit in Settings > Agent > Computer use, then try again."
+                .into(),
+        ),
         _ => error.into(),
     })
 }

@@ -164,6 +164,8 @@ pub fn computer_drivers(profile: State<'_, DataProfile>) -> CmdResult<Vec<automa
 pub enum DriverAction {
     /// Download the pinned release from GitHub, verify every file and install it.
     Install { id: automation::drivers::DriverId },
+    /// Stop this driver's active process trees without stopping unrelated chats.
+    ForceExit { id: automation::drivers::DriverId },
     /// Delete the driver and its private home folder.
     Remove { id: automation::drivers::DriverId },
 }
@@ -172,14 +174,26 @@ pub enum DriverAction {
 #[specta::specta]
 pub async fn computer_driver_action(
     profile: State<'_, DataProfile>,
+    runtime: State<'_, AgentRuntime>,
     action: DriverAction,
 ) -> CmdResult<Vec<automation::drivers::DriverStatus>> {
     let profile = profile.0.clone();
+    let sessions = runtime.driver_sessions();
+    let id = match &action {
+        DriverAction::Install { id } | DriverAction::ForceExit { id } | DriverAction::Remove { id } => *id,
+    };
+    let _operation = sessions.lock_driver(id).await;
     match action {
         DriverAction::Install { id } => {
-            automation::drivers::install::install(&profile, id, &tokio_util::sync::CancellationToken::new()).await?
+            automation::drivers::install::install(&profile, id, &tokio_util::sync::CancellationToken::new()).await?;
+            sessions.allow(id);
         }
-        DriverAction::Remove { id } => automation::drivers::install::remove(&profile, id)?,
+        DriverAction::ForceExit { id } => sessions.force_exit(id).await,
+        DriverAction::Remove { id } => {
+            let removal = sessions.begin_removal(id).await;
+            automation::drivers::install::remove(&profile, id)?;
+            removal.keep_blocked();
+        }
     }
     Ok(automation::drivers::status(&profile))
 }
