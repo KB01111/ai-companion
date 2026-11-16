@@ -47,7 +47,7 @@ pub fn tools_with_registry(profile: &Path, selection: Selection, registry: &sess
         drivers.push(DriverId::AgentBrowser);
     }
     let installed = status(profile);
-    drivers.retain(|id| installed.iter().any(|s| s.id == *id && s.installed) && !registry.is_removing(*id));
+    drivers.retain(|id| installed.iter().any(|s| s.id == *id && s.installed) && !registry.is_blocked(*id));
     // agent-browser is useless without the app's own browser runtime; don't offer tools that fail.
     if !crate::automation::runtime::location(profile).join("chrome-win64/chrome.exe").is_file() {
         drivers.retain(|id| *id != DriverId::AgentBrowser);

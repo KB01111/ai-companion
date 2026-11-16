@@ -134,7 +134,7 @@ impl DriverSession {
 #[derive(Default)]
 struct RegistryState {
     sessions: HashMap<DriverId, Vec<Weak<DriverSession>>>,
-    removing: HashSet<DriverId>,
+    blocked: HashSet<DriverId>,
 }
 
 /// Tracks the external driver processes owned by active chats so Settings can stop one driver
@@ -142,12 +142,21 @@ struct RegistryState {
 #[derive(Clone, Default)]
 pub struct Registry {
     state: Arc<Mutex<RegistryState>>,
+    operations: Arc<Mutex<HashMap<DriverId, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl Registry {
+    pub async fn lock_driver(&self, id: DriverId) -> tokio::sync::OwnedMutexGuard<()> {
+        let operation = {
+            let mut operations = self.operations.lock().unwrap();
+            operations.entry(id).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+        };
+        operation.lock_owned().await
+    }
+
     pub fn register(&self, session: &Arc<DriverSession>) {
         let mut state = self.state.lock().unwrap();
-        if state.removing.contains(&session.id) {
+        if state.blocked.contains(&session.id) {
             session.stopped.cancel();
             return;
         }
@@ -156,40 +165,31 @@ impl Registry {
         sessions.push(Arc::downgrade(session));
     }
 
-    pub fn is_removing(&self, id: DriverId) -> bool {
-        self.state.lock().unwrap().removing.contains(&id)
-    }
-
-    fn live_sessions(&self, id: DriverId) -> Vec<Arc<DriverSession>> {
-        let mut state = self.state.lock().unwrap();
-        let Some(sessions) = state.sessions.get_mut(&id) else { return Vec::new() };
-        let live: Vec<_> = sessions.iter().filter_map(Weak::upgrade).collect();
-        sessions.retain(|session| session.strong_count() > 0);
-        live
+    pub fn is_blocked(&self, id: DriverId) -> bool {
+        self.state.lock().unwrap().blocked.contains(&id)
     }
 
     pub async fn force_exit(&self, id: DriverId) {
-        for session in self.live_sessions(id) {
-            session.force_exit().await;
-        }
+        let _resume = self.begin_removal(id).await;
     }
 
     /// Prevents new sessions from starting, then closes every existing process before deletion.
     pub async fn begin_removal(&self, id: DriverId) -> RemovalGuard {
         let sessions = {
             let mut state = self.state.lock().unwrap();
-            state.removing.insert(id);
+            state.blocked.insert(id);
             state.sessions.remove(&id).unwrap_or_default().iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
         };
+        let removal = RemovalGuard { state: self.state.clone(), id, keep_blocked: false };
         for session in sessions {
             session.force_exit().await;
         }
-        RemovalGuard { state: self.state.clone(), id, keep_blocked: false }
+        removal
     }
 
     /// A successfully installed driver can be offered to newly started chats again.
     pub fn allow(&self, id: DriverId) {
-        self.state.lock().unwrap().removing.remove(&id);
+        self.state.lock().unwrap().blocked.remove(&id);
     }
 }
 
@@ -209,7 +209,7 @@ impl RemovalGuard {
 impl Drop for RemovalGuard {
     fn drop(&mut self) {
         if !self.keep_blocked {
-            self.state.lock().unwrap().removing.remove(&self.id);
+            self.state.lock().unwrap().blocked.remove(&self.id);
         }
     }
 }

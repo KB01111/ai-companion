@@ -179,6 +179,10 @@ pub async fn computer_driver_action(
 ) -> CmdResult<Vec<automation::drivers::DriverStatus>> {
     let profile = profile.0.clone();
     let sessions = runtime.driver_sessions();
+    let id = match &action {
+        DriverAction::Install { id } | DriverAction::ForceExit { id } | DriverAction::Remove { id } => *id,
+    };
+    let _operation = sessions.lock_driver(id).await;
     match action {
         DriverAction::Install { id } => {
             automation::drivers::install::install(&profile, id, &tokio_util::sync::CancellationToken::new()).await?;
