@@ -56,6 +56,8 @@ const provider = (id: ProviderStatus["id"], hasKey: boolean): ProviderStatus => 
     openai: "OpenAI",
     anthropic: "Anthropic",
     openrouter: "OpenRouter",
+    opencodego: "OpenCode Go",
+    commandcode: "Command Code",
     accounts: "Accounts",
   }[id],
   hasKey,

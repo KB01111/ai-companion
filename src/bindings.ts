@@ -946,7 +946,7 @@ export type Project = {
 	libraryId: string,
 };
 
-export type ProviderId = "openai" | "anthropic" | "openrouter" | 
+export type ProviderId = "openai" | "anthropic" | "openrouter" | "opencodego" | "commandcode" |
 /**
  *  The user's own ChatGPT, Claude, Grok or Meta AI sign-ins, reached through a local
  *  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account

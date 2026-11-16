@@ -55,8 +55,10 @@ impl VectorConfig {
             return Err(AppError::InvalidInput("vector dimension must be between 1 and 65536".into()));
         }
         if let Some(e) = &self.embedding {
-            if matches!(e.provider, ProviderId::Anthropic | ProviderId::Accounts)
-                || e.model.trim().is_empty()
+            if matches!(
+                e.provider,
+                ProviderId::Anthropic | ProviderId::Accounts | ProviderId::OpenCodeGo | ProviderId::CommandCode
+            ) || e.model.trim().is_empty()
                 || e.model.len() > 256
             {
                 return Err(AppError::InvalidInput(

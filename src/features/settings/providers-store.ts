@@ -42,5 +42,7 @@ export const PROVIDER_ORDER: readonly ProviderId[] = [
   "openai",
   "anthropic",
   "openrouter",
+  "opencodego",
+  "commandcode",
   "accounts",
 ];
