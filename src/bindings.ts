@@ -604,6 +604,8 @@ export type Distance = "cosine";
 export type DriverAction = 
 /**  Download the pinned release from GitHub, verify every file and install it. */
 { type: "install"; id: DriverId } | 
+/**  Stop this driver's active process trees without stopping unrelated chats. */
+{ type: "forceExit"; id: DriverId } |
 /**  Delete the driver and its private home folder. */
 { type: "remove"; id: DriverId };
 

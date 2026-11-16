@@ -666,6 +666,7 @@ struct Inner {
     voice: Arc<crate::voice::Registry>,
     mcp: Arc<crate::integrations::client::Registry>,
     automation: Arc<crate::automation::Registry>,
+    driver_sessions: crate::automation::drivers::session::Registry,
     automation_stopping: Mutex<HashSet<String>>,
     #[cfg(test)]
     media_endpoint: Mutex<Option<String>>,
@@ -808,6 +809,10 @@ impl AgentRuntime {
         *self.inner.tuning.lock().unwrap() = Some(tuning);
     }
 
+    pub fn driver_sessions(&self) -> crate::automation::drivers::session::Registry {
+        self.inner.driver_sessions.clone()
+    }
+
     pub fn new(
         db: Db,
         secrets: Arc<dyn SecretStore>,
@@ -833,6 +838,7 @@ impl AgentRuntime {
                 voice: Arc::new(crate::voice::Registry::default()),
                 mcp: Arc::new(crate::integrations::client::Registry::default()),
                 automation: Arc::new(crate::automation::Registry::default()),
+                driver_sessions: crate::automation::drivers::session::Registry::default(),
                 automation_stopping: Mutex::new(HashSet::new()),
                 #[cfg(test)]
                 media_endpoint: Mutex::new(None),
@@ -2557,7 +2563,11 @@ impl RunTask {
         // Selected, installed computer-use drivers. Saved chats only: a driver acts on the real desktop.
         if !self.shared.conversation_id.starts_with("temporary-") {
             if let Ok(Some(profile)) = self.shared.inner.db.profile_path() {
-                tools.extend(crate::automation::drivers::tool::tools(&profile, self.shared.config.drivers));
+                tools.extend(crate::automation::drivers::tool::tools_with_registry(
+                    &profile,
+                    self.shared.config.drivers,
+                    &self.shared.inner.driver_sessions,
+                ));
             }
         }
         tools.extend(self.shared.inner.mcp.tools(

@@ -4,7 +4,11 @@ use super::*;
 use crate::{agent::tools::ToolError, integrations::transport::Connection};
 use rmcp::model::{CallToolRequestParams, CallToolResult, RawContent};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 /// Screenshots arrive inline as base64; allow a large frame on the wire.
@@ -17,14 +21,46 @@ pub struct DriverSession {
     id: DriverId,
     profile: PathBuf,
     connection: tokio::sync::Mutex<Option<Connection>>,
+    stopped: CancellationToken,
+    starting: Mutex<Option<CancellationToken>>,
 }
 
 impl DriverSession {
     pub fn new(profile: PathBuf, id: DriverId) -> Arc<Self> {
-        Arc::new(Self { id, profile, connection: tokio::sync::Mutex::new(None) })
+        Arc::new(Self {
+            id,
+            profile,
+            connection: tokio::sync::Mutex::new(None),
+            stopped: CancellationToken::new(),
+            starting: Mutex::new(None),
+        })
     }
 
-    async fn start(&self, token: &CancellationToken) -> AppResult<Connection> {
+    async fn start(&self, parent: &CancellationToken) -> AppResult<Connection> {
+        if self.stopped.is_cancelled() {
+            return Err(failed());
+        }
+        let token = parent.child_token();
+        {
+            let mut starting = self.starting.lock().unwrap();
+            if self.stopped.is_cancelled() {
+                token.cancel();
+                return Err(failed());
+            }
+            *starting = Some(token.clone());
+        }
+        let result = self.start_with_token(&token).await;
+        self.starting.lock().unwrap().take();
+        match result {
+            Ok(mut connection) if self.stopped.is_cancelled() => {
+                connection.close_with_timeout(Duration::from_secs(2)).await;
+                Err(failed())
+            }
+            result => result,
+        }
+    }
+
+    async fn start_with_token(&self, token: &CancellationToken) -> AppResult<Connection> {
         let (profile, id, check) = (self.profile.clone(), self.id, token.clone());
         let program = tokio::task::spawn_blocking(move || install::verify(&profile, id, &check))
             .await
@@ -47,11 +83,30 @@ impl DriverSession {
         crate::integrations::transport::spawn_stdio(&program, &manifest(self.id).args, &env, WIRE_LIMIT, token).await
     }
 
+    pub async fn force_exit(&self) {
+        self.stopped.cancel();
+        if let Some(starting) = self.starting.lock().unwrap().as_ref() {
+            starting.cancel();
+        }
+        let mut connection = self.connection.lock().await;
+        if let Some(mut connection) = connection.take() {
+            connection.close_with_timeout(Duration::from_secs(2)).await;
+        }
+    }
+
     pub async fn call(&self, remote: &str, arguments: Value, token: &CancellationToken) -> Result<Value, ToolError> {
-        let mut guard =
-            tokio::select! {biased;_=token.cancelled()=>return Err(ToolError::Cancelled),g=self.connection.lock()=>g};
+        if self.stopped.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        let mut guard = tokio::select! {biased;_=token.cancelled()=>return Err(ToolError::Cancelled),_=self.stopped.cancelled()=>return Err(ToolError::Cancelled),g=self.connection.lock()=>g};
         if guard.is_none() {
-            *guard = Some(self.start(token).await.map_err(ToolError::from)?);
+            let connection = self.start(token).await.map_err(ToolError::from)?;
+            if self.stopped.is_cancelled() {
+                let mut connection = connection;
+                connection.close_with_timeout(Duration::from_secs(2)).await;
+                return Err(ToolError::Cancelled);
+            }
+            *guard = Some(connection);
         }
         let connection = guard.as_ref().expect("started above");
         let arguments = arguments.as_object().cloned().unwrap_or_default();
@@ -59,6 +114,7 @@ impl DriverSession {
         let result = tokio::select! {
             biased;
             _ = token.cancelled() => Err(ToolError::Cancelled),
+            _ = self.stopped.cancelled() => Err(ToolError::Cancelled),
             r = tokio::time::timeout(CALL_TIMEOUT, connection.call_tool(request)) => match r {
                 Err(_) => Err(ToolError::Failed(format!("{} did not answer in time. Observe again before repeating.", self.id.label()))),
                 Ok(Err(_)) => Err(ToolError::Failed(format!("{} stopped responding. Observe again before repeating.", self.id.label()))),
@@ -72,6 +128,89 @@ impl DriverSession {
             }
         }
         convert(result?)
+    }
+}
+
+#[derive(Default)]
+struct RegistryState {
+    sessions: HashMap<DriverId, Vec<Weak<DriverSession>>>,
+    removing: HashSet<DriverId>,
+}
+
+/// Tracks the external driver processes owned by active chats so Settings can stop one driver
+/// without interrupting unrelated chats or computer-use drivers.
+#[derive(Clone, Default)]
+pub struct Registry {
+    state: Arc<Mutex<RegistryState>>,
+}
+
+impl Registry {
+    pub fn register(&self, session: &Arc<DriverSession>) {
+        let mut state = self.state.lock().unwrap();
+        if state.removing.contains(&session.id) {
+            session.stopped.cancel();
+            return;
+        }
+        let sessions = state.sessions.entry(session.id).or_default();
+        sessions.retain(|session| session.strong_count() > 0);
+        sessions.push(Arc::downgrade(session));
+    }
+
+    pub fn is_removing(&self, id: DriverId) -> bool {
+        self.state.lock().unwrap().removing.contains(&id)
+    }
+
+    fn live_sessions(&self, id: DriverId) -> Vec<Arc<DriverSession>> {
+        let mut state = self.state.lock().unwrap();
+        let Some(sessions) = state.sessions.get_mut(&id) else { return Vec::new() };
+        let live: Vec<_> = sessions.iter().filter_map(Weak::upgrade).collect();
+        sessions.retain(|session| session.strong_count() > 0);
+        live
+    }
+
+    pub async fn force_exit(&self, id: DriverId) {
+        for session in self.live_sessions(id) {
+            session.force_exit().await;
+        }
+    }
+
+    /// Prevents new sessions from starting, then closes every existing process before deletion.
+    pub async fn begin_removal(&self, id: DriverId) -> RemovalGuard {
+        let sessions = {
+            let mut state = self.state.lock().unwrap();
+            state.removing.insert(id);
+            state.sessions.remove(&id).unwrap_or_default().iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
+        };
+        for session in sessions {
+            session.force_exit().await;
+        }
+        RemovalGuard { state: self.state.clone(), id, keep_blocked: false }
+    }
+
+    /// A successfully installed driver can be offered to newly started chats again.
+    pub fn allow(&self, id: DriverId) {
+        self.state.lock().unwrap().removing.remove(&id);
+    }
+}
+
+pub struct RemovalGuard {
+    state: Arc<Mutex<RegistryState>>,
+    id: DriverId,
+    keep_blocked: bool,
+}
+
+impl RemovalGuard {
+    /// Keep the driver blocked after its files are removed. Installing it again clears the block.
+    pub fn keep_blocked(mut self) {
+        self.keep_blocked = true;
+    }
+}
+
+impl Drop for RemovalGuard {
+    fn drop(&mut self) {
+        if !self.keep_blocked {
+            self.state.lock().unwrap().removing.remove(&self.id);
+        }
     }
 }
 

@@ -18,6 +18,8 @@ const ABOUT: Record<DriverId, string> = {
     "Browses in the assistant's own Chrome, separate from yours: no logins or cookies.",
 };
 
+type DriverActionType = "install" | "remove" | "forceExit";
+
 function megabytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 }
@@ -26,7 +28,7 @@ function megabytes(bytes: number): string {
 export function ComputerDrivers() {
   const settings = useSettings();
   const [drivers, setDrivers] = useState<DriverStatus[] | null>(null);
-  const [busy, setBusy] = useState<DriverId | null>(null);
+  const [busy, setBusy] = useState<{ id: DriverId; type: DriverActionType } | null>(null);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -44,11 +46,20 @@ export function ComputerDrivers() {
     };
   }, [attempt]);
   const installed = (id: DriverId) => drivers?.some((d) => d.id === id && d.installed) ?? false;
-  const act = (id: DriverId, type: "install" | "remove") => {
-    setBusy(id);
+  const act = (id: DriverId, type: DriverActionType) => {
+    setBusy({ id, type });
     void api
       .computerDriverAction({ type, id })
-      .then(setDrivers)
+      .then((value) => {
+        setDrivers(value);
+        const label = drivers?.find((driver) => driver.id === id)?.label ?? id;
+        if (type === "forceExit")
+          notify("info", `Stopped ${label} processes. You can remove the driver now.`);
+        if (type === "remove") {
+          if (id === "agent-browser") change({ browserDriver: false });
+          else if (settings.desktopDriver === id) change({ desktopDriver: "off" });
+        }
+      })
       .catch((e: unknown) => notify("error", errorMessage(e)))
       .finally(() => setBusy(null));
   };
@@ -117,22 +128,41 @@ export function ComputerDrivers() {
                   {d.installed ? "Installed" : `${megabytes(d.downloadBytes)} download from GitHub`}
                 </p>
               </div>
-              <Button
-                size="sm"
-                variant={d.installed ? "ghost" : "outline"}
-                disabled={busy !== null}
-                aria-label={`${d.installed ? "Remove" : "Install"} ${d.label}`}
-                onClick={() => act(d.id, d.installed ? "remove" : "install")}
-              >
-                {busy === d.id ? "Working…" : d.installed ? "Remove" : "Install"}
-              </Button>
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                {d.installed && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy !== null}
+                    aria-label={`Force exit ${d.label}`}
+                    onClick={() => act(d.id, "forceExit")}
+                  >
+                    {busy?.id === d.id && busy.type === "forceExit" ? "Exiting…" : "Force exit"}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant={d.installed ? "ghost" : "outline"}
+                  disabled={busy !== null}
+                  aria-label={`${d.installed ? "Remove" : "Install"} ${d.label}`}
+                  onClick={() => act(d.id, d.installed ? "remove" : "install")}
+                >
+                  {busy?.id === d.id && busy.type !== "forceExit"
+                    ? "Working…"
+                    : d.installed
+                      ? "Remove"
+                      : "Install"}
+                </Button>
+              </div>
             </li>
           ))}
         </ul>
       )}
       <p className="px-1 pb-2 text-[11px] leading-5 text-muted-foreground">
         Drivers are pinned open-source releases, checked against known hashes before every start.
-        Each runs with its own private folder and stops with the chat that started it.
+        Each runs with its own private folder. Force exit closes that driver's managed processes and
+        ends its sessions in active chats; those chats can no longer call that driver. Removing the
+        browser driver turns its setting off. Tavily web search remains available separately.
       </p>
     </>
   );
