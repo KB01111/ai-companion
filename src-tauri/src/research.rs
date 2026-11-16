@@ -116,10 +116,14 @@ pub async fn check_target(value: &str) -> AppResult<String> {
 async fn check_target_hops(value: &str) -> AppResult<String> {
     let mut url = public_url(value)?;
     for _ in 0..=3 {
-        let host =
-            url.host_str().ok_or_else(|| AppError::Security("Missing research host.".into()))?.trim_matches(['[', ']']);
+        // Owned host: a borrowed &str here makes the future's Send bound higher-ranked, which breaks callers.
+        let host: String = url
+            .host_str()
+            .ok_or_else(|| AppError::Security("Missing research host.".into()))?
+            .trim_matches(['[', ']'])
+            .to_owned();
         let port = url.port_or_known_default().unwrap_or(443);
-        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host.clone(), port))
             .await
             .map_err(|_| AppError::InvalidInput("Could not resolve research source.".into()))?
             .collect();
@@ -128,7 +132,7 @@ async fn check_target_hops(value: &str) -> AppResult<String> {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(5))
-            .resolve_to_addrs(host, &addresses)
+            .resolve_to_addrs(&host, &addresses)
             .build()
             .map_err(|_| AppError::Internal("Could not validate research source.".into()))?;
         let response = pinned.head(url.clone()).send().await.map_err(|_| {
@@ -215,42 +219,68 @@ async fn research_at(
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(AppError::InvalidInput("Research cancelled.".into())),
-        result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
-            let input = input.trim();
-            if input.is_empty() || input.len()>2000 { return Err(AppError::InvalidInput("Enter a research query or public URL up to 2000 bytes.".into())); }
-            let body = if extract { json!({"urls":[if validate_dns {check_target(input).await?} else {public_url(input)?.to_string()}],"extract_depth":"basic","include_images":false,"format":"text","timeout":15}) }
-                else { json!({"query":input,"search_depth":"basic","max_results":5,"include_answer":false,"include_images":false,"include_raw_content":false}) };
-            let response = post_json(endpoint, key, &body).await?;
-            sources(response, extract, validate_dns).await
-        }) => result.map_err(|_| AppError::InvalidInput("Research timed out. Retry with fewer sources.".into()))?,
+        result = tokio::time::timeout(
+            std::time::Duration::from_secs(45),
+            research_within_budget(key, input, extract, endpoint, validate_dns),
+        ) => {
+            result.map_err(|_| AppError::InvalidInput("Research timed out. Retry with fewer sources.".into()))?
+        }
     }
+}
+
+// Kept as a named async fn (not an inline block in the select arm) so its Send bound is
+// checked on a concrete signature instead of a higher-ranked closure.
+async fn research_within_budget(
+    key: &str,
+    input: &str,
+    extract: bool,
+    endpoint: &str,
+    validate_dns: bool,
+) -> AppResult<Vec<Source>> {
+    let input = input.trim();
+    if input.is_empty() || input.len() > 2000 {
+        return Err(AppError::InvalidInput("Enter a research query or public URL up to 2000 bytes.".into()));
+    }
+    let body = if extract {
+        json!({"urls":[if validate_dns {check_target(input).await?} else {public_url(input)?.to_string()}],"extract_depth":"basic","include_images":false,"format":"text","timeout":15})
+    } else {
+        json!({"query":input,"search_depth":"basic","max_results":5,"include_answer":false,"include_images":false,"include_raw_content":false})
+    };
+    let response = post_json(endpoint, key, &body).await?;
+    sources(response, extract, validate_dns).await
 }
 
 async fn sources(response: Value, extract: bool, validate_dns: bool) -> AppResult<Vec<Source>> {
     validated_sources(response, extract, |url| async move {
-        if validate_dns { check_target(&url).await } else { Ok(url) }
-    }).await
+        if validate_dns {
+            check_target(&url).await
+        } else {
+            Ok(url)
+        }
+    })
+    .await
 }
 
 async fn validated_sources<F, Fut>(response: Value, extract: bool, validate: F) -> AppResult<Vec<Source>>
 where
-    F: Fn(String) -> Fut,
-    Fut: Future<Output = AppResult<String>>,
+    // The validator is shared by reference across concurrent candidates, so its future must be Send.
+    F: Fn(String) -> Fut + Sync,
+    Fut: Future<Output = AppResult<String>> + Send,
 {
     let rows = response["results"]
         .as_array()
         .ok_or_else(|| AppError::InvalidInput("Research service returned unexpected results.".into()))?;
     // At most five preflights run concurrently; one slow source cannot exhaust the whole research budget.
-    let candidates = stream::iter(rows.iter().take(MAX_SOURCES).map(|row| {
+    // Owned rows: each candidate future holds its own Value instead of borrowing a closure argument,
+    // which made the closure's future higher-ranked and not provably Send for callers.
+    let rows: Vec<Value> = rows.iter().take(MAX_SOURCES).cloned().collect();
+    let candidates = stream::iter(rows.into_iter().map(|row| {
         let validate = &validate;
         async move {
             let url = row["url"].as_str()?;
             public_url(url).ok()?;
-            let excerpt: String = row[if extract { "raw_content" } else { "content" }]
-                .as_str()?
-                .chars()
-                .take(12_000)
-                .collect();
+            let excerpt: String =
+                row[if extract { "raw_content" } else { "content" }].as_str()?.chars().take(12_000).collect();
             if excerpt.trim().is_empty() {
                 return None;
             }
@@ -262,7 +292,8 @@ where
                 retrieved_at: crate::storage::now_ms(),
             })
         }
-    })).buffered(MAX_SOURCES);
+    }))
+    .buffered(MAX_SOURCES);
     let out: Vec<Source> = candidates.filter_map(|source| async move { source }).collect().await;
     if out.is_empty() {
         return Err(AppError::InvalidInput(
@@ -289,7 +320,9 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
             Ok(url)
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(result.iter().map(|s| s.excerpt.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
         assert!(tokio::time::Instant::now() - started <= TARGET_TIMEOUT);
     }
@@ -313,7 +346,9 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 Ok(url)
             }
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(called.load(std::sync::atomic::Ordering::SeqCst), 3);
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].excerpt.len(), 12_000);
@@ -332,7 +367,9 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(30)).await;
             }
             Err(AppError::Security("Rejected test network boundary".into()))
-        }).await.unwrap_err();
+        })
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("No readable public sources"));
     }
 

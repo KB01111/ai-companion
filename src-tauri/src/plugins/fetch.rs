@@ -329,13 +329,20 @@ fn retain_files(
     include: impl Fn(&str) -> bool,
 ) -> AppResult<()> {
     for (index, path, size) in candidates {
-        if !include(path) || archive.files.contains_key(path) || *size > MAX_FILE_BYTES || *total + *size > MAX_TOTAL_READ {
+        if !include(path)
+            || archive.files.contains_key(path)
+            || *size > MAX_FILE_BYTES
+            || *total + *size > MAX_TOTAL_READ
+        {
             continue;
         }
-        let mut file = zip.by_index(*index)
+        let mut file = zip
+            .by_index(*index)
             .map_err(|_| AppError::InvalidInput("The repository archive could not be read.".into()))?;
         let mut data = Vec::with_capacity(*size as usize);
-        file.by_ref().take(MAX_FILE_BYTES + 1).read_to_end(&mut data)
+        file.by_ref()
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut data)
             .map_err(|_| AppError::InvalidInput("The repository archive could not be read.".into()))?;
         if data.len() as u64 <= MAX_FILE_BYTES && *total + data.len() as u64 <= MAX_TOTAL_READ {
             *total += data.len() as u64;
@@ -354,8 +361,13 @@ fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)
     if zip.len() > MAX_ENTRIES {
         return Err(AppError::InvalidInput("The repository has more than 20,000 files, so it was not read.".into()));
     }
-    let root = context.map(|(path, _)| relative_path(path).ok_or_else(bad)).transpose()?
-        .map(|path| if path.is_empty() { path } else { format!("{path}/") });
+    let root = context.map(|(path, _)| relative_path(path).ok_or_else(bad)).transpose()?.map(|path| {
+        if path.is_empty() {
+            path
+        } else {
+            format!("{path}/")
+        }
+    });
     let mut archive = Archive { sha: sha.into(), ..Default::default() };
     let mut candidates = vec![];
     for i in 0..zip.len() {
@@ -366,14 +378,16 @@ fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)
         if file.enclosed_name().is_none() {
             continue;
         }
-        let full = file.name();
+        let full = file.name().map_err(|_| bad())?;
         if full.contains('\\') || full.split('/').any(|part| part == "." || part == "..") {
             continue;
         }
         // The first component is the `<repo>-<sha>` wrapper directory.
         let Some((_, path)) = full.split_once('/') else { continue };
-        if path.is_empty() || relative_path(path).as_deref() != Some(path)
-            || root.as_ref().is_some_and(|root| !path.starts_with(root.as_str())) {
+        if path.is_empty()
+            || relative_path(path).as_deref() != Some(path)
+            || root.as_ref().is_some_and(|root| !path.starts_with(root.as_str()))
+        {
             continue;
         }
         if wanted(path) {
@@ -388,14 +402,18 @@ fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)
     let scopes: Vec<(String, Value)> = if let Some((_, entry)) = context {
         vec![(root.unwrap_or_default(), entry.clone())]
     } else if let Ok(market) = super::analyze::read_marketplace(&archive) {
-        market.entries.into_iter().filter_map(|entry| {
-            if !matches!(plugin_source(&entry), Ok(PluginSource::Local)) {
-                return None;
-            }
-            let path = entry["source"].as_str().or_else(|| entry["source"]["path"].as_str())?;
-            let root = relative_path(path)?;
-            Some((if root.is_empty() { root } else { format!("{root}/") }, entry))
-        }).collect()
+        market
+            .entries
+            .into_iter()
+            .filter_map(|entry| {
+                if !matches!(plugin_source(&entry), Ok(PluginSource::Local)) {
+                    return None;
+                }
+                let path = entry["source"].as_str().or_else(|| entry["source"]["path"].as_str())?;
+                let root = relative_path(path)?;
+                Some((if root.is_empty() { root } else { format!("{root}/") }, entry))
+            })
+            .collect()
     } else {
         let mut roots = std::collections::BTreeSet::from([String::new()]);
         for path in &archive.names {
@@ -410,15 +428,19 @@ fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)
         }
         roots.into_iter().map(|root| (root, Value::Null)).collect()
     };
-    let manifests: std::collections::HashSet<String> = scopes.iter()
-        .flat_map(|(root, _)| MANIFESTS.map(|path| format!("{root}{path}"))).collect();
+    let manifests: std::collections::HashSet<String> =
+        scopes.iter().flat_map(|(root, _)| MANIFESTS.map(|path| format!("{root}{path}"))).collect();
     retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| manifests.contains(p))?;
     let mut selectors = vec![];
     for (root, entry) in &scopes {
-        let manifest = MANIFESTS.iter().find_map(|path| archive.files.get(&format!("{root}{path}")))
+        let manifest = MANIFESTS
+            .iter()
+            .find_map(|path| archive.files.get(&format!("{root}{path}")))
             .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
         for field in ["skills", "commands", "mcpServers"] {
-            let Some(value) = entry.get(field).or_else(|| manifest.as_ref().and_then(|m| m.get(field))) else { continue };
+            let Some(value) = entry.get(field).or_else(|| manifest.as_ref().and_then(|m| m.get(field))) else {
+                continue;
+            };
             let values = value.as_array().map(Vec::as_slice).unwrap_or_else(|| std::slice::from_ref(value));
             for value in values {
                 if let Some(path) = value.as_str().and_then(relative_path) {
@@ -427,9 +449,11 @@ fn read_archive_scoped(sha: &str, bytes: Vec<u8>, context: Option<(&str, &Value)
             }
         }
     }
-    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| selectors.iter().any(|s| {
-        s.is_empty() || p == s.as_str() || p.strip_prefix(s.as_str()).is_some_and(|tail| tail.starts_with('/'))
-    }))?;
+    retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| {
+        selectors.iter().any(|s| {
+            s.is_empty() || p == s.as_str() || p.strip_prefix(s.as_str()).is_some_and(|tail| tail.starts_with('/'))
+        })
+    })?;
     retain_files(&mut zip, &mut archive, &candidates, &mut total, |p| {
         (p.ends_with(".md") && p.split('/').any(|part| matches!(part, "skills" | "commands")))
             || matches!(p.rsplit('/').next(), Some(".mcp.json" | "mcp.json"))
