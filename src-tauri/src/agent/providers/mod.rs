@@ -221,6 +221,10 @@ pub enum ProviderId {
     OpenAi,
     Anthropic,
     OpenRouter,
+    /// OpenCode Go subscription, reached with an API key over an OpenAI-compatible endpoint.
+    OpenCodeGo,
+    /// Command Code, reached with an API key over an OpenAI-compatible endpoint.
+    CommandCode,
     /// The user's own ChatGPT, Claude, Grok or Meta AI sign-ins, reached through a local
     /// [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
     /// logins; this app only ever has the proxy's own client key.
@@ -228,13 +232,16 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 4] = [Self::OpenAi, Self::Anthropic, Self::OpenRouter, Self::Accounts];
+    pub const ALL: [ProviderId; 6] =
+        [Self::OpenAi, Self::Anthropic, Self::OpenRouter, Self::OpenCodeGo, Self::CommandCode, Self::Accounts];
 
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::OpenAi => "openai",
             Self::Anthropic => "anthropic",
             Self::OpenRouter => "openrouter",
+            Self::OpenCodeGo => "opencodego",
+            Self::CommandCode => "commandcode",
             Self::Accounts => "accounts",
         }
     }
@@ -244,6 +251,8 @@ impl ProviderId {
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Anthropic",
             Self::OpenRouter => "OpenRouter",
+            Self::OpenCodeGo => "OpenCode Go",
+            Self::CommandCode => "Command Code",
             Self::Accounts => "Accounts",
         }
     }
@@ -257,6 +266,8 @@ impl ProviderId {
             Self::OpenAi => "https://api.openai.com/v1",
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::OpenRouter => "https://openrouter.ai/api/v1",
+            Self::OpenCodeGo => "https://opencode.ai/zen/go/v1",
+            Self::CommandCode => "https://api.commandcode.ai/v1",
             Self::Accounts => "http://127.0.0.1:8317/v1",
         }
     }
@@ -348,7 +359,7 @@ impl ProviderHandle {
                 }
                 Client::OpenAi { client: Box::new(config.client()), custom_endpoint: base.is_some() }
             }
-            ProviderId::Accounts => {
+            ProviderId::Accounts | ProviderId::OpenCodeGo | ProviderId::CommandCode => {
                 let base = base.unwrap_or_else(|| self.id.default_endpoint().to_string());
                 let config = OpenAIConfig::new(self.api_key.clone()).with_base_url(base);
                 Client::OpenAi { client: Box::new(config.client()), custom_endpoint: true }

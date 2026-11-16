@@ -23,6 +23,10 @@ const KEY_HELP: Record<ProviderId, string> = {
   openai: "Create a key in your OpenAI dashboard. Models are discovered automatically.",
   anthropic: "Create a key in the Anthropic Console. Models are discovered automatically.",
   openrouter: "One key reaches many vendors' models. Create it in your OpenRouter account.",
+  opencodego:
+    "Use your OpenCode Go subscription key from the OpenCode console. Models are discovered automatically.",
+  commandcode:
+    "Create an API key in your Command Code account. Models are discovered automatically; change the endpoint if your plan uses a different one.",
   accounts:
     "Use your own ChatGPT, Claude, Grok or Meta AI sign-in, paid or free, instead of an API key. The sign-ins stay in CLIProxyAPI, an open-source server you run on this PC. This app only talks to that server.",
 };
