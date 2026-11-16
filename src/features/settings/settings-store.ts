@@ -65,7 +65,7 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
-  accent: "aurora",
+  accent: "midnight",
   textSize: 0,
   sidebarCollapsed: false,
   graphicsEnabled: true,

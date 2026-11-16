@@ -15,14 +15,16 @@ export interface QualityLevel {
   scale: number;
   /** Noise octaves in the aurora shader (the main per-pixel cost). */
   octaves: number;
+  /** Depth layers of bubbles; the large, soft near layer goes first. */
+  bubbleLayers: number;
 }
 
 /** Index 0 is full quality. Each step trades detail for frame time. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { scale: 1, octaves: 4 },
-  { scale: 0.85, octaves: 4 },
-  { scale: 0.7, octaves: 3 },
-  { scale: 0.55, octaves: 2 },
+  { scale: 1, octaves: 4, bubbleLayers: 3 },
+  { scale: 0.85, octaves: 4, bubbleLayers: 3 },
+  { scale: 0.7, octaves: 3, bubbleLayers: 2 },
+  { scale: 0.55, octaves: 2, bubbleLayers: 1 },
 ];
 
 const WINDOW = 90;

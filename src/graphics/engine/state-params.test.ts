@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { approach, StateSmoother, STATE_PARAMS } from "./state-params";
+import { approach, EffectSmoother, StateSmoother, STATE_PARAMS } from "./state-params";
 import type { AgentVisualState } from "../protocol";
 
 const ALL_STATES = Object.keys(STATE_PARAMS) as AgentVisualState[];
@@ -46,8 +46,18 @@ describe("StateSmoother", () => {
     const s = new StateSmoother();
     s.setState("tool");
     const p = s.step(1 / 60);
-    expect(p.particles).toBeGreaterThan(0);
-    expect(p.particles).toBeLessThan(STATE_PARAMS.tool.particles * 0.2);
+    const gap = STATE_PARAMS.tool.particles - STATE_PARAMS.idle.particles;
+    expect(p.particles).toBeGreaterThan(STATE_PARAMS.idle.particles);
+    expect(p.particles - STATE_PARAMS.idle.particles).toBeLessThan(gap * 0.2);
+  });
+
+  it("lets the bubbles rise on their own clock, and holds them still without animation", () => {
+    const s = new StateSmoother();
+    s.step(1, true);
+    expect(s.bubblePhase).toBeGreaterThan(0);
+    const before = s.bubblePhase;
+    s.step(1, false);
+    expect(s.bubblePhase).toBe(before);
   });
 
   it("accumulates phase from speed, so changing speed never makes the picture jump", () => {
@@ -72,7 +82,15 @@ describe("StateSmoother", () => {
 describe("agent visual states", () => {
   it.each(ALL_STATES)("%s has parameters inside the ranges the shader expects", (state) => {
     const p = STATE_PARAMS[state];
-    for (const v of [p.speed, p.flow, p.pulse, p.particles, p.tintAmount, ...p.tint]) {
+    for (const v of [
+      p.speed,
+      p.flow,
+      p.pulse,
+      p.particles,
+      p.bubbleSpeed,
+      p.tintAmount,
+      ...p.tint,
+    ]) {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(1);
     }
@@ -85,10 +103,53 @@ describe("agent visual states", () => {
     expect(calmest).toBe("awaiting-approval");
   });
 
-  it("only the tool state shows particles beyond the brief completion flourish", () => {
-    expect(STATE_PARAMS.tool.particles).toBe(1);
-    for (const s of ["idle", "thinking", "streaming", "awaiting-approval", "error"] as const) {
-      expect(STATE_PARAMS[s].particles).toBe(0);
+  it("always shows some bubbles, most while a tool runs and fewest when paused or failed", () => {
+    for (const s of ALL_STATES) expect(STATE_PARAMS[s].particles).toBeGreaterThan(0);
+    const busiest = ALL_STATES.reduce((a, b) =>
+      STATE_PARAMS[a].particles >= STATE_PARAMS[b].particles ? a : b,
+    );
+    expect(busiest).toBe("tool");
+    for (const s of ["awaiting-approval", "error"] as const) {
+      expect(STATE_PARAMS[s].particles).toBeLessThan(STATE_PARAMS.idle.particles);
     }
+  });
+});
+
+describe("EffectSmoother", () => {
+  const run = (e: EffectSmoother, seconds: number) => {
+    for (let i = 0; i < seconds * 60; i++) e.step(1 / 60);
+  };
+
+  it("fades an effect in from nothing", () => {
+    const e = new EffectSmoother();
+    e.set(1);
+    e.step(1 / 60);
+    expect(e.id).toBe(1);
+    expect(e.amount).toBeGreaterThan(0);
+    expect(e.amount).toBeLessThan(0.1);
+    run(e, 3);
+    expect(e.amount).toBeGreaterThan(0.99);
+  });
+
+  it("fades the current effect out before the next one starts", () => {
+    const e = new EffectSmoother();
+    e.set(1);
+    run(e, 3);
+    e.set(2);
+    e.step(1 / 60);
+    expect(e.id).toBe(1); // still fading out
+    run(e, 3);
+    expect(e.id).toBe(2);
+    expect(e.amount).toBeGreaterThan(0.9);
+  });
+
+  it("jumps straight to the wanted effect when not animating", () => {
+    const e = new EffectSmoother();
+    e.set(3);
+    e.step(0, false);
+    expect([e.id, e.amount]).toEqual([3, 1]);
+    e.set(0);
+    e.step(0, false);
+    expect([e.id, e.amount]).toEqual([0, 0]);
   });
 });

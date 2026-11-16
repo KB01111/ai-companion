@@ -8,6 +8,30 @@
 export type AgentVisualState =
   "idle" | "thinking" | "streaming" | "tool" | "awaiting-approval" | "completed" | "error";
 
+/**
+ * What kind of tool the assistant is running, when that changes how the background should look.
+ * Like the visual state, it is set only from real tool-call events.
+ *   web      searching or reading the web (sonar rings)
+ *   scan     reading files, folders or the knowledge base (a band of light sweeps down)
+ *   compute  running a command or an analysis (bubbles stream up in columns)
+ *   image    creating or editing an image (bubbles swell and cycle colour)
+ */
+export type VisualActivity = "none" | "web" | "scan" | "compute" | "image";
+/** The shader's effect ids; "none" draws no effect. */
+export const ACTIVITY_INDEX: Record<VisualActivity, number> = {
+  none: 0,
+  web: 1,
+  scan: 2,
+  compute: 3,
+  image: 4,
+};
+
+/** How an accent mixes the background artwork (`--bg-curtain`, `--bg-bubbles`), each 0..1. */
+export interface BackgroundLook {
+  curtain: number;
+  bubbles: number;
+}
+
 export type GraphicsProfileName = "ultra" | "high" | "balanced" | "eco";
 
 /** Theme colours as display-encoded sRGB, resolved on the page (a worker cannot read CSS). */
@@ -43,8 +67,10 @@ export interface PointerState {
 }
 
 export interface RendererConfig {
-  /** Teal / indigo / orchid ramp (`--aurora-1/2/3`). */
+  /** The accent's three background colours (`--aurora-1/2/3`). */
   palette: Palette;
+  /** How strongly the curtains and the bubbles are drawn for the current accent. */
+  look: BackgroundLook;
   /** 0..1, how strong the effect is. */
   intensity: number;
   /** Frame-rate cap in frames per second. */
@@ -78,6 +104,7 @@ export type ToWorker =
     }
   | { t: "resize"; width: number; height: number }
   | { t: "visual"; state: AgentVisualState }
+  | { t: "activity"; activity: VisualActivity }
   | { t: "pointer"; pointer: PointerState }
   | { t: "regions"; regions: FxRegion[]; dpr: number }
   | { t: "config"; config: RendererConfig }

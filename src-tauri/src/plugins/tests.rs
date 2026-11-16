@@ -73,13 +73,19 @@ async fn metadata_and_selected_components_survive_unrelated_docs_exceeding_reten
 #[tokio::test]
 async fn targeted_review_reaches_entries_beyond_batch_at_the_same_marketplace_commit() {
     let server = MockServer::start().await;
-    let plugins: Vec<_> = (0..MAX_EXTERNAL_REVIEWS + 2).map(|i| serde_json::json!({
-        "name":format!("plugin-{i}"),"source":{"source":"github","repo":"vendor/plugin","sha":SHA}
-    })).collect();
+    let plugins: Vec<_> = (0..MAX_EXTERNAL_REVIEWS + 2)
+        .map(|i| {
+            serde_json::json!({
+                "name":format!("plugin-{i}"),"source":{"source":"github","repo":"vendor/plugin","sha":SHA}
+            })
+        })
+        .collect();
     let market = serde_json::json!({"plugins":plugins}).to_string();
     Mock::given(method("GET"))
         .and(path(format!("/o/r/zip/{SHA}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])),
+        )
         .expect(3)
         .mount(&server)
         .await;
@@ -142,10 +148,14 @@ async fn text_only_install_and_enable_never_access_the_vault() {
             Err(AppError::Security("vault unavailable".into()))
         }
     }
-    let archive = fetch::read_archive(SHA, zip_of(&[
-        (".claude-plugin/marketplace.json", r#"{"plugins":[{"name":"helper","source":"."}]}"#),
-        ("commands/review.md", "Review safely"),
-    ])).unwrap();
+    let archive = fetch::read_archive(
+        SHA,
+        zip_of(&[
+            (".claude-plugin/marketplace.json", r#"{"plugins":[{"name":"helper","source":"."}]}"#),
+            ("commands/review.md", "Review safely"),
+        ]),
+    )
+    .unwrap();
     let hash = preview_archive(&repo(), &archive).unwrap().plugins[0].report_hash.clone();
     let (db, registry, _) = setup();
     let secrets: Arc<dyn SecretStore> = Arc::new(UnavailableVault);
@@ -246,14 +256,20 @@ async fn external_github_sources_install_the_reviewed_pin_and_persist_provenance
     for (source, prefix) in [
         (serde_json::json!({"source":"github","repo":"vendor/plugin","ref":"stable"}), ""),
         (serde_json::json!({"source":"url","url":"https://github.com/vendor/plugin.git","ref":"stable"}), ""),
-        (serde_json::json!({"source":"git-subdir","url":"https://github.com/vendor/plugin.git","ref":"stable","path":"./packages/plugin"}), "packages/plugin/"),
+        (
+            serde_json::json!({"source":"git-subdir","url":"https://github.com/vendor/plugin.git","ref":"stable","path":"./packages/plugin"}),
+            "packages/plugin/",
+        ),
         (serde_json::json!("https://github.com/vendor/plugin.git"), ""),
     ] {
         let server = MockServer::start().await;
-        let marketplace = serde_json::json!({"name":"external-market","plugins":[{"name":"helper","source":source}]}).to_string();
+        let marketplace =
+            serde_json::json!({"name":"external-market","plugins":[{"name":"helper","source":source}]}).to_string();
         Mock::given(method("GET"))
             .and(path(format!("/o/r/zip/{SHA}")))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &marketplace)])))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &marketplace)])),
+            )
             .expect(2)
             .mount(&server)
             .await;
@@ -310,7 +326,8 @@ async fn external_github_sources_install_the_reviewed_pin_and_persist_provenance
             assert_eq!(stored.provenance.source_sha, external_sha);
             assert_eq!(stored.provenance.source_subdir, prefix.trim_end_matches('/'));
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
         let requests = server.received_requests().await.unwrap();
         assert!(requests[requests_before_install..].iter().all(|r| !r.url.path().contains("/commits/")));
     }
@@ -322,12 +339,23 @@ fn external_source_parser_confines_paths_and_rejects_unsupported_fetch_targets()
         let entry = serde_json::json!({"source":{"source":"git-subdir","url":"https://github.com/o/r","path":bad}});
         assert!(fetch::plugin_source(&entry).is_err(), "{bad:?}");
     }
-    for bad in ["http://github.com/o/r", "https://gitlab.com/o/r.git", "git@github.com:o/r.git", "https://token@github.com/o/r", "https://github.com/o/r?token=secret"] {
+    for bad in [
+        "http://github.com/o/r",
+        "https://gitlab.com/o/r.git",
+        "git@github.com:o/r.git",
+        "https://token@github.com/o/r",
+        "https://github.com/o/r?token=secret",
+    ] {
         let entry = serde_json::json!({"source":{"source":"url","url":bad}});
         let error = fetch::plugin_source(&entry).err().unwrap().to_string();
         assert!(!error.contains("token") && !error.contains("secret"));
     }
-    for field in [serde_json::json!({"ref":"bad ref"}), serde_json::json!({"sha":"abcd"}), serde_json::json!({"ref":2}), serde_json::json!({"path":false})] {
+    for field in [
+        serde_json::json!({"ref":"bad ref"}),
+        serde_json::json!({"sha":"abcd"}),
+        serde_json::json!({"ref":2}),
+        serde_json::json!({"path":false}),
+    ] {
         let mut source = serde_json::json!({"source":"github","repo":"o/r"});
         source.as_object_mut().unwrap().extend(field.as_object().unwrap().clone());
         assert!(fetch::plugin_source(&serde_json::json!({"source":source})).is_err());
@@ -348,10 +376,13 @@ async fn unsupported_sources_are_truthful_and_never_fetched() {
         {"name":"other-host","source":{"source":"url","url":"https://gitlab.com/o/r.git"}},
         {"name":"private-url","source":{"source":"url","url":"https://credential@github.com/o/r"}},
         {"name":"escape","source":{"source":"git-subdir","url":"https://github.com/o/r","path":"../out"}}
-    ]}).to_string();
+    ]})
+    .to_string();
     Mock::given(method("GET"))
         .and(path(format!("/o/r/zip/{SHA}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -366,34 +397,64 @@ async fn unsupported_sources_are_truthful_and_never_fetched() {
 #[test]
 fn report_binds_marketplace_source_pin_subdir_entry_and_payload() {
     let market = archive();
-    let mut external = fetch::read_archive(&"a".repeat(40), zip_of(&[
-        ("one/commands/review.md", "Reviewed prompt"),
-        ("two/commands/review.md", "Reviewed prompt"),
-    ])).unwrap();
+    let mut external = fetch::read_archive(
+        &"a".repeat(40),
+        zip_of(&[("one/commands/review.md", "Reviewed prompt"), ("two/commands/review.md", "Reviewed prompt")]),
+    )
+    .unwrap();
     let entry = serde_json::json!({"name":"helper","source":{"source":"git-subdir","url":"https://github.com/vendor/plugin.git","path":"one","ref":"stable"}});
     let fetch::PluginSource::External(source) = fetch::plugin_source(&entry).unwrap() else { panic!("external") };
     let reviewed = prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash;
-    assert_eq!(prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_eq!(
+        prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     let changed_repo = fetch::RepoRef { owner: "different".into(), repo: "r".into() };
-    assert_ne!(prepare_external(&changed_repo, &market, &entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&changed_repo, &market, &entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     let mut changed_market = archive();
     changed_market.sha = "b".repeat(40);
-    assert_ne!(prepare_external(&repo(), &changed_market, &entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&repo(), &changed_market, &entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     let mut changed_source = source.clone();
     changed_source.subdir = "two".into();
-    assert_ne!(prepare_external(&repo(), &market, &entry, &changed_source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&repo(), &market, &entry, &changed_source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     changed_source = source.clone();
     changed_source.repo.repo = "other".into();
-    assert_ne!(prepare_external(&repo(), &market, &entry, &changed_source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&repo(), &market, &entry, &changed_source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     let mut changed_entry = entry.clone();
     changed_entry["strict"] = serde_json::json!(false);
-    assert_ne!(prepare_external(&repo(), &market, &changed_entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&repo(), &market, &changed_entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     external.sha = "c".repeat(40);
-    assert_ne!(prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
+    assert_ne!(
+        prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
     external.sha = "a".repeat(40);
     external.files.insert("one/commands/review.md".into(), b"Changed prompt".to_vec());
-    assert_ne!(prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash, reviewed);
-    for invalid in [EXTERNAL_PENDING_REPORT.to_string(), "stale".to_string(), format!("github-v1:{}:not-a-digest", "a".repeat(40)), format!("github-v1:short:{}", "b".repeat(64))] {
+    assert_ne!(
+        prepare_external(&repo(), &market, &entry, &source, &external).unwrap().analysis.preview.report_hash,
+        reviewed
+    );
+    for invalid in [
+        EXTERNAL_PENDING_REPORT.to_string(),
+        "stale".to_string(),
+        format!("github-v1:{}:not-a-digest", "a".repeat(40)),
+        format!("github-v1:short:{}", "b".repeat(64)),
+    ] {
         assert!(reviewed_source_sha(&invalid).is_err());
     }
 }
@@ -405,7 +466,9 @@ async fn external_install_rejects_tampered_report_pin_and_changed_payload_withou
     let market = serde_json::json!({"plugins":[{"name":"helper","source":{"source":"github","repo":"vendor/plugin","sha":external_sha.to_ascii_uppercase(),"ref":"unused"}}]}).to_string();
     Mock::given(method("GET"))
         .and(path(format!("/o/r/zip/{SHA}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])),
+        )
         .expect(4)
         .mount(&server)
         .await;
@@ -442,13 +505,19 @@ async fn external_install_rejects_tampered_report_pin_and_changed_payload_withou
 #[tokio::test]
 async fn external_preview_download_count_is_bounded_and_unreviewed_entries_stay_disabled() {
     let server = MockServer::start().await;
-    let plugins: Vec<_> = (0..=MAX_EXTERNAL_REVIEWS).map(|i| serde_json::json!({
-        "name":format!("plugin-{i}"),"source":{"source":"github","repo":"vendor/plugin","sha":SHA}
-    })).collect();
+    let plugins: Vec<_> = (0..=MAX_EXTERNAL_REVIEWS)
+        .map(|i| {
+            serde_json::json!({
+                "name":format!("plugin-{i}"),"source":{"source":"github","repo":"vendor/plugin","sha":SHA}
+            })
+        })
+        .collect();
     let market = serde_json::json!({"plugins":plugins}).to_string();
     Mock::given(method("GET"))
         .and(path(format!("/o/r/zip/{SHA}")))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_bytes(zip_of(&[(".claude-plugin/marketplace.json", &market)])),
+        )
         .expect(1)
         .mount(&server)
         .await;
@@ -476,7 +545,8 @@ async fn downloader_rejects_cross_origin_redirects_and_oversized_commit_replies(
         .expect(1)
         .mount(&server)
         .await;
-    Mock::given(method("GET")).respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[])))
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(zip_of(&[])))
         .expect(0)
         .mount(&other)
         .await;
@@ -525,25 +595,40 @@ async fn disable_remains_authoritative_when_credential_deletion_fails() {
     let (db, registry, _) = setup();
     let secrets: Arc<dyn SecretStore> = Arc::new(DeleteFailure(MemoryStore::default()));
     db.with(|c| {
-        c.execute("INSERT INTO plugins VALUES('p','https://github.com/o/r','m','n',NULL,NULL,?1,'h','[[],[]]',1,1)", [SHA])?;
+        c.execute(
+            "INSERT INTO plugins VALUES('p','https://github.com/o/r','m','n',NULL,NULL,?1,'h','[[],[]]',1,1)",
+            [SHA],
+        )?;
         c.execute("INSERT INTO plugin_skills VALUES('p','skill','description','Plugin instructions')", [])?;
         Ok(())
-    }).unwrap();
+    })
+    .unwrap();
     let mut ids = vec![];
     for title in ["first", "second"] {
         let id = uuid::Uuid::new_v4().to_string();
-        registry.configure(&db, &*secrets, Connector {
-            id: id.clone(),
-            title: title.into(),
-            transport: Transport::Https { endpoint: "https://mcp.invalid/mcp".into(), header: None },
-            oauth: None,
-            public_network_only: true,
-            enabled: true,
-            revision: 0,
-            tools: vec![],
-        }, None).unwrap();
+        registry
+            .configure(
+                &db,
+                &*secrets,
+                Connector {
+                    id: id.clone(),
+                    title: title.into(),
+                    transport: Transport::Https { endpoint: "https://mcp.invalid/mcp".into(), header: None },
+                    oauth: None,
+                    public_network_only: true,
+                    enabled: true,
+                    revision: 0,
+                    tools: vec![],
+                },
+                None,
+            )
+            .unwrap();
         secrets.set(&integrations::account(&id), "retained credential").unwrap();
-        db.with(|c| { c.execute("INSERT INTO plugin_connectors VALUES('p',?1)", [&id])?; Ok(()) }).unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO plugin_connectors VALUES('p',?1)", [&id])?;
+            Ok(())
+        })
+        .unwrap();
         ids.push(id);
     }
     assert!(skills_prompt(&db).is_some());

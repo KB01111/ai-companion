@@ -306,7 +306,9 @@ pub async fn preview_selected(
     endpoints: &fetch::Endpoints,
 ) -> AppResult<MarketplacePreview> {
     if plugin.is_some() && !reference.is_some_and(fetch::valid_sha) {
-        return Err(AppError::InvalidInput("Targeted review needs the full marketplace commit SHA shown in the preview.".into()));
+        return Err(AppError::InvalidInput(
+            "Targeted review needs the full marketplace commit SHA shown in the preview.".into(),
+        ));
     }
     let repo = fetch::parse_repo_url(url)?;
     let sha = fetch::resolve_sha(&repo, reference, endpoints).await?;
@@ -317,9 +319,10 @@ pub async fn preview_selected(
         find_entry(&market, name)?;
         result.plugins.retain(|p| p.name == name);
     }
-    let entries = market.entries.iter().filter(|e| {
-        analyze::entry_name(e).is_some_and(|name| plugin.is_none_or(|selected| selected == name))
-    });
+    let entries = market
+        .entries
+        .iter()
+        .filter(|e| analyze::entry_name(e).is_some_and(|name| plugin.is_none_or(|selected| selected == name)));
     let mut external_reviews = 0;
     for (entry, plugin) in entries.zip(&mut result.plugins) {
         let Ok(fetch::PluginSource::External(source)) = fetch::plugin_source(entry) else { continue };
@@ -336,7 +339,8 @@ pub async fn preview_selected(
         external_reviews += 1;
         let reviewed = async {
             let sha =
-                fetch::resolve_sha(&source.repo, source.sha.as_deref().or(source.reference.as_deref()), endpoints).await?;
+                fetch::resolve_sha(&source.repo, source.sha.as_deref().or(source.reference.as_deref()), endpoints)
+                    .await?;
             let external = fetch::download_external(&source, &sha, entry, endpoints).await?;
             prepare_external(&repo, &archive, entry, &source, &external)
         }
@@ -344,11 +348,10 @@ pub async fn preview_selected(
         *plugin = match reviewed {
             Ok(prepared) => prepared.analysis.preview,
             Err(e) => {
-                unavailable(
-                    entry,
-                    format!("The external GitHub source could not be reviewed: {e} Nothing from this plugin can be installed."),
-                )
-                .preview
+                let reason = format!(
+                    "The external GitHub source could not be reviewed: {e} Nothing from this plugin can be installed."
+                );
+                unavailable(entry, reason).preview
             }
         };
     }

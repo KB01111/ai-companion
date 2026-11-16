@@ -2,13 +2,6 @@
 export type Rgb = readonly [number, number, number];
 export type Palette = readonly [Rgb, Rgb, Rgb];
 
-/** The original hand-tuned aurora colours: used when a theme token cannot be read or parsed. */
-export const DEFAULT_PALETTE: Palette = [
-  [0.2, 0.82, 0.78],
-  [0.38, 0.42, 0.98],
-  [0.8, 0.42, 0.9],
-];
-
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 const encode = (linear: number) => {
@@ -33,6 +26,16 @@ export function oklchToSrgb(l: number, c: number, hDeg: number): Rgb {
     encode(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3),
   ];
 }
+
+/**
+ * The default (Midnight) background colours, blue / ice / indigo: used when a theme token cannot
+ * be read or parsed. The same values as `--aurora-1/2/3` under `data-accent="midnight"`.
+ */
+export const DEFAULT_PALETTE: Palette = [
+  oklchToSrgb(0.62, 0.19, 258),
+  oklchToSrgb(0.88, 0.06, 230),
+  oklchToSrgb(0.54, 0.18, 282),
+];
 
 const OKLCH = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?\s*(?:\/\s*[\d.%]+\s*)?\)$/i;
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;

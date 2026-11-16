@@ -241,22 +241,42 @@ mod tests {
     fn new_chat_model_defaults_prefer_explicit_choice_then_profile_then_application() {
         let db = Db::open_in_memory().unwrap();
         db.with(|conn| {
-            let resolve = |provider, model| super::new_conversation_model(
-                conn, AgentProfileId::Personal, provider, model, Some("openai"), Some("application-model"),
-            );
+            let resolve = |provider, model| {
+                super::new_conversation_model(
+                    conn,
+                    AgentProfileId::Personal,
+                    provider,
+                    model,
+                    Some("openai"),
+                    Some("application-model"),
+                )
+            };
             assert_eq!(resolve(None, None)?, (Some("openai".into()), Some("application-model".into())));
-            conn.execute("UPDATE agent_profiles SET provider='anthropic', model='profile-model' WHERE id='personal'", [])?;
+            conn.execute(
+                "UPDATE agent_profiles SET provider='anthropic', model='profile-model' WHERE id='personal'",
+                [],
+            )?;
             let (provider, model) = resolve(None, None)?;
-            let chat = super::super::conversations::create(conn, "normal-new-chat", provider.as_deref(), model.as_deref(), None)?;
+            let chat = super::super::conversations::create(
+                conn,
+                "normal-new-chat",
+                provider.as_deref(),
+                model.as_deref(),
+                None,
+            )?;
             assert_eq!(chat.provider.as_deref(), Some("anthropic"));
             assert_eq!(chat.model.as_deref(), Some("profile-model"));
-            assert_eq!(resolve(Some("openrouter"), Some("chosen"))?, (Some("openrouter".into()), Some("chosen".into())));
+            assert_eq!(
+                resolve(Some("openrouter"), Some("chosen"))?,
+                (Some("openrouter".into()), Some("chosen".into()))
+            );
             assert!(resolve(Some("openai"), None).is_err());
             assert!(resolve(None, Some("chosen")).is_err());
             conn.execute("UPDATE agent_profiles SET model='updated-profile-model' WHERE id='personal'", [])?;
             assert_eq!(super::super::conversations::get(conn, &chat.id)?.model.as_deref(), Some("profile-model"));
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 
     #[test]

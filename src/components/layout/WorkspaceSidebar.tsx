@@ -53,7 +53,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
       <aside
         aria-label="Conversation navigation"
         data-collapsed={collapsed}
-        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-card/75"
+        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-(--veil-side)"
       >
         <div className="flex h-12 shrink-0 items-center px-2">
           <SidebarAction

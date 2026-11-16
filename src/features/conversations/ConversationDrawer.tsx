@@ -40,7 +40,9 @@ export function ConversationDrawer({
       <DialogContent
         ref={content}
         aria-describedby={undefined}
-        className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 sm:max-w-[85%]"
+        // A drawer pinned to the left edge slides in from it, rather than zooming from the centre
+        // like a dialog.
+        className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 shadow-pop duration-300 ease-(--ease-out) data-[state=closed]:slide-out-to-left data-[state=closed]:zoom-out-100! data-[state=open]:slide-in-from-left data-[state=open]:zoom-in-100! sm:max-w-[85%]"
         onOpenAutoFocus={(event) => {
           if (!focusSearch) return;
           const search = content.current?.querySelector<HTMLInputElement>(

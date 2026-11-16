@@ -41,9 +41,9 @@ it("changes rendered frame rate and canvas resolution without restarting the eng
     await engine.init(canvas, { width: 1000, height: 800 }, config("balanced"));
     for (const [profile, fps, width, height] of [
       ["ultra", 240, 1000, 800],
-      ["high", 120, 800, 640],
-      ["balanced", 60, 550, 440],
-      ["eco", 30, 400, 320],
+      ["high", 120, 900, 720],
+      ["balanced", 60, 750, 600],
+      ["eco", 30, 500, 400],
     ] as const) {
       engine.setConfig(config(profile));
       draw.mockClear();
@@ -328,6 +328,63 @@ it("passes the theme palette to both passes", async () => {
   } finally {
     engine.destroy();
   }
+});
+
+it("eases a tool effect in, swaps it only after fading out, and passes the accent's look", async () => {
+  const raf = installRaf();
+  const look = { curtain: 0.3, bubbles: 0.9 };
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+        look,
+      }),
+    );
+    expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 0, effectAmount: 0, look });
+    expect(draw.mock.lastCall?.[0].bubbleLayers).toBe(3);
+
+    engine.setActivity("web");
+    raf.tick(1000 / 240, 4);
+    const fading = draw.mock.lastCall?.[0];
+    expect(fading.effect).toBe(1);
+    expect(fading.effectAmount).toBeGreaterThan(0);
+    expect(fading.effectAmount).toBeLessThan(0.2);
+    raf.tick(1000 / 240, 720);
+    expect(draw.mock.lastCall?.[0].effectAmount).toBeGreaterThan(0.95);
+
+    engine.setActivity("compute");
+    raf.tick(1000 / 240, 4);
+    expect(draw.mock.lastCall?.[0].effect).toBe(1); // the sonar fades out first
+    raf.tick(1000 / 240, 720);
+    expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 3 });
+
+    // The bubbles keep rising on their own clock.
+    const phase = draw.mock.lastCall?.[0].bubblePhase as number;
+    raf.tick(1000 / 240, 60);
+    expect(draw.mock.lastCall?.[0].bubblePhase).toBeGreaterThan(phase);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("draws no tool effect under reduced motion", async () => {
+  vi.stubGlobal("requestAnimationFrame", () => 1);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  await engine.init(
+    { width: 1, height: 1 } as HTMLCanvasElement,
+    { width: 100, height: 100 },
+    rendererConfig({ profile: "balanced", intensity: 0.6, reducedMotion: true, light: false }),
+  );
+  engine.setActivity("web");
+  expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 0, effectAmount: 0 });
+  engine.destroy();
 });
 
 it("resolves quietly, without touching the canvas, when destroyed while the GPU is still starting", async () => {

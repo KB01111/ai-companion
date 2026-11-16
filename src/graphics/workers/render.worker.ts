@@ -33,6 +33,9 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     case "visual":
       engine.setVisual(msg.state);
       break;
+    case "activity":
+      engine.setActivity(msg.activity);
+      break;
     case "pointer":
       engine.setPointer(msg.pointer);
       break;

@@ -1,5 +1,6 @@
+import { useState } from "react";
+
 import type { GraphicsProfile } from "@/bindings";
-import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -9,6 +10,7 @@ import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
 
 import { Field } from "./Field";
+import { Segmented } from "./Segmented";
 import { updateSettings, useSettings } from "./settings-store";
 
 const PROFILES: readonly { value: GraphicsProfile; label: string; hint: string }[] = [
@@ -51,6 +53,9 @@ const MODE_LABEL = {
 export function GraphicsSettings() {
   const s = useSettings();
   const g = useGraphicsStatus();
+  // The value under the thumb while dragging; saved only when the drag ends.
+  const [intensityDraft, setIntensityDraft] = useState<number | null>(null);
+  const intensity = intensityDraft ?? s.auroraIntensity;
   const apply = (patch: Parameters<typeof updateSettings>[0]) =>
     void updateSettings(patch).catch((e: unknown) => notify("error", errorMessage(e)));
 
@@ -59,7 +64,7 @@ export function GraphicsSettings() {
       <Field
         id="gfx-enabled"
         label="Animated background"
-        hint="A GPU-rendered aurora that reacts to what the assistant is doing. The interface looks the same without it."
+        hint="GPU-rendered bubbles and light that react to what the assistant is doing: sonar rings while it searches the web, a scanning light while it reads, streaming columns while it runs commands. The interface works the same without it."
         control={
           <Switch
             id="gfx-enabled"
@@ -88,23 +93,13 @@ export function GraphicsSettings() {
         label="Background quality"
         hint="Controls the animated background, not scrolling or typing. Your selection also applies on battery. Frame rate is limited by your display and system performance; reduced motion keeps the background still."
       >
-        <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Graphics quality">
-          {PROFILES.map((p) => (
-            <Button
-              key={p.value}
-              role="radio"
-              aria-checked={s.graphicsProfile === p.value}
-              variant={s.graphicsProfile === p.value ? "secondary" : "outline"}
-              size="sm"
-              className="h-auto flex-col gap-0 py-1.5"
-              disabled={!s.graphicsEnabled}
-              onClick={() => apply({ graphicsProfile: p.value })}
-            >
-              <span className="text-xs font-medium">{p.label}</span>
-              <span className="text-[10px] font-normal text-muted-foreground">{p.hint}</span>
-            </Button>
-          ))}
-        </div>
+        <Segmented
+          label="Graphics quality"
+          options={PROFILES}
+          value={s.graphicsProfile}
+          disabled={!s.graphicsEnabled}
+          onChange={(value) => apply({ graphicsProfile: value })}
+        />
         <div className="flex items-center justify-between gap-4 pt-2">
           <div className="min-w-0">
             <Label htmlFor="gfx-max-fps" className="text-xs font-medium">
@@ -115,33 +110,47 @@ export function GraphicsSettings() {
               cannot exceed your display&apos;s refresh rate.
             </p>
           </div>
-          <select
-            id="gfx-max-fps"
-            aria-label="Max frame rate"
-            className="bg-background shrink-0 rounded border px-2 py-1 text-xs"
-            disabled={!s.graphicsEnabled}
-            value={s.maxFps}
-            onChange={(e) => apply({ maxFps: Number(e.target.value) })}
-          >
-            {FPS_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <div className="w-48 shrink-0">
+            <select
+              id="gfx-max-fps"
+              aria-label="Max frame rate"
+              className="settings-select"
+              disabled={!s.graphicsEnabled}
+              value={s.maxFps}
+              onChange={(e) => apply({ maxFps: Number(e.target.value) })}
+            >
+              {FPS_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </Field>
 
-      <Field id="gfx-intensity" label="Intensity">
+      <Field
+        id="gfx-intensity"
+        label="Intensity"
+        control={
+          <span className="setting-value" aria-hidden>
+            {Math.round(intensity * 100)}%
+          </span>
+        }
+      >
         <Slider
           id="gfx-intensity"
           min={0}
           max={1}
           step={0.05}
           disabled={!s.graphicsEnabled}
-          value={[s.auroraIntensity]}
-          onValueCommit={([v]) => apply({ auroraIntensity: v ?? 0.6 })}
-          aria-label="Aurora intensity"
+          value={[intensity]}
+          onValueChange={([v]) => setIntensityDraft(v ?? null)}
+          onValueCommit={([v]) => {
+            setIntensityDraft(null);
+            apply({ auroraIntensity: v ?? 0.6 });
+          }}
+          aria-label="Background intensity"
         />
       </Field>
 
