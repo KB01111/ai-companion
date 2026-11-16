@@ -288,6 +288,13 @@ impl ProviderId {
             Self::LocalAi => "http://127.0.0.1:8321/v1",
         }
     }
+
+    pub fn default_model_catalog_endpoint(&self) -> Option<&'static str> {
+        match self {
+            Self::OpenCodeGo => Some("https://opencode.ai/inference/go/v1/models"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
