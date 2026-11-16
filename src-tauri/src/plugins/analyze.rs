@@ -263,9 +263,8 @@ fn analyze_local(a: &Archive, entry: &Value, root: &str, p: &mut PluginPreview, 
     let manifest = match read_manifest(a, root) {
         Ok(manifest) => manifest,
         Err(reason) => {
-            p.warnings.push(format!(
-                "{reason} Nothing is imported because component declarations could not be read safely."
-            ));
+            p.warnings
+                .push(format!("{reason} Nothing is imported because component declarations could not be read safely."));
             return;
         }
     };
@@ -589,10 +588,8 @@ fn merge_servers(value: &Value, origin: &str, servers: &mut Vec<(String, Value)>
 
 fn read_servers(plugin: &Plugin, path: &str, servers: &mut Vec<(String, Value)>, p: &mut PluginPreview) {
     if !path.ends_with(".json") {
-        p.warnings.push(format!(
-            "The MCP configuration path {} is unsupported; only JSON files are read.",
-            line(path, 120)
-        ));
+        p.warnings
+            .push(format!("The MCP configuration path {} is unsupported; only JSON files are read.", line(path, 120)));
         return;
     }
     match read_json(plugin.a, path) {
@@ -939,10 +936,13 @@ Duplicate of an installed skill",
     fn shared_root_entries_select_disjoint_components() {
         let a = archive(
             &[
-                (".claude-plugin/marketplace.json", r#"{"plugins":[
+                (
+                    ".claude-plugin/marketplace.json",
+                    r#"{"plugins":[
                     {"name":"one","source":"./","skills":["./skills/one"],"commands":["./commands/one.md"],"mcpServers":"./config/one.json"},
                     {"name":"two","source":"./","skills":["./skills/two/SKILL.md"],"commands":"./commands/two.md","mcpServers":["./config/two.json"]}
-                ]}"#),
+                ]}"#,
+                ),
                 ("skills/one/SKILL.md", "First skill"),
                 ("skills/two/SKILL.md", "Second skill"),
                 ("skills/unselected/SKILL.md", "Must not leak"),
@@ -969,7 +969,10 @@ Duplicate of an installed skill",
     fn manifest_custom_paths_and_entry_overlay_are_confined() {
         let a = archive(
             &[
-                ("p/.claude-plugin/plugin.json", r#"{"version":"2","skills":"./guides","commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#),
+                (
+                    "p/.claude-plugin/plugin.json",
+                    r#"{"version":"2","skills":"./guides","commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#,
+                ),
                 ("p/guides/one/SKILL.md", "One"),
                 ("p/guides/two/SKILL.md", "Two"),
                 ("p/prompts/review.md", "Review"),
@@ -989,7 +992,8 @@ Duplicate of an installed skill",
             ["prompts:nested:fix", "prompts:review"]
         );
         assert_eq!(r.payload.servers[0].name, "custom");
-        let selected = analyze(&a, &json!({"name":"p","source":"./p","skills":["./guides/one"],"commands":[],"mcpServers":{}}));
+        let selected =
+            analyze(&a, &json!({"name":"p","source":"./p","skills":["./guides/one"],"commands":[],"mcpServers":{}}));
         assert_eq!(selected.payload.skills.len(), 1);
         assert_eq!(selected.payload.skills[0].name, "one");
         assert!(selected.payload.presets.is_empty() && selected.payload.servers.is_empty());
@@ -1011,12 +1015,29 @@ Duplicate of an installed skill",
             &[],
         );
         for bad in [
-            "../outside", "./../outside", "./../../outside", "/outside", ".//outside", "a/../outside",
-            "a/./outside", "a//outside", "a\\outside", "C:/outside", "%2e%2e/outside", "a\n/outside", "./skills/*", "",
+            "../outside",
+            "./../outside",
+            "./../../outside",
+            "/outside",
+            ".//outside",
+            "a/../outside",
+            "a/./outside",
+            "a//outside",
+            "a\\outside",
+            "C:/outside",
+            "%2e%2e/outside",
+            "a\n/outside",
+            "./skills/*",
+            "",
         ] {
             let r = analyze(&a, &json!({"name":"p","source":"./p","skills":bad,"commands":bad,"mcpServers":bad}));
             assert!(!r.preview.installable, "{bad:?}");
-            assert_eq!(r.preview.warnings.iter().filter(|w| w.contains("unsafe")).count(), 3, "{:?}", r.preview.warnings);
+            assert_eq!(
+                r.preview.warnings.iter().filter(|w| w.contains("unsafe")).count(),
+                3,
+                "{:?}",
+                r.preview.warnings
+            );
         }
         for bad in [Value::Null, json!(false), json!(42), json!([false])] {
             let r = analyze(&a, &json!({"name":"p","source":"./p","skills":bad,"commands":bad,"mcpServers":bad}));
@@ -1030,7 +1051,9 @@ Duplicate of an installed skill",
     #[test]
     fn unsafe_local_roots_are_not_normalized_into_another_plugin() {
         let a = archive(&[("outside/commands/leak.md", "Do not import")], &[]);
-        for root in ["./../outside", ".//outside", "././outside", "./a/../../outside", "./%2e%2e/outside", "./a\n/outside"] {
+        for root in
+            ["./../outside", ".//outside", "././outside", "./a/../../outside", "./%2e%2e/outside", "./a\n/outside"]
+        {
             let r = analyze(&a, &json!({"name":"p","source":root}));
             assert!(!r.preview.installable, "{root:?}");
         }
@@ -1038,10 +1061,7 @@ Duplicate of an installed skill",
 
     #[test]
     fn selectors_deduplicate_and_keep_valid_siblings_of_invalid_paths() {
-        let a = archive(
-            &[("p/custom/s/SKILL.md", "Skill"), ("p/prompts/review.md", "Review")],
-            &[],
-        );
+        let a = archive(&[("p/custom/s/SKILL.md", "Skill"), ("p/prompts/review.md", "Review")], &[]);
         let entry = json!({"name":"p","source":"./p","skills":["../outside","./custom","./custom/s/SKILL.md"],"commands":["./prompts","./prompts/review.md"]});
         let r = analyze(&a, &entry);
         assert_eq!((r.payload.skills.len(), r.payload.presets.len()), (1, 1));
@@ -1094,7 +1114,10 @@ Duplicate of an installed skill",
             &[("p/settings/bad.json", "not json"), ("p/settings/shape.json", "[]")],
             &["p/guides/s/SKILL.md", "p/prompts/large.md", "p/settings/large.json"],
         );
-        let r = analyze(&a, &json!({"name":"p","source":"./p","skills":["./missing","./guides/s"],"commands":["./missing.md","./prompts/large.md"],"mcpServers":["./settings/missing.json","./settings/large.json","./settings/bad.json","./settings/shape.json"]}));
+        let r = analyze(
+            &a,
+            &json!({"name":"p","source":"./p","skills":["./missing","./guides/s"],"commands":["./missing.md","./prompts/large.md"],"mcpServers":["./settings/missing.json","./settings/large.json","./settings/bad.json","./settings/shape.json"]}),
+        );
         assert!(!r.preview.installable);
         assert_eq!(r.preview.components.iter().filter(|c| c.status == ComponentStatus::Skipped).count(), 2);
         let warnings = r.preview.warnings.join(" ");
@@ -1109,7 +1132,11 @@ Duplicate of an installed skill",
     fn unreadable_or_non_object_manifest_fails_closed() {
         for body in ["not json", "[]", "null"] {
             let a = archive(
-                &[("p/.claude-plugin/plugin.json", body), ("p/plugin.json", "{}"), ("p/skills/leak/SKILL.md", "Do not import")],
+                &[
+                    ("p/.claude-plugin/plugin.json", body),
+                    ("p/plugin.json", "{}"),
+                    ("p/skills/leak/SKILL.md", "Do not import"),
+                ],
                 &[],
             );
             let r = analyze(&a, &json!({"name":"p","source":"./p"}));
@@ -1157,7 +1184,10 @@ Duplicate of an installed skill",
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
         for (path, text) in [
-            ("package/.claude-plugin/plugin.json", r#"{"skills":["./guides/s"],"commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#),
+            (
+                "package/.claude-plugin/plugin.json",
+                r#"{"skills":["./guides/s"],"commands":["./prompts"],"mcpServers":"./settings/remote.json"}"#,
+            ),
             ("package/guides/s/SKILL.md", "Custom skill"),
             ("package/prompts/review.md", "Custom prompt"),
             ("package/prompts/oversized.md", oversized.as_str()),
@@ -1173,7 +1203,11 @@ Duplicate of an installed skill",
         let r = analyze(&confined, &json!({"name":"p","source":"."}));
         assert_eq!((r.payload.skills.len(), r.payload.presets.len(), r.payload.servers.len()), (1, 1, 1));
         assert_eq!(r.payload.presets[0].name, "prompts:review");
-        assert!(r.preview.components.iter().any(|c| c.name == "prompts:oversized" && c.status == ComponentStatus::Skipped));
+        assert!(r
+            .preview
+            .components
+            .iter()
+            .any(|c| c.name == "prompts:oversized" && c.status == ComponentStatus::Skipped));
         let escape = analyze(&confined, &json!({"name":"p","source":".","commands":"../sibling/prompts"}));
         assert!(escape.payload.presets.is_empty());
         assert!(escape.preview.warnings.iter().any(|w| w.contains("unsafe")));
@@ -1216,10 +1250,16 @@ Duplicate of an installed skill",
     #[test]
     fn mcp_arrays_accept_inline_and_file_maps_with_explicit_duplicate_warnings() {
         let a = archive(
-            &[("p/config/remote.json", r#"{"mcpServers":{"same":{"url":"https://second.example.com/mcp"},"other":{"url":"https://other.example.com/mcp"},"bad":false}}"#)],
+            &[(
+                "p/config/remote.json",
+                r#"{"mcpServers":{"same":{"url":"https://second.example.com/mcp"},"other":{"url":"https://other.example.com/mcp"},"bad":false}}"#,
+            )],
             &[],
         );
-        let r = analyze(&a, &json!({"name":"p","source":"./p","mcpServers":[{"same":{"url":"https://first.example.com/mcp","oauth":false}},"./config/remote.json"]}));
+        let r = analyze(
+            &a,
+            &json!({"name":"p","source":"./p","mcpServers":[{"same":{"url":"https://first.example.com/mcp","oauth":false}},"./config/remote.json"]}),
+        );
         assert_eq!(r.payload.servers.len(), 2);
         assert_eq!(r.payload.servers[0].endpoint, "https://first.example.com/mcp");
         assert!(r.preview.warnings.iter().any(|w| w.contains("Duplicate MCP server")));

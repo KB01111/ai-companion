@@ -125,14 +125,22 @@ async fn content_filter_fails_closed_without_retrying_or_reporting_completion() 
         } else {
             serde_json::json!({"role":"assistant","content":"partial filtered text"})
         };
-        let chunk = |delta: serde_json::Value, finish: Option<&str>| format!("data: {}\n\n", serde_json::json!({
-            "id":"filtered","object":"chat.completion.chunk","created":1,"model":"host-model",
-            "choices":[{"index":0,"delta":delta,"finish_reason":finish}],
-            "usage":finish.map(|_| serde_json::json!({"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}))
-        }));
+        let chunk = |delta: serde_json::Value, finish: Option<&str>| {
+            format!(
+                "data: {}\n\n",
+                serde_json::json!({
+                    "id":"filtered","object":"chat.completion.chunk","created":1,"model":"host-model",
+                    "choices":[{"index":0,"delta":delta,"finish_reason":finish}],
+                    "usage":finish.map(|_| serde_json::json!({"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}))
+                })
+            )
+        };
         let body = chunk(delta, None) + &chunk(serde_json::json!({}), Some("content_filter")) + "data: [DONE]\n\n";
-        Mock::given(method("POST")).respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
-            .expect(1).mount(&server).await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(body, "text/event-stream"))
+            .expect(1)
+            .mount(&server)
+            .await;
         let (_root, _scratch, ctx) = context();
         let usage = Arc::new(Mutex::new(vec![]));
         let owner = adapter(&server, ctx, ProviderBudget::new("budget".into(), 3, 100_000, 3), usage.clone(), 2);
@@ -177,7 +185,10 @@ async fn oversized_native_turn_context_is_rejected_before_transport_or_budget_re
     };
     assert!(error.to_string().contains("host turn count limit"), "{error}");
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
-    assert_eq!(finish(&owner, CallPurpose::Main, Default::default()).await.stop_reason, pa_agent::types::StopReason::Stop);
+    assert_eq!(
+        finish(&owner, CallPurpose::Main, Default::default()).await.stop_reason,
+        pa_agent::types::StopReason::Stop
+    );
     owner.drain().await.unwrap();
     assert_eq!(usage.lock().unwrap().len(), 2);
 }
