@@ -13,8 +13,8 @@ export type AgentVisualState =
  * Like the visual state, it is set only from real tool-call events.
  *   web      searching or reading the web (sonar rings)
  *   scan     reading files, folders or the knowledge base (a band of light sweeps down)
- *   compute  running a command or an analysis (bubbles stream up in columns)
- *   image    creating or editing an image (bubbles swell and cycle colour)
+ *   compute  running a command or an analysis (dots stream up in columns)
+ *   image    creating or editing an image (dots swell and cycle colour)
  */
 export type VisualActivity = "none" | "web" | "scan" | "compute" | "image";
 /** The shader's effect ids; "none" draws no effect. */
@@ -64,6 +64,8 @@ export interface PointerState {
   y: number;
   /** False once the pointer leaves the window or goes quiet. */
   active: boolean;
+  /** True while the primary button is held: dragging pulls dots out of the glowing balls. */
+  pressed?: boolean;
 }
 
 export interface RendererConfig {

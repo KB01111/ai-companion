@@ -64,7 +64,7 @@ export function GraphicsSettings() {
       <Field
         id="gfx-enabled"
         label="Animated background"
-        hint="GPU-rendered bubbles and light that react to what the assistant is doing: sonar rings while it searches the web, a scanning light while it reads, streaming columns while it runs commands. The interface works the same without it."
+        hint="GPU-rendered neon dots and light that react to what the assistant is doing: sonar rings while it searches the web, a scanning light while it reads, streaming columns while it runs commands. The interface works the same without it."
         control={
           <Switch
             id="gfx-enabled"

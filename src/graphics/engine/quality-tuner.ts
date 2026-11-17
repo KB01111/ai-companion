@@ -15,7 +15,7 @@ export interface QualityLevel {
   scale: number;
   /** Noise octaves in the aurora shader (the main per-pixel cost). */
   octaves: number;
-  /** Depth layers of bubbles; the large, soft near layer goes first. */
+  /** Depth layers of neon dots; the large, soft far glows go first. */
   bubbleLayers: number;
 }
 
