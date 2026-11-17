@@ -36,15 +36,15 @@ export const MAX_ACTIVE = 72;
 export const MAX_CAPTURED = 40;
 
 /** Hide-mask windows (in cells) around the pointer for the two flat layers. */
-export const WINDOW = [28, 14] as const;
+const WINDOW = [28, 14] as const;
 /** First bit of each mask region: layer 0, layer 1, then one globe per ball. */
-export const MASK_LAYER1 = 800;
-export const MASK_GLOBES = 1024;
-export const MASK_WORDS = 84;
+const MASK_LAYER1 = 800;
+const MASK_GLOBES = 1024;
+const MASK_WORDS = 84;
 
 /** Floats per ball and per simulated dot (whole vec4s in the shader). */
-export const BALL_FLOATS = 16;
-export const ACTIVE_FLOATS = 12;
+const BALL_FLOATS = 16;
+const ACTIVE_FLOATS = 12;
 /**
  * Floats written in total: header (8), balls, the hide mask (as u32 words) and the active dots.
  */

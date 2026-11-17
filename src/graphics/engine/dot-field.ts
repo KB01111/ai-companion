@@ -12,7 +12,7 @@
 
 /** Grid cells per screen height, and how many cells hold a dot, for the two pullable layers. */
 export const LAYER_SCALE = [38, 16] as const;
-export const LAYER_SHARE = [0.56, 0.4] as const;
+const LAYER_SHARE = [0.56, 0.4] as const;
 /** Latitude bands of a globe, and dots around its equator. */
 export const GLOBE_BANDS = 16;
 export const GLOBE_EQUATOR = 34;
