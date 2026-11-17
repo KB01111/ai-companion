@@ -249,14 +249,13 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           </div>
         </div>
 
-        {/* Keep the sticky footer directly under the viewport so it follows the scrollport. */}
+        {/* Keep the sticky footer directly under the viewport so it follows the scrollport.
+            The footer itself stays transparent: only the composer box is opaque, so no outer
+            block shows against the aurora. Messages scroll underneath the padding gap. */}
         <ThreadPrimitive.ViewportFooter
           className={cn(
-            "aui-thread-viewport-footer relative mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible px-4 pt-4 pb-4 md:pb-6",
-            // Messages scroll underneath the composer: a blurred, mostly opaque layer keeps them
-            // legible while the aurora behind the window still shows through.
-            !isEmpty &&
-              "bg-background/80 sticky bottom-0 mt-auto rounded-t-(--composer-radius) backdrop-blur-md",
+            "aui-thread-viewport-footer relative mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible bg-transparent px-4 pt-4 pb-4 md:pb-6",
+            !isEmpty && "sticky bottom-0 mt-auto",
           )}
         >
           <ThreadScrollToBottom />

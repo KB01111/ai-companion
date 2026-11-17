@@ -455,6 +455,15 @@ html:not(.dark) .css-bubble {
   background: var(--card);
   box-shadow: var(--shadow-soft);
 }
+/* The sticky footer is transparent: only the composer box itself draws a surface, so no
+   outer block (halo) shows against the aurora. This guards against utility regressions. */
+.aui-thread-viewport-footer {
+  background: transparent;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 /* The message box lifts a little and takes a faint accent halo while you type. */
 [data-slot="aui_composer-shell"] {
   transition:
