@@ -230,42 +230,68 @@ export class GraphicsController {
 
   // -- pointer and effect regions -------------------------------------------------------------
 
-  /** Forward the pointer, at most once per frame, so the background can lean toward it. */
+  /**
+   * Forward the pointer, at most once per frame, so the background can lean toward it, and whether
+   * the primary button is held, so a drag can pull dots out of the glowing balls.
+   */
   private watchPointer(): void {
     let frame = 0;
     let quietTimer: ReturnType<typeof setTimeout> | undefined;
     let last = { x: 0.5, y: 0.5 };
+    let pressed = false;
     const push = (active: boolean) => {
       // A frame still queued from an earlier move must not reactivate a pointer that has since
       // gone quiet or left the window.
       cancelAnimationFrame(frame);
       frame = 0;
-      this.send({ t: "pointer", pointer: { ...last, active } });
+      this.send({ t: "pointer", pointer: { ...last, active, pressed: active && pressed } });
     };
-    const onMove = (event: PointerEvent) => {
+    const track = (event: PointerEvent): boolean => {
       const rect = this.container.getBoundingClientRect();
-      if (rect.width < 1 || rect.height < 1) return;
+      if (rect.width < 1 || rect.height < 1) return false;
       last = {
         x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
         y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
       };
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => push(false), POINTER_QUIET_MS);
+      return true;
+    };
+    const onMove = (event: PointerEvent) => {
+      if (!track(event)) return;
       if (!frame) {
         frame = requestAnimationFrame(() => {
           frame = 0;
-          this.send({ t: "pointer", pointer: { ...last, active: true } });
+          this.send({ t: "pointer", pointer: { ...last, active: true, pressed } });
         });
       }
-      clearTimeout(quietTimer);
-      quietTimer = setTimeout(() => push(false), POINTER_QUIET_MS);
+    };
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0 || !track(event)) return;
+      pressed = true;
+      push(true);
+    };
+    const onUp = () => {
+      if (!pressed) return;
+      pressed = false;
+      push(true);
     };
     const onLeave = () => {
       clearTimeout(quietTimer);
+      pressed = false;
       push(false);
     };
     window.addEventListener("pointermove", onMove, { passive: true });
+    // Capture phase: a component that stops propagation must not leave the press stuck.
+    window.addEventListener("pointerdown", onDown, { passive: true, capture: true });
+    window.addEventListener("pointerup", onUp, { passive: true, capture: true });
+    window.addEventListener("pointercancel", onUp, { passive: true, capture: true });
     document.documentElement.addEventListener("pointerleave", onLeave);
     this.stopPointer = () => {
       window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerdown", onDown, { capture: true });
+      window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("pointercancel", onUp, { capture: true });
       document.documentElement.removeEventListener("pointerleave", onLeave);
       cancelAnimationFrame(frame);
       clearTimeout(quietTimer);

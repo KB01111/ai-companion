@@ -205,12 +205,12 @@ html:not([data-window-visible="true"]) *::after {
 }
 
 /* ==== Background without the GPU (graphics/AuroraBackground.tsx, CssBackdrop) =====
-   Two soft colour fields and a handful of rising bubbles. Still unless data-animated is set; a
-   running web search adds a sonar pulse and other tools speed the bubbles up. */
+   Two soft colour fields and a scatter of rising neon dots. Still unless data-animated is set; a
+   running web search adds a sonar pulse and other tools speed the dots up. */
 .css-backdrop {
   opacity: 0.75;
 }
-@keyframes bubble-rise {
+@keyframes dot-rise {
   from {
     transform: translate3d(0, 0, 0);
     opacity: 0;
@@ -227,32 +227,30 @@ html:not([data-window-visible="true"]) *::after {
     opacity: 0;
   }
 }
-.css-bubble {
+.css-dot {
   position: absolute;
   left: var(--x);
   bottom: calc(var(--size) * -1);
   width: var(--size);
   height: var(--size);
   border-radius: 9999px;
-  border: 1px solid color-mix(in oklch, var(--aurora-2) 45%, transparent);
-  background: radial-gradient(
-    circle at 35% 32%,
-    color-mix(in oklch, white 55%, transparent) 0,
-    color-mix(in oklch, var(--aurora-2) 22%, transparent) 30%,
-    color-mix(in oklch, var(--aurora-1) 10%, transparent) 70%
-  );
-  /* Still frame: spread the bubbles up the window instead of parking them below it. */
+  /* A white-hot core inside a saturated neon bloom. */
+  background: color-mix(in oklch, white 70%, var(--aurora-2));
+  box-shadow:
+    0 0 calc(var(--size) * 1.5) color-mix(in oklch, var(--aurora-2) 85%, transparent),
+    0 0 calc(var(--size) * 4) color-mix(in oklch, var(--aurora-1) 55%, transparent);
+  /* Still frame: spread the dots up the window instead of parking them below it. */
   transform: translate3d(0, var(--lift), 0);
 }
-.css-backdrop[data-animated] .css-bubble {
-  animation: bubble-rise var(--rise) linear var(--delay) infinite;
+.css-backdrop[data-animated] .css-dot {
+  animation: dot-rise var(--rise) linear var(--delay) infinite;
 }
 .css-backdrop[data-animated]:is(
     [data-activity="scan"],
     [data-activity="compute"],
     [data-activity="image"]
   )
-  .css-bubble {
+  .css-dot {
   animation-duration: calc(var(--rise) * 0.5);
 }
 .css-sonar {
@@ -269,13 +267,11 @@ html:not([data-window-visible="true"]) *::after {
 .css-backdrop[data-animated][data-activity="web"] .css-sonar {
   animation: search-pulse 2.2s var(--ease-out) infinite;
 }
-html:not(.dark) .css-bubble {
-  border-color: color-mix(in oklch, var(--aurora-1) 40%, transparent);
-  background: radial-gradient(
-    circle at 35% 32%,
-    color-mix(in oklch, white 70%, transparent) 0,
-    color-mix(in oklch, var(--aurora-1) 16%, transparent) 60%
-  );
+html:not(.dark) .css-dot {
+  background: color-mix(in oklch, white 30%, var(--aurora-1));
+  box-shadow:
+    0 0 calc(var(--size) * 1.5) color-mix(in oklch, var(--aurora-1) 70%, transparent),
+    0 0 calc(var(--size) * 3) color-mix(in oklch, var(--aurora-3) 40%, transparent);
 }
 
 /* Two native windows, one visual system. The reading surface stays quiet over the aurora. */

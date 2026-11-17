@@ -15,6 +15,7 @@ import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
 import { approach, EffectSmoother, StateSmoother } from "./state-params";
+import { Swarm } from "./swarm";
 
 export interface EngineHost {
   metrics(metrics: Metrics): void;
@@ -71,6 +72,9 @@ export class GraphicsEngine {
   private time = 0;
   private pointerTarget: PointerState = { x: 0.5, y: 0.5, active: false };
   private pointer = { x: 0.5, y: 0.5, strength: 0 };
+  private readonly swarm = new Swarm();
+  private readonly swarmPointer = { x: 0.5, y: 0.5, strength: 0, pressed: false };
+  private readonly swarmFrame = { bp: 0, time: 0, aspect: 1, density: 0, align: 0 };
 
   private frames = 0;
   private cpuMsTotal = 0;
@@ -283,6 +287,19 @@ export class GraphicsEngine {
       this.effect.step(0, false);
     }
     this.stepPointer(dt, moving);
+    const sp = this.swarmPointer;
+    sp.x = this.pointer.x;
+    sp.y = this.pointer.y;
+    sp.strength = this.pointer.strength;
+    sp.pressed = this.pointerTarget.active && !!this.pointerTarget.pressed;
+    const sf = this.swarmFrame;
+    sf.bp = this.smoother.bubblePhase;
+    sf.time = this.time;
+    sf.aspect = canvas.width / Math.max(1, canvas.height);
+    sf.density = p.particles;
+    // The compute effect (ACTIVITY_INDEX 3) lines the dots up in columns, as in the shader.
+    sf.align = this.effect.id === 3 ? this.effect.amount * 0.85 : 0;
+    this.swarm.step(dt, sf, sp, moving);
     try {
       renderer.draw({
         width: canvas.width,
@@ -304,6 +321,7 @@ export class GraphicsEngine {
         effect: this.effect.id,
         effectAmount: this.effect.amount,
         look: config.look,
+        swarm: this.swarm,
       });
       this.drawFx(config, p, dt, moving);
     } catch (error) {

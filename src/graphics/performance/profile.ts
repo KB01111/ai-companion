@@ -5,8 +5,8 @@ import type { BackgroundLook, GraphicsProfileName, Palette, RendererConfig } fro
 export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42, bubbles: 1 };
 
 /**
- * Frame-rate target and render scale per profile. Targets, not guarantees. The bubbles have thin
- * rims and highlights, so the scale stays high enough to keep them crisp; auto-tuning still
+ * Frame-rate target and render scale per profile. Targets, not guarantees. The neon dots are only
+ * a few pixels across, so the scale stays high enough to keep them crisp; auto-tuning still
  * lowers it when the frame rate cannot be held.
  */
 export const PROFILES: Record<GraphicsProfileName, { fps: number; scale: number }> = {

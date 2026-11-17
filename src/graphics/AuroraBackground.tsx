@@ -20,24 +20,28 @@ const patchStatus = (patch: Partial<GraphicsStatus>) =>
   graphicsStatusStore.update((s) => ({ ...s, ...patch }));
 
 /**
- * Bubbles for the CSS backdrop: position across the window (%), diameter (px), rise time and
- * start offset (s). Fixed rather than random so the layout is the same on every start.
+ * Neon dots for the CSS backdrop: position across the window (%), core diameter (px), rise time
+ * and start offset (s). Fixed rather than random so the layout is the same on every start.
  */
-const CSS_BUBBLES: readonly (readonly [x: number, size: number, rise: number, delay: number])[] = [
-  [6, 14, 26, 0],
-  [14, 42, 38, 9],
-  [22, 8, 21, 4],
-  [31, 22, 30, 15],
-  [38, 64, 46, 2],
-  [47, 10, 24, 18],
-  [55, 28, 33, 7],
-  [63, 12, 22, 12],
-  [70, 52, 42, 20],
-  [78, 16, 28, 3],
-  [85, 34, 36, 11],
-  [92, 9, 20, 6],
-  [27, 18, 27, 22],
-  [66, 24, 31, 26],
+const CSS_DOTS: readonly (readonly [x: number, size: number, rise: number, delay: number])[] = [
+  [6, 3, 26, 0],
+  [14, 5, 38, 9],
+  [22, 2, 21, 4],
+  [31, 4, 30, 15],
+  [38, 6, 46, 2],
+  [47, 3, 24, 18],
+  [55, 4, 33, 7],
+  [63, 2, 22, 12],
+  [70, 5, 42, 20],
+  [78, 3, 28, 3],
+  [85, 4, 36, 11],
+  [92, 2, 20, 6],
+  [27, 3, 27, 22],
+  [66, 4, 31, 26],
+  [10, 2, 34, 17],
+  [43, 2, 29, 24],
+  [59, 3, 40, 14],
+  [88, 2, 25, 19],
 ];
 
 /**
@@ -78,10 +82,10 @@ function CssBackdrop({
             "radial-gradient(closest-side, color-mix(in oklch, var(--aurora-2) 38%, transparent), transparent)",
         }}
       />
-      {CSS_BUBBLES.map(([x, size, rise, delay]) => (
+      {CSS_DOTS.map(([x, size, rise, delay]) => (
         <span
           key={`${x}-${size}`}
-          className="css-bubble"
+          className="css-dot"
           style={
             {
               "--x": `${x}%`,

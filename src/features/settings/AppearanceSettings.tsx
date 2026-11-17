@@ -121,7 +121,7 @@ export function AppearanceSettings() {
       </SettingsGroup>
       <SettingsGroup
         title="Background"
-        description="Drifting bubbles that react to what the assistant is doing."
+        description="Glowing neon dots that gather into spinning spheres and react to what the assistant is doing. Drag across a sphere to pull some of its dots away."
       >
         <GraphicsSettings />
       </SettingsGroup>

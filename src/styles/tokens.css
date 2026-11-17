@@ -24,7 +24,7 @@
   --aurora-3: oklch(0.7 0.13 320); /* orchid */
   --gradient-brand: linear-gradient(135deg, var(--aurora-1), var(--aurora-2) 55%, var(--aurora-3));
   /* How the background artwork is mixed, read by the render worker as numbers: the strength of
-     the flowing curtains and of the drifting bubbles. Midnight leans on the bubbles. */
+     the flowing curtains and of the neon dot swarm. Midnight leans on the dots. */
   --bg-curtain: 1;
   --bg-bubbles: 0.6;
 
@@ -169,7 +169,7 @@
    preset, including the default Midnight, is selected through `data-accent`. */
 
 /* Midnight: a near-black navy console home screen, a vivid blue for actions, and drifting
-   blue-white bubbles instead of curtains. */
+   blue-white neon dots instead of curtains. */
 :root[data-accent="midnight"] {
   --accent-h: 258;
   --accent-k: 1.05;
@@ -191,7 +191,7 @@
   --link: oklch(0.82 0.1 240);
   --border: oklch(0.85 0.04 250 / 9%);
   --input: oklch(0.85 0.04 250 / 12%);
-  /* The bubbles are the point of Midnight: thin rims and points that stay clear of text, so the
+  /* The dots are the point of Midnight: small points that stay clear of text, so the
      panes can be much lighter here. */
   --veil-main: color-mix(in oklch, var(--background) 34%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 46%, transparent);
