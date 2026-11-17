@@ -23,6 +23,7 @@ import {
   useAui,
   useAuiState,
 } from "@assistant-ui/react";
+import { ArchiveIcon } from "@phosphor-icons/react/dist/csr/Archive";
 import { CircleNotchIcon as Loader2Icon } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { DotsThreeIcon as MoreHorizontalIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
 import { PencilSimpleIcon as PencilIcon } from "@phosphor-icons/react/dist/csr/PencilSimple";
@@ -98,7 +99,7 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
               <SearchIcon className="size-4" />
             </TooltipIconButton>
           )}
-          <div hidden={collapsed}>
+          <div hidden={collapsed} className="flex items-center gap-1">
             <ThreadListSearch
               ref={searchRef}
               value={search}
@@ -107,18 +108,21 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
                 setArchived(false);
               }}
             />
-            <Button
-              variant="ghost"
-              size="sm"
-              className="justify-start text-xs"
+            <TooltipIconButton
+              tooltip={archived ? "Back to conversations" : "Archived conversations"}
+              side="bottom"
               aria-pressed={archived}
+              className={cn(
+                "text-muted-foreground hover:text-foreground size-8 shrink-0 rounded-md",
+                archived && "bg-muted text-foreground",
+              )}
               onClick={() => {
                 setArchived((v) => !v);
                 setSearch("");
               }}
             >
-              {archived ? "Back to conversations" : "Archived conversations"}
-            </Button>
+              <ArchiveIcon className="size-4" />
+            </TooltipIconButton>
           </div>
           {!archived && !search.trim() && error != null && (
             <div className="space-y-2 px-2.5 py-3">
@@ -216,7 +220,7 @@ export const ThreadListSearch = forwardRef<
   }
 >(({ className, value, onValueChange, ...props }, ref) => {
   return (
-    <div data-slot="aui_thread-list-search" className="relative px-0.5 py-1">
+    <div data-slot="aui_thread-list-search" className="relative min-w-0 flex-1 px-0.5 py-1">
       <SearchIcon
         data-slot="aui_thread-list-search-icon"
         className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"

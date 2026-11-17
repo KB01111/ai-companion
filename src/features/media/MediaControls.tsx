@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +25,7 @@ import { copilotBridge } from "@/copilot/bridge";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 import { ContentData } from "@/components/chat/ContentData";
 import { AnalysisControls } from "@/features/analysis/AnalysisControls";
+import { ComposerTool } from "@/components/chat/ComposerMoreMenu";
 
 export function MediaControls() {
   const selected = useAuiState((s) => s.threadListItem.remoteId);
@@ -205,7 +207,10 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
         type="button"
         variant="ghost"
         size="sm"
-        className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+        className={cn(
+          "h-7 rounded-full text-xs text-muted-foreground",
+          session || otherSession ? "px-2.5" : "w-7 p-0",
+        )}
         aria-label="Voice and dictation"
         onClick={() => show("voice")}
       >
@@ -217,16 +222,12 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
           </span>
         )}
       </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
-        aria-label="Images"
+      <ComposerTool
+        label="Images"
+        menuLabel="Image studio"
+        icon={<ImageIcon className="size-4" />}
         onClick={() => show("image")}
-      >
-        <ImageIcon className="size-4" />
-      </Button>
+      />
       <Dialog
         open={!!open}
         onOpenChange={(v) => {

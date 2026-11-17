@@ -1,0 +1,134 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+
+interface MoreMenu {
+  /** The open menu's list, or null while it is closed. */
+  target: HTMLElement | null;
+  /** Closes the menu after an item was chosen, handing focus back to the menu button. */
+  chosen: () => void;
+}
+
+const MoreMenuContext = createContext<MoreMenu | null>(null);
+
+/**
+ * Keeps the composer's less frequent tools behind one button. The tools themselves stay mounted
+ * in the composer, so their dialogs, running work and state survive the menu closing; only their
+ * triggers render inside the menu (see `ComposerTool`).
+ */
+export function ComposerMoreMenu({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [list, setList] = useState<HTMLElement | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const choosing = useRef(false);
+  const chosen = useCallback(() => {
+    // Move focus first: a dialog the item opens returns focus to whatever had it when it opened,
+    // and the item itself disappears with the menu.
+    choosing.current = true;
+    button.current?.focus();
+    setOpen(false);
+  }, []);
+  const menu = useMemo(() => ({ target: open ? list : null, chosen }), [open, list, chosen]);
+  return (
+    <MoreMenuContext value={menu}>
+      {children}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            ref={button}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="size-7 rounded-full p-0 text-muted-foreground data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground"
+            aria-label="More tools"
+            title="More tools"
+          >
+            <DotsThreeIcon weight="bold" className="size-4" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          className="w-56 rounded-xl p-1"
+          onCloseAutoFocus={(event) => {
+            // The chosen item already placed focus; do not pull it back out of its dialog.
+            if (choosing.current) event.preventDefault();
+            choosing.current = false;
+          }}
+        >
+          <div ref={setList} role="group" aria-label="More tools" className="flex flex-col" />
+        </PopoverContent>
+      </Popover>
+    </MoreMenuContext>
+  );
+}
+
+interface ComposerToolProps {
+  /** The accessible name of the icon button, and the item's text inside the menu. */
+  label: string;
+  /** A shorter text for the menu item when `label` is long. */
+  menuLabel?: string;
+  title?: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+/**
+ * A tool trigger: an item in the surrounding `ComposerMoreMenu`, or a round icon button when
+ * rendered on its own.
+ */
+export function ComposerTool({
+  label,
+  menuLabel,
+  title,
+  icon,
+  disabled,
+  onClick,
+}: ComposerToolProps) {
+  const menu = useContext(MoreMenuContext);
+  if (!menu) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="size-7 rounded-full p-0 text-muted-foreground"
+        disabled={disabled}
+        aria-label={label}
+        title={title ?? label}
+        onClick={onClick}
+      >
+        {icon}
+      </Button>
+    );
+  }
+  if (!menu.target) return null;
+  return createPortal(
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+      onClick={() => {
+        menu.chosen();
+        onClick();
+      }}
+    >
+      {icon}
+      {menuLabel ?? label}
+    </button>,
+    menu.target,
+  );
+}

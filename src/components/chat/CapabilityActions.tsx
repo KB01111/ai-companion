@@ -13,6 +13,7 @@ import {
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { assetAttachment } from "@/runtime/asset-attachments";
+import { ComposerTool } from "./ComposerMoreMenu";
 
 export function CapabilityActions() {
   const aui = useAui();
@@ -38,30 +39,24 @@ export function CapabilityActions() {
   }
   return (
     <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="size-7 rounded-full p-0 text-muted-foreground"
+      <ComposerTool
+        label="Research"
+        menuLabel="Research the web"
         disabled={busy}
-        aria-label="Research"
         title="Research the web: search a query or read a public URL"
+        icon={<MagnifyingGlassIcon className="size-4" />}
         onClick={() => {
           setInput(aui.composer().getState().text);
           setError(undefined);
           setOpen(true);
         }}
-      >
-        <MagnifyingGlassIcon className="size-4" />
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="size-7 rounded-full p-0 text-muted-foreground"
+      />
+      <ComposerTool
+        label="Attach screenshot of primary display"
+        menuLabel="Attach a screenshot"
         disabled={busy}
-        aria-label="Attach screenshot of primary display"
         title="Capture the primary display, including visible windows. Review the attachment before sending."
+        icon={<CameraIcon className="size-4" />}
         onClick={() => {
           setBusy(true);
           void (async () => {
@@ -76,10 +71,7 @@ export function CapabilityActions() {
             .catch((e) => notify("error", errorMessage(e)))
             .finally(() => setBusy(false));
         }}
-      >
-        <CameraIcon className="size-4" />
-        <span className="sr-only">Screenshot</span>
-      </Button>
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>

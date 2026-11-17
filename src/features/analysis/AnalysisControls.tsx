@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { api, errorMessage } from "@/lib/tauri";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
+import { ComposerTool } from "@/components/chat/ComposerMoreMenu";
 
 const field = "mt-1 w-full rounded border bg-background p-2 text-sm";
 function useOwnerAlive(owner: string | undefined) {
@@ -95,20 +96,14 @@ function AnalysisWorkspace({ selected }: { selected: string | undefined }) {
   );
   return (
     <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
-        aria-label="Analysis and artifacts"
+      <ComposerTool
+        label="Analysis and artifacts"
+        icon={<CodeIcon className="size-4" />}
         onClick={() => {
           setOpen(true);
           action(refresh);
         }}
-      >
-        <CodeIcon className="size-4" />
-        <span>Analysis</span>
-      </Button>
+      />
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="inset-y-0 left-auto right-0 top-0 h-dvh max-h-dvh translate-x-0 translate-y-0 overflow-y-auto rounded-none sm:max-w-2xl">
           <DialogHeader>

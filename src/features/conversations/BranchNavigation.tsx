@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
+import { GitForkIcon } from "@phosphor-icons/react/dist/csr/GitFork";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { useStore } from "@/lib/store";
@@ -36,7 +37,7 @@ export function BranchNavigation() {
   return (
     <div
       ref={controls}
-      className="mb-3 flex flex-wrap items-center gap-2 text-xs"
+      className="mb-3 flex flex-wrap items-center justify-end gap-2 text-xs"
       aria-label="Conversation branches"
     >
       {page.nextCursor && (
@@ -98,6 +99,7 @@ export function BranchNavigation() {
       <Button
         variant="ghost"
         size="sm"
+        className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
         disabled={disabled}
         onClick={() =>
           void act(async () => {
@@ -108,6 +110,7 @@ export function BranchNavigation() {
           })
         }
       >
+        <GitForkIcon className="size-3.5" />
         New chat from branch
       </Button>
       {error && (
