@@ -100,7 +100,7 @@ export function Titlebar({
           <TooltipIconButton
             tooltip="Conversations"
             aria-expanded={navigationOpen}
-            className={cn(iconButton, "titlebar-history")}
+            className={cn(iconButton, "titlebar-history min-[960px]:hidden")}
             onClick={onToggleHistory}
           >
             <History />

@@ -33,9 +33,6 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
   const settings = useSettingsDialog();
   const onPlugins = settings.open && settings.section === "plugins";
   const [activeShortcut, setActiveShortcut] = useState<string>();
-  const providerStatus = configured
-    ? `${configured} provider${configured === 1 ? "" : "s"} configured`
-    : "Connect a provider";
   useEffect(() => {
     let disposed = false;
     void api
@@ -53,7 +50,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
       <aside
         aria-label="Conversation navigation"
         data-collapsed={collapsed}
-        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-(--veil-side)"
+        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/50 bg-(--veil-side)"
       >
         <div className="flex h-12 shrink-0 items-center px-2">
           <SidebarAction
@@ -61,6 +58,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
             label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             icon={<SidebarSimpleIcon className="size-4 text-muted-foreground" />}
             aria-expanded={!collapsed}
+            className="font-medium"
             onClick={onToggleCollapsed}
           >
             Conversations
@@ -79,68 +77,59 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
         >
           <ThreadList collapsed={collapsed} onExpand={onToggleCollapsed} />
         </div>
-        <div className="space-y-1 border-t border-border/70 p-2">
-          <SidebarAction
-            collapsed={collapsed}
-            label={providerStatus}
-            className="text-xs text-muted-foreground"
-            onClick={() => openSettings("providers")}
-            icon={
-              <Circle
-                className={
-                  configured ? "size-4 fill-success text-success" : "size-4 text-muted-foreground"
-                }
-              />
-            }
-          >
-            {providerStatus}
-          </SidebarAction>
-          <SidebarAction
-            collapsed={collapsed}
-            label="Open companion"
-            icon={<ArrowUpRight className="size-4 text-muted-foreground" />}
-            onClick={() =>
-              void Promise.resolve(api.showCompanion()).catch((e: unknown) =>
-                notify("error", errorMessage(e)),
-              )
-            }
-          >
-            <span className="flex-1 text-left">Open companion</span>
-            {activeShortcut && (
-              <kbd className="rounded-md border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                {activeShortcut}
-              </kbd>
-            )}
-          </SidebarAction>
-          <SidebarAction
-            collapsed={collapsed}
-            label="Commands"
-            icon={<CommandIcon className="size-4 text-muted-foreground" />}
-            onClick={openPalette}
-          >
-            <span className="flex-1 text-left">Commands</span>
-            <kbd className="rounded-md border bg-background/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {PALETTE_SHORTCUT}
-            </kbd>
-          </SidebarAction>
-          <SidebarAction
-            collapsed={collapsed}
-            label="Plugins"
-            icon={<Puzzle className="size-4 text-muted-foreground" />}
-            variant={onPlugins ? "secondary" : "ghost"}
-            onClick={() => openSettings("plugins")}
-          >
-            Plugins
-          </SidebarAction>
-          <SidebarAction
-            collapsed={collapsed}
-            label="Settings"
-            icon={<Settings className="size-4 text-muted-foreground" />}
-            variant={settings.open && !onPlugins ? "secondary" : "ghost"}
-            onClick={() => openSettings()}
-          >
-            Settings
-          </SidebarAction>
+        <div className="space-y-1 border-t border-border/50 p-2">
+          {/* Only worth a row while it asks for something; once connected it is just noise. */}
+          {!configured && (
+            <SidebarAction
+              collapsed={collapsed}
+              label="Connect a provider"
+              className="text-muted-foreground"
+              onClick={() => openSettings("providers")}
+              icon={<Circle className="size-4 text-warning" />}
+            >
+              Connect a provider
+            </SidebarAction>
+          )}
+          {/* The everyday destinations as one quiet row of icons; it wraps into a column in the
+              icon rail. Names and shortcuts live in the tooltips. */}
+          <div className="flex flex-wrap items-center gap-1">
+            <FooterAction
+              collapsed={collapsed}
+              label="Open companion"
+              shortcut={activeShortcut}
+              onClick={() =>
+                void Promise.resolve(api.showCompanion()).catch((e: unknown) =>
+                  notify("error", errorMessage(e)),
+                )
+              }
+            >
+              <ArrowUpRight />
+            </FooterAction>
+            <FooterAction
+              collapsed={collapsed}
+              label="Commands"
+              shortcut={PALETTE_SHORTCUT}
+              onClick={openPalette}
+            >
+              <CommandIcon />
+            </FooterAction>
+            <FooterAction
+              collapsed={collapsed}
+              label="Plugins"
+              active={onPlugins}
+              onClick={() => openSettings("plugins")}
+            >
+              <Puzzle />
+            </FooterAction>
+            <FooterAction
+              collapsed={collapsed}
+              label="Settings"
+              active={settings.open && !onPlugins}
+              onClick={() => openSettings()}
+            >
+              <Settings />
+            </FooterAction>
+          </div>
         </div>
       </aside>
     </TooltipProvider>
@@ -163,7 +152,7 @@ function SidebarAction({
           variant="ghost"
           aria-label={label}
           className={cn(
-            "h-10 w-full justify-start gap-0 overflow-hidden px-3 text-[13px] motion-reduce:transition-none",
+            "h-9 w-full justify-start gap-0 overflow-hidden px-3 text-[13px] font-normal motion-reduce:transition-none",
             className,
           )}
           {...props}
@@ -182,6 +171,50 @@ function SidebarAction({
           {label}
         </TooltipContent>
       )}
+    </Tooltip>
+  );
+}
+
+function FooterAction({
+  collapsed,
+  label,
+  shortcut,
+  active = false,
+  children,
+  onClick,
+}: {
+  collapsed: boolean;
+  label: string;
+  shortcut?: string | undefined;
+  active?: boolean;
+  children: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "size-9 rounded-full text-muted-foreground hover:text-foreground motion-reduce:transition-none [&_svg]:size-4",
+            active && "bg-muted text-foreground",
+          )}
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent
+        side={collapsed ? "right" : "top"}
+        sideOffset={8}
+        className="flex items-center gap-2 motion-reduce:animate-none"
+      >
+        {label}
+        {shortcut && <kbd className="font-sans opacity-70">{shortcut}</kbd>}
+      </TooltipContent>
     </Tooltip>
   );
 }

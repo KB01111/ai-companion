@@ -5,6 +5,7 @@ import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -54,7 +55,10 @@ export function WorkspaceButton() {
         type="button"
         variant="ghost"
         size="sm"
-        className="h-7 max-w-[10rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+        className={cn(
+          "h-7 max-w-[10rem] gap-1.5 rounded-full text-xs font-normal text-muted-foreground hover:text-foreground",
+          path ? "px-2.5" : "w-7 p-0",
+        )}
         title={path ?? "Choose a folder the assistant may read and, with your approval, write to"}
         aria-label={path ? `Workspace folder: ${path}. Change` : "Choose workspace folder"}
         disabled={busy}
@@ -65,7 +69,7 @@ export function WorkspaceButton() {
         ) : (
           <FolderOpen className="size-3.5 shrink-0" />
         )}
-        <span className="truncate">{path ? folderName(path) : "Workspace"}</span>
+        {path && <span className="truncate">{folderName(path)}</span>}
       </Button>
       {path && (
         <Button

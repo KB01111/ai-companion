@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
+import { CaretRightIcon } from "@phosphor-icons/react/dist/csr/CaretRight";
 import type { AssetRef, MessagePart } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
 import { Button } from "@/components/ui/button";
@@ -176,9 +177,17 @@ export function ContentData({ data }: { data: MessagePart }) {
       );
     case "reasoning-summary":
       return (
-        <details className="my-2 text-sm">
-          <summary>Reasoning summary</summary>
-          <p className="whitespace-pre-wrap">{data.text}</p>
+        <details className="group/reasoning my-1.5">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+            Reasoning summary
+            <CaretRightIcon
+              aria-hidden
+              className="size-3 transition-transform group-open/reasoning:rotate-90 motion-reduce:transition-none"
+            />
+          </summary>
+          <p className="mt-1.5 border-l border-border pl-3 text-sm whitespace-pre-wrap text-muted-foreground">
+            {data.text}
+          </p>
         </details>
       );
     case "citation":

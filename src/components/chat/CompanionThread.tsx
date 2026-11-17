@@ -9,6 +9,7 @@ import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
 import { AttachButton } from "./AttachButton";
 import { CapabilityActions } from "./CapabilityActions";
+import { ComposerMoreMenu } from "./ComposerMoreMenu";
 import { WebSearchToggle } from "./WebSearchToggle";
 import { MediaControls } from "@/features/media/MediaControls";
 import { PluginPresets } from "@/features/plugins/PluginPresets";
@@ -22,8 +23,10 @@ function ComposerExtra() {
       <WorkspaceButton />
       <AttachButton />
       <WebSearchToggle />
-      <CapabilityActions />
-      <MediaControls />
+      <ComposerMoreMenu>
+        <CapabilityActions />
+        <MediaControls />
+      </ComposerMoreMenu>
       <PluginPresets />
     </>
   );

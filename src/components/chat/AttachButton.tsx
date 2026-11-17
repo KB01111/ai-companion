@@ -14,7 +14,7 @@ export function AttachButton() {
       type="button"
       variant="ghost"
       size="sm"
-      className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+      className="size-7 rounded-full p-0 text-muted-foreground"
       disabled={busy}
       aria-label="Attach file"
       onClick={() => {

@@ -16,17 +16,12 @@ export function Welcome() {
   const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
   return (
-    <div className="stagger mx-auto flex w-full max-w-md flex-col items-center gap-4 px-3 py-10 text-center">
-      <LogoTile intro interactive className="size-14 rounded-2xl shadow-soft" />
-      <div>
-        <p className="mb-2 text-[11px] font-medium tracking-[0.16em] text-muted-foreground uppercase">
-          A little space to think
-        </p>
-        <h2 className="text-2xl font-semibold tracking-tight">
-          {greeting(new Date().getHours())}{" "}
-          <span className="text-muted-foreground">How can I help?</span>
-        </h2>
-      </div>
+    <div className="stagger mx-auto flex w-full max-w-xl flex-col items-center gap-5 px-3 py-10 text-center">
+      <LogoTile intro interactive className="size-12 rounded-2xl" />
+      <h2 className="text-[1.75rem] leading-tight font-light tracking-tight">
+        {greeting(new Date().getHours())}{" "}
+        <span className="text-muted-foreground">How can I help?</span>
+      </h2>
       {load.error ? (
         <>
           <p role="alert" className="text-sm text-destructive">
@@ -45,13 +40,7 @@ export function Welcome() {
           Loading your providers…
         </p>
       ) : ready ? (
-        <>
-          <p className="max-w-xs text-sm leading-6 text-muted-foreground">
-            A question, an idea, a project. Start here, or call up the companion from any app with
-            your activation shortcut.
-          </p>
-          <StarterPrompts />
-        </>
+        <StarterPrompts />
       ) : (
         <>
           <p className="max-w-xs text-sm leading-6 text-muted-foreground">

@@ -9,7 +9,9 @@ import type {
   ProviderId,
 } from "@/bindings";
 import { api, errorMessage } from "@/lib/tauri";
+import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -60,6 +62,7 @@ export function ContextPanel() {
 }
 function ContextEditor({ selected }: { selected: string | undefined }) {
   const aui = useAui();
+  const temporary = selected?.startsWith("temporary-") ?? false;
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ContextState>();
   const [error, setError] = useState<string>();
@@ -131,10 +134,15 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
         <Button
           variant="ghost"
           size="sm"
-          className="h-7 rounded-full px-2 text-xs"
+          className={cn(
+            "h-7 gap-1.5 rounded-full text-xs font-normal text-muted-foreground hover:text-foreground",
+            temporary ? "px-2.5" : "w-7 p-0",
+          )}
           aria-label="Chat context"
+          title="Chat context"
         >
-          {selected?.startsWith("temporary-") ? "Temporary" : "Context"}
+          <SlidersHorizontalIcon className="size-4" />
+          {temporary && <span>Temporary</span>}
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">

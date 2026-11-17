@@ -6,8 +6,8 @@ import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 /**
- * One-tap switch for whether the assistant may search the web. A single pill: the globe lights up
- * in the brand gradient while on, and goes quiet and struck-through while off.
+ * One-tap switch for whether the assistant may search the web. A single round icon: the globe
+ * lights up in the accent while on, and goes quiet and struck-through while off.
  */
 export function WebSearchToggle() {
   const { webSearchEnabled } = useSettings();
@@ -28,12 +28,12 @@ export function WebSearchToggle() {
         )
       }
       className={cn(
-        "no-drag group inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs outline-hidden",
+        "no-drag group inline-flex size-7 items-center justify-center rounded-full text-xs outline-hidden",
         "transition-[background-color,border-color,color,scale] duration-150 active:scale-[0.96] motion-reduce:transition-none",
         "focus-visible:ring-1 focus-visible:ring-foreground/20 forced-colors:border-[ButtonText]",
         webSearchEnabled
-          ? "border-[color-mix(in_oklch,var(--aurora-1)_45%,transparent)] bg-[color-mix(in_oklch,var(--aurora-1)_12%,transparent)] text-foreground"
-          : "border-transparent text-muted-foreground hover:bg-foreground/[0.06]",
+          ? "bg-[color-mix(in_oklch,var(--aurora-1)_16%,transparent)] text-foreground"
+          : "text-muted-foreground hover:bg-foreground/[0.06]",
       )}
     >
       <span className="relative grid size-4 place-items-center">
@@ -48,7 +48,6 @@ export function WebSearchToggle() {
           />
         )}
       </span>
-      <span>Web</span>
     </button>
   );
 }
