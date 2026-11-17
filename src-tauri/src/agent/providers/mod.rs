@@ -267,7 +267,7 @@ impl ProviderId {
             Self::Anthropic => "https://api.anthropic.com/v1",
             Self::OpenRouter => "https://openrouter.ai/api/v1",
             Self::OpenCodeGo => "https://opencode.ai/zen/go/v1",
-            Self::CommandCode => "https://api.commandcode.ai/v1",
+            Self::CommandCode => "https://api.commandcode.ai/provider/v1",
             Self::Accounts => "http://127.0.0.1:8317/v1",
         }
     }
@@ -283,13 +283,54 @@ pub struct ModelInfo {
 
 /// Conservative built-in limits for exact supported model families. Provider metadata and
 /// explicit user overrides take precedence; unknown/local IDs keep the visible fallback.
+///
+/// OpenCode Go and Command Code list models through an OpenAI-compatible `/models` endpoint
+/// that only returns ids (no `context_length`), so Rig cannot fill `ModelInfo::context_window`.
+/// Without these entries every Zen/CommandCode model falls back to 4096 tokens and Prime
+/// immediately reports "context exceeds the host token budget" even though the key is valid.
 pub fn known_context(provider: ProviderId, model: &str) -> Option<u32> {
     let m = model.rsplit('/').next().unwrap_or(model);
+    let lower = m.to_ascii_lowercase();
     if provider == ProviderId::Accounts {
         // One server, several vendors' models: recognise each family by its own name.
         return known_context(ProviderId::Anthropic, m).or_else(|| known_context(ProviderId::OpenAi, m));
     }
     match provider {
+        ProviderId::OpenCodeGo => {
+            // Verified against https://opencode.ai/zen/go/v1/models: beam-free serves
+            // 1_048_576 context / 131_072 output through chat/completions.
+            if lower == "beam-free" || lower.starts_with("beam-") {
+                Some(1_048_576)
+            } else if lower.starts_with("deepseek") {
+                Some(128_000)
+            } else if lower.starts_with("kimi") || lower.starts_with("qwen") {
+                Some(256_000)
+            } else if lower.starts_with("glm")
+                || lower.starts_with("grok")
+                || lower.starts_with("gpt-")
+                || lower.starts_with("muse-spark")
+                || lower.starts_with("minimax")
+                || lower.starts_with("mimo")
+                || lower.starts_with("longcat")
+                || lower.starts_with("hy-")
+            {
+                Some(200_000)
+            } else {
+                // Generic Zen-hosted model: large enough for Prime + KB/history.
+                Some(200_000)
+            }
+        }
+        ProviderId::CommandCode => {
+            // Official base is https://api.commandcode.ai/provider/v1 (Bearer CMD_API_KEY).
+            // Mirrors the pi-commandcode-provider fallback of 131072 context / 32768 output.
+            if lower.starts_with("deepseek") {
+                Some(128_000)
+            } else if lower.starts_with("kimi") || lower.starts_with("qwen") {
+                Some(256_000)
+            } else {
+                Some(131_072)
+            }
+        }
         ProviderId::Anthropic
             if m.starts_with("claude-3")
                 || m.starts_with("claude-sonnet-4")
@@ -621,6 +662,13 @@ mod tests {
         assert_eq!(known_context(ProviderId::Accounts, "claude-sonnet-4-5"), Some(200_000));
         assert_eq!(known_context(ProviderId::Accounts, "gpt-5-codex"), Some(200_000));
         assert_eq!(known_context(ProviderId::Accounts, "grok-4"), None);
+        // OpenCode Go / Command Code list only ids (no context_length), so built-ins must
+        // cover them or every model falls back to 4096 and Prime reports a budget error.
+        assert_eq!(ProviderId::CommandCode.default_endpoint(), "https://api.commandcode.ai/provider/v1");
+        assert_eq!(known_context(ProviderId::OpenCodeGo, "beam-free"), Some(1_048_576));
+        assert!(known_context(ProviderId::OpenCodeGo, "some-new-zen-model").unwrap_or(0) >= 128_000);
+        assert!(known_context(ProviderId::CommandCode, "deepseek-v4").unwrap_or(0) >= 128_000);
+        assert!(known_context(ProviderId::CommandCode, "some-new-model").unwrap_or(0) >= 128_000);
         // A custom OpenAI endpoint switches to the Chat Completions route.
         let handle = ProviderHandle::new(ProviderId::OpenAi, "k", Some("http://127.0.0.1:9/v1")).unwrap();
         assert_eq!(handle.completion_model("local").id(), Some("local"));

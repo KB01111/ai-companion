@@ -33,6 +33,8 @@ describe("useFxRegion", () => {
       element: getByTestId("probe"),
     });
     expect(getByTestId("probe")).not.toHaveAttribute("data-fx");
+    // The GPU overlay owns the glow, so the element opts out of the CSS halo.
+    expect(getByTestId("probe")).toHaveAttribute("data-gpu-fx", "on");
   });
 
   it("starts as a GPU element while the renderer is still starting up, so the CSS never flashes", () => {
@@ -79,9 +81,12 @@ describe("useFxRegion", () => {
   it("switches between GPU and CSS when the renderer fails after startup", () => {
     const { getByTestId } = render(<Probe level={1} />);
     expect(registered()).toHaveLength(1);
+    expect(getByTestId("probe")).toHaveAttribute("data-gpu-fx", "on");
     act(() => graphicsStatusStore.set({ ...initialGraphicsStatus, mode: "css-fallback" }));
     expect(registered()).toHaveLength(0);
     expect(getByTestId("probe")).toHaveAttribute("data-fx", "css");
+    // The CSS path draws the glow, so the GPU opt-out must be gone.
+    expect(getByTestId("probe")).not.toHaveAttribute("data-gpu-fx");
   });
 
   it("does not wait for a GPU path under forced colours, where the renderer is deliberately off", () => {
