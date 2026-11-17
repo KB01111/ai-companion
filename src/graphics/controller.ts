@@ -300,6 +300,9 @@ export class GraphicsController {
     // transition or animation ends.
     document.addEventListener("transitionend", onLayout, true);
     document.addEventListener("animationend", onLayout, true);
+    // The composer textarea autosizes on every keystroke, which can resize the shell faster
+    // than ResizeObserver delivery; re-measure on input so the GPU rim tracks typing.
+    document.addEventListener("input", onLayout, true);
     sync();
     this.stopRegions = () => {
       unsubscribe();
@@ -308,6 +311,7 @@ export class GraphicsController {
       window.removeEventListener("scroll", onLayout, true);
       document.removeEventListener("transitionend", onLayout, true);
       document.removeEventListener("animationend", onLayout, true);
+      document.removeEventListener("input", onLayout, true);
     };
   }
 

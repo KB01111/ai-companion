@@ -461,7 +461,7 @@ html:not(.dark) .css-bubble {
     border-color var(--duration-base) var(--ease-out),
     box-shadow var(--duration-slow) var(--ease-out);
 }
-[data-slot="aui_composer-shell"]:focus-within {
+[data-slot="aui_composer-shell"]:not([data-gpu-fx="on"]):focus-within {
   box-shadow:
     var(--shadow-pop),
     0 0 0 4px color-mix(in oklch, var(--ring) 12%, transparent);

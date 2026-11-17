@@ -62,7 +62,14 @@ export function useFxRegion<T extends HTMLElement>({ kind, level }: Options) {
   return {
     ref: setElement,
     ...(mode === "gpu"
-      ? {}
+      ? {
+          // Marks the element as owned by the GPU overlay so the CSS halo in
+          // index.css can stay off. Keeps a single glow: without this both the
+          // instant CSS :focus-within ring and the overlay rim (which trails by
+          // a frame while autosize resizes the shell) draw at once, looking
+          // like a misaligned/double text box border.
+          "data-gpu-fx": "on",
+        }
       : {
           "data-fx": mode,
           "data-fx-kind": kind,
