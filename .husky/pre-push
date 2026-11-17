@@ -1,1 +1,7 @@
-pnpm typecheck && pnpm test
+pnpm typecheck && pnpm lint && pnpm test
+
+# Rust commands and the TypeScript IPC bindings change together: lint Rust only when it changed.
+upstream=$(git rev-parse --verify --quiet '@{upstream}' || echo origin/master)
+if ! git diff --quiet "$upstream"...HEAD -- src-tauri src/bindings.ts 2>/dev/null; then
+  pnpm lint:rust
+fi
