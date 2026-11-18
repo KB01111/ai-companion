@@ -11,6 +11,7 @@ import { ACTIVITY_INDEX, MAX_FX_REGIONS } from "../protocol";
 
 import { FrameLoop } from "./frame-loop";
 import { FxRenderer, type FxDrawRegion } from "./fx-renderer";
+import { GlyphRenderer } from "./glyph-renderer";
 import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
@@ -52,8 +53,10 @@ export class GraphicsEngine {
   private gpu: GpuContext | null = null;
   private renderer: AuroraRenderer | null = null;
   private fx: FxRenderer | null = null;
+  private glyphs: GlyphRenderer | null = null;
   private canvas: CanvasLike | null = null;
   private fxCanvas: CanvasLike | null = null;
+  private glyphCanvas: CanvasLike | null = null;
   private config: RendererConfig | null = null;
   private size = { width: 1, height: 1 };
   private readonly smoother = new StateSmoother();
@@ -70,6 +73,8 @@ export class GraphicsEngine {
   private fxDirty = false;
   /** Seconds of animation, unaffected by the agent-state speed. */
   private time = 0;
+  /** Seconds of glyph-rain animation: it speeds up with the agent state, so it is kept apart. */
+  private glyphTime = 7.3;
   private pointerTarget: PointerState = { x: 0.5, y: 0.5, active: false };
   private pointer = { x: 0.5, y: 0.5, strength: 0 };
   private readonly swarm = new Swarm();
@@ -95,9 +100,11 @@ export class GraphicsEngine {
     size: { width: number; height: number },
     config: RendererConfig,
     fxCanvas?: CanvasLike,
+    glyphCanvas?: CanvasLike,
   ): Promise<{ adapter: string }> {
     this.canvas = canvas;
     this.fxCanvas = fxCanvas ?? null;
+    this.glyphCanvas = glyphCanvas ?? null;
     this.config = config;
     this.size = size;
     this.applySize();
@@ -187,6 +194,7 @@ export class GraphicsEngine {
     this.destroyGpu();
     this.canvas = null;
     this.fxCanvas = null;
+    this.glyphCanvas = null;
     this.regions.clear();
   }
 
@@ -211,6 +219,7 @@ export class GraphicsEngine {
     // stop quietly (resolve, not reject) if the engine went away in the meantime.
     const canvas = this.canvas;
     const fxCanvas = this.fxCanvas;
+    const glyphCanvas = this.glyphCanvas;
     if (!canvas || this.destroyed) return;
     const gpu = await GpuContext.create();
     if (this.destroyed) {
@@ -220,15 +229,18 @@ export class GraphicsEngine {
     try {
       const renderer = await AuroraRenderer.create(gpu, canvas);
       const fx = fxCanvas ? await FxRenderer.create(gpu, fxCanvas) : null;
+      const glyphs = glyphCanvas ? await GlyphRenderer.create(gpu, glyphCanvas) : null;
       if (this.destroyed) {
         renderer.destroy();
         fx?.destroy();
+        glyphs?.destroy();
         gpu.destroy();
         return;
       }
       this.gpu = gpu;
       this.renderer = renderer;
       this.fx = fx;
+      this.glyphs = glyphs;
       this.fxDirty = false;
       this.watchForLoss(gpu);
     } catch (error) {
@@ -240,9 +252,11 @@ export class GraphicsEngine {
   private destroyGpu(): void {
     this.renderer?.destroy();
     this.fx?.destroy();
+    this.glyphs?.destroy();
     this.gpu?.destroy();
     this.renderer = null;
     this.fx = null;
+    this.glyphs = null;
     this.gpu = null;
   }
 
@@ -258,6 +272,15 @@ export class GraphicsEngine {
     // Assigning an unchanged size would needlessly reallocate the swap chain.
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
+
+    // Glyphs are small, high-contrast shapes: full resolution until the tuner steps down twice.
+    if (this.glyphCanvas) {
+      const glyphScale = this.tuner.level >= 2 ? FX_REDUCED_SCALE : 1;
+      const glyphWidth = Math.max(1, Math.round(this.size.width * glyphScale));
+      const glyphHeight = Math.max(1, Math.round(this.size.height * glyphScale));
+      if (this.glyphCanvas.width !== glyphWidth) this.glyphCanvas.width = glyphWidth;
+      if (this.glyphCanvas.height !== glyphHeight) this.glyphCanvas.height = glyphHeight;
+    }
 
     // The overlay carries thin, crisp lines, so it stays at full resolution until the tuner has
     // had to step down twice.
@@ -323,6 +346,7 @@ export class GraphicsEngine {
         look: config.look,
         swarm: this.swarm,
       });
+      this.drawGlyphs(config, p.speed, dt, moving);
       this.drawFx(config, p, dt, moving);
     } catch (error) {
       // A thrown draw means the device is gone or the canvas became invalid; recovery runs from the
@@ -347,6 +371,24 @@ export class GraphicsEngine {
       dt,
       POINTER_FADE_RATE,
     );
+  }
+
+  /** The glyph rain: falls faster while the assistant works, and parts around the pointer. */
+  private drawGlyphs(config: RendererConfig, speed: number, dt: number, moving: boolean): void {
+    const glyphs = this.glyphs;
+    const canvas = this.glyphCanvas;
+    if (!glyphs || !canvas) return;
+    if (moving) this.glyphTime += dt * (0.75 + 0.85 * speed);
+    const scale = canvas.width / Math.max(1, this.size.width);
+    glyphs.stepWake(dt, this.pointer.x, this.pointer.strength, this.size.width / this.dpr, moving);
+    glyphs.draw({
+      width: canvas.width,
+      height: canvas.height,
+      time: this.glyphTime,
+      unit: this.dpr * scale,
+      palette: config.palette,
+      opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
+    });
   }
 
   private drawFx(
@@ -431,6 +473,7 @@ export class GraphicsEngine {
     this.loop.stop();
     this.renderer = null;
     this.fx = null;
+    this.glyphs = null;
     this.gpu = null;
     while (!this.destroyed && this.recoveries < MAX_RECOVERIES) {
       this.recoveries += 1;

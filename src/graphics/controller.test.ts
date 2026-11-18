@@ -266,14 +266,15 @@ describe("GraphicsController overlay, pointer and regions", () => {
     return { container, fxContainer, controller, worker };
   }
 
-  it("creates a second canvas in the overlay container and transfers both to the worker", async () => {
+  it("creates glyph and overlay canvases and transfers all three to the worker", async () => {
     const { container, fxContainer, controller, worker } = overlayHarness();
     await controller.start();
-    expect(container.querySelectorAll("canvas")).toHaveLength(1);
+    expect(container.querySelectorAll("canvas")).toHaveLength(2);
     expect(fxContainer.querySelectorAll("canvas")).toHaveLength(1);
     const [init] = worker().of("init");
     expect(init?.fxCanvas).toBeDefined();
-    expect(worker().transfers[worker().messages.indexOf(init!)]).toHaveLength(2);
+    expect(init?.glyphCanvas).toBeDefined();
+    expect(worker().transfers[worker().messages.indexOf(init!)]).toHaveLength(3);
     controller.destroy();
     expect(fxContainer.querySelector("canvas")).toBeNull();
   });
@@ -281,7 +282,8 @@ describe("GraphicsController overlay, pointer and regions", () => {
   it("makes no overlay canvas when no overlay container is given", async () => {
     const { container, controller, worker } = harnessWorker();
     await controller.start();
-    expect(container.querySelectorAll("canvas")).toHaveLength(1);
+    // The aurora and the glyph rain; no overlay.
+    expect(container.querySelectorAll("canvas")).toHaveLength(2);
     expect(worker().of("init")[0]?.fxCanvas).toBeUndefined();
     controller.destroy();
 

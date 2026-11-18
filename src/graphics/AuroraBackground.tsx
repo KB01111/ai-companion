@@ -118,7 +118,9 @@ export function AuroraBackground() {
   const visible = useWindowVisible();
   const visual = useAgentVisual();
   const activity = useAgentActivity();
-  const look = useBackgroundLook();
+  // The glyph rain is the falling layer, so the aurora keeps its curtains but draws no bubbles.
+  const accentLook = useBackgroundLook();
+  const look = useMemo(() => ({ ...accentLook, bubbles: 0 }), [accentLook]);
   const mode = useGraphicsMode();
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();
