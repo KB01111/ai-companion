@@ -100,6 +100,8 @@ export type ToWorker =
       canvas: OffscreenCanvas;
       /** The interface-effects overlay; absent when that setting is off. */
       fxCanvas?: OffscreenCanvas;
+      /** The glyph-rain layer between the aurora and the content. */
+      glyphCanvas?: OffscreenCanvas;
       width: number;
       height: number;
       config: RendererConfig;

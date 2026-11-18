@@ -20,7 +20,7 @@ const POINTER_QUIET_MS = 4000;
  * visibility); it owns *how*: picking a worker or main-thread renderer from runtime capability
  * checks, resizing, DPR changes, and falling back to CSS if the GPU path fails.
  *
- * It manages up to two canvases: the aurora behind the content and, when an overlay container is
+ * It manages up to three canvases: the aurora behind the content and, when an overlay container is
  * given, a transparent canvas above it for element effects. Both are drawn by one engine.
  *
  * React never touches the render loop; this class only forwards small messages.
@@ -28,6 +28,7 @@ const POINTER_QUIET_MS = 4000;
 export class GraphicsController {
   private canvas: HTMLCanvasElement | null = null;
   private fxCanvas: HTMLCanvasElement | null = null;
+  private glyphCanvas: HTMLCanvasElement | null = null;
   private worker: Worker | null = null;
   private engine: GraphicsEngine | null = null;
   private config: RendererConfig;
@@ -116,6 +117,7 @@ export class GraphicsController {
     const offscreen = canvas.transferControlToOffscreen();
     const fxCanvas = this.newFxCanvas();
     const fxOffscreen = fxCanvas?.transferControlToOffscreen();
+    const glyphOffscreen = this.newGlyphCanvas().transferControlToOffscreen();
     const worker = new Worker(new URL("./workers/render.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -161,11 +163,12 @@ export class GraphicsController {
           t: "init",
           canvas: offscreen,
           ...(fxOffscreen ? { fxCanvas: fxOffscreen } : {}),
+          glyphCanvas: glyphOffscreen,
           width,
           height,
           config: this.config,
         },
-        fxOffscreen ? [offscreen, fxOffscreen] : [offscreen],
+        fxOffscreen ? [offscreen, glyphOffscreen, fxOffscreen] : [offscreen, glyphOffscreen],
       );
     });
 
@@ -185,6 +188,7 @@ export class GraphicsController {
   private async startOnMainThread(): Promise<void> {
     const canvas = this.newCanvas();
     const fxCanvas = this.newFxCanvas();
+    const glyphCanvas = this.newGlyphCanvas();
     const engine = new GraphicsEngine({
       metrics: (m) => this.onStatus(m),
       failed: (message) => this.fallback(message, true),
@@ -197,6 +201,7 @@ export class GraphicsController {
         this.deviceSize(),
         this.config,
         fxCanvas ?? undefined,
+        glyphCanvas,
       );
       if (this.destroyed) {
         engine.destroy();
@@ -363,6 +368,16 @@ export class GraphicsController {
     return canvas;
   }
 
+  /** Sits directly above the aurora canvas and below everything else in the background layer. */
+  private newGlyphCanvas(): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.className = "absolute inset-0 h-full w-full";
+    canvas.setAttribute("aria-hidden", "true");
+    this.canvas?.after(canvas);
+    this.glyphCanvas = canvas;
+    return canvas;
+  }
+
   private newFxCanvas(): HTMLCanvasElement | null {
     if (!this.fxContainer) return null;
     const canvas = document.createElement("canvas");
@@ -376,6 +391,8 @@ export class GraphicsController {
   private removeCanvases(): void {
     this.canvas?.remove();
     this.canvas = null;
+    this.glyphCanvas?.remove();
+    this.glyphCanvas = null;
     this.fxCanvas?.remove();
     this.fxCanvas = null;
   }

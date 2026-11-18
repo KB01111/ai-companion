@@ -21,7 +21,13 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
   switch (msg.t) {
     case "init":
       engine
-        .init(msg.canvas, { width: msg.width, height: msg.height }, msg.config, msg.fxCanvas)
+        .init(
+          msg.canvas,
+          { width: msg.width, height: msg.height },
+          msg.config,
+          msg.fxCanvas,
+          msg.glyphCanvas,
+        )
         .then(({ adapter }) => post({ t: "ready", adapter }))
         .catch((error: unknown) =>
           post({ t: "failed", message: error instanceof Error ? error.message : String(error) }),
