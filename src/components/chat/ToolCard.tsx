@@ -161,7 +161,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   }
 
   return (
-    <div {...fx} className="my-0.5 rounded-lg border bg-card/50 text-[13px]">
+    <div {...fx} className="tool-card my-0.5 rounded-lg border bg-card/50 text-[13px]">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}

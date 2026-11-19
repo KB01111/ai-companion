@@ -141,14 +141,15 @@ components:
 
 Helios is a console home screen at night: near-black navy panes, one vivid blue reserved for actions, and a slow-moving background that shows at the edges and between surfaces. It is a dependable daily tool for one person, so the system is quiet, compact and Windows-native in its chrome. Conversation content owns the screen; chrome orients and stays out of the way.
 
-The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
+The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. It behaves as a **current**: the glyph rain bends on a slow sway, its colour drifts across the aurora trio, and it calms behind the reading column. Two quiet threads tie the interface to it: a hairline under the titlebar that carries the same current while a run is live, and replies that condense out of a soft blur as they arrive. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
 
 Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below.
 
 **Key Characteristics:**
 
 - Navy-tinted dark surfaces in four tonal steps; one saturated blue, used sparingly.
-- Mostly opaque panes over an animated WebGPU background (falling glyph columns plus soft colour curtains), with a CSS dot backdrop when the GPU is unavailable or effects are off.
+- Mostly opaque panes over an animated WebGPU background (a swaying glyph-rain current plus soft colour curtains), with a CSS backdrop of falling light streaks when the GPU is unavailable or effects are off.
+- Panes read as layers through a faint lit top edge (`--edge-light`), not heavier borders.
 - Native Windows typography (Segoe UI Variable) and familiar caption controls.
 - Depth by tonal layering and translucent veils; soft shadows only where something truly floats.
 - One focus treatment everywhere: a crisp ring plus a soft glow in the same colour.
@@ -233,9 +234,11 @@ Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Li
 
 **The Transparent Footer Rule.** The thread's sticky footer draws no surface, border or blur; only the composer box itself does. This prevents a visible halo block against the background.
 
+**The Calm Column Rule.** Wherever there is text to read, the background steps back: the GPU rain fades to about a quarter of its strength behind the reading column (marked `data-rain-calm`, feathered at its edges), and the CSS streaks through the middle of the window stay faint. Blur is used only where it has a job: the titlebar and composer soften the moving rain behind their text, and a modal's overlay blurs what it covers.
+
 ## Shapes
 
-Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar items 10px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section carry a 3px-wide brand-gradient bar at the leading edge that grows in with a vertical scale.
+Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar items 10px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section are a whole tinted row (`--row-active`) with a fine inset accent edge (`--row-active-edge`); hover is a quieter wash (`--row-hover`). One-sided accent bars are not used.
 
 ## Components
 
@@ -256,19 +259,30 @@ All controls are compact, native-Windows-feeling and refined: the accent appears
 
 ### Composer (signature)
 
-The message box is the product's centre of gravity: a 16px-radius, translucent panel (muted at ~30%) with 8px internal padding, a faint Hairline border that strengthens on focus-within, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. In the companion its action row scrolls sideways instead of wrapping.
+The message box is the product's centre of gravity: a 16px-radius panel (Night Panel at ~85%, with a light blur so the rain behind it is a soft movement) with 8px internal padding, a faint Hairline border that strengthens on focus-within, the lit top edge, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. In the companion its action row scrolls sideways instead of wrapping.
 
 ### Titlebar and window captions
 
-A solid Night Chrome bar with a 1px divider, the Helios mark, wordmark and centred conversation title. Chrome buttons are 32px with 6px radius; hover and pressed use low-alpha foreground washes; pressed-state toggles (Keep on top, open history) use a faint accent tint. Minimise / maximise / close are 46px-wide, full-height, square; close turns Caption Close red on hover. An inactive window dims its text and keyline. Forced-colors mode maps everything to system colours.
+A nearly solid Night Chrome bar (86%, blurred) with a 1px divider, the Helios mark, wordmark and centred conversation title. Under the divider runs **the current**: a 1px line that is invisible at rest, carries the moving aurora trio while the assistant thinks, streams or runs a tool, holds Warning amber while it waits for approval, and flashes Success or Danger when a run ends. It follows the real agent state (`data-agent` on the root), the same events the rain answers; under reduced motion it holds still but keeps its colour. Chrome buttons are 32px with 6px radius; hover and pressed use low-alpha foreground washes; pressed-state toggles (Keep on top, open history) use a faint accent tint. Minimise / maximise / close are 46px-wide, full-height, square; close turns Caption Close red on hover. An inactive window dims its text and keyline. Forced-colors mode maps everything to system colours.
 
 ### Navigation (sidebar)
 
-Conversation rows are 38px tall with 10px radius and 13px text. A "new conversation" button sits above, bordered and Night Base filled. The active row shows the gradient leading bar. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
+Conversation rows are 38px tall with 10px radius and 13px text. A "new conversation" button sits above, bordered and Night Base filled. The active row is a tinted row with a fine accent edge. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
 
 ### Background (signature)
 
-Behind everything, a GPU-rendered layer of falling katakana and digit columns (two layers, slow fall, soft trail, brighter heads) with gentle colour curtains, tinted from the aurora trio. It is kept faint and away from text, reacts to what the assistant is doing (more activity while tools run, a sonar pulse for web search, a calm still for waiting on approval), and falls back to a CSS scatter of neon dots, or a static backdrop when effects are off or motion is reduced.
+Behind everything, a GPU-rendered layer of falling katakana and digit columns (two layers, soft trail, brighter heads) with gentle colour curtains, tinted from the aurora trio. The rain is a current: the field bends on a slow, height-dependent sway (far layers bend less, for depth) and the trail colour drifts from aurora-1 toward aurora-3 across the window. It answers only real agent events:
+
+- **Pace:** resting pace when idle, quicker while streaming or running tools, nearly still while waiting for approval, slowed on error.
+- **Tint and breath:** each state leans the rain toward its tint (amber for approval, teal for tools, green on completion, red on error); thinking adds a slow breath.
+- **Tools:** web search sends sonar rings rippling through the glyphs, reading sweeps a band of light down the window, commands pack the columns denser, image work blooms.
+- **Pointer:** columns near the pointer are stirred and glow, then settle.
+
+It calms behind the reading column (see the Calm Column Rule) and falls back to a CSS scatter of falling light streaks that sway like the rain, or a still backdrop when effects are off or motion is reduced.
+
+### Arrival (signature motion)
+
+The thread's one authored moment: an assistant reply condenses out of the current, settling from a 6px blur and a short fall into sharp text over 560ms on `--ease-flow`; your own message rises in from the composer over 360ms. Under reduced motion both simply appear.
 
 ## Do's and Don'ts
 
@@ -277,7 +291,8 @@ Behind everything, a GPU-rendered layer of falling katakana and digit columns (t
 - **Do** keep panes mostly opaque so text reads first; let the background show at edges and between surfaces.
 - **Do** use Console Blue for the primary action only, and the shared focus ring + halo for every focus state.
 - **Do** keep window controls familiar, legible and visibly distinct from application actions.
-- **Do** keep motion soft and slow, with 120 / 200 / 360 / 560ms durations and the `ease-out` curve, and honour reduced motion (durations become 0ms).
+- **Do** keep motion soft and slow, with 120 / 200 / 360 / 560ms durations, the `ease-out` curve for feedback and `ease-flow` for arrivals, and honour reduced motion (durations become 0ms).
+- **Do** reserve the flow gradient (`--flow-gradient`) for live work: the run line under the titlebar. Resting UI never carries it.
 - **Do** support light and dark themes and forced-colors mode from the same tokens; never hard-code a colour outside `tokens.css`.
 - **Do** preserve dragging, resizing, keyboard focus and the user's draft through any visual change.
 
