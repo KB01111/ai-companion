@@ -1,7 +1,14 @@
 /**
- * The one GPU device shared by every render pass (the aurora background and the interface-effects
- * overlay). Asking for a single low-power device keeps the whole feature to one adapter, one
- * device-lost signal and one recovery path.
+ * The one GPU device shared by every render pass (the aurora background, the glyph rain and the
+ * interface-effects overlay). Asking for a single device keeps the whole feature to one adapter,
+ * one device-lost signal and one recovery path.
+ *
+ * The aurora is a heavy full-screen fragment shader that is expected to run at 120 or 240 FPS on a
+ * high-refresh display, so it asks for the high-performance adapter. `powerPreference: "low-power"`
+ * pins it to the integrated GPU, which also drives the display: the shader then competes with the
+ * compositor for the same silicon and the whole UI stutters. Chromium still ignores the hint on
+ * Windows (crbug.com/369219127); it applies elsewhere and will apply there once fixed. The
+ * preference is a hint, so a machine with only one GPU still gets that GPU.
  */
 export class GpuContext {
   readonly adapterName: string;
@@ -23,13 +30,16 @@ export class GpuContext {
     const gpu = globalThis.navigator?.gpu;
     if (!gpu) throw new Error("WebGPU is not available in this WebView.");
 
-    // The companion's animation is ambient: ask for the efficient GPU so it never wakes the
-    // dedicated one. The browser and OS make the final choice.
-    const adapter = await gpu.requestAdapter({ powerPreference: "low-power" });
+    const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No suitable GPU adapter was found.");
+    // A software (CPU) adapter can draw the background, but it would consume the CPU the UI needs
+    // and could never hold 120/240 FPS. The CSS backdrop is the better fallback.
+    if (adapter.info?.isFallbackAdapter === true) {
+      throw new Error("Only a software GPU adapter is available.");
+    }
     const info = adapter.info;
     const adapterName =
-      [info.vendor, info.architecture, info.description].filter(Boolean).join(" ") ||
+      [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(" ") ||
       "unknown adapter";
 
     const device = await adapter.requestDevice();
@@ -40,7 +50,14 @@ export class GpuContext {
   configure(canvas: { getContext(id: "webgpu"): GPUCanvasContext | null }): GPUCanvasContext {
     const context = canvas.getContext("webgpu");
     if (!context) throw new Error("The canvas could not create a WebGPU context.");
-    context.configure({ device: this.device, format: this.format, alphaMode: "premultiplied" });
+    context.configure({
+      device: this.device,
+      format: this.format,
+      // Every pass draws over the page background, so its colour has to blend, not replace it.
+      alphaMode: "premultiplied",
+      // The default; stated so a future edit cannot silently ask for a copyable swap chain.
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
     return context;
   }
 

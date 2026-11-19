@@ -67,7 +67,7 @@ export class FxRenderer {
     return new FxRenderer(gpu.device, context, pipeline, uniformBuffer, bindGroup);
   }
 
-  draw(p: FxDrawParams): void {
+  draw(p: FxDrawParams, sharedEncoder?: GPUCommandEncoder): void {
     const u = this.uniforms;
     const count = Math.min(p.regions.length, MAX_FX_REGIONS);
     u[0] = p.width;
@@ -98,7 +98,7 @@ export class FxRenderer {
     }
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
-    const encoder = this.device.createCommandEncoder();
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -116,7 +116,7 @@ export class FxRenderer {
       pass.draw(3);
     }
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {

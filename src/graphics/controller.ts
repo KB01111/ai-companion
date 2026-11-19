@@ -250,38 +250,57 @@ export class GraphicsController {
    */
   private watchPointer(): void {
     let frame = 0;
+    let queued = false;
     let quietTimer: ReturnType<typeof setTimeout> | undefined;
-    let last = { x: 0.5, y: 0.5 };
+    /** The latest pointer position, in client coordinates. */
+    let last = { x: 0, y: 0 };
     let pressed = false;
+    // The container box is read at most once per animation frame. `pointermove` can fire at a
+    // kilohertz on a gaming mouse, and calling getBoundingClientRect() for each event forces a
+    // synchronous layout that makes typing and scrolling stutter.
+    const emit = (active: boolean) => {
+      queued = false;
+      const rect = this.container.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      this.send({
+        t: "pointer",
+        pointer: {
+          x: Math.min(1, Math.max(0, (last.x - rect.left) / rect.width)),
+          y: Math.min(1, Math.max(0, (last.y - rect.top) / rect.height)),
+          active,
+          pressed: active && pressed,
+        },
+      });
+    };
+    const cancel = () => {
+      if (!queued) return;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      queued = false;
+    };
     const push = (active: boolean) => {
       // A frame still queued from an earlier move must not reactivate a pointer that has since
       // gone quiet or left the window.
-      cancelAnimationFrame(frame);
-      frame = 0;
-      this.send({ t: "pointer", pointer: { ...last, active, pressed: active && pressed } });
+      cancel();
+      emit(active);
     };
-    const track = (event: PointerEvent): boolean => {
-      const rect = this.container.getBoundingClientRect();
-      if (rect.width < 1 || rect.height < 1) return false;
-      last = {
-        x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
-        y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
-      };
+    const track = (event: PointerEvent) => {
+      last = { x: event.clientX, y: event.clientY };
       clearTimeout(quietTimer);
       quietTimer = setTimeout(() => push(false), POINTER_QUIET_MS);
-      return true;
     };
     const onMove = (event: PointerEvent) => {
-      if (!track(event)) return;
-      if (!frame) {
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          this.send({ t: "pointer", pointer: { ...last, active: true, pressed } });
-        });
-      }
+      track(event);
+      if (queued) return;
+      queued = true;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        emit(true);
+      });
     };
     const onDown = (event: PointerEvent) => {
-      if (event.button !== 0 || !track(event)) return;
+      if (event.button !== 0) return;
+      track(event);
       pressed = true;
       push(true);
     };

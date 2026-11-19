@@ -25,13 +25,21 @@ export const QUALITY_LEVELS: readonly QualityLevel[] = [
   { scale: 0.85, octaves: 4, bubbleLayers: 3 },
   { scale: 0.7, octaves: 3, bubbleLayers: 2 },
   { scale: 0.55, octaves: 2, bubbleLayers: 1 },
+  // 120/240 Hz leaves only 8.3/4.2 ms for a full-screen procedural shader on a laptop GPU. The
+  // lowest step gives up resolution and noise detail so the frame rate (and the UI's own
+  // compositing) can be held instead of leaving the GPU saturated.
+  { scale: 0.4, octaves: 1, bubbleLayers: 1 },
 ];
 
 const WINDOW = 90;
+/** Display intervals below this are timer artifacts, not a 500+ Hz panel, and must not set the baseline. */
+const MIN_TICK_MS = 1.5;
 /** Rolling average this far above the baseline counts as dropped pacing. */
 const SLIP_RATIO = 1.3;
 /** Consecutive slipping windows before stepping down (avoids reacting to a one-off hitch). */
 const SLIPS_TO_DEGRADE = 2;
+/** A window this far above the baseline is severe: step down at once instead of waiting again. */
+const SEVERE_SLIP_RATIO = 3;
 /** Consecutive healthy windows before trying one step back up. */
 const HEALTHY_TO_RECOVER = 12;
 /** Healthy windows after a step up before it counts as stable (resets the backoff). */
@@ -53,7 +61,7 @@ export class QualityTuner {
   /** Feed one rAF tick interval in ms. Returns true when `level` changed. */
   record(tickMs: number): boolean {
     // Ignore the gap after a suspend/resume or a debugger pause: it says nothing about load.
-    if (!Number.isFinite(tickMs) || tickMs <= 0 || tickMs > 250) return false;
+    if (!Number.isFinite(tickMs) || tickMs <= MIN_TICK_MS || tickMs > 250) return false;
     this.samples.push(tickMs);
     this.sum += tickMs;
     if (this.samples.length < WINDOW) return false;
@@ -62,14 +70,19 @@ export class QualityTuner {
     this.samples.length = 0;
     this.sum = 0;
     this.baseline = Math.min(this.baseline, average);
-    return average > this.baseline * SLIP_RATIO ? this.onSlip() : this.onHealthy();
+    if (average <= this.baseline * SLIP_RATIO) return this.onHealthy();
+    // A 240 Hz display rendering at 60 FPS is a 4x slip: waiting for a second window would make
+    // the user watch the lag for another 1.5 s. Mild slips still need two windows.
+    return this.onSlip(average > this.baseline * SEVERE_SLIP_RATIO);
   }
 
   /** A window ran slow. Returns true when this steps quality down. */
-  private onSlip(): boolean {
+  private onSlip(severe: boolean): boolean {
     this.healthy = 0;
     this.slips += 1;
-    if (this.slips < SLIPS_TO_DEGRADE || this.level >= QUALITY_LEVELS.length - 1) return false;
+    if (this.slips < (severe ? 1 : SLIPS_TO_DEGRADE) || this.level >= QUALITY_LEVELS.length - 1) {
+      return false;
+    }
     this.slips = 0;
     // If we only just recovered and it slipped again, that step up was too optimistic.
     if (this.probing) this.backoff = Math.min(this.backoff * 2, MAX_RECOVERY_BACKOFF);
@@ -94,9 +107,23 @@ export class QualityTuner {
   }
 
   /**
-   * Forget the measurements (but keep the current level), e.g. when the loop restarts or the
-   * display cadence may have changed (window moved to another monitor, canvas resized). Without
-   * this, a stale fastest-ever baseline would make a slower display look like overload.
+   * The display's tick interval measured while the GPU was idle (the engine probes for a few
+   * ticks when the loop starts). Establishing this before the first loaded window is what stops
+   * a slow start from being mistaken for the display's own rate.
+   */
+  setDisplayInterval(tickMs: number): void {
+    if (!Number.isFinite(tickMs) || tickMs <= MIN_TICK_MS || tickMs > 250) return;
+    this.baseline = Math.min(this.baseline, tickMs);
+    this.samples.length = 0;
+    this.sum = 0;
+    this.slips = 0;
+    this.healthy = 0;
+  }
+
+  /**
+   * Forget the measurements (but keep the current level), e.g. when the display cadence may have
+   * changed (window moved to another monitor, canvas resized). Without this, a stale fastest-ever
+   * baseline would make a slower display look like overload.
    */
   reset(): void {
     this.samples.length = 0;

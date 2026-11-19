@@ -41,6 +41,7 @@ const QUALITY_NOTE = [
   "Resolution slightly reduced to hold the frame rate.",
   "Resolution and detail reduced to hold the frame rate.",
   "Resolution and detail strongly reduced; the frame rate could not be held.",
+  "Resolution and detail at their lowest, to keep the display's own compositing smooth.",
 ] as const;
 
 const MODE_LABEL = {
@@ -184,7 +185,7 @@ export function GraphicsSettings() {
           {g.quality > 0 && (
             <>
               <dt>Auto-tuning</dt>
-              <dd>{QUALITY_NOTE[Math.min(g.quality, 3)]}</dd>
+              <dd>{QUALITY_NOTE[Math.min(g.quality, QUALITY_NOTE.length - 1)]}</dd>
             </>
           )}
           {g.failure && (

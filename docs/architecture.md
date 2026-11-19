@@ -212,7 +212,7 @@ be caught.
 
 ### Graphics
 
-Two WGSL passes share one low-power `GPUDevice` (`GpuContext`) and are driven by one `GraphicsEngine`:
+Three WGSL passes share one `GPUDevice` (`GpuContext`, requested with `powerPreference: "high-performance"`) and are driven by one `GraphicsEngine`:
 
 - the **aurora** (`AuroraRenderer`): a fullscreen-triangle fragment shader behind the content, 128 bytes of uniforms.
   Its colours are the theme's `--aurora-1/2/3`, resolved on the page into numbers (a worker cannot read CSS) and
@@ -232,17 +232,21 @@ Common to both:
 - runs in a **Web Worker on `OffscreenCanvas`es** when the platform supports it (capability-checked), else on the main
   thread, else a CSS gradient; the render loop is outside React, which only sends small semantic messages;
 - background profiles **Ultra / High / Balanced / Eco** set the frame cap (240/120/60/30) and render scale
-  (1.0/0.8/0.55/0.4); the selected profile applies on battery too. An explicit **max frame rate** overrides the profile's
+  (1.0/0.9/0.75/0.5); the selected profile applies on battery too. An explicit **max frame rate** overrides the profile's
   cap, **idle** time (30 s without input while the agent is idle) drops to 15 fps, and a **quality tuner** lowers
-  resolution and noise octaves when frame pacing slips. These settings control the aurora, not UI scrolling or typing.
-  Display refresh and system performance limit actual FPS; reduced motion renders a static frame; a hidden window stops
-  the loop completely (not throttled);
+  resolution and noise octaves when frame pacing slips (down to 0.4 scale and one noise octave, which a 120/240 Hz
+  display may need). These settings control the aurora, not UI scrolling or typing. The glyph rain and interface-effects
+  overlays are ambient and draw at 60 Hz while the aurora keeps the chosen rate, so a high-refresh target does not pay
+  for two extra full-screen transparent passes. All passes are recorded into one command buffer and submitted once per
+  frame. Display refresh and system performance limit actual FPS; reduced motion renders a static frame; a hidden
+  window stops the loop completely (not throttled);
 - the agent state drives the look, and **only from real events**: thinking (run started, tool finished), streaming (text
   arrives), tool (a tool is running), awaiting approval (a calm, amber state), completed, error;
 - device loss is recovered up to three times (both passes rebuild), then the CSS fallback takes over; failures are
   reported with the reason;
 - settings and a dev-only overlay (Ctrl+Shift+G) show submitted frames per second; encoding time is measured on the
-  CPU. GPU execution time and displayed frames are not measured. WebGPU requests a low-power adapter.
+  CPU. GPU execution time and displayed frames are not measured. WebGPU requests a high-performance adapter (a hint:
+  machines with one GPU still get it) and is not started on a software adapter, whose CPU cost would make the UI worse.
 
 ### Theme
 

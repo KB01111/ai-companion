@@ -2,9 +2,20 @@ import { afterEach, expect, it, vi } from "vitest";
 const draw = vi.hoisted(() => vi.fn());
 const fxDraw = vi.hoisted(() => vi.fn());
 const auroraCreate = vi.hoisted(() => vi.fn());
+const submit = vi.hoisted(() => vi.fn());
 vi.mock("./gpu-context", () => ({
   GpuContext: {
-    create: async () => ({ adapterName: "test", lost: new Promise(() => {}), destroy() {} }),
+    create: async () => ({
+      adapterName: "test",
+      lost: new Promise(() => {}),
+      destroy() {},
+      device: {
+        // The mocked passes do not record anything; this only lets the engine finish and submit
+        // the one command buffer it shares between them.
+        createCommandEncoder: () => ({ finish: () => ({}) }),
+        queue: { submit },
+      },
+    }),
   },
 }));
 vi.mock("./renderer", () => ({
@@ -22,6 +33,7 @@ afterEach(() => {
   draw.mockClear();
   fxDraw.mockClear();
   auroraCreate.mockClear();
+  submit.mockClear();
 });
 
 it("changes rendered frame rate and canvas resolution without restarting the engine", async () => {
@@ -39,6 +51,11 @@ it("changes rendered frame rate and canvas resolution without restarting the eng
   const engine = new GraphicsEngine({ metrics() {}, failed() {} });
   try {
     await engine.init(canvas, { width: 1000, height: 800 }, config("balanced"));
+    // Finish the display probe so the per-profile frame counts are not reduced by it.
+    for (let frame = 0; frame < 11; frame++) {
+      now += 1000 / 240;
+      nextFrame(now);
+    }
     for (const [profile, fps, width, height] of [
       ["ultra", 240, 1000, 800],
       ["high", 120, 900, 720],
@@ -77,6 +94,73 @@ function installRaf() {
   };
 }
 
+/**
+ * Complete the engine's display probe. The first tick schedules it and the next ten measure the
+ * cadence with the GPU idle, so it must run at the display rate the test is simulating.
+ */
+function settleProbe(raf: ReturnType<typeof installRaf>, hz = 240) {
+  raf.tick(1000 / hz, 11);
+}
+
+it("submits every pass in one command buffer per frame", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+      { width: 1, height: 1 } as HTMLCanvasElement,
+    );
+    draw.mockClear();
+    settleProbe(raf);
+    submit.mockClear();
+    draw.mockClear();
+    raf.tick(1000 / 240, 10);
+    expect(draw).toHaveBeenCalledTimes(10);
+    // All passes share one command buffer: the aurora and the overlay can never land in
+    // different frames, and the queue sees one submission instead of three.
+    expect(submit).toHaveBeenCalledTimes(10);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("probes the display with the GPU idle before drawing animated frames", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+    );
+    draw.mockClear();
+    raf.tick(1000 / 240, 10);
+    // The static frame from init is on screen; the probe deliberately draws nothing so the
+    // measured cadence is the display's, not the shader's.
+    expect(draw).not.toHaveBeenCalled();
+    raf.tick(1000 / 240, 1);
+    expect(draw).toHaveBeenCalledTimes(1);
+    raf.tick(1000 / 240, 1);
+    expect(draw).toHaveBeenCalledTimes(2);
+  } finally {
+    engine.destroy();
+  }
+});
+
 it("honours an explicit max frame rate above or below the profile's cap", async () => {
   const raf = installRaf();
   const config = (maxFps: number) =>
@@ -88,6 +172,7 @@ it("honours an explicit max frame rate above or below the profile's cap", async 
       { width: 100, height: 100 },
       config(0),
     );
+    settleProbe(raf);
     for (const [maxFps, expected] of [
       [0, 30], // Auto: eco's own cap
       [60, 60], // a chosen rate beats the eco cap
@@ -116,6 +201,7 @@ it("lowers resolution and shader detail when frame pacing slips, and reports it"
   });
   try {
     await engine.init(canvas, { width: 1000, height: 800 }, config);
+    settleProbe(raf, 120);
     raf.tick(1000 / 120, 400); // healthy 120 Hz
     expect(canvas.width).toBe(1000);
     expect(draw.mock.lastCall?.[0]).toMatchObject({ octaves: 4 });
@@ -183,6 +269,33 @@ const region = (id: number, level = 1) => ({
   level,
 });
 
+it("draws the ambient effects overlay at 60 Hz while the aurora runs at 240", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 1000, height: 800 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+      { width: 1, height: 1 } as HTMLCanvasElement,
+    );
+    settleProbe(raf);
+    engine.setRegions([region(1)], 1);
+    fxDraw.mockClear();
+    raf.tick(1000 / 240, 240); // one second at the 240 Hz target
+    expect(fxDraw.mock.calls.length).toBeGreaterThanOrEqual(50);
+    expect(fxDraw.mock.calls.length).toBeLessThanOrEqual(61);
+  } finally {
+    engine.destroy();
+  }
+});
+
 it("draws the effects overlay only while regions exist, then clears it once", async () => {
   const raf = installRaf();
   const canvas = { width: 1, height: 1 } as HTMLCanvasElement;
@@ -197,6 +310,7 @@ it("draws the effects overlay only while regions exist, then clears it once", as
   try {
     await engine.init(canvas, { width: 1000, height: 800 }, config, fxCanvas);
     expect(fxCanvas).toMatchObject({ width: 1000, height: 800 }); // full resolution, not the profile scale
+    settleProbe(raf);
     raf.tick(1000 / 240, 10);
     expect(fxDraw).not.toHaveBeenCalled(); // nothing registered: the pass is skipped entirely
 
@@ -239,6 +353,7 @@ it("scales overlay regions with the overlay resolution and keeps at most eight",
       config,
       fxCanvas,
     );
+    settleProbe(raf, 120);
     raf.tick(1000 / 120, 400); // establish a healthy 120 Hz baseline
     // The display cadence then collapses; every step down is reported until the overlay follows.
     for (let i = 0; i < 20 && fxCanvas.width === 1000; i++) raf.tick(25, 90);
@@ -284,6 +399,7 @@ it("eases the pointer in and out, and ignores it under reduced motion", async ()
     );
     expect(draw.mock.lastCall?.[0].pointer.strength).toBe(0);
     engine.setPointer({ x: 0.2, y: 0.7, active: true });
+    settleProbe(raf);
     raf.tick(1000 / 240, 240);
     const active = draw.mock.lastCall?.[0].pointer;
     expect(active.strength).toBeGreaterThan(0.9);
@@ -321,6 +437,7 @@ it("passes the theme palette to both passes", async () => {
       }),
       { width: 1, height: 1 } as HTMLCanvasElement,
     );
+    settleProbe(raf);
     engine.setRegions([region(1)], 1);
     raf.tick(1000 / 240, 2);
     expect(draw.mock.lastCall?.[0].palette).toEqual(palette);
@@ -346,6 +463,7 @@ it("eases a tool effect in, swaps it only after fading out, and passes the accen
         look,
       }),
     );
+    settleProbe(raf);
     expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 0, effectAmount: 0, look });
     expect(draw.mock.lastCall?.[0].bubbleLayers).toBe(3);
 

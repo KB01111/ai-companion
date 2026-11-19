@@ -96,6 +96,11 @@ fn fs(in: VsOut) -> @location(0) vec4f {
 
     let hs = rect.zw * 0.5;
     let rel = px - (rect.xy + hs);
+    // The overlay covers the whole window, but every effect is a thin band or a small disc.
+    // Reject the empty pixels before any SDF, trig or exponential: the pass then costs a few
+    // small regions instead of a full-screen shader at 120/240 Hz.
+    let pad = max(24.0 * unit, min(hs.x, hs.y) * 1.3);
+    if (abs(rel.x) > hs.x + pad || abs(rel.y) > hs.y + pad) { continue; }
     let kind = i32(prm.x + 0.5);
     let seed = prm.w;
     var col = vec3f(0.0);

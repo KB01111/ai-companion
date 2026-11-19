@@ -71,7 +71,12 @@ export class AuroraRenderer {
     return new AuroraRenderer(gpu.device, context, pipeline, uniformBuffer, bindGroup);
   }
 
-  draw(p: DrawParams): void {
+  /**
+   * Record this pass. When the engine shares one `encoder` across every pass it submits them
+   * together, so all layers land in the same frame; standalone callers (tests, tools) may omit it
+   * and the pass submits itself.
+   */
+  draw(p: DrawParams, sharedEncoder?: GPUCommandEncoder): void {
     const u = this.uniforms;
     u[0] = p.width;
     u[1] = p.height;
@@ -102,7 +107,7 @@ export class AuroraRenderer {
     p.swarm.write(u, this.uniformBits, BASE_FLOATS);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
-    const encoder = this.device.createCommandEncoder();
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -117,7 +122,7 @@ export class AuroraRenderer {
     pass.setBindGroup(0, this.bindGroup);
     pass.draw(3);
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {

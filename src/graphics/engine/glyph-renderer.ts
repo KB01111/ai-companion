@@ -193,7 +193,7 @@ export class GlyphRenderer {
     }
   }
 
-  draw(p: GlyphDrawParams): void {
+  draw(p: GlyphDrawParams, sharedEncoder?: GPUCommandEncoder): void {
     const u = this.uniforms;
     u[0] = p.width;
     u[1] = p.height;
@@ -222,7 +222,7 @@ export class GlyphRenderer {
     u.set(p.calmRect ?? NO_RECT, 32);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
-    const encoder = this.device.createCommandEncoder();
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -237,7 +237,7 @@ export class GlyphRenderer {
     pass.setBindGroup(0, this.bindGroup);
     pass.draw(3);
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {
