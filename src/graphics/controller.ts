@@ -383,7 +383,12 @@ export class GraphicsController {
       }
       this.scheduleCalm();
     };
+    // Scrolling the thread moves the column's visible edge (its bottom meets the composer only
+    // at the end of the conversation). scheduleCalm coalesces to one measure per frame and only
+    // messages the renderer when the rectangle really moved.
+    const onScroll = () => this.scheduleCalm();
     window.addEventListener("resize", onLayout);
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("transitionend", onLayout, true);
     document.addEventListener("animationend", onLayout, true);
     const mutations = new MutationObserver(onLayout);
@@ -397,6 +402,7 @@ export class GraphicsController {
       observer.disconnect();
       mutations.disconnect();
       window.removeEventListener("resize", onLayout);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("transitionend", onLayout, true);
       document.removeEventListener("animationend", onLayout, true);
     };
