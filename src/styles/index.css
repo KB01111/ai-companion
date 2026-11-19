@@ -205,45 +205,53 @@ html:not([data-window-visible="true"]) *::after {
 }
 
 /* ==== Background without the GPU (graphics/AuroraBackground.tsx, CssBackdrop) =====
-   Two soft colour fields and a scatter of rising neon dots. Still unless data-animated is set; a
-   running web search adds a sonar pulse and other tools speed the dots up. */
+   Two soft colour fields and a scatter of falling light streaks that sway like the GPU rain.
+   Still unless data-animated is set; a running web search adds a sonar pulse and other tools
+   quicken the streaks. */
 .css-backdrop {
   opacity: 0.75;
 }
-@keyframes dot-rise {
+@keyframes streak-fall {
   from {
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, -20vh, 0);
     opacity: 0;
   }
-  10%,
-  80% {
+  12%,
+  78% {
     opacity: 1;
   }
-  50% {
-    transform: translate3d(1.5rem, -55vh, 0);
+  45% {
+    transform: translate3d(1.25rem, 45vh, 0);
   }
   to {
-    transform: translate3d(-0.5rem, -115vh, 0);
+    transform: translate3d(-0.5rem, 115vh, 0);
     opacity: 0;
   }
 }
 .css-dot {
   position: absolute;
   left: var(--x);
-  bottom: calc(var(--size) * -1);
-  width: var(--size);
-  height: var(--size);
+  top: 0;
+  width: max(1px, calc(var(--size) * 0.45));
+  height: calc(var(--size) * 22);
   border-radius: 9999px;
-  /* A white-hot core inside a saturated neon bloom. */
-  background: color-mix(in oklch, white 70%, var(--aurora-2));
-  box-shadow:
-    0 0 calc(var(--size) * 1.5) color-mix(in oklch, var(--aurora-2) 85%, transparent),
-    0 0 calc(var(--size) * 4) color-mix(in oklch, var(--aurora-1) 55%, transparent);
-  /* Still frame: spread the dots up the window instead of parking them below it. */
-  transform: translate3d(0, var(--lift), 0);
+  /* A trail that brightens toward a white-hot head, like a falling glyph column. */
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in oklch, var(--aurora-1) 55%, transparent) 70%,
+    color-mix(in oklch, white 65%, var(--aurora-2))
+  );
+  /* Still frame: spread the streaks down the window instead of parking them above it. */
+  transform: translate3d(0, calc(var(--lift) * -1), 0);
+}
+/* The strength is a filter, not opacity, so the fall animation can still fade each streak in
+   and out on its own. */
+.css-dot {
+  filter: opacity(var(--streak-strength, 1));
 }
 .css-backdrop[data-animated] .css-dot {
-  animation: dot-rise var(--rise) linear var(--delay) infinite;
+  animation: streak-fall var(--rise) linear var(--delay) infinite;
 }
 .css-backdrop[data-animated]:is(
     [data-activity="scan"],
@@ -268,10 +276,12 @@ html:not([data-window-visible="true"]) *::after {
   animation: search-pulse 2.2s var(--ease-out) infinite;
 }
 html:not(.dark) .css-dot {
-  background: color-mix(in oklch, white 30%, var(--aurora-1));
-  box-shadow:
-    0 0 calc(var(--size) * 1.5) color-mix(in oklch, var(--aurora-1) 70%, transparent),
-    0 0 calc(var(--size) * 3) color-mix(in oklch, var(--aurora-3) 40%, transparent);
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in oklch, var(--aurora-1) 50%, transparent) 70%,
+    var(--aurora-3)
+  );
 }
 
 /* Two native windows, one visual system. The reading surface stays quiet over the aurora. */
@@ -293,15 +303,66 @@ html:not(.dark) .css-dot {
   display: none;
 }
 .app-titlebar {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(184px, 1fr) minmax(0, 2fr) minmax(184px, 1fr);
   align-items: center;
   flex-shrink: 0;
   height: var(--chrome-height);
   padding-left: var(--chrome-space-md);
-  background: var(--chrome-background);
+  /* Nearly solid, so captions read like Windows; the blur keeps the rain behind it a soft
+     movement rather than glyphs crossing the title. */
+  background: color-mix(in oklch, var(--chrome-background) 86%, transparent);
+  backdrop-filter: blur(14px) saturate(1.15);
   color: var(--chrome-foreground);
   border-bottom: 1px solid var(--chrome-divider);
+}
+/* The current: a hairline under the titlebar that carries the aurora while the assistant works,
+   holds amber while it waits for approval, and flashes the outcome when a run ends. It is the
+   chrome's one link to the rain and follows the same real agent events (Shell's data-agent). */
+@keyframes current-flow {
+  to {
+    background-position: -200% 0;
+  }
+}
+.app-titlebar::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 1px;
+  pointer-events: none;
+  background: var(--flow-gradient);
+  background-size: 200% 100%;
+  opacity: 0;
+  transform: scaleX(0.3);
+  transition:
+    opacity var(--duration-slower) var(--ease-out),
+    transform var(--duration-slower) var(--ease-flow);
+}
+:root:is([data-agent="thinking"], [data-agent="streaming"], [data-agent="tool"])
+  .app-titlebar::after {
+  opacity: 1;
+  transform: none;
+  animation: current-flow var(--duration-current) linear infinite;
+}
+:root[data-agent="thinking"] .app-titlebar::after {
+  opacity: 0.6;
+  animation-duration: calc(var(--duration-current) * 1.6);
+}
+:root:is([data-agent="awaiting-approval"], [data-agent="completed"], [data-agent="error"])
+  .app-titlebar::after {
+  opacity: 1;
+  transform: none;
+}
+:root[data-agent="awaiting-approval"] .app-titlebar::after {
+  background: var(--warning);
+}
+:root[data-agent="completed"] .app-titlebar::after {
+  background: var(--success);
+}
+:root[data-agent="error"] .app-titlebar::after {
+  background: var(--destructive);
 }
 .app-titlebar--companion {
   height: var(--chrome-companion-height);
@@ -417,6 +478,11 @@ html:not(.dark) .css-dot {
   }
   .app-titlebar {
     background: Canvas;
+    backdrop-filter: none;
+  }
+  .app-titlebar::after {
+    forced-color-adjust: none;
+    background: Highlight;
   }
   .app-titlebar .titlebar-wordmark,
   .app-titlebar .titlebar-title,
@@ -448,8 +514,14 @@ html:not(.dark) .css-dot {
   line-height: 1.7;
 }
 [data-window-role="main"] [data-slot="aui_composer-shell"] {
-  background: var(--card);
-  box-shadow: var(--shadow-soft);
+  background: color-mix(in oklch, var(--card) 88%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: var(--shadow-soft), var(--edge-light);
+}
+[data-window-role="companion"] [data-slot="aui_composer-shell"] {
+  background: color-mix(in oklch, var(--card) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: var(--edge-light);
 }
 /* The sticky footer is transparent: only the composer box itself draws a surface, so no
    outer block (halo) shows against the aurora. This guards against utility regressions. */
@@ -469,6 +541,7 @@ html:not(.dark) .css-dot {
 [data-slot="aui_composer-shell"]:not([data-gpu-fx="on"]):focus-within {
   box-shadow:
     var(--shadow-pop),
+    var(--edge-light),
     0 0 0 4px color-mix(in oklch, var(--ring) 12%, transparent);
 }
 [data-window-role="companion"] .aui-composer-input {
@@ -540,27 +613,30 @@ html:not(.dark) .css-dot {
   background: var(--background);
   font-weight: 500;
 }
-/* The active conversation carries a brand-gradient bar that grows in rather than snapping. */
+/* The active conversation is a whole tinted row with a fine accent edge: position and shape say
+   "selected", not colour alone. Hover is a quieter wash of the same idea. */
 .workspace-sidebar [data-slot="aui_thread-list-item"] {
   position: relative;
   height: 2.4rem;
   border-radius: 0.625rem;
+  transition:
+    background-color var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
 }
-.workspace-sidebar [data-slot="aui_thread-list-item"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 26%;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--gradient-brand);
-  transform: scaleY(0);
-  transition: transform var(--duration-base) var(--ease-out);
-  pointer-events: none;
+.workspace-sidebar [data-slot="aui_thread-list-item"]:hover,
+.workspace-sidebar [data-slot="aui_thread-list-item"]:has(:focus-visible) {
+  background: var(--row-hover);
 }
-.workspace-sidebar
-  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])::before {
-  transform: scaleY(1);
+.workspace-sidebar [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
+  background: var(--row-active);
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
+}
+@media (forced-colors: active) {
+  .workspace-sidebar [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
+    forced-color-adjust: none;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 .workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
   font-size: 13px;
@@ -582,7 +658,7 @@ html:not(.dark) .css-dot {
   transition: width var(--duration-base) var(--ease-out);
 }
 /* ==== Settings ====================================================================
-   One highlight slides between the sections (the same brand bar as the active conversation),
+   One highlight slides between the sections (the same tinted row as the active conversation),
    panels rise in a short stagger, and single-choice controls share a sliding thumb. */
 .settings-page [data-slot="tabs-trigger"] {
   z-index: 1;
@@ -612,20 +688,12 @@ html:not(.dark) .css-dot {
   top: 0;
   height: 2.5rem;
   border-radius: 0.5rem;
-  background: var(--secondary);
+  background: var(--row-active);
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
   /* Rows are 2.5rem tall with a 0.25rem gap. */
   transform: translateY(calc(var(--index, 0) * 2.75rem));
   transition: transform var(--duration-slow) var(--ease-spring);
   pointer-events: none;
-}
-.settings-nav-indicator::before {
-  content: "";
-  position: absolute;
-  inset-block: 26%;
-  inset-inline-start: 0;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--gradient-brand);
 }
 .settings-heading-icon {
   color: var(--link);
@@ -2014,11 +2082,72 @@ html:not(.dark) .css-dot {
   animation: tool-icon-in 1.3s var(--ease-out) both;
 }
 
+/* ==== Surfaces over the current ===================================================
+   Panes are layers floating on the rain: each carries a faint lit top edge instead of a heavier
+   border. Things that genuinely float (dialogs, popovers) add the Pop shadow, and a modal dims
+   and softly blurs what it covers so focus moves to it. */
+.tool-card,
+.approval-card,
+.settings-card {
+  box-shadow: var(--edge-light);
+}
+[data-slot="dialog-content"],
+[data-slot="popover-content"] {
+  background: var(--popover);
+  box-shadow: var(--shadow-pop), var(--edge-light);
+}
+[data-slot="dialog-overlay"] {
+  background: color-mix(in oklch, var(--background) 55%, transparent);
+  backdrop-filter: blur(6px);
+}
+@media (forced-colors: active) {
+  [data-slot="dialog-overlay"] {
+    backdrop-filter: none;
+  }
+}
+
+/* ==== Arrival =====================================================================
+   The one authored moment in the thread: a reply condenses out of the current, settling from a
+   soft blur and a short fall into sharp text, the way a glyph column resolves. Your own message
+   arrives the other way, rising from the composer. Under reduced motion both simply appear. */
+@keyframes condense {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(-6px);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+[data-slot="aui_assistant-message-root"].aui-arrive {
+  animation: condense var(--duration-slower) var(--ease-flow) both;
+}
+[data-slot="aui_user-message-root"].aui-arrive {
+  animation: rise-in var(--duration-slow) var(--ease-flow) both;
+}
+
 /* ==== Small touches ===============================================================
    Feedback that answers a pointer: quick, short-travelled, and gone under reduced motion. */
 .aui-user-message-content {
-  border: 1px solid color-mix(in oklch, var(--primary) 16%, transparent);
-  background: color-mix(in oklch, var(--primary) 9%, var(--muted));
+  border: 1px solid color-mix(in oklch, var(--primary) 18%, transparent);
+  background: color-mix(in oklch, var(--primary) 10%, var(--muted));
+  box-shadow: var(--edge-light);
 }
 .aui-composer-send-icon {
   transition: transform var(--duration-base) var(--ease-spring);

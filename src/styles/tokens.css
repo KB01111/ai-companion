@@ -77,10 +77,30 @@
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   /* A small overshoot for things that slide into place (selection highlights). */
   --ease-spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  /* The current: a long, confident deceleration for things that arrive out of the rain. */
+  --ease-flow: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --duration-slow: 360ms;
   --duration-slower: 560ms;
+  /* One loop of the activity current under the titlebar. */
+  --duration-current: 2.8s;
+
+  /* The current: the aurora trio as one moving band. It marks live work only (the run line, the
+     active composer); resting UI never carries it. */
+  --flow-gradient: linear-gradient(
+    90deg,
+    var(--aurora-1),
+    var(--aurora-2) 33%,
+    var(--aurora-3) 66%,
+    var(--aurora-1)
+  );
+  /* A surface's lit top edge: panes read as layers over the rain without a heavy border. */
+  --edge-light: inset 0 1px 0 oklch(1 0 0 / 70%);
+  /* Rows and controls that are hovered or chosen inside a pane. */
+  --row-hover: oklch(0.3 0.012 265 / 6%);
+  --row-active: color-mix(in oklch, var(--link) 10%, transparent);
+  --row-active-edge: color-mix(in oklch, var(--link) 22%, transparent);
 
   --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-code: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
@@ -150,6 +170,10 @@
 
   --shadow-color: oklch(0 0 0 / 45%);
   --scroll-thumb: oklch(1 0 0 / 16%);
+  --edge-light: inset 0 1px 0 oklch(1 0 0 / 5%);
+  --row-hover: oklch(0.9 0.006 265 / 5%);
+  --row-active: color-mix(in oklch, var(--link) 11%, transparent);
+  --row-active-edge: color-mix(in oklch, var(--link) 20%, transparent);
 
   --veil-main: color-mix(in oklch, var(--background) 66%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 58%, transparent);

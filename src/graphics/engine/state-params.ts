@@ -8,6 +8,8 @@ import type { AgentVisualState } from "../protocol";
  * report.
  */
 export interface VisualParams {
+  /** How fast the glyph rain falls, relative to its resting pace (approval holds it nearly still). */
+  rain: number;
   /** Animation speed multiplier (accumulates into phase). */
   speed: number;
   /** Strength of the flowing domain warp. */
@@ -27,6 +29,7 @@ const NO_TINT = [0, 0, 0] as const;
 
 export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
   idle: {
+    rain: 1.0,
     speed: 0.25,
     flow: 0.5,
     pulse: 0,
@@ -36,6 +39,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0,
   },
   thinking: {
+    rain: 1.15,
     speed: 0.5,
     flow: 0.6,
     pulse: 0.8,
@@ -45,6 +49,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0.18,
   },
   streaming: {
+    rain: 1.6,
     speed: 1.0,
     flow: 1.0,
     pulse: 0,
@@ -54,6 +59,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0,
   },
   tool: {
+    rain: 1.35,
     speed: 0.7,
     flow: 0.8,
     pulse: 0.2,
@@ -63,6 +69,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0.3,
   },
   "awaiting-approval": {
+    rain: 0.22,
     speed: 0.06,
     flow: 0.3,
     pulse: 0,
@@ -72,6 +79,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0.3,
   },
   completed: {
+    rain: 1.5,
     speed: 0.8,
     flow: 0.9,
     pulse: 0,
@@ -81,6 +89,7 @@ export const STATE_PARAMS: Record<AgentVisualState, VisualParams> = {
     tintAmount: 0.25,
   },
   error: {
+    rain: 0.35,
     speed: 0.15,
     flow: 0.3,
     pulse: 0,
@@ -126,6 +135,7 @@ export class StateSmoother {
     const t = this.target;
     const r = this.rate;
     this.current = {
+      rain: approach(c.rain, t.rain, dtSeconds, r),
       speed: approach(c.speed, t.speed, dtSeconds, r),
       flow: approach(c.flow, t.flow, dtSeconds, r),
       pulse: approach(c.pulse, t.pulse, dtSeconds, r),

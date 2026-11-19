@@ -18,11 +18,29 @@ import {
 import { windowRole } from "@/features/window-controls/window-role";
 import { useWindowChrome } from "@/features/window-controls/use-window-chrome";
 import { AuroraBackground } from "@/graphics/AuroraBackground";
+import { useAgentVisual } from "@/graphics/agent-state";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
+
+/**
+ * Publishes the real agent state on the window as `data-agent`, so the chrome (the current line
+ * under the titlebar) follows the same events as the rain. A leaf component: a state change
+ * re-renders nothing else.
+ */
+function AgentStateMarker() {
+  const agent = useAgentVisual();
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.agent = agent;
+    return () => {
+      delete root.dataset.agent;
+    };
+  }, [agent]);
+  return null;
+}
 
 /** Layout changes never replace the thread: its editor, draft and active run stay mounted. */
 export function Shell() {
@@ -119,6 +137,7 @@ export function Shell() {
       style={{ "--chat-text-size": textSize ? `${textSize}px` : undefined } as React.CSSProperties}
     >
       <AuroraBackground />
+      <AgentStateMarker />
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <Titlebar
           maximized={chrome.maximized}

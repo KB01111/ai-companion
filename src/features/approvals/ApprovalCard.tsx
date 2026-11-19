@@ -56,7 +56,7 @@ export function ApprovalCard({
     <section
       {...fx}
       aria-label="Approval required"
-      className="animate-enter my-1 rounded-xl border border-warning/40 bg-warning/[0.06] p-3 text-sm"
+      className="approval-card animate-enter my-1 rounded-xl border border-warning/40 bg-warning/[0.06] p-3 text-sm"
     >
       <div className="flex items-start gap-2">
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />

@@ -1,5 +1,6 @@
 import type {
   AgentVisualState,
+  CalmRect,
   CanvasLike,
   FxRegion,
   Metrics,
@@ -15,7 +16,7 @@ import { GlyphRenderer } from "./glyph-renderer";
 import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
-import { approach, EffectSmoother, StateSmoother } from "./state-params";
+import { approach, EffectSmoother, StateSmoother, type VisualParams } from "./state-params";
 import { Swarm } from "./swarm";
 
 export interface EngineHost {
@@ -68,6 +69,8 @@ export class GraphicsEngine {
   private recoveries = 0;
 
   private regions = new Map<number, LiveRegion>();
+  /** Where the reading column is (device pixels), so the rain can calm behind it. */
+  private calmRect: CalmRect | null = null;
   private dpr = 1;
   /** True while the overlay holds drawn regions, so one more frame can clear it. */
   private fxDirty = false;
@@ -142,6 +145,12 @@ export class GraphicsEngine {
       this.pointer.x = pointer.x;
       this.pointer.y = pointer.y;
     }
+  }
+
+  /** The reading column the rain settles behind, in device pixels of the window. */
+  setCalm(rect: CalmRect | null): void {
+    this.calmRect = rect;
+    if (!this.loop.isRunning) this.frame(0, false);
   }
 
   /** The elements the overlay draws around, in device pixels; `dpr` converts CSS pixels. */
@@ -346,7 +355,7 @@ export class GraphicsEngine {
         look: config.look,
         swarm: this.swarm,
       });
-      this.drawGlyphs(config, p.speed, dt, moving);
+      this.drawGlyphs(config, p, dt, moving);
       this.drawFx(config, p, dt, moving);
     } catch (error) {
       // A thrown draw means the device is gone or the canvas became invalid; recovery runs from the
@@ -373,12 +382,21 @@ export class GraphicsEngine {
     );
   }
 
-  /** The glyph rain: falls faster while the assistant works, and parts around the pointer. */
-  private drawGlyphs(config: RendererConfig, speed: number, dt: number, moving: boolean): void {
+  /**
+   * The glyph rain: a current that bends and drifts in colour, falls faster while the assistant
+   * works, takes the state's tint and the running tool's effect, parts around the pointer, and
+   * calms behind the reading column.
+   */
+  private drawGlyphs(
+    config: RendererConfig,
+    p: Readonly<VisualParams>,
+    dt: number,
+    moving: boolean,
+  ): void {
     const glyphs = this.glyphs;
     const canvas = this.glyphCanvas;
     if (!glyphs || !canvas) return;
-    if (moving) this.glyphTime += dt * (0.75 + 0.85 * speed);
+    if (moving) this.glyphTime += dt * p.rain;
     const scale = canvas.width / Math.max(1, this.size.width);
     glyphs.stepWake(dt, this.pointer.x, this.pointer.strength, this.size.width / this.dpr, moving);
     glyphs.draw({
@@ -388,6 +406,23 @@ export class GraphicsEngine {
       unit: this.dpr * scale,
       palette: config.palette,
       opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
+      // The bend follows the state's flow, so a waiting or failed run holds nearly straight.
+      sway: config.reducedMotion ? 0 : Math.min(1, p.flow * (0.45 + config.intensity * 0.6)),
+      colourFlow: 0.4 + config.intensity * 0.5,
+      tint: p.tint,
+      tintAmount: Math.min(0.7, p.tintAmount * 1.6),
+      effect: this.effect.id,
+      effectAmount: this.effect.amount,
+      pulse: p.pulse,
+      calmRect: this.calmRect
+        ? [
+            this.calmRect[0] * scale,
+            this.calmRect[1] * scale,
+            this.calmRect[2] * scale,
+            this.calmRect[3] * scale,
+          ]
+        : null,
+      calm: config.light ? 0.82 : 0.72,
     });
   }
 
