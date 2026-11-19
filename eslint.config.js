@@ -7,7 +7,7 @@ import tseslint from "typescript-eslint";
 export default tseslint.config(
   {
     ignores: [
-      ".claude/worktrees/**",
+      ".claude/**", // worktrees and a locally installed Impeccable skill
       "dist",
       "node_modules",
       "src-tauri",
