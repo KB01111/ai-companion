@@ -15,7 +15,7 @@ export interface DrawParams {
   tint: readonly [number, number, number];
   tintAmount: number;
   light: boolean;
-  /** Noise octaves per fbm call (2 to 4): the main per-pixel cost, lowered by auto-tuning. */
+  /** Noise octaves per fbm call (1 to 4): the main per-pixel cost, lowered by auto-tuning. */
   octaves: number;
   palette: Palette;
   /** Pointer position in 0..1 window uv (y down) and how strongly it currently acts (0..1). */
@@ -90,7 +90,7 @@ export class AuroraRenderer {
     u[9] = p.tint[1];
     u[10] = p.tint[2];
     u[11] = p.light ? 1 : 0;
-    u[12] = Math.min(4, Math.max(2, Math.round(p.octaves)));
+    u[12] = Math.min(4, Math.max(1, Math.round(p.octaves)));
     u[13] = Math.min(3, Math.max(1, Math.round(p.bubbleLayers)));
     u[14] = p.effect;
     u[15] = p.effectAmount;
