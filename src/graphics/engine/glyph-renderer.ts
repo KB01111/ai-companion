@@ -13,6 +13,21 @@ export interface GlyphDrawParams {
   palette: Palette;
   /** 0..1, how visible the rain is. */
   opacity: number;
+  /** 0..1, how far the current bends the columns. */
+  sway: number;
+  /** 0..1, how far the trail colour drifts across the aurora trio. */
+  colourFlow: number;
+  /** The agent state's tint and how far the rain leans toward it. */
+  tint: readonly [number, number, number];
+  tintAmount: number;
+  /** The running tool's effect (an ACTIVITY_INDEX value) and its eased strength. */
+  effect: number;
+  effectAmount: number;
+  /** The thinking breath, 0..1. */
+  pulse: number;
+  /** The reading column in canvas pixels [x0, y0, x1, y1], and how far the rain calms there. */
+  calmRect: readonly [number, number, number, number] | null;
+  calm: number;
 }
 
 /** The look: glyph size in CSS pixels, fall speed in screen heights per second, and so on. */
@@ -26,8 +41,9 @@ const STIR = 0.7;
 const STIR_RADIUS_CSS = 260;
 const SETTLE_SECONDS = 0.9;
 const WAKE_RES = 256;
-const UNIFORM_FLOATS = 20;
+const UNIFORM_FLOATS = 36;
 const ATLAS_CELL = 64;
+const NO_RECT = [0, 0, 0, 0] as const;
 const CHARSET = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789Z*+-<>¦=:.";
 
 /** Draws every glyph into an atlas with a full mip chain, so small glyphs stay clean. */
@@ -194,6 +210,16 @@ export class GlyphRenderer {
     u.set(p.palette[0], 12);
     u[15] = p.opacity;
     u.set(p.palette[1], 16);
+    u[19] = p.sway;
+    u.set(p.palette[2], 20);
+    u[23] = p.colourFlow;
+    u.set(p.tint, 24);
+    u[27] = p.tintAmount;
+    u[28] = p.effect;
+    u[29] = p.effectAmount;
+    u[30] = p.pulse;
+    u[31] = p.calmRect ? p.calm : 0;
+    u.set(p.calmRect ?? NO_RECT, 32);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
     const encoder = this.device.createCommandEncoder();

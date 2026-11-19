@@ -58,6 +58,9 @@ export interface FxRegion {
   level: number;
 }
 
+/** [x0, y0, x1, y1] in device pixels of the full window. */
+export type CalmRect = readonly [number, number, number, number];
+
 export interface PointerState {
   /** 0..1 across the window, 0 at the top left. */
   x: number;
@@ -111,6 +114,8 @@ export type ToWorker =
   | { t: "activity"; activity: VisualActivity }
   | { t: "pointer"; pointer: PointerState }
   | { t: "regions"; regions: FxRegion[]; dpr: number }
+  /** The reading column the rain calms behind, in device pixels of the window; null for none. */
+  | { t: "calm"; rect: CalmRect | null }
   | { t: "config"; config: RendererConfig }
   | { t: "suspend" }
   | { t: "resume" }

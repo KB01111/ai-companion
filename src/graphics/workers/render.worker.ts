@@ -48,6 +48,9 @@ self.onmessage = (event: MessageEvent<ToWorker>) => {
     case "regions":
       engine.setRegions(msg.regions, msg.dpr);
       break;
+    case "calm":
+      engine.setCalm(msg.rect);
+      break;
     case "config":
       engine.setConfig(msg.config);
       break;

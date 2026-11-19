@@ -20,7 +20,7 @@ const patchStatus = (patch: Partial<GraphicsStatus>) =>
   graphicsStatusStore.update((s) => ({ ...s, ...patch }));
 
 /**
- * Neon dots for the CSS backdrop: position across the window (%), core diameter (px), rise time
+ * Falling light streaks for the CSS backdrop: position across the window (%), width (px), fall time
  * and start offset (s). Fixed rather than random so the layout is the same on every start.
  */
 const CSS_DOTS: readonly (readonly [x: number, size: number, rise: number, delay: number])[] = [
@@ -93,6 +93,9 @@ function CssBackdrop({
               "--rise": `${rise}s`,
               "--delay": `-${delay}s`,
               "--lift": `-${Math.round((delay / 26) * 95)}vh`,
+              // Like the GPU rain's calm zone: streaks through the middle, where text sits, stay
+              // a whisper; the edges carry the movement.
+              "--streak-strength": Math.abs(x - 50) > 28 ? 1 : 0.3,
             } as React.CSSProperties
           }
         />

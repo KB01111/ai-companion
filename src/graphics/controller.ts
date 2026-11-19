@@ -2,6 +2,7 @@ import { GraphicsEngine } from "./engine/engine";
 import { fxRegistry, measureRegions } from "./fx-regions";
 import type {
   AgentVisualState,
+  CalmRect,
   FromWorker,
   RendererConfig,
   ToWorker,
@@ -44,6 +45,9 @@ export class GraphicsController {
   private stopPointer: (() => void) | null = null;
   private stopRegions: (() => void) | null = null;
   private regionFrame = 0;
+  private stopCalm: (() => void) | null = null;
+  private calmFrame = 0;
+  private lastCalm = "";
 
   constructor(
     private readonly container: HTMLElement,
@@ -95,6 +99,7 @@ export class GraphicsController {
     else {
       this.scheduleResize();
       this.scheduleRegions();
+      this.scheduleCalm();
     }
   }
 
@@ -106,8 +111,10 @@ export class GraphicsController {
     this.stopDprWatch?.();
     this.stopPointer?.();
     this.stopRegions?.();
+    this.stopCalm?.();
     cancelAnimationFrame(this.resizeFrame);
     cancelAnimationFrame(this.regionFrame);
+    cancelAnimationFrame(this.calmFrame);
   }
 
   // -- startup paths --------------------------------------------------------------------------
@@ -226,11 +233,13 @@ export class GraphicsController {
     this.resizeObserver = new ResizeObserver(() => {
       this.scheduleResize();
       this.scheduleRegions();
+      this.scheduleCalm();
     });
     this.resizeObserver.observe(this.container);
     this.watchDpr();
     this.watchPointer();
     if (this.fxCanvas) this.watchRegions();
+    this.watchCalm();
   }
 
   // -- pointer and effect regions -------------------------------------------------------------
@@ -357,6 +366,55 @@ export class GraphicsController {
     });
   }
 
+  /**
+   * Keep the rain's calm zone on the reading column (the element marked `data-rain-calm`). The
+   * column can be replaced (a conversation switch, Settings) or move (the sidebar collapsing), so
+   * it is looked up again on every layout change rather than held.
+   */
+  private watchCalm(): void {
+    let observed: Element | null = null;
+    const observer = new ResizeObserver(() => this.scheduleCalm());
+    const onLayout = () => {
+      const column = document.querySelector("[data-rain-calm]");
+      if (column !== observed) {
+        if (observed) observer.unobserve(observed);
+        if (column) observer.observe(column);
+        observed = column;
+      }
+      this.scheduleCalm();
+    };
+    window.addEventListener("resize", onLayout);
+    document.addEventListener("transitionend", onLayout, true);
+    document.addEventListener("animationend", onLayout, true);
+    const mutations = new MutationObserver(onLayout);
+    mutations.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["hidden", "class", "data-rain-calm"],
+    });
+    onLayout();
+    this.stopCalm = () => {
+      observer.disconnect();
+      mutations.disconnect();
+      window.removeEventListener("resize", onLayout);
+      document.removeEventListener("transitionend", onLayout, true);
+      document.removeEventListener("animationend", onLayout, true);
+    };
+  }
+
+  private scheduleCalm(): void {
+    if (this.destroyed || this.suspended || this.calmFrame) return;
+    this.calmFrame = requestAnimationFrame(() => {
+      this.calmFrame = 0;
+      const rect = measureCalm(this.container, this.dpr());
+      const key = rect ? rect.map((v) => Math.round(v)).join(",") : "";
+      // Mutations fire constantly while text streams; only a real move is worth a message.
+      if (key === this.lastCalm) return;
+      this.lastCalm = key;
+      this.send({ t: "calm", rect });
+    });
+  }
+
   // -- plumbing -------------------------------------------------------------------------------
 
   private newCanvas(): HTMLCanvasElement {
@@ -452,6 +510,9 @@ export class GraphicsController {
       case "regions":
         engine.setRegions(msg.regions, msg.dpr);
         break;
+      case "calm":
+        engine.setCalm(msg.rect);
+        break;
       case "config":
         engine.setConfig(msg.config);
         break;
@@ -492,6 +553,8 @@ export class GraphicsController {
     this.stopPointer = null;
     this.stopRegions?.();
     this.stopRegions = null;
+    this.stopCalm?.();
+    this.stopCalm = null;
     this.onStatus({
       mode: "css-fallback",
       webgpuAvailable: available,
@@ -501,4 +564,21 @@ export class GraphicsController {
       quality: 0,
     });
   }
+}
+
+/**
+ * The reading column as the rain sees it: the visible part of `[data-rain-calm]` in device pixels
+ * of the background container, or null when there is no column on screen.
+ */
+export function measureCalm(container: HTMLElement, dpr: number): CalmRect | null {
+  const column = document.querySelector("[data-rain-calm]");
+  if (!column) return null;
+  const box = container.getBoundingClientRect();
+  const r = column.getBoundingClientRect();
+  const x0 = Math.max(r.left, box.left) - box.left;
+  const y0 = Math.max(r.top, box.top) - box.top;
+  const x1 = Math.min(r.right, box.right) - box.left;
+  const y1 = Math.min(r.bottom, box.bottom) - box.top;
+  if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+  return [x0 * dpr, y0 * dpr, x1 * dpr, y1 * dpr];
 }
