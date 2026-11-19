@@ -1,0 +1,291 @@
+---
+name: Helios AI
+description: A calm, near-black navy console for a personal Windows 11 AI assistant, with one vivid blue and a slow living background.
+colors:
+  primary: "oklch(0.56 0.2 258)"
+  on-primary: "oklch(0.985 0 0)"
+  focus-ice: "oklch(0.76 0.13 245)"
+  link-ice: "oklch(0.82 0.1 240)"
+  glow-blue: "oklch(0.62 0.19 258)"
+  glow-ice: "oklch(0.88 0.06 230)"
+  glow-indigo: "oklch(0.54 0.18 282)"
+  night-base: "oklch(0.135 0.032 262)"
+  night-chrome: "oklch(0.15 0.034 262)"
+  night-panel: "oklch(0.168 0.036 262)"
+  night-popover: "oklch(0.19 0.038 262)"
+  night-raised: "oklch(0.208 0.04 262)"
+  night-lifted: "oklch(0.258 0.044 262)"
+  text: "oklch(0.955 0.003 270)"
+  text-muted: "oklch(0.72 0.01 270)"
+  hairline: "oklch(0.85 0.04 250 / 9%)"
+  field-edge: "oklch(0.85 0.04 250 / 12%)"
+  danger: "oklch(0.7 0.17 22)"
+  caption-close: "oklch(0.55 0.21 25)"
+  success: "oklch(0.74 0.14 160)"
+  warning: "oklch(0.8 0.14 80)"
+typography:
+  thread:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.7
+  body:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: "24px"
+  title:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 600
+    letterSpacing: "-0.015em"
+  label:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "0.75rem"
+    fontWeight: 500
+    lineHeight: "1.25rem"
+  code:
+    fontFamily: "Cascadia Code, Cascadia Mono, Consolas, SFMono-Regular, monospace"
+    fontSize: "11px"
+    letterSpacing: "-0.025em"
+rounded:
+  sm: "6px"
+  md: "8px"
+  lg: "12px"
+  xl: "18px"
+  2xl: "24px"
+  composer: "16px"
+  pill: "9999px"
+spacing:
+  chrome-tight: "4px"
+  chrome-sm: "8px"
+  chrome-md: "12px"
+  control-xs: "24px"
+  control-sm: "32px"
+  control-md: "36px"
+  control-lg: "40px"
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    typography: "{typography.body}"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
+    height: "36px"
+  button-primary-hover:
+    backgroundColor: "oklch(0.56 0.2 258 / 90%)"
+  button-secondary:
+    backgroundColor: "{colors.night-raised}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
+    height: "36px"
+  button-ghost:
+    backgroundColor: "transparent"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
+    height: "36px"
+  button-outline:
+    backgroundColor: "{colors.night-base}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    padding: "8px 16px"
+    height: "36px"
+  input:
+    backgroundColor: "{colors.night-raised}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.md}"
+    padding: "4px 12px"
+    height: "36px"
+  composer-shell:
+    backgroundColor: "{colors.night-panel}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.composer}"
+    padding: "8px"
+  titlebar:
+    backgroundColor: "{colors.night-chrome}"
+    textColor: "{colors.text}"
+    height: "48px"
+  chrome-button:
+    backgroundColor: "transparent"
+    textColor: "{colors.text}"
+    rounded: "{rounded.sm}"
+    size: "32px"
+  window-caption:
+    backgroundColor: "transparent"
+    textColor: "{colors.text}"
+    rounded: "0px"
+    width: "46px"
+  window-caption-close-hover:
+    backgroundColor: "{colors.caption-close}"
+    textColor: "oklch(0.985 0.003 25)"
+  sidebar-item:
+    backgroundColor: "transparent"
+    textColor: "{colors.text}"
+    rounded: "10px"
+    height: "38px"
+  setting-value:
+    backgroundColor: "{colors.night-base}"
+    textColor: "{colors.text}"
+    typography: "{typography.label}"
+    rounded: "{rounded.pill}"
+    padding: "1px 8px"
+---
+
+# Design System: Helios AI
+
+## Overview
+
+**Creative North Star: "The Night Console"**
+
+Helios is a console home screen at night: near-black navy panes, one vivid blue reserved for actions, and a slow-moving background that shows at the edges and between surfaces. It is a dependable daily tool for one person, so the system is quiet, compact and Windows-native in its chrome. Conversation content owns the screen; chrome orients and stays out of the way.
+
+The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
+
+Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below.
+
+**Key Characteristics:**
+
+- Navy-tinted dark surfaces in four tonal steps; one saturated blue, used sparingly.
+- Mostly opaque panes over an animated WebGPU background (falling glyph columns plus soft colour curtains), with a CSS dot backdrop when the GPU is unavailable or effects are off.
+- Native Windows typography (Segoe UI Variable) and familiar caption controls.
+- Depth by tonal layering and translucent veils; soft shadows only where something truly floats.
+- One focus treatment everywhere: a crisp ring plus a soft glow in the same colour.
+
+## Colors
+
+A cool navy ground with a single electric blue and a pale ice highlight; warm colours appear only as status.
+
+### Primary
+
+- **Console Blue** (`oklch(0.56 0.2 258)`): the primary action fill (send, confirm), and nothing else on a typical screen. Text on it is **On-Primary White** (`oklch(0.985 0 0)`).
+- **Focus Ice** (`oklch(0.76 0.13 245)`): focus rings, text selection tint and active outlines. Lighter than the fill so it stays visible on navy.
+- **Link Ice** (`oklch(0.82 0.1 240)`): links, selected-section icons and the active nav accent.
+
+### Secondary
+
+- **Glow Blue** (`oklch(0.62 0.19 258)`), **Glow Ice** (`oklch(0.88 0.06 230)`) and **Glow Indigo** (`oklch(0.54 0.18 282)`): the aurora trio that tints the background and the brand gradient. They are artwork colours, not interface colours; do not use them for text or controls.
+
+### Neutral
+
+- **Night Base** (`oklch(0.135 0.032 262)`): the window ground and the page background.
+- **Night Chrome** (`oklch(0.15 0.034 262)`): the solid titlebar.
+- **Night Panel** (`oklch(0.168 0.036 262)`): cards, sidebar and the composer.
+- **Night Popover** (`oklch(0.19 0.038 262)`): menus, dialogs and tooltips.
+- **Night Raised** (`oklch(0.208 0.04 262)`): secondary buttons, inputs, hovered rows.
+- **Night Lifted** (`oklch(0.258 0.044 262)`): the highest tonal step, for pressed or selected surfaces.
+- **Text** (`oklch(0.955 0.003 270)`) and **Text Muted** (`oklch(0.72 0.01 270)`): primary and secondary copy.
+- **Hairline** (`oklch(0.85 0.04 250 / 9%)`) and **Field Edge** (`oklch(0.85 0.04 250 / 12%)`): borders and input outlines, both translucent so they pick up the surface beneath.
+
+### Status
+
+- **Danger** (`oklch(0.7 0.17 22)`), **Success** (`oklch(0.74 0.14 160)`), **Warning** (`oklch(0.8 0.14 80)`) and **Caption Close** (`oklch(0.55 0.21 25)`, the window-close hover only).
+
+### Named Rules
+
+**The One Blue Rule.** Console Blue fills the primary action and little else. If two blue fills compete on one screen, one of them is wrong.
+
+**The Navy Tint Rule.** Neutrals are never grey: every surface and border carries the accent hue (262) at low chroma. Graphite is the only preset that turns the tint down, and it does so through the same token.
+
+**The Artwork Is Not UI Rule.** The aurora trio colours the background and brand gradient only. Controls and text use the interface colours above.
+
+## Typography
+
+**UI Font:** Segoe UI Variable Text (with Segoe UI Variable, Segoe UI, system-ui, sans-serif)
+**Code Font:** Cascadia Code (with Cascadia Mono, Consolas, monospace)
+
+**Character:** The platform's own face, so the app reads as part of Windows 11 rather than a web page inside it. Hierarchy comes from size, weight and tight tracking on small titles, not from a second typeface.
+
+### Hierarchy
+
+- **Thread** (400, 15px, 1.7): conversation text in the main workspace; the size is user-adjustable. Message content is selectable.
+- **Body** (400, 14px, 24px): default UI text.
+- **Title** (600, 13px / 0.8125rem, -0.015em): the Helios wordmark and compact headings.
+- **Label** (500, 12px / 0.75rem, 1.25rem): setting values, captions, window title text; tabular numerals for numeric values.
+- **Code** (Cascadia, 11px, -0.025em tracking): tool output, inline and block code, with syntax colours drawn from the same tokens.
+
+### Named Rules
+
+**The Platform Face Rule.** Window chrome and UI text stay in the native Windows stack. Do not introduce a brand display typeface.
+
+**The Selectable Content Rule.** Chrome is not selectable; message text, code and inputs always are.
+
+## Layout
+
+A frameless window: a 48px titlebar (44px in the companion) over a body that holds a collapsible conversation sidebar and the thread. The thread column is capped at 50rem and centred, with generous vertical rhythm (line-height 1.7, 1.5rem top padding). Below 960px the sidebar collapses behind a history button and Settings moves into the titlebar.
+
+The companion is the same system at lower density: a narrower column, the same tokens, and a composer whose extras scroll sideways on one row with a fading edge rather than wrapping into a tall block. Controls follow a 24 / 32 / 36 / 40px height scale, with 4 / 8 / 12px steps inside chrome. Settings is a dedicated view with a left section list and staggered content panels.
+
+## Elevation & Depth
+
+Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background (about a third of the background shows through in Midnight, so it stays lively while text sits on a calm surface). Shadows are ambient and rare: they exist for things that genuinely float.
+
+### Shadow Vocabulary
+
+- **Soft** (`0 1px 2px shadow, 0 8px 24px -8px shadow`): the main-window composer.
+- **Pop** (`0 2px 4px shadow, 0 16px 40px -12px shadow`): menus, popovers and dialogs. In dark themes the shadow colour is black at 45%.
+- **Focus** (`0 0 0 2px ring, 0 0 0 5px ring at 22%`): the one focus treatment: a crisp ring with a soft halo of the same colour.
+
+### Named Rules
+
+**The Quiet Glow Rule.** Glow belongs to the background and to focus. Resting controls never glow.
+
+**The Transparent Footer Rule.** The thread's sticky footer draws no surface, border or blur; only the composer box itself does. This prevents a visible halo block against the background.
+
+## Shapes
+
+Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar items 10px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section carry a 3px-wide brand-gradient bar at the leading edge that grows in with a vertical scale.
+
+## Components
+
+All controls are compact, native-Windows-feeling and refined: the accent appears on the primary action and on focus, and every state (hover, pressed, selected, disabled, focus-visible) is legible without relying on colour alone.
+
+### Buttons
+
+- **Shape:** gently curved (8px), 36px default height; 24 / 32 / 40px sizes and square icon variants.
+- **Primary:** Console Blue fill, white text, 8px × 16px padding; hover drops the fill to 90% opacity.
+- **Secondary / Ghost / Outline:** secondary uses Night Raised; ghost is transparent and gains an accent wash on hover; outline adds a Field Edge border over the base surface.
+- **Pressed:** scales to 0.97 (disabled under reduced motion). **Focus:** the shared ring + halo.
+
+### Inputs / Fields
+
+- **Style:** translucent Night Raised fill, 1px Field Edge, 8px radius, 36px height, shadow-xs.
+- **Focus:** border shifts to Focus Ice and the 3px ring appears.
+- **Error:** Danger border with a faint Danger ring. **Disabled:** 50% opacity, no pointer events.
+
+### Composer (signature)
+
+The message box is the product's centre of gravity: a 16px-radius, translucent panel (muted at ~30%) with 8px internal padding, a faint Hairline border that strengthens on focus-within, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. In the companion its action row scrolls sideways instead of wrapping.
+
+### Titlebar and window captions
+
+A solid Night Chrome bar with a 1px divider, the Helios mark, wordmark and centred conversation title. Chrome buttons are 32px with 6px radius; hover and pressed use low-alpha foreground washes; pressed-state toggles (Keep on top, open history) use a faint accent tint. Minimise / maximise / close are 46px-wide, full-height, square; close turns Caption Close red on hover. An inactive window dims its text and keyline. Forced-colors mode maps everything to system colours.
+
+### Navigation (sidebar)
+
+Conversation rows are 38px tall with 10px radius and 13px text. A "new conversation" button sits above, bordered and Night Base filled. The active row shows the gradient leading bar. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
+
+### Background (signature)
+
+Behind everything, a GPU-rendered layer of falling katakana and digit columns (two layers, slow fall, soft trail, brighter heads) with gentle colour curtains, tinted from the aurora trio. It is kept faint and away from text, reacts to what the assistant is doing (more activity while tools run, a sonar pulse for web search, a calm still for waiting on approval), and falls back to a CSS scatter of neon dots, or a static backdrop when effects are off or motion is reduced.
+
+## Do's and Don'ts
+
+### Do:
+
+- **Do** keep panes mostly opaque so text reads first; let the background show at edges and between surfaces.
+- **Do** use Console Blue for the primary action only, and the shared focus ring + halo for every focus state.
+- **Do** keep window controls familiar, legible and visibly distinct from application actions.
+- **Do** keep motion soft and slow, with 120 / 200 / 360 / 560ms durations and the `ease-out` curve, and honour reduced motion (durations become 0ms).
+- **Do** support light and dark themes and forced-colors mode from the same tokens; never hard-code a colour outside `tokens.css`.
+- **Do** preserve dragging, resizing, keyboard focus and the user's draft through any visual change.
+
+### Don't:
+
+- **Don't** use busy gradients or oversized branding; keep the Helios mark compact.
+- **Don't** add glow, shadow or blur to resting controls, or a surface to the thread's sticky footer.
+- **Don't** introduce a display typeface or replace the native Windows stack in chrome.
+- **Don't** use Sony/PlayStation names, logos or face-button symbols.
+- **Don't** let background artwork sit behind body text at a strength that competes with reading.
+- **Don't** express state by colour alone; pair it with shape, position or text.
