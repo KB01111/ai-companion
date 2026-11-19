@@ -75,7 +75,7 @@ rejects a public-key override that differs from the app's pinned key.
 
 ## Renderer diagnostics
 
-The aurora uses WebGPU, preferring a low-power adapter and running in a worker
+The aurora uses WebGPU, preferring the high-performance adapter and running in a worker
 when supported. WebView2 normally hardware-accelerates the rest of the interface.
 The FPS counter counts submitted frames, not GPU execution time or confirmed
 displayed frames. A hidden window suspends the animation; Eco reduces its workload

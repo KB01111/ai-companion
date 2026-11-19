@@ -330,6 +330,38 @@ describe("GraphicsController overlay, pointer and regions", () => {
     controller.destroy();
   });
 
+  it("measures the window at most once per frame while the pointer streams", async () => {
+    const queued: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      queued.push(cb);
+      return queued.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      queued[id - 1] = () => {};
+    });
+    const { container, controller, worker } = overlayHarness();
+    const measure = vi.spyOn(container, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    } as DOMRect);
+    await controller.start();
+    queued.length = 0; // drop frames queued during startup
+    measure.mockClear();
+    for (let i = 1; i <= 20; i++) {
+      window.dispatchEvent(new PointerEvent("pointermove", { clientX: i * 10, clientY: i * 5 }));
+    }
+    // A 1 kHz mouse must not force 20 layouts on the event path.
+    expect(measure).not.toHaveBeenCalled();
+    queued.forEach((cb) => cb(0));
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(worker().of("pointer").at(-1)).toMatchObject({
+      pointer: { x: 0.2, y: 0.2, active: true },
+    });
+    controller.destroy();
+  });
+
   it("does not let a queued pointer frame reactivate the pointer after it left", async () => {
     const queued: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {

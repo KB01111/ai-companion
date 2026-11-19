@@ -15,7 +15,7 @@ export interface DrawParams {
   tint: readonly [number, number, number];
   tintAmount: number;
   light: boolean;
-  /** Noise octaves per fbm call (2 to 4): the main per-pixel cost, lowered by auto-tuning. */
+  /** Noise octaves per fbm call (1 to 4): the main per-pixel cost, lowered by auto-tuning. */
   octaves: number;
   palette: Palette;
   /** Pointer position in 0..1 window uv (y down) and how strongly it currently acts (0..1). */
@@ -71,7 +71,12 @@ export class AuroraRenderer {
     return new AuroraRenderer(gpu.device, context, pipeline, uniformBuffer, bindGroup);
   }
 
-  draw(p: DrawParams): void {
+  /**
+   * Record this pass. When the engine shares one `encoder` across every pass it submits them
+   * together, so all layers land in the same frame; standalone callers (tests, tools) may omit it
+   * and the pass submits itself.
+   */
+  draw(p: DrawParams, sharedEncoder?: GPUCommandEncoder): void {
     const u = this.uniforms;
     u[0] = p.width;
     u[1] = p.height;
@@ -85,7 +90,7 @@ export class AuroraRenderer {
     u[9] = p.tint[1];
     u[10] = p.tint[2];
     u[11] = p.light ? 1 : 0;
-    u[12] = Math.min(4, Math.max(2, Math.round(p.octaves)));
+    u[12] = Math.min(4, Math.max(1, Math.round(p.octaves)));
     u[13] = Math.min(3, Math.max(1, Math.round(p.bubbleLayers)));
     u[14] = p.effect;
     u[15] = p.effectAmount;
@@ -102,7 +107,7 @@ export class AuroraRenderer {
     p.swarm.write(u, this.uniformBits, BASE_FLOATS);
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
-    const encoder = this.device.createCommandEncoder();
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
@@ -117,7 +122,7 @@ export class AuroraRenderer {
     pass.setBindGroup(0, this.bindGroup);
     pass.draw(3);
     pass.end();
-    this.device.queue.submit([encoder.finish()]);
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {

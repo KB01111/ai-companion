@@ -97,6 +97,15 @@ fn fs(in: VsOut) -> @location(0) vec4f {
     let hs = rect.zw * 0.5;
     let rel = px - (rect.xy + hs);
     let kind = i32(prm.x + 0.5);
+    // The overlay covers the whole window, but every effect is a thin band or a small disc.
+    // Reject the empty pixels before any SDF, trig or exponential. The padding covers the whole
+    // falloff, so the cut leaves no visible rectangular edge: the rim's 14-unit bloom has decayed
+    // to 0.06% at 96, the halo's 12-unit glow to 0.07% at 72, and the orb is invisible past 2.5x
+    // its half-size.
+    var pad = max(24.0 * unit, min(hs.x, hs.y) * 2.5);
+    if (kind == 0) { pad = 96.0 * unit; }
+    else if (kind == 1) { pad = 72.0 * unit; }
+    if (abs(rel.x) > hs.x + pad || abs(rel.y) > hs.y + pad) { continue; }
     let seed = prm.w;
     var col = vec3f(0.0);
     var alpha = 0.0;

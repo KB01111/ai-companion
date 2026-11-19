@@ -27,6 +27,11 @@ export interface EngineHost {
 
 const MAX_RECOVERIES = 3;
 const REPORT_EVERY_MS = 500;
+/**
+ * Display ticks measured with the GPU idle before the first animated frame. Ten samples are
+ * enough at any refresh rate and cost 40 ms at 240 Hz, 167 ms at 60 Hz.
+ */
+const PROBE_TICKS = 10;
 /** How fast the pointer position follows the real pointer (per second). */
 const POINTER_RATE = 9;
 /** How fast the pointer's influence fades in and out (per second). */
@@ -35,6 +40,13 @@ const POINTER_FADE_RATE = 4;
 const REGION_RATE = 8;
 /** The overlay drops to this fraction of full resolution once auto-tuning has stepped down twice. */
 const FX_REDUCED_SCALE = 0.75;
+/**
+ * Ambient layers (glyph rain, interface effects) update at 60 Hz even when the aurora runs at 120
+ * or 240. They are slow, soft overlays: a higher cadence is invisible, but it costs another
+ * full-screen transparent pass (and another compositor update of a layer above the content) on
+ * every display refresh.
+ */
+const AMBIENT_INTERVAL_S = 1 / 60;
 
 interface LiveRegion {
   region: FxRegion;
@@ -88,6 +100,15 @@ export class GraphicsEngine {
   private cpuMsTotal = 0;
   private lastReport = 0;
   private lastMetrics = { fps: 0, frameMs: 0 };
+  /** When each ambient layer last drew, on the aurora's animation clock. */
+  private lastGlyphAt = Number.NEGATIVE_INFINITY;
+  private lastFxAt = Number.NEGATIVE_INFINITY;
+  /** Seconds of glyph motion since the last time the (60 Hz) rain pass actually drew. */
+  private glyphStepDt = 0;
+  /** Measuring the display cadence with no GPU work in flight (see `startProbe`). */
+  private probing = false;
+  private probeTicks = 0;
+  private probeSum = 0;
 
   constructor(private readonly host: EngineHost) {
     this.loop = new FrameLoop(
@@ -160,7 +181,11 @@ export class GraphicsEngine {
     for (const region of regions.slice(0, MAX_FX_REGIONS)) {
       next.set(region.id, { region, level: this.regions.get(region.id)?.level ?? 0 });
     }
+    const hadRegions = this.regions.size > 0;
     this.regions = next;
+    // A newly visible effect must appear at once, not wait for the ambient layer's next tick.
+    // Re-measuring the same regions (typing, scrolling) does not bypass that cadence.
+    if (!hadRegions && next.size > 0) this.lastFxAt = Number.NEGATIVE_INFINITY;
     if (!this.loop.isRunning) {
       // No animation loop (reduced motion or hidden): jump to the target and draw once.
       for (const live of this.regions.values()) live.level = live.region.level;
@@ -215,12 +240,25 @@ export class GraphicsEngine {
     const shouldRun =
       this.renderer !== null && !this.suspended && !this.destroyed && !this.isStatic();
     if (shouldRun) {
+      if (!this.loop.isRunning) {
+        // Measure the display before the shader can drag the cadence down. If the first loaded
+        // window sets the baseline instead, a slow start looks like the display's own rate and
+        // the tuner never steps quality down: this is how a 240 Hz laptop stayed at ~60 FPS.
+        this.startProbe();
+      }
       this.lastReport = performance.now();
-      this.tuner.reset();
       this.loop.start();
     } else {
       this.loop.stop();
     }
+  }
+
+  /** Skip rendering for a few display ticks so the measured cadence is the true refresh rate. */
+  private startProbe(): void {
+    this.probing = true;
+    this.probeTicks = 0;
+    this.probeSum = 0;
+    this.tuner.reset();
   }
 
   private async createGpu(): Promise<void> {
@@ -307,6 +345,8 @@ export class GraphicsEngine {
     const config = this.config;
     const canvas = this.canvas;
     if (!renderer || !config || !canvas || this.destroyed || this.suspended) return;
+    // Leave the GPU idle while the display cadence is being measured.
+    if (animate && this.probing) return;
 
     const started = performance.now();
     const moving = animate && !config.reducedMotion;
@@ -332,31 +372,38 @@ export class GraphicsEngine {
     // The compute effect (ACTIVITY_INDEX 3) lines the dots up in columns, as in the shader.
     sf.align = this.effect.id === 3 ? this.effect.amount * 0.85 : 0;
     this.swarm.step(dt, sf, sp, moving);
+    // One command buffer for every pass. Three separate submits serialise the queue and let the
+    // aurora, the glyphs and the overlay land in different frames.
+    const encoder = this.gpu?.device.createCommandEncoder() ?? null;
     try {
-      renderer.draw({
-        width: canvas.width,
-        height: canvas.height,
-        phase: this.smoother.phase,
-        intensity: config.intensity,
-        flow: p.flow,
-        pulse: p.pulse,
-        particles: p.particles,
-        tint: p.tint,
-        tintAmount: p.tintAmount,
-        light: config.light,
-        octaves: this.tuner.current.octaves,
-        palette: config.palette,
-        pointer: this.pointer,
-        time: this.time,
-        bubblePhase: this.smoother.bubblePhase,
-        bubbleLayers: this.tuner.current.bubbleLayers,
-        effect: this.effect.id,
-        effectAmount: this.effect.amount,
-        look: config.look,
-        swarm: this.swarm,
-      });
-      this.drawGlyphs(config, p, dt, moving);
-      this.drawFx(config, p, dt, moving);
+      renderer.draw(
+        {
+          width: canvas.width,
+          height: canvas.height,
+          phase: this.smoother.phase,
+          intensity: config.intensity,
+          flow: p.flow,
+          pulse: p.pulse,
+          particles: p.particles,
+          tint: p.tint,
+          tintAmount: p.tintAmount,
+          light: config.light,
+          octaves: this.tuner.current.octaves,
+          palette: config.palette,
+          pointer: this.pointer,
+          time: this.time,
+          bubblePhase: this.smoother.bubblePhase,
+          bubbleLayers: this.tuner.current.bubbleLayers,
+          effect: this.effect.id,
+          effectAmount: this.effect.amount,
+          look: config.look,
+          swarm: this.swarm,
+        },
+        encoder ?? undefined,
+      );
+      this.drawGlyphs(config, p, dt, moving, encoder ?? undefined);
+      this.drawFx(config, p, dt, moving, encoder ?? undefined);
+      if (encoder) this.gpu?.device.queue.submit([encoder.finish()]);
     } catch (error) {
       // A thrown draw means the device is gone or the canvas became invalid; recovery runs from the
       // device-lost promise, so just stop this frame.
@@ -392,38 +439,59 @@ export class GraphicsEngine {
     p: Readonly<VisualParams>,
     dt: number,
     moving: boolean,
+    encoder?: GPUCommandEncoder,
   ): void {
     const glyphs = this.glyphs;
     const canvas = this.glyphCanvas;
     if (!glyphs || !canvas) return;
-    if (moving) this.glyphTime += dt * p.rain;
+    if (moving) {
+      this.glyphTime += dt * p.rain;
+      this.glyphStepDt += dt;
+    }
+    // Ambient: it falls slowly enough that 60 Hz is indistinguishable from the display rate, and
+    // skipping the pass keeps a full-screen transparent layer off most display refreshes.
+    if (moving && this.time - this.lastGlyphAt < AMBIENT_INTERVAL_S) return;
+    this.lastGlyphAt = this.time;
+    // Feed the wake the time it actually skipped, or the pointer's stir would settle more slowly
+    // at 240 Hz than at 60 Hz.
+    const stepDt = moving ? Math.min(this.glyphStepDt, 0.1) : 0;
+    this.glyphStepDt = 0;
     const scale = canvas.width / Math.max(1, this.size.width);
-    glyphs.stepWake(dt, this.pointer.x, this.pointer.strength, this.size.width / this.dpr, moving);
-    glyphs.draw({
-      width: canvas.width,
-      height: canvas.height,
-      time: this.glyphTime,
-      unit: this.dpr * scale,
-      palette: config.palette,
-      opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
-      // The bend follows the state's flow, so a waiting or failed run holds nearly straight.
-      sway: config.reducedMotion ? 0 : Math.min(1, p.flow * (0.45 + config.intensity * 0.6)),
-      colourFlow: 0.4 + config.intensity * 0.5,
-      tint: p.tint,
-      tintAmount: Math.min(0.7, p.tintAmount * 1.6),
-      effect: this.effect.id,
-      effectAmount: this.effect.amount,
-      pulse: p.pulse,
-      calmRect: this.calmRect
-        ? [
-            this.calmRect[0] * scale,
-            this.calmRect[1] * scale,
-            this.calmRect[2] * scale,
-            this.calmRect[3] * scale,
-          ]
-        : null,
-      calm: config.light ? 0.82 : 0.72,
-    });
+    glyphs.stepWake(
+      stepDt,
+      this.pointer.x,
+      this.pointer.strength,
+      this.size.width / this.dpr,
+      moving,
+    );
+    glyphs.draw(
+      {
+        width: canvas.width,
+        height: canvas.height,
+        time: this.glyphTime,
+        unit: this.dpr * scale,
+        palette: config.palette,
+        opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
+        // The bend follows the state's flow, so a waiting or failed run holds nearly straight.
+        sway: config.reducedMotion ? 0 : Math.min(1, p.flow * (0.45 + config.intensity * 0.6)),
+        colourFlow: 0.4 + config.intensity * 0.5,
+        tint: p.tint,
+        tintAmount: Math.min(0.7, p.tintAmount * 1.6),
+        effect: this.effect.id,
+        effectAmount: this.effect.amount,
+        pulse: p.pulse,
+        calmRect: this.calmRect
+          ? [
+              this.calmRect[0] * scale,
+              this.calmRect[1] * scale,
+              this.calmRect[2] * scale,
+              this.calmRect[3] * scale,
+            ]
+          : null,
+        calm: config.light ? 0.82 : 0.72,
+      },
+      encoder,
+    );
   }
 
   private drawFx(
@@ -431,6 +499,7 @@ export class GraphicsEngine {
     p: { tint: readonly [number, number, number]; tintAmount: number; pulse: number },
     dt: number,
     moving: boolean,
+    encoder?: GPUCommandEncoder,
   ): void {
     const fx = this.fx;
     const canvas = this.fxCanvas;
@@ -438,11 +507,23 @@ export class GraphicsEngine {
     // Nothing on screen and nothing left to clear: skip the pass entirely.
     if (this.regions.size === 0 && !this.fxDirty) return;
 
+    // Ease every frame, so a region that becomes due mid-interval is drawn at the right strength.
+    for (const live of this.regions.values()) {
+      live.level = moving
+        ? approach(live.level, live.region.level, dt, REGION_RATE)
+        : live.region.level;
+    }
+
+    // Ambient cadence. The one exception is the frame that clears the canvas after the last
+    // region disappears, which must not wait for the next tick.
+    const clearing = this.regions.size === 0;
+    if (moving && !clearing && this.time - this.lastFxAt < AMBIENT_INTERVAL_S) return;
+    this.lastFxAt = this.time;
+
     const scale = canvas.width / Math.max(1, this.size.width);
     const regions: FxDrawRegion[] = [];
     for (const live of this.regions.values()) {
       const r = live.region;
-      live.level = moving ? approach(live.level, r.level, dt, REGION_RATE) : r.level;
       regions.push({
         kind: r.kind,
         x: r.x * scale,
@@ -454,19 +535,22 @@ export class GraphicsEngine {
         seed: (r.id * 0.6180339887) % 1,
       });
     }
-    fx.draw({
-      width: canvas.width,
-      height: canvas.height,
-      time: this.time,
-      intensity: Math.min(1, 0.45 + config.intensity * 0.9),
-      light: config.light,
-      unit: this.dpr * scale,
-      tint: p.tint,
-      tintAmount: p.tintAmount,
-      pulse: p.pulse,
-      palette: config.palette,
-      regions,
-    });
+    fx.draw(
+      {
+        width: canvas.width,
+        height: canvas.height,
+        time: this.time,
+        intensity: Math.min(1, 0.45 + config.intensity * 0.9),
+        light: config.light,
+        unit: this.dpr * scale,
+        tint: p.tint,
+        tintAmount: p.tintAmount,
+        pulse: p.pulse,
+        palette: config.palette,
+        regions,
+      },
+      encoder,
+    );
     // After the last region goes away one more (empty) frame is needed to clear the overlay.
     this.fxDirty = regions.length > 0;
   }
@@ -491,6 +575,19 @@ export class GraphicsEngine {
 
   /** Frame pacing feedback: lower resolution and shader detail when the display cadence slips. */
   private onTick(tickMs: number): void {
+    if (this.probing) {
+      if (Number.isFinite(tickMs) && tickMs > 1 && tickMs < 250) {
+        this.probeTicks += 1;
+        this.probeSum += tickMs;
+      }
+      if (this.probeTicks >= PROBE_TICKS) {
+        this.probing = false;
+        this.tuner.setDisplayInterval(this.probeSum / this.probeTicks);
+        // The probe frames were not drawn; do not report them as a slow second.
+        this.lastReport = performance.now();
+      }
+      return;
+    }
     if (!this.tuner.record(tickMs)) return;
     this.applySize();
     this.host.metrics({ ...this.lastMetrics, quality: this.tuner.level });

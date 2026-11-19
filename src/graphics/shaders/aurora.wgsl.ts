@@ -221,7 +221,10 @@ fn unwarp(s: vec2f, b: Ball) -> vec2f {
   if (rs >= b.rout || rs < 1e-6 || abs(b.f) < 1e-4) { return s; }
   var lo = 0.0;
   var hi = b.rout;
-  for (var i = 0; i < 14; i++) {
+  // Ten bisections resolve the home radius to rout/1024, comfortably below one pixel even on a
+  // 1600 px-tall window. This runs for every pixel of every frame, so the four extra iterations
+  // the first version spent (with a square root each) were pure cost.
+  for (var i = 0; i < 10; i++) {
     let mid = 0.5 * (lo + hi);
     if (screenRadius(mid, b) < rs) { lo = mid; } else { hi = mid; }
   }
@@ -495,10 +498,12 @@ fn globeSide(s: vec2f, pv: vec3f, front: bool, px: f32, time: f32, b: Ball, k: i
 // The formed ball as a sphere of dots turning on its axis.
 fn globe(s: vec2f, px: f32, time: f32, b: Ball, k: i32, fx: DotFx,
          c1: vec3f, c2: vec3f, c3: vec3f) -> vec4f {
+  // Most of the cycle the ball is not a globe: leave before the division and square root.
+  if (b.globe <= 0.001) { return vec4f(0.0); }
   let rs = globeRadius(b);
   var q = (s - b.c) / rs;
   let ql = length(q);
-  if (b.globe <= 0.001 || ql > 1.25) { return vec4f(0.0); }
+  if (ql > 1.25) { return vec4f(0.0); }
   // Pixels just outside the limb look up the limb itself, for the glow of the dots on it.
   q = q * min(1.0, 0.999 / max(ql, 1e-4));
   let z = sqrt(max(1.0 - dot(q, q), 0.0));
