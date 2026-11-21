@@ -111,10 +111,16 @@ it("drops the spark in the small variant", () => {
   expect(container.querySelector('[data-part="arc-outer"]')).not.toBeNull();
 });
 
-it("puts the mark on a CSS tile instead of a bitmap", () => {
+it("puts the mark on a CSS tile instead of a bitmap and tracks live agent state on the tile", () => {
   const { container } = render(<LogoTile interactive />);
   expect(container.querySelector("img")).toBeNull();
+  const tile = container.querySelector(".logo-tile");
+  expect(tile).toHaveAttribute("data-logo-tile-state", "idle");
   expect(container.querySelector(".logo-tile .helios-logo")).toHaveAttribute(
     "data-logo-interactive",
   );
+  act(() => agentVisualStore.set("thinking"));
+  expect(tile).toHaveAttribute("data-logo-tile-state", "thinking");
+  act(() => agentVisualStore.set("streaming"));
+  expect(tile).toHaveAttribute("data-logo-tile-state", "streaming");
 });

@@ -165,8 +165,29 @@ export function LogoTile({
   logoClassName,
   ...logo
 }: LogoProps & { logoClassName?: string }) {
+  const visual = useAgentVisual();
+  const [reducedMotion] = useState(prefersReducedMotion);
+  const tileState = resolveLogoState({
+    animation: logo.animation,
+    visual,
+    intro: Boolean(logo.intro),
+    reducedMotion,
+  });
   return (
-    <span aria-hidden className={cn("logo-tile size-7 shrink-0 rounded-lg", className)}>
+    <span
+      aria-hidden
+      data-logo-tile-state={tileState}
+      className={cn(
+        "logo-tile relative size-7 shrink-0 rounded-lg transition-[border-color,box-shadow] duration-200 ease-out",
+        tileState === "thinking" && "border-primary/40 shadow-[0_0_10px_-3px_var(--ring)]",
+        tileState === "streaming" && "border-primary/55 shadow-[0_0_12px_-2px_var(--primary)]",
+        tileState === "tool" && "border-link/45 shadow-[0_0_10px_-3px_var(--link)]",
+        tileState === "awaiting-approval" &&
+          "border-warning/50 shadow-[0_0_10px_-3px_var(--warning)]",
+        tileState === "error" && "border-destructive/55 shadow-[0_0_10px_-3px_var(--destructive)]",
+        className,
+      )}
+    >
       <Logo className={cn("size-[78%]", logoClassName)} {...logo} />
     </span>
   );
