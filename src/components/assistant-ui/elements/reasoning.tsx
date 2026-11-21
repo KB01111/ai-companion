@@ -24,18 +24,23 @@ export const ANIMATION_DURATION = 200;
 
 const ReasoningPreviewContext = createContext(false);
 
-const reasoningVariants = cva("aui-reasoning-root mb-4 w-full", {
-  variants: {
-    variant: {
-      outline: "rounded-lg border px-3 py-2",
-      ghost: "",
-      muted: "bg-muted/50 rounded-lg px-3 py-2",
+const reasoningVariants = cva(
+  "aui-reasoning-root mb-3 w-full transition-colors duration-200",
+  {
+    variants: {
+      variant: {
+        outline:
+          "rounded-xl border border-border/80 bg-card/50 px-3 py-1.5 dark:border-white/[0.08] dark:bg-[#0F1623]/75 dark:hover:border-white/[0.12]",
+        ghost: "",
+        muted:
+          "rounded-xl border border-border/50 bg-muted/40 px-3 py-1.5 dark:border-white/[0.06] dark:bg-[#0F1623]/60",
+      },
+    },
+    defaultVariants: {
+      variant: "outline",
     },
   },
-  defaultVariants: {
-    variant: "outline",
-  },
-});
+);
 
 export type ReasoningRootProps = Omit<
   React.ComponentProps<typeof Collapsible>,
@@ -173,11 +178,13 @@ function ReasoningFade({
 function ReasoningTrigger({
   active,
   duration,
+  stepCount,
   className,
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   active?: boolean;
   duration?: number | undefined;
+  stepCount?: number | undefined;
 }) {
   const durationText = duration ? ` (${duration}s)` : "";
 
@@ -185,15 +192,26 @@ function ReasoningTrigger({
     <CollapsibleTrigger
       data-slot="reasoning-trigger"
       className={cn(
-        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex max-w-[75%] origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-reasoning-trigger group/trigger text-muted-foreground hover:text-foreground flex w-full origin-left items-center gap-2 py-1 text-xs font-medium transition-[color,scale] active:scale-[0.98] motion-reduce:transition-none",
         className,
       )}
       {...props}
     >
-      <BrainIcon
-        data-slot="reasoning-trigger-icon"
-        className="aui-reasoning-trigger-icon size-4 shrink-0"
-      />
+      <span className="relative flex size-4 shrink-0 items-center justify-center">
+        <BrainIcon
+          data-slot="reasoning-trigger-icon"
+          className={cn(
+            "aui-reasoning-trigger-icon size-3.5 shrink-0 transition-colors",
+            active && "text-primary",
+          )}
+        />
+        {active && (
+          <span
+            aria-hidden
+            className="bg-primary absolute -top-0.5 -right-0.5 size-1.5 animate-pulse rounded-full shadow-[0_0_8px_var(--color-primary)] motion-reduce:animate-none"
+          />
+        )}
+      </span>
       <span
         data-slot="reasoning-trigger-label"
         className={cn(
@@ -203,10 +221,36 @@ function ReasoningTrigger({
       >
         Reasoning{durationText}
       </span>
+      {(active || duration !== undefined || (stepCount !== undefined && stepCount > 0)) && (
+        <span
+          data-slot="reasoning-trigger-telemetry"
+          className={cn(
+            "ms-auto inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none tracking-tight tabular-nums",
+            active
+              ? "border-primary/30 bg-primary/10 text-primary"
+              : "border-border/70 bg-muted/40 text-muted-foreground dark:border-white/[0.08] dark:bg-[#162033]/70",
+          )}
+        >
+          {active ? (
+            <>
+              <span
+                aria-hidden
+                className="bg-primary size-1.5 animate-pulse rounded-full motion-reduce:animate-none"
+              />
+              <span>THINKING</span>
+            </>
+          ) : duration !== undefined ? (
+            <span>{duration}s</span>
+          ) : (
+            <span>{stepCount} {stepCount === 1 ? "step" : "steps"}</span>
+          )}
+        </span>
+      )}
       <ChevronDownIcon
         data-slot="reasoning-trigger-chevron"
         className={cn(
-          "aui-reasoning-trigger-chevron mt-0.5 size-4 shrink-0",
+          "aui-reasoning-trigger-chevron size-3.5 shrink-0",
+          !active && duration === undefined && !stepCount && "ms-auto",
           "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",

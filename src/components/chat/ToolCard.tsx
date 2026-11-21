@@ -161,16 +161,19 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   }
 
   return (
-    <div {...fx} className="tool-card my-0.5 rounded-lg border bg-card/50 text-[13px]">
+    <div
+      {...fx}
+      className="tool-card border-border/80 bg-card/60 dark:border-white/[0.08] dark:bg-[#0F1623]/80 my-0.5 overflow-hidden rounded-xl border text-[13px] transition-colors duration-200"
+    >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="no-drag flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-accent/40"
+        className="no-drag hover:bg-accent/40 dark:hover:bg-[#162033]/75 flex w-full items-center gap-2 px-3 py-1.5 text-left transition-[background-color,transform] duration-150 active:scale-[0.99] motion-reduce:transition-none"
       >
         <ChevronRight
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 ease-(--ease-spring)",
+            "text-muted-foreground size-3.5 shrink-0 transition-transform duration-200 ease-(--ease-spring) motion-reduce:transition-none",
             open && "rotate-90",
           )}
         />
@@ -185,16 +188,19 @@ export const ToolCard: ToolCallMessagePartComponent = ({
         </div>
       )}
       {open && (
-        <div data-selectable className="space-y-2 border-t px-3 py-2 font-mono text-[12px]">
+        <div
+          data-selectable
+          className="border-border/70 bg-background/40 dark:border-white/[0.08] dark:bg-[#080C14]/65 space-y-2 border-t px-3 py-2.5 font-mono text-[12px]"
+        >
           <div>
-            <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+            <div className="text-muted-foreground mb-0.5 font-mono text-[10px] tracking-wider uppercase">
               Arguments
             </div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{pretty(args)}</pre>
           </div>
           {finished && (
             <div>
-              <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+              <div className="text-muted-foreground mb-0.5 font-mono text-[10px] tracking-wider uppercase">
                 Result
               </div>
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{pretty(result)}</pre>

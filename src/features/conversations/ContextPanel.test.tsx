@@ -19,6 +19,7 @@ vi.mock("@/lib/tauri", () => ({
   },
   errorMessage: String,
 }));
+import { ContextDrawer } from "./ContextDrawer";
 import { ContextPanel } from "./ContextPanel";
 import { historyRevision } from "@/runtime/shared-state";
 const state = {
@@ -371,4 +372,17 @@ it("preserves later typing during a successful save and reviews it against the s
       expectedRevision: 2,
     }),
   );
+});
+
+it("renders ContextDrawer as a right-docked slide-over with telemetry and organized sections", async () => {
+  h.get.mockResolvedValue(state);
+  render(<ContextDrawer />);
+  await userEvent.click(screen.getByRole("button", { name: "Chat context" }));
+  const dialog = await screen.findByRole("dialog", { name: "Chat context" });
+  expect(dialog.className).toContain("slide-in-from-right");
+  expect(dialog.className).toContain("bg-[#0F1623]/95");
+  expect(await screen.findByText(/Model capacity: 128000 tokens/)).toBeInTheDocument();
+  expect(screen.getByText(/System Telemetry & Session/i)).toBeInTheDocument();
+  expect(screen.getByText(/Persona, Profile & Presets/i)).toBeInTheDocument();
+  expect(screen.getByText(/Active Memories & Transfers/i)).toBeInTheDocument();
 });

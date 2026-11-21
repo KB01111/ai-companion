@@ -17,7 +17,9 @@ export function Welcome() {
   const ready = providers.some((p) => p.hasKey);
   return (
     <div className="stagger mx-auto flex w-full max-w-xl flex-col items-center gap-5 px-3 py-10 text-center">
-      <LogoTile intro interactive className="size-12 rounded-2xl" />
+      <div className="border-border/70 bg-card/60 dark:border-white/[0.08] dark:bg-[#0F1623]/80 relative flex items-center justify-center rounded-2xl border p-1.5 shadow-md backdrop-blur-md">
+        <LogoTile intro interactive className="size-12 rounded-xl" />
+      </div>
       <h2 className="text-[1.75rem] leading-tight font-light tracking-tight">
         {greeting(new Date().getHours())}{" "}
         <span className="text-muted-foreground">How can I help?</span>

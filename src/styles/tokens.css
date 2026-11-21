@@ -80,9 +80,9 @@
   /* The current: a long, confident deceleration for things that arrive out of the rain. */
   --ease-flow: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 120ms;
-  --duration-base: 200ms;
-  --duration-slow: 360ms;
-  --duration-slower: 560ms;
+  --duration-base: 210ms;
+  --duration-slow: 320ms;
+  --duration-slower: 480ms;
   /* One loop of the activity current under the titlebar. */
   --duration-current: 2.8s;
 
@@ -102,8 +102,10 @@
   --row-active: color-mix(in oklch, var(--link) 10%, transparent);
   --row-active-edge: color-mix(in oklch, var(--link) 22%, transparent);
 
-  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --font-code: "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --font-ui:
+    "Inter", "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-code:
+    "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
 
   /* Window chrome: solid surfaces, quiet identity, and familiar Windows captions. */
   --chrome-background: oklch(0.965 calc(0.008 * var(--tint-k)) var(--accent-h));
@@ -129,54 +131,54 @@
 }
 
 .dark {
-  --chrome-background: oklch(0.19 calc(0.014 * var(--tint-k)) var(--accent-h));
-  --chrome-foreground: oklch(0.9 0.006 265);
-  --chrome-title: oklch(0.72 0.01 265);
-  --chrome-inactive: oklch(0.62 0.008 265);
-  --chrome-divider: oklch(0.9 0.006 265 / 7%);
-  --chrome-keyline: oklch(0.8 0.01 265 / 20%);
-  --chrome-keyline-inactive: oklch(0.8 0.01 265 / 10%);
-  --chrome-hover: oklch(0.9 0.006 265 / 8%);
-  --chrome-pressed: oklch(0.9 0.006 265 / 13%);
-  --chrome-selected: oklch(0.72 calc(0.15 * var(--accent-k)) var(--accent-h) / 15%);
-  --chrome-selected-foreground: oklch(0.82 calc(0.09 * var(--accent-k)) var(--accent-h));
-  --surface-0: oklch(0.165 calc(0.011 * var(--tint-k)) var(--accent-h));
-  --surface-1: oklch(0.195 calc(0.013 * var(--tint-k)) var(--accent-h));
-  --surface-2: oklch(0.235 calc(0.015 * var(--tint-k)) var(--accent-h));
-  --surface-3: oklch(0.285 calc(0.017 * var(--tint-k)) var(--accent-h));
+  --chrome-background: #080c14;
+  --chrome-foreground: oklch(0.92 0.006 255);
+  --chrome-title: oklch(0.74 0.012 255);
+  --chrome-inactive: oklch(0.62 0.01 255);
+  --chrome-divider: rgba(255, 255, 255, 0.08);
+  --chrome-keyline: rgba(255, 255, 255, 0.14);
+  --chrome-keyline-inactive: rgba(255, 255, 255, 0.07);
+  --chrome-hover: #162033;
+  --chrome-pressed: #1e2b44;
+  --chrome-selected: oklch(0.72 calc(0.15 * var(--accent-k)) var(--accent-h) / 16%);
+  --chrome-selected-foreground: oklch(0.84 calc(0.11 * var(--accent-k)) var(--accent-h));
+  --surface-0: #080c14;
+  --surface-1: #0f1623;
+  --surface-2: #162033;
+  --surface-3: #1e2b44;
 
   --background: var(--surface-0);
-  --foreground: oklch(0.955 0.003 270);
+  --foreground: oklch(0.96 0.004 250);
   --card: var(--surface-1);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.215 calc(0.014 * var(--tint-k)) var(--accent-h));
+  --popover: #0f1623;
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.488 calc(0.2 * var(--accent-k)) var(--accent-h));
+  --primary: oklch(0.58 calc(0.2 * var(--accent-k)) var(--accent-h));
   --primary-foreground: oklch(0.985 0 0);
-  --link: oklch(0.8 calc(0.1 * var(--accent-k)) var(--accent-h));
+  --link: oklch(0.82 calc(0.12 * var(--accent-k)) var(--accent-h));
   --secondary: var(--surface-2);
-  --secondary-foreground: oklch(0.9 0.004 270);
+  --secondary-foreground: oklch(0.92 0.006 250);
   --muted: var(--surface-2);
-  --muted-foreground: oklch(0.72 0.01 270);
-  --accent: oklch(0.424 calc(0.199 * var(--accent-k)) var(--accent-h));
+  --muted-foreground: oklch(0.72 0.014 255);
+  --accent: oklch(0.46 calc(0.199 * var(--accent-k)) var(--accent-h));
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.7 0.17 22);
   --destructive-foreground: oklch(0.15 0.01 22);
   --success: oklch(0.74 0.14 160);
   --warning: oklch(0.8 0.14 80);
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 11%);
-  --ring: oklch(0.72 calc(0.15 * var(--accent-k)) var(--accent-h));
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.11);
+  --ring: oklch(0.75 calc(0.16 * var(--accent-k)) var(--accent-h));
 
-  --shadow-color: oklch(0 0 0 / 45%);
-  --scroll-thumb: oklch(1 0 0 / 16%);
-  --edge-light: inset 0 1px 0 oklch(1 0 0 / 5%);
-  --row-hover: oklch(0.9 0.006 265 / 5%);
-  --row-active: color-mix(in oklch, var(--link) 11%, transparent);
-  --row-active-edge: color-mix(in oklch, var(--link) 20%, transparent);
+  --shadow-color: oklch(0 0 0 / 52%);
+  --scroll-thumb: rgba(255, 255, 255, 0.16);
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --row-hover: #162033;
+  --row-active: color-mix(in oklch, var(--link) 12%, #162033);
+  --row-active-edge: color-mix(in oklch, var(--link) 24%, transparent);
 
-  --veil-main: color-mix(in oklch, var(--background) 66%, transparent);
-  --veil-side: color-mix(in oklch, var(--card) 58%, transparent);
+  --veil-main: color-mix(in oklch, var(--background) 78%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 82%, transparent);
   --code-number: oklch(0.82 0.11 75);
 }
 
@@ -204,21 +206,21 @@
   --bg-bubbles: 1;
 }
 :root.dark[data-accent="midnight"] {
-  --surface-0: oklch(0.135 0.032 262);
-  --surface-1: oklch(0.168 0.036 262);
-  --surface-2: oklch(0.208 0.04 262);
-  --surface-3: oklch(0.258 0.044 262);
-  --popover: oklch(0.19 0.038 262);
-  --chrome-background: oklch(0.15 0.034 262);
-  --primary: oklch(0.56 0.2 258);
-  --ring: oklch(0.76 0.13 245);
-  --link: oklch(0.82 0.1 240);
-  --border: oklch(0.85 0.04 250 / 9%);
-  --input: oklch(0.85 0.04 250 / 12%);
+  --surface-0: #080c14;
+  --surface-1: #0f1623;
+  --surface-2: #162033;
+  --surface-3: #1e2b44;
+  --popover: #0f1623;
+  --chrome-background: #080c14;
+  --primary: oklch(0.6 0.2 252);
+  --ring: oklch(0.78 0.14 235);
+  --link: oklch(0.82 0.12 232);
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.12);
   /* The dots are the point of Midnight: small points that stay clear of text, so the
      panes can be much lighter here. */
-  --veil-main: color-mix(in oklch, var(--background) 34%, transparent);
-  --veil-side: color-mix(in oklch, var(--card) 46%, transparent);
+  --veil-main: color-mix(in oklch, var(--background) 64%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 76%, transparent);
 }
 :root[data-accent="ember"] {
   --accent-h: 45;

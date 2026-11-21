@@ -180,7 +180,10 @@ export function Shell() {
       <NoticeHost />
       <CommandPalette actions={paletteActions} />
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="border-white/[0.08] bg-[#0F1623]/95 backdrop-blur-xl"
+        >
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-sm">
             {SHORTCUT_GROUPS.flatMap((group) => group.items).map(({ keys, label }) => (
