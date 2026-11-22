@@ -145,7 +145,10 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
           {temporary && <span>Temporary</span>}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        aria-describedby={undefined}
+        className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
+      >
         <DialogHeader>
           <DialogTitle>Chat context</DialogTitle>
         </DialogHeader>
