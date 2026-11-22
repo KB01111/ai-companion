@@ -21,22 +21,16 @@ import {
 
 const ANIMATION_DURATION = 200;
 
-const toolGroupVariants = cva(
-  "aui-tool-group-root group/tool-group w-full transition-colors duration-200",
-  {
-    variants: {
-      variant: {
-        outline:
-          "rounded-xl border border-border/80 bg-card/50 py-2 dark:border-white/[0.08] dark:bg-[#0F1623]/75 dark:hover:border-white/[0.12]",
-        ghost:
-          "rounded-xl border border-transparent px-2.5 py-1 hover:border-border/60 hover:bg-card/40 dark:hover:border-white/[0.08] dark:hover:bg-[#0F1623]/60 data-[state=open]:border-border/70 data-[state=open]:bg-card/45 dark:data-[state=open]:border-white/[0.08] dark:data-[state=open]:bg-[#0F1623]/70",
-        muted:
-          "rounded-xl border border-border/60 bg-muted/35 py-2 dark:border-white/[0.08] dark:bg-[#0F1623]/65",
-      },
+const toolGroupVariants = cva("aui-tool-group-root group/tool-group w-full", {
+  variants: {
+    variant: {
+      outline: "rounded-lg border py-3",
+      ghost: "",
+      muted: "border-muted-foreground/30 bg-muted/30 rounded-lg border py-3",
     },
-    defaultVariants: { variant: "outline" },
   },
-);
+  defaultVariants: { variant: "outline" },
+});
 
 export type ToolGroupRootProps = Omit<
   React.ComponentProps<typeof Collapsible>,
@@ -157,7 +151,7 @@ function ToolGroupTrigger({
       {detail && (
         <span
           data-slot="tool-group-trigger-detail"
-          className="text-muted-foreground/75 -my-0.5 min-w-0 shrink-[99] truncate rounded bg-foreground/[0.04] px-1.5 py-0.5 font-mono text-[11px] leading-none dark:bg-white/[0.04]"
+          className="text-muted-foreground/70 -my-0.5 min-w-0 shrink-[99] truncate py-0.5 text-xs leading-none"
         >
           {detail}
         </span>

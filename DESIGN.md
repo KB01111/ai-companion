@@ -15,6 +15,7 @@ colors:
   night-popover: "oklch(0.19 0.038 262)"
   night-raised: "oklch(0.208 0.04 262)"
   night-lifted: "oklch(0.258 0.044 262)"
+  hover-wash: "oklch(0.25 0.05 262)"
   text: "oklch(0.955 0.003 270)"
   text-muted: "oklch(0.72 0.01 270)"
   hairline: "oklch(0.85 0.04 250 / 9%)"
@@ -176,6 +177,7 @@ A cool navy ground with a single electric blue and a pale ice highlight; warm co
 - **Night Popover** (`oklch(0.19 0.038 262)`): menus, dialogs and tooltips.
 - **Night Raised** (`oklch(0.208 0.04 262)`): secondary buttons, inputs, hovered rows.
 - **Night Lifted** (`oklch(0.258 0.044 262)`): the highest tonal step, for pressed or selected surfaces.
+- **Hover Wash** (`oklch(0.25 0.05 262)`, the `--accent` token): the hover and highlighted state of menu items, command rows, ghost and outline buttons, and the composer's drag-over. It is a quiet, accent-tinted step above the popover, and text on it stays Text. It is never a blue fill.
 - **Text** (`oklch(0.955 0.003 270)`) and **Text Muted** (`oklch(0.72 0.01 270)`): primary and secondary copy.
 - **Hairline** (`oklch(0.85 0.04 250 / 9%)`) and **Field Edge** (`oklch(0.85 0.04 250 / 12%)`): borders and input outlines, both translucent so they pick up the surface beneath.
 
@@ -185,7 +187,9 @@ A cool navy ground with a single electric blue and a pale ice highlight; warm co
 
 ### Named Rules
 
-**The One Blue Rule.** Console Blue fills the primary action and little else. If two blue fills compete on one screen, one of them is wrong.
+**The One Blue Rule.** Console Blue fills the primary action and little else. If two blue fills compete on one screen, one of them is wrong. shadcn's `accent` token is the Hover Wash, not a second blue: hovering a menu must never flood it with the action colour.
+
+**The Preset Parity Rule.** Every accent preset keeps its primary at about Midnight's lightness (L 0.54 in dark, 0.5 in light), with white text at 4.5:1 or better. Hues that drift toward a status colour at that lightness are nudged: Ember sits at hue 55 so its action reads amber-orange rather than danger red, and Forest's primary drops to `oklch(0.52 0.15 155)` because green is too luminous for white text at the shared value.
 
 **The Navy Tint Rule.** Neutrals are never grey: every surface and border carries the accent hue (262) at low chroma. Graphite is the only preset that turns the tint down, and it does so through the same token.
 
@@ -220,7 +224,7 @@ The companion is the same system at lower density: a narrower column, the same t
 
 ## Elevation & Depth
 
-Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background (about a third of the background shows through in Midnight, so it stays lively while text sits on a calm surface). Shadows are ambient and rare: they exist for things that genuinely float.
+Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background. In Midnight the thread pane is a light veil (about 42% opaque, so the rain stays lively where the Calm Column Rule already quiets it), while the sidebar is nearly opaque (about 74%): it is all text, and glyph columns running through conversation titles hurt legibility. Shadows are ambient and rare: they exist for things that genuinely float.
 
 ### Shadow Vocabulary
 
@@ -248,7 +252,7 @@ All controls are compact, native-Windows-feeling and refined: the accent appears
 
 - **Shape:** gently curved (8px), 36px default height; 24 / 32 / 40px sizes and square icon variants.
 - **Primary:** Console Blue fill, white text, 8px × 16px padding; hover drops the fill to 90% opacity.
-- **Secondary / Ghost / Outline:** secondary uses Night Raised; ghost is transparent and gains an accent wash on hover; outline adds a Field Edge border over the base surface.
+- **Secondary / Ghost / Outline:** secondary uses Night Raised; ghost is transparent and gains the Hover Wash on hover; outline adds a Field Edge border over the base surface.
 - **Pressed:** scales to 0.97 (disabled under reduced motion). **Focus:** the shared ring + halo.
 
 ### Inputs / Fields
@@ -260,6 +264,10 @@ All controls are compact, native-Windows-feeling and refined: the accent appears
 ### Composer (signature)
 
 The message box is the product's centre of gravity: a 16px-radius panel (Night Panel at ~85%, with a light blur so the rain behind it is a soft movement) with 8px internal padding, a faint Hairline border that strengthens on focus-within, the lit top edge, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. In the companion its action row scrolls sideways instead of wrapping.
+
+### Helios mark
+
+Three round shapes: a sun core, an orbit ring and a companion spark in the ring's gap at the upper right. It is inked in one Midnight blue gradient lit from the top, ice (`oklch(0.9 0.05 232)`) to blue (`oklch(0.64 0.19 256)`) to deep blue (`oklch(0.48 0.2 266)`), so the spark is its brightest point. The fill is flat, with no gloss or hot centre. The light theme starts the gradient at sky blue so the light end stays visible, and the other accent presets recolour the mark through the `--logo-1/2/3` tokens. The app icon puts it on a Night navy tile with one soft blue glow. `src/components/brand/mark-geometry.mjs` is the single source of geometry and colour for the in-app mark, the favicon, the raster icons (`pnpm icons`) and the vector files in `docs/brand/`.
 
 ### Titlebar and window captions
 
