@@ -25,7 +25,7 @@ vi.mock("./fx-renderer", () => ({
   FxRenderer: { create: async () => ({ draw: fxDraw, destroy() {} }) },
 }));
 auroraCreate.mockImplementation(async () => ({ draw, destroy() {} }));
-import { GraphicsEngine } from "./engine";
+import { GraphicsEngine, shouldRunLoop } from "./engine";
 import { rendererConfig } from "../performance/profile";
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -256,6 +256,53 @@ it("draws zero frames while suspended, including initialization, resize and conf
   engine.resume();
   expect(draw).toHaveBeenCalledTimes(1);
   engine.destroy();
+});
+
+it("runs the pause decision only while ready, visible, alive and animated", () => {
+  const ready = {
+    rendererReady: true,
+    suspended: false,
+    destroyed: false,
+    reducedMotion: false,
+  };
+  expect(shouldRunLoop(ready)).toBe(true);
+  // Each condition alone must stop the loop.
+  expect(shouldRunLoop({ ...ready, rendererReady: false })).toBe(false);
+  expect(shouldRunLoop({ ...ready, suspended: true })).toBe(false);
+  expect(shouldRunLoop({ ...ready, destroyed: true })).toBe(false);
+  expect(shouldRunLoop({ ...ready, reducedMotion: true })).toBe(false);
+});
+
+it("stops the animation loop when the window is hidden and resumes drawing on show", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 1000, height: 800 },
+      rendererConfig({
+        profile: "balanced",
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+    );
+    settleProbe(raf);
+    raf.tick(1000 / 60, 10);
+    expect(draw.mock.calls.length).toBeGreaterThan(0);
+
+    engine.suspend(); // the window is hidden: not throttled, stopped
+    raf.tick(1000 / 60, 60);
+    const hidden = draw.mock.calls.length;
+    expect(hidden).toBeGreaterThan(0);
+
+    engine.resume();
+    settleProbe(raf);
+    raf.tick(1000 / 60, 5);
+    expect(draw.mock.calls.length).toBe(hidden + 5);
+  } finally {
+    engine.destroy();
+  }
 });
 
 const region = (id: number, level = 1) => ({

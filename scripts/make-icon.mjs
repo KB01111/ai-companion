@@ -11,7 +11,20 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 import { markSvg } from "../src/components/brand/mark-geometry.mjs";
-import { encodeIco, renderPng } from "./icon-render.mjs";
+import { encodeIco, encodePng, renderIcon, renderPng } from "./icon-render.mjs";
+
+// Light-taskbar tray variant: the same small mark with its RGB scaled down for contrast on
+// light taskbars. Only luminance changes; the alpha channel (the mark's shape) is untouched,
+// so both tray variants keep identical geometry from the same renderer pass.
+const LIGHT_TASKBAR_RGB = 0.68;
+const scaleRgb = (rgba, k) => {
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = Math.round(rgba[i] * k);
+    rgba[i + 1] = Math.round(rgba[i + 1] * k);
+    rgba[i + 2] = Math.round(rgba[i + 2] * k);
+  }
+  return rgba;
+};
 
 const root = new URL("../", import.meta.url);
 const write = (path, data) => {
@@ -42,7 +55,13 @@ if (process.argv.includes("--finish")) {
 } else {
   write("src-tauri/app-icon.png", renderPng({ size: 1024, variant: "full", plated: false }));
   // Tray: the mark alone (the OS draws its own background), heavy variant for 16px at 100% DPI.
+  // tray-light.png serves a light taskbar (Windows light theme); the tray picks by
+  // HKCU AppsUseLightTheme at startup and on WM_SETTINGCHANGE.
   write("src-tauri/icons/tray.png", renderPng({ size: 32, variant: "small", plated: false }));
+  write(
+    "src-tauri/icons/tray-light.png",
+    encodePng(32, scaleRgb(renderIcon({ size: 32, variant: "small", plated: false }), LIGHT_TASKBAR_RGB)),
+  );
   // MSIX identity assets: unplated, so Windows can place them on any tile colour.
   for (const [name, size, variant] of [
     ["StoreLogo.png", 50, "small"],

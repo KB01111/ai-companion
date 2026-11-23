@@ -42,7 +42,46 @@ pub struct UpdateStatus {
 #[tauri::command]
 #[specta::specta]
 pub fn app_ready(app: AppHandle, caller: WebviewWindow) -> bool {
-    companion::ready(&app, caller.label())
+    let visible = companion::ready(&app, caller.label());
+    if caller.label() == MAIN && visible {
+        // The first reveal ends the process-start startup clock; a quiet autostart launch
+        // never becomes visible, so it never reports and never checks for updates.
+        crate::startup_revealed();
+        maybe_check_for_updates(&app);
+    }
+    visible
+}
+
+/// One quiet, opt-in check after the interface is up: the same signed updater lease path the
+/// Settings check uses, never installing anything, announcing a found update only through the
+/// shared toast gate. Nothing else runs unless the user turned it on.
+fn maybe_check_for_updates(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STARTED: AtomicBool = AtomicBool::new(false);
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(settings) = app.try_state::<Arc<SettingsStore>>() else {
+        return;
+    };
+    if !settings.get().auto_update_check {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match updates::check(&app, false).await {
+            Ok(status) if status.available => {
+                let version = status.version.clone().unwrap_or_default();
+                let _ = crate::gated_toast(
+                    &app,
+                    "Helios AI update available",
+                    &format!("Version {version} is available. Open Settings to review and install it."),
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!("startup update check failed: {error}"),
+        }
+    });
 }
 
 /// Functional navigation can begin only after this caller's event listeners are installed.
@@ -70,13 +109,71 @@ pub fn show_main(app: AppHandle, navigation: Option<Navigate>) -> CmdResult<()> 
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, serde::Deserialize, Type)]
-#[serde(rename_all = "lowercase")]
+/// The zones a snap action targets: halves of the monitor's work area, or its quadrants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SnapZone {
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// A monitor work area in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WorkArea {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// The target rectangle (x, y, width, height) of a snap zone. Odd sizes split with the remainder
+/// on the right/bottom edge, matching how Windows Snap divides a work area.
+fn snap_rect(zone: SnapZone, area: WorkArea) -> (i32, i32, i32, i32) {
+    let width = area.right - area.left;
+    let height = area.bottom - area.top;
+    let half_width = width / 2;
+    let half_height = height / 2;
+    match zone {
+        SnapZone::Left => (area.left, area.top, half_width, height),
+        SnapZone::Right => (area.left + half_width, area.top, width - half_width, height),
+        SnapZone::TopLeft => (area.left, area.top, half_width, half_height),
+        SnapZone::TopRight => (area.left + half_width, area.top, width - half_width, half_height),
+        SnapZone::BottomLeft => (area.left, area.top + half_height, half_width, height - half_height),
+        SnapZone::BottomRight => {
+            (area.left + half_width, area.top + half_height, width - half_width, height - half_height)
+        }
+    }
+}
+
+/// Pure mapping from a control action to its zone; every snap action has one.
+fn snap_zone(action: MainWindowAction) -> Option<SnapZone> {
+    match action {
+        MainWindowAction::SnapLeft => Some(SnapZone::Left),
+        MainWindowAction::SnapRight => Some(SnapZone::Right),
+        MainWindowAction::SnapTopLeft => Some(SnapZone::TopLeft),
+        MainWindowAction::SnapTopRight => Some(SnapZone::TopRight),
+        MainWindowAction::SnapBottomLeft => Some(SnapZone::BottomLeft),
+        MainWindowAction::SnapBottomRight => Some(SnapZone::BottomRight),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub enum MainWindowAction {
     Minimize,
     Maximize,
     Restore,
     Hide,
+    SnapLeft,
+    SnapRight,
+    SnapTopLeft,
+    SnapTopRight,
+    SnapBottomLeft,
+    SnapBottomRight,
 }
 
 #[tauri::command]
@@ -94,10 +191,58 @@ pub async fn control_main(app: AppHandle, action: MainWindowAction) -> CmdResult
             companion::hide_for(&app, MAIN);
             return Ok(());
         }
+        MainWindowAction::SnapLeft
+        | MainWindowAction::SnapRight
+        | MainWindowAction::SnapTopLeft
+        | MainWindowAction::SnapTopRight
+        | MainWindowAction::SnapBottomLeft
+        | MainWindowAction::SnapBottomRight => {
+            // The mapping above is total for snap actions; nothing else reaches this arm.
+            let zone = snap_zone(action).expect("snap actions map to a zone");
+            snap_main(&w, zone)?;
+            companion::sync_visibility(&app, MAIN);
+            return Ok(());
+        }
     };
     result.map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
     companion::sync_visibility(&app, MAIN);
     Ok(())
+}
+
+/// Move the main window into a zone of its current monitor's work area. Restores first so a
+/// maximized window does not keep its maximized flag while resized.
+#[cfg(windows)]
+fn snap_main(w: &WebviewWindow, zone: SnapZone) -> CmdResult<()> {
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST},
+        UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+    };
+    let _ = w.unmaximize();
+    let internal = |message: &str| crate::error::AppError::Internal(message.into());
+    let hwnd = HWND(w.hwnd().map_err(|e| internal(&e.to_string()))?.0);
+    // SAFETY: the handle belongs to this process's live window; the monitor query takes no pointers.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: `info` is a valid MONITORINFO with cbSize set for the duration of the call.
+    if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+        return Err(internal("Could not read the monitor's work area.").into());
+    }
+    let (x, y, width, height) = snap_rect(
+        zone,
+        WorkArea { left: info.rcWork.left, top: info.rcWork.top, right: info.rcWork.right, bottom: info.rcWork.bottom },
+    );
+    // SAFETY: the live handle and plain coordinates are valid for the call; the flags keep the
+    // z-order and focus untouched so snapping never raises the window above its peers.
+    if unsafe { SetWindowPos(hwnd, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) }.is_err() {
+        return Err(internal("Could not move the window into its snap zone.").into());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn snap_main(_w: &WebviewWindow, _zone: SnapZone) -> CmdResult<()> {
+    Err(crate::error::AppError::Internal("Window snapping is supported on Windows.".into()).into())
 }
 
 #[tauri::command]
@@ -371,4 +516,64 @@ async fn close_window_temporary(app: &AppHandle, owner: &str) -> CmdResult<()> {
         crate::shared_state::SharedStateChanged::history(app, &id, true);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_zones_cover_the_work_area_with_the_remainder_on_the_far_side() {
+        let area = WorkArea { left: 0, top: 0, right: 1920, bottom: 1040 };
+        assert_eq!(snap_rect(SnapZone::Left, area), (0, 0, 960, 1040));
+        assert_eq!(snap_rect(SnapZone::Right, area), (960, 0, 960, 1040));
+        assert_eq!(snap_rect(SnapZone::TopLeft, area), (0, 0, 960, 520));
+        assert_eq!(snap_rect(SnapZone::TopRight, area), (960, 0, 960, 520));
+        assert_eq!(snap_rect(SnapZone::BottomLeft, area), (0, 520, 960, 520));
+        assert_eq!(snap_rect(SnapZone::BottomRight, area), (960, 520, 960, 520));
+        // A secondary monitor to the left with an odd size: the extra pixel goes right and down.
+        let odd = WorkArea { left: -1921, top: -1041, right: 0, bottom: 0 };
+        assert_eq!(snap_rect(SnapZone::Left, odd), (-1921, -1041, 960, 1041));
+        assert_eq!(snap_rect(SnapZone::Right, odd), (-961, -1041, 961, 1041));
+        assert_eq!(snap_rect(SnapZone::TopLeft, odd), (-1921, -1041, 960, 520));
+        assert_eq!(snap_rect(SnapZone::BottomLeft, odd), (-1921, -521, 960, 521));
+    }
+
+    #[test]
+    fn every_snap_action_maps_to_one_zone_and_only_them() {
+        assert_eq!(snap_zone(MainWindowAction::SnapLeft), Some(SnapZone::Left));
+        assert_eq!(snap_zone(MainWindowAction::SnapRight), Some(SnapZone::Right));
+        assert_eq!(snap_zone(MainWindowAction::SnapTopLeft), Some(SnapZone::TopLeft));
+        assert_eq!(snap_zone(MainWindowAction::SnapTopRight), Some(SnapZone::TopRight));
+        assert_eq!(snap_zone(MainWindowAction::SnapBottomLeft), Some(SnapZone::BottomLeft));
+        assert_eq!(snap_zone(MainWindowAction::SnapBottomRight), Some(SnapZone::BottomRight));
+        for plain in
+            [MainWindowAction::Minimize, MainWindowAction::Maximize, MainWindowAction::Restore, MainWindowAction::Hide]
+        {
+            assert_eq!(snap_zone(plain), None);
+        }
+    }
+
+    #[test]
+    fn control_actions_keep_their_camel_case_wire_names() {
+        for (wire, action) in [
+            ("minimize", MainWindowAction::Minimize),
+            ("maximize", MainWindowAction::Maximize),
+            ("restore", MainWindowAction::Restore),
+            ("hide", MainWindowAction::Hide),
+            ("snapLeft", MainWindowAction::SnapLeft),
+            ("snapRight", MainWindowAction::SnapRight),
+            ("snapTopLeft", MainWindowAction::SnapTopLeft),
+            ("snapTopRight", MainWindowAction::SnapTopRight),
+            ("snapBottomLeft", MainWindowAction::SnapBottomLeft),
+            ("snapBottomRight", MainWindowAction::SnapBottomRight),
+        ] {
+            let parsed: MainWindowAction = serde_json::from_str(&format!("\"{wire}\""))
+                .unwrap_or_else(|e| panic!("{wire} must stay on the wire: {e}"));
+            assert_eq!(parsed, action);
+        }
+        // Near-miss spellings are rejected rather than guessed.
+        assert!(serde_json::from_str::<MainWindowAction>("\"SnapLeft\"").is_err());
+        assert!(serde_json::from_str::<MainWindowAction>("\"snapleft\"").is_err());
+    }
 }

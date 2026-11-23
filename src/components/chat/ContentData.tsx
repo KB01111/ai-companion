@@ -197,8 +197,14 @@ export function ContentData({ data }: { data: MessagePart }) {
   }
 }
 
+// Selectors must never return a fresh array literal (the store re-renders on every new identity),
+// so the empty case shares one constant.
+const NO_ATTACHMENTS: never[] = [];
+
 export function OwnedUserAttachments() {
-  const attachments = useAuiState((s) => (s.message.role === "user" ? s.message.attachments : []));
+  const attachments = useAuiState((s) =>
+    s.message.role === "user" ? s.message.attachments : NO_ATTACHMENTS,
+  );
   return (
     <>
       {attachments

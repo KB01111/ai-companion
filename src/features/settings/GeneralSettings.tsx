@@ -165,6 +165,18 @@ export function GeneralSettings() {
           />
         }
       />
+      <Field
+        id="auto-update-check"
+        label="Check for updates on startup"
+        hint="Looks for signed updates from Helios's private feed each start."
+        control={
+          <Switch
+            id="auto-update-check"
+            checked={s.autoUpdateCheck}
+            onCheckedChange={(v) => void safe(updateSettings({ autoUpdateCheck: v }))}
+          />
+        }
+      />
 
       <Field
         id="instructions"

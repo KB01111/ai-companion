@@ -5,7 +5,6 @@ use crate::agent::{
     runtime::{jobs::CapabilityResult, AgentRuntime, StartRunRequest, UserMessageInput},
 };
 use std::sync::Arc;
-use tauri_plugin_notification::NotificationExt;
 use tauri_specta::Event;
 
 struct Sink {
@@ -36,7 +35,7 @@ impl EventSink for Sink {
                     "Scheduled work changed. Open Scheduled work to inspect it before repeating an action."
                 };
                 if state != "running" {
-                    let _ = app.notification().builder().title("Helios AI scheduled work").body(message).show();
+                    crate::gated_toast(app, "Helios AI scheduled work", message);
                 }
             }
             if !["awaitingApproval", "running"].contains(&state) {
@@ -82,13 +81,30 @@ pub async fn start(
  }).await
 }
 pub fn spawn(db: Db, runtime: AgentRuntime, app: tauri::AppHandle) {
+    // Idle integration sessions expire on their own fixed tick, independent of schedule timing:
+    // the schedule wait can stretch to its ceiling without slowing expiry down.
+    {
+        let runtime = runtime.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+            loop {
+                tick.tick().await;
+                runtime.integrations().expire_idle().await;
+            }
+        });
+    }
     tauri::async_runtime::spawn(async move {
-        let mut previous = crate::storage::now_ms();
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            let schedules = list(&db).unwrap_or_default();
+            let anchored = crate::storage::now_ms();
+            let wait = next_wait(anchored, &schedules);
+            tokio::time::sleep(wait).await;
             let now = crate::storage::now_ms();
-            let slept = now.saturating_sub(previous) > 60_000;
-            previous = now;
+            // A wall clock that jumped past the requested wait (with the same 60 s grace the
+            // fixed 15 s sleep used) means the clock skipped — sleep/resume or a manual change —
+            // so missed work asks for one explicit catch-up instead of silently firing.
+            let requested = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
+            let slept = now.saturating_sub(anchored).saturating_sub(requested) > 60_000;
             runtime.integrations().expire_idle().await;
             if let Ok(schedules) = list(&db) {
                 for mut s in schedules {
@@ -102,7 +118,7 @@ pub fn spawn(db: Db, runtime: AgentRuntime, app: tauri::AppHandle) {
                         if marked.is_err() {
                             continue;
                         }
-                        let _=app.notification().builder().title("Helios AI catch-up available").body("Scheduled work was missed while this computer slept. Open Scheduled work to run one catch-up or skip it.").show();
+                        crate::gated_toast(&app, "Helios AI catch-up available", "Scheduled work was missed while this computer slept. Open Scheduled work to run one catch-up or skip it.");
                     }
                     if !s.catch_up {
                         let _ = start(db.clone(), runtime.clone(), s.id, false, Some(app.clone())).await;
@@ -111,4 +127,64 @@ pub fn spawn(db: Db, runtime: AgentRuntime, app: tauri::AppHandle) {
             }
         }
     });
+}
+
+/// Wait until the earliest live schedule is due, bounded on both sides: the floor keeps due
+/// work, catch-up marks and fresh edits responsive, and the ceiling bounds how long a resume or
+/// an overdue schedule can go unnoticed when nothing is due. Paused schedules never anchor it.
+pub fn next_wait(now_ms: i64, schedules: &[Schedule]) -> std::time::Duration {
+    const FLOOR_MS: u64 = 15_000;
+    const CEILING_MS: u64 = 15 * 60 * 1000;
+    let earliest = schedules.iter().filter(|s| !s.paused).map(|s| s.next_at).min().unwrap_or(i64::MAX);
+    let until_due = earliest.saturating_sub(now_ms).max(0) as u64;
+    std::time::Duration::from_millis(until_due.clamp(FLOOR_MS, CEILING_MS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schedule(id: &str, next_at: i64, paused: bool) -> Schedule {
+        Schedule {
+            id: id.into(),
+            conversation_id: "c".into(),
+            title: "Check".into(),
+            prompt: "Read status".into(),
+            interval_minutes: 1,
+            next_at,
+            paused,
+            catch_up: false,
+            owner_window: "main".into(),
+        }
+    }
+
+    #[test]
+    fn the_wait_anchors_to_the_earliest_live_schedule_within_bounds() {
+        let now = 1_000_000;
+        assert_eq!(next_wait(now, &[]), std::time::Duration::from_secs(15 * 60), "nothing live sleeps to the ceiling");
+        assert_eq!(
+            next_wait(now, &[schedule("due", now, false)]),
+            std::time::Duration::from_secs(15),
+            "due work wakes at the floor"
+        );
+        assert_eq!(
+            next_wait(now, &[schedule("overdue", now - 5 * 60 * 1000, false)]),
+            std::time::Duration::from_secs(15),
+            "a clock jump lands on the floor so catch-up is marked promptly"
+        );
+        assert_eq!(
+            next_wait(now, &[schedule("soon", now + 2 * 60 * 1000, false)]),
+            std::time::Duration::from_secs(2 * 60)
+        );
+        assert_eq!(
+            next_wait(now, &[schedule("far", now + 60 * 60 * 1000, false)]),
+            std::time::Duration::from_secs(15 * 60),
+            "distant schedules wait only to the ceiling"
+        );
+        assert_eq!(
+            next_wait(now, &[schedule("paused", now - 1, true), schedule("live", now + 30 * 1000, false)]),
+            std::time::Duration::from_secs(30),
+            "paused schedules never gate the wait"
+        );
+    }
 }

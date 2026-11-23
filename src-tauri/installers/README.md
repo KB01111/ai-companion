@@ -26,6 +26,10 @@ Local changes support the 0.1.0 AI Companion → 0.2.0 Helios AI rename:
 - `tauri.conf.json` fixes the original MSI UpgradeCode independently of the new product name.
   The autostart plugin explicitly uses the original Run-value name to preserve its enabled or
   disabled state after installation.
+- When "Delete app data" is checked, the NSIS uninstaller warns that the app's Windows Credential
+  Manager entries (provider API keys, capability keys and the private update sign-in) are not
+  removed, and points to the in-app `Reset app data` with "Also delete saved API keys" before
+  uninstalling. The uninstaller never deletes credentials itself; that stays an in-app action.
 
 These templates require real clean-account upgrade/uninstall testing, including disabled
 autostart and removed shortcuts. Compilation and generated-table inspection do not establish

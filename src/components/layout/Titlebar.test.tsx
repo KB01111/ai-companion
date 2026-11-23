@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as WindowState from "@/features/window-controls/window-state";
 const h = vi.hoisted(() => ({
   role: "main",
   minimize: vi.fn(),
@@ -9,17 +10,23 @@ const h = vi.hoisted(() => ({
   showMain: vi.fn(),
   settings: vi.fn(),
   pin: vi.fn(),
+  snap: vi.fn(),
   notify: vi.fn(),
 }));
 vi.mock("@/features/window-controls/window-role", () => ({ windowRole: () => h.role }));
-vi.mock("@/features/window-controls/window-state", () => ({
-  minimizeMain: h.minimize,
-  maximizeMain: h.maximize,
-  restoreMain: h.restore,
-  hideCurrentWindow: h.hide,
-  toggleAlwaysOnTop: h.pin,
-  openSettings: h.settings,
-}));
+vi.mock("@/features/window-controls/window-state", async (importOriginal) => {
+  const actual = await importOriginal<typeof WindowState>();
+  return {
+    ...actual,
+    minimizeMain: h.minimize,
+    maximizeMain: h.maximize,
+    restoreMain: h.restore,
+    hideCurrentWindow: h.hide,
+    toggleAlwaysOnTop: h.pin,
+    openSettings: h.settings,
+    snapMain: h.snap,
+  };
+});
 vi.mock("@/lib/tauri", () => ({
   api: { showMain: h.showMain },
   hasNativeBackend: () => false,
@@ -41,7 +48,16 @@ beforeEach(() => {
   agentVisualStore.set("idle");
   agentActivityStore.set("none");
   h.notify.mockReset();
-  for (const fn of [h.minimize, h.maximize, h.restore, h.hide, h.showMain, h.settings, h.pin])
+  for (const fn of [
+    h.minimize,
+    h.maximize,
+    h.restore,
+    h.hide,
+    h.showMain,
+    h.settings,
+    h.pin,
+    h.snap,
+  ])
     fn.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => vi.restoreAllMocks());
@@ -119,8 +135,50 @@ it("gives main real window controls without companion mode or pin controls", () 
   expect(h.minimize).toHaveBeenCalledOnce();
   expect(h.maximize).toHaveBeenCalledOnce();
   expect(h.hide).toHaveBeenCalledOnce();
+  // The snap flyout never opens by itself when the caption buttons are just used.
+  expect(screen.queryByRole("group", { name: "Halves" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Keep on top" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Chat panel" })).not.toBeInTheDocument();
+});
+
+it("shows the six snap zones after resting on the maximize button and snaps through them", async () => {
+  render(<Titlebar title="My chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
+  const maximize = screen.getByRole("button", { name: "Maximize" });
+  expect(maximize).toHaveAttribute("aria-haspopup", "dialog");
+  fireEvent.mouseEnter(maximize);
+  await screen.findByRole("group", { name: "Halves" });
+  for (const zone of [
+    "Snap left",
+    "Snap right",
+    "Snap to top-left corner",
+    "Snap to top-right corner",
+    "Snap to bottom-left corner",
+    "Snap to bottom-right corner",
+  ]) {
+    expect(screen.getByRole("button", { name: zone })).toBeInTheDocument();
+  }
+  expect(maximize).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Snap to bottom-right corner" }));
+  await waitFor(() => expect(h.snap).toHaveBeenCalledWith("snapBottomRight"));
+  await waitFor(() =>
+    expect(screen.queryByRole("group", { name: "Halves" })).not.toBeInTheDocument(),
+  );
+  // Snapping is not maximizing.
+  expect(h.maximize).not.toHaveBeenCalled();
+});
+
+it("closes the snap flyout with Escape and keeps the button itself for maximizing", async () => {
+  render(<Titlebar title="My chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
+  const maximize = screen.getByRole("button", { name: "Maximize" });
+  fireEvent.mouseEnter(maximize);
+  await screen.findByRole("group", { name: "Halves" });
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("group", { name: "Halves" })).not.toBeInTheDocument(),
+  );
+  fireEvent.click(maximize);
+  expect(h.maximize).toHaveBeenCalledOnce();
+  expect(h.snap).not.toHaveBeenCalled();
 });
 it("opens a persisted companion conversation in main, leaving an unpersisted draft alone", () => {
   h.role = "companion";

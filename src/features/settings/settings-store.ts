@@ -61,6 +61,8 @@ export type Settings = {
   presentation: Presentation;
   expandedWidth: number;
   expandedHeight: number;
+  /** Whether the app looks for updates when it starts. Off by default. */
+  autoUpdateCheck: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -100,6 +102,7 @@ export const DEFAULT_SETTINGS: Settings = {
   presentation: "panel",
   expandedWidth: 620,
   expandedHeight: 720,
+  autoUpdateCheck: false,
 };
 
 export function normalizeSettings(raw: AppSettings): Settings {
@@ -144,6 +147,7 @@ export function normalizeSettings(raw: AppSettings): Settings {
     presentation: raw.presentation ?? d.presentation,
     expandedWidth: raw.expandedWidth ?? d.expandedWidth,
     expandedHeight: raw.expandedHeight ?? d.expandedHeight,
+    autoUpdateCheck: raw.autoUpdateCheck ?? d.autoUpdateCheck,
   };
 }
 

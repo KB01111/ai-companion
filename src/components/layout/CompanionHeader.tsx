@@ -6,6 +6,8 @@ import { PushPinSlashIcon as PinOff } from "@phosphor-icons/react/dist/csr/PushP
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { NotePencilIcon as SquarePen } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { LogoTile } from "@/components/brand/Logo";
+import { CaptionGlyph } from "@/components/layout/caption-glyph";
+import { SnapLayouts } from "@/components/layout/SnapLayouts";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { notify } from "@/features/notices/notice-store";
 import { useSettings } from "@/features/settings/settings-store";
@@ -16,6 +18,7 @@ import {
   minimizeMain,
   openSettings,
   restoreMain,
+  snapMain,
   toggleAlwaysOnTop,
 } from "@/features/window-controls/window-state";
 import { useAgentActivity, useAgentVisual } from "@/graphics/agent-state";
@@ -259,31 +262,6 @@ const iconButton = "no-drag chrome-button";
 const safe = (action: Promise<unknown>) =>
   void action.catch((e: unknown) => notify("error", errorMessage(e)));
 
-function CaptionGlyph({ kind }: { kind: "minimize" | "maximize" | "restore" | "close" }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width="12"
-      height="12"
-      viewBox="0 0 12 12"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1"
-      className="size-3"
-    >
-      {kind === "minimize" && <path d="M1 6.5h10" />}
-      {kind === "maximize" && <rect x="1.5" y="1.5" width="9" height="9" />}
-      {kind === "restore" && (
-        <>
-          <path d="M3.5 3.5v-2h7v7h-2" />
-          <rect x="1.5" y="3.5" width="7" height="7" />
-        </>
-      )}
-      {kind === "close" && <path d="m1.5 1.5 9 9m0-9-9 9" />}
-    </svg>
-  );
-}
-
 export function CompanionHeader({
   title,
   conversationId,
@@ -445,13 +423,11 @@ export function CompanionHeader({
               >
                 <CaptionGlyph kind="minimize" />
               </TooltipIconButton>
-              <TooltipIconButton
-                tooltip={maximized ? "Restore" : "Maximize"}
-                className="no-drag window-caption"
-                onClick={() => safe(maximized ? restoreMain() : maximizeMain())}
-              >
-                <CaptionGlyph kind={maximized ? "restore" : "maximize"} />
-              </TooltipIconButton>
+              <SnapLayouts
+                maximized={maximized}
+                onToggle={() => safe(maximized ? restoreMain() : maximizeMain())}
+                onSnap={(zone) => safe(snapMain(zone))}
+              />
               <TooltipIconButton
                 tooltip="Close window"
                 className="no-drag window-caption window-caption--close"

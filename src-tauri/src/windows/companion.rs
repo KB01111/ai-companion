@@ -7,6 +7,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex,
 };
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -24,8 +25,14 @@ pub const PANEL_SIZE: (f64, f64) = (420.0, 600.0);
 pub const PANEL_MIN: (f64, f64) = (320.0, 360.0);
 pub const EXPANDED_MIN: (f64, f64) = (480.0, 360.0);
 
-/// The plugin persists geometry under each native label, without restoring startup visibility.
-pub const STATE_FLAGS: StateFlags = StateFlags::POSITION.union(StateFlags::SIZE);
+/// The plugin persists geometry under each native label, without restoring startup
+/// visibility. MAXIMIZED is included so a maximized window survives a restart; the
+/// reveal path already refuses to resize or move a maximized window.
+pub const STATE_FLAGS: StateFlags = StateFlags::POSITION.union(StateFlags::SIZE).union(StateFlags::MAXIMIZED);
+
+/// Hiding may persist state at most this often per window; the quit path and the
+/// window-state plugin's exit save still write unconditionally.
+const STATE_SAVE_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct VisibilityChanged {
@@ -105,6 +112,7 @@ pub struct WindowState {
     previous_focus: Mutex<Option<isize>>,
     bounds: Mutex<Option<(Rect, u64, Presentation)>>,
     constrained_size: Mutex<Option<(u32, u32)>>,
+    state_saved: Mutex<Option<Instant>>,
 }
 
 impl WindowState {
@@ -122,6 +130,7 @@ impl WindowState {
             previous_focus: Mutex::new(None),
             bounds: Mutex::new(None),
             constrained_size: Mutex::new(None),
+            state_saved: Mutex::new(None),
         }
     }
 
@@ -279,6 +288,12 @@ pub fn hide(app: &AppHandle) {
     hide_for(app, COMPANION);
 }
 
+/// Whether a hide may persist window state: the first hide and every hide at least
+/// [`STATE_SAVE_INTERVAL`] after that window's last successful save.
+fn state_save_due(elapsed: Option<Duration>) -> bool {
+    elapsed.is_none_or(|since| since >= STATE_SAVE_INTERVAL)
+}
+
 pub fn hide_for(app: &AppHandle, label: &str) {
     let Some(ctl) = controller_for(app, label) else { return };
     let Some(w) = app.get_webview_window(label) else { return };
@@ -291,7 +306,13 @@ pub fn hide_for(app: &AppHandle, label: &str) {
             }
         }
     }
-    let _ = app.save_window_state(STATE_FLAGS);
+    // Blur- and close-hides arrive dozens of times per session; geometry only changes
+    // while a window is visible, so the last persisted state is stale by at most one
+    // interval and the quit path saves regardless.
+    let elapsed = ctl.state_saved.lock().unwrap().map(|at| at.elapsed());
+    if state_save_due(elapsed) && app.save_window_state(STATE_FLAGS).is_ok() {
+        *ctl.state_saved.lock().unwrap() = Some(Instant::now());
+    }
 }
 
 /// Global shortcut / tray behaviour: hidden Ã¢â€ â€™ reveal; visible and focused Ã¢â€ â€™ hide; visible but
@@ -739,5 +760,25 @@ mod tests {
         let _dialog = c.native_dialog();
         assert!(c.dialog_open());
         assert_eq!(c.presentation(), Presentation::Panel);
+    }
+
+    #[test]
+    fn persisted_state_keeps_maximized_without_visibility_or_fullscreen() {
+        assert!(
+            STATE_FLAGS.contains(StateFlags::POSITION | StateFlags::SIZE | StateFlags::MAXIMIZED),
+            "a maximized main window must survive a restart"
+        );
+        assert!(
+            !STATE_FLAGS.intersects(StateFlags::VISIBLE | StateFlags::FULLSCREEN | StateFlags::DECORATIONS),
+            "startup visibility, fullscreen and decorations stay unmanaged"
+        );
+    }
+
+    #[test]
+    fn hidden_state_saves_pass_only_after_the_interval() {
+        assert!(state_save_due(None), "the first hide of a session saves");
+        assert!(!state_save_due(Some(Duration::from_secs(5))));
+        assert!(state_save_due(Some(Duration::from_secs(10))), "the gate reopens at the interval");
+        assert!(state_save_due(Some(Duration::from_secs(90))));
     }
 }

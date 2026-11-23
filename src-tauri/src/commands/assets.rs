@@ -129,12 +129,13 @@ pub async fn capture_screenshot(
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     conversation_id: String,
+    monitor: Option<usize>,
 ) -> CmdResult<AssetRef> {
     let dir = db.profile_for(&conversation_id, &profile.0)?;
     Ok(runtime
         .conversation_operation(conversation_id.clone(), move |c| {
             crate::storage::conversations::get(c, &conversation_id)?;
-            let png = crate::screenshot::capture_primary()?;
+            let png = crate::screenshot::capture_monitor(monitor)?;
             let mut asset = assets::import(c, &dir, &conversation_id, "Screenshot.png", png.as_slice())?;
             c.execute("UPDATE assets SET provenance='explicit-primary-display-screenshot' WHERE id=?1", [&asset.id])?;
             asset.provenance = "explicit-primary-display-screenshot".into();

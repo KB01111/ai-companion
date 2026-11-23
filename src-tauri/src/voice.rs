@@ -215,11 +215,18 @@ struct SessionGuard {
 impl Drop for SessionGuard {
     fn drop(&mut self) {
         self.device.cancel();
-        if let Some(mut c) = self.registry.sessions.lock().unwrap().remove(&self.id) {
+        let mut sessions = self.registry.sessions.lock().unwrap();
+        let last = sessions.len() == 1 && sessions.contains_key(&self.id);
+        if let Some(mut c) = sessions.remove(&self.id) {
             c.turn.cancel();
             c.snapshot.phase = "stopped".into();
             c.snapshot.revision += 1;
             (c.observer)(c.snapshot);
+        }
+        if last {
+            // Released under the same lock the inserting side uses, so a session starting
+            // concurrently always re-asserts its request after this release.
+            crate::platform::windows::set_power_request(false);
         }
     }
 }
@@ -321,6 +328,9 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
         device_io.device(work_pcm, mode != VoiceMode::ReadAloud, mode != VoiceMode::Dictation, name, device, ready);
     });
     ready_rx.await.map_err(|_| AppError::InvalidInput("Audio device initialization stopped.".into()))??;
+    // Dictation and read-aloud can outlast user activity; keep the machine awake for them. The
+    // SessionGuard releases the request when the last session stops, hides or is cancelled.
+    crate::platform::windows::set_power_request(true);
     if mode == VoiceMode::ReadAloud {
         let message = if let Some(message_id) = options.message_id.as_deref() {
             db.with(|c| messages::get(c, message_id))?
