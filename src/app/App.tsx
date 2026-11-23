@@ -53,10 +53,10 @@ function useRevealWindow(show: boolean): void {
     let second = 0;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
-        const revealStart = markBoot("app-ready");
+        const revealStart = markBoot("app-ready:start");
         void Promise.resolve(api.appReady())
           .then((visible) => {
-            measureBoot("app-ready", revealStart, markBoot("app-ready"));
+            measureBoot("app-ready", revealStart, markBoot("app-ready:end"));
             if (typeof visible === "boolean") {
               visibilityStore.set(visible);
               document.documentElement.dataset.windowVisible = String(visible);
@@ -106,11 +106,11 @@ export function App() {
 
   useEffect(() => {
     let cancelled = false;
-    const dataStart = markBoot("app-data");
+    const dataStart = markBoot("app-data:start");
     bootstrap().then(
       (initial) => {
         if (cancelled) return;
-        measureBoot("app-data", dataStart, markBoot("app-data"));
+        measureBoot("app-data", dataStart, markBoot("app-data:end"));
         setThreadId(initial);
         setBoot({ status: "ready", threadId: initial });
       },

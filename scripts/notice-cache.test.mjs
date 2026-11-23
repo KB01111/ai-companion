@@ -141,6 +141,24 @@ test("the input hash tracks lockfiles, notice sources, generator scripts and ven
   }
 });
 
+test("the input hash tracks nested vendored crate manifests", () => {
+  const root = createNoticesRoot();
+  try {
+    const nested = join(root, "src-tauri/vendor/prime/crates/pa-core");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "Cargo.toml"), '[package]\nname = "pa-core"\nversion = "1.0.0"\n');
+    const before = noticesInputHash(root);
+    appendFileSync(join(nested, "Cargo.toml"), 'authors = ["Changed"]\n');
+    assert.notEqual(
+      noticesInputHash(root),
+      before,
+      "a nested crate manifest carries notice metadata and must invalidate the cache",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("the input hash tolerates a missing vendored source directory", () => {
   const root = createNoticesRoot();
   try {

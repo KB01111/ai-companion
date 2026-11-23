@@ -9,6 +9,8 @@ interface RuntimeBootstrap {
 /**
  * Startup timing marks that feed docs/perf-baseline.md. The names stay stable so a recorded
  * session's `performance.getEntriesByType("measure")` can be diffed against the baseline.
+ * Start and end marks carry distinct `:start` / `:end` names: `performance.measure` resolves
+ * a name to its latest mark, so reusing one name would record a zero-length span.
  */
 const BOOT_PREFIX = "helios:boot";
 

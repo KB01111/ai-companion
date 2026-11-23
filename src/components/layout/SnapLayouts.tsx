@@ -68,6 +68,12 @@ export function SnapLayouts({
   const openTimer = useRef(0);
   const closeTimer = useRef(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  /** Opened from the keyboard, so the flyout may take focus (a pointer hover must not). */
+  const openedByKeyboard = useRef(false);
+  /** Only a close that happens while focus is inside the flyout should restore the trigger. */
+  const focusInside = useRef(false);
+  /** Guards the trigger's focus handler while focus is being restored programmatically. */
+  const suppressFocusOpen = useRef(false);
 
   const clearTimers = useCallback(() => {
     clearTimeout(openTimer.current);
@@ -79,15 +85,19 @@ export function SnapLayouts({
     clearTimers();
     setOpen(false);
   }, [clearTimers]);
-  const openNow = useCallback(() => {
-    clearTimers();
-    setOpen(true);
-  }, [clearTimers]);
+  const openNow = useCallback(
+    (byKeyboard = false) => {
+      clearTimers();
+      openedByKeyboard.current = byKeyboard;
+      setOpen(true);
+    },
+    [clearTimers],
+  );
   const scheduleOpen = useCallback(() => {
     clearTimeout(closeTimer.current);
     if (open) return;
     clearTimeout(openTimer.current);
-    openTimer.current = window.setTimeout(openNow, DWELL_MS);
+    openTimer.current = window.setTimeout(() => openNow(false), DWELL_MS);
   }, [open, openNow]);
   const scheduleClose = useCallback(() => {
     clearTimeout(openTimer.current);
@@ -125,7 +135,9 @@ export function SnapLayouts({
           onMouseLeave={scheduleClose}
           onFocus={(event) => {
             // A mouse click also focuses the button; only keyboard focus opens the flyout.
-            if (event.currentTarget.matches(":focus-visible")) openNow();
+            // A focus restored after closing the flyout must not reopen it.
+            if (suppressFocusOpen.current) return;
+            if (event.currentTarget.matches(":focus-visible")) openNow(true);
           }}
           onClick={() => {
             // Clicking the button maximizes; it never leaves the flyout dangling.
@@ -143,12 +155,28 @@ export function SnapLayouts({
         aria-label="Snap layouts"
         onMouseEnter={() => clearTimeout(closeTimer.current)}
         onMouseLeave={scheduleClose}
-        // A hover flyout must not steal focus when it appears.
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        // Escape closes: put the user back on the maximize button, not on the page.
+        // A hover flyout must not steal focus; a keyboard open puts focus in the first zone.
+        onOpenAutoFocus={(event) => {
+          if (!openedByKeyboard.current) event.preventDefault();
+        }}
+        onFocusCapture={() => {
+          focusInside.current = true;
+        }}
+        onBlurCapture={() => {
+          focusInside.current = false;
+        }}
+        // Escape and keyboard activation close while focus is inside, so return it to the
+        // maximize button. Pointer hovers and outside clicks leave focus where the user put it.
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          if (!focusInside.current) return;
+          focusInside.current = false;
+          suppressFocusOpen.current = true;
           triggerRef.current?.focus();
+          // focus() dispatches synchronously; clear the guard for the next real focus.
+          window.setTimeout(() => {
+            suppressFocusOpen.current = false;
+          }, 0);
         }}
         className="aui-snap-layouts bg-popover text-popover-foreground dark:border-white/[0.08] dark:bg-[#0F1623] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 z-50 flex w-auto gap-2 rounded-xl border p-2 shadow-lg"
       >
