@@ -17,12 +17,12 @@ import {
   type MarkVariant,
 } from "./mark-geometry.mjs";
 
-// The aurora tokens recolour the mark with the theme; the hex fallbacks are the same brand colours
-// the raster icons use, so the mark is correct even where the tokens are not defined.
+// The logo tokens recolour the mark with the theme and accent preset; the hex fallbacks are the
+// Midnight brand colours the raster icons use, so the mark is correct even where no token is set.
 const STOP_COLORS = [
-  "var(--aurora-1, " + BRAND.teal + ")",
-  "var(--aurora-2, " + BRAND.indigo + ")",
-  "var(--aurora-3, " + BRAND.orchid + ")",
+  `var(--logo-1, ${BRAND.ice})`,
+  `var(--logo-2, ${BRAND.blue})`,
+  `var(--logo-3, ${BRAND.deep})`,
 ];
 
 const prefersReducedMotion = () =>
@@ -73,7 +73,6 @@ export function Logo({
   const state = resolveLogoState({ animation, visual, intro: introPlaying, reducedMotion });
   const shape = MARK[variant];
   const gradient = `${id}-g`;
-  const hot = `${id}-h`;
   const halo = `${id}-a`;
   const spark = shape.spark;
   const viewBox = `0 0 ${GRID} ${GRID}`;
@@ -100,10 +99,6 @@ export function Logo({
               <stop key={offset} offset={offset} style={{ stopColor: STOP_COLORS[i] }} />
             ))}
           </linearGradient>
-          <radialGradient id={hot}>
-            <stop offset="0" stopColor={BRAND.hot} stopOpacity={shape.core.hot} />
-            <stop offset="1" stopColor={BRAND.hot} stopOpacity="0" />
-          </radialGradient>
           <radialGradient id={halo}>
             <stop offset="0.5" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0" />
             <stop offset="0.78" style={{ stopColor: "var(--logo-halo)" }} stopOpacity="0.6" />
@@ -147,9 +142,6 @@ export function Logo({
       <span data-part="core">
         <svg viewBox={viewBox} focusable="false">
           <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${gradient})`} />
-          {shape.core.hot > 0 ? (
-            <circle cx={CENTER} cy={CENTER} r={shape.core.r} fill={`url(#${hot})`} />
-          ) : null}
         </svg>
       </span>
     </span>
@@ -157,7 +149,7 @@ export function Logo({
 }
 
 /**
- * The mark on a CSS tile (a card with a soft aurora wash). Unlike a bitmap of the app icon it is
+ * The mark on a CSS tile (a card with one soft glow behind the mark's light end). Unlike a bitmap of the app icon it is
  * crisp at every DPI and has a single rounded corner, so it replaces the scaled-down icon PNG.
  */
 export function LogoTile({
@@ -165,29 +157,8 @@ export function LogoTile({
   logoClassName,
   ...logo
 }: LogoProps & { logoClassName?: string }) {
-  const visual = useAgentVisual();
-  const [reducedMotion] = useState(prefersReducedMotion);
-  const tileState = resolveLogoState({
-    animation: logo.animation,
-    visual,
-    intro: Boolean(logo.intro),
-    reducedMotion,
-  });
   return (
-    <span
-      aria-hidden
-      data-logo-tile-state={tileState}
-      className={cn(
-        "logo-tile relative size-7 shrink-0 rounded-lg transition-[border-color,box-shadow] duration-200 ease-out",
-        tileState === "thinking" && "border-primary/40 shadow-[0_0_10px_-3px_var(--ring)]",
-        tileState === "streaming" && "border-primary/55 shadow-[0_0_12px_-2px_var(--primary)]",
-        tileState === "tool" && "border-link/45 shadow-[0_0_10px_-3px_var(--link)]",
-        tileState === "awaiting-approval" &&
-          "border-warning/50 shadow-[0_0_10px_-3px_var(--warning)]",
-        tileState === "error" && "border-destructive/55 shadow-[0_0_10px_-3px_var(--destructive)]",
-        className,
-      )}
-    >
+    <span aria-hidden className={cn("logo-tile size-7 shrink-0 rounded-lg", className)}>
       <Logo className={cn("size-[78%]", logoClassName)} {...logo} />
     </span>
   );

@@ -100,9 +100,9 @@ it("draws the shared geometry in the shared brand colours", () => {
   const stops = [...container.querySelectorAll("linearGradient stop")]
     .map((s) => s.getAttribute("style"))
     .join(" ");
-  expect(stops).toContain(BRAND.teal);
-  expect(stops).toContain(BRAND.indigo);
-  expect(stops).toContain(BRAND.orchid);
+  expect(stops).toContain(BRAND.ice);
+  expect(stops).toContain(BRAND.blue);
+  expect(stops).toContain(BRAND.deep);
 });
 
 it("drops the spark in the small variant", () => {
@@ -111,16 +111,10 @@ it("drops the spark in the small variant", () => {
   expect(container.querySelector('[data-part="arc-outer"]')).not.toBeNull();
 });
 
-it("puts the mark on a CSS tile instead of a bitmap and tracks live agent state on the tile", () => {
+it("puts the mark on a CSS tile instead of a bitmap", () => {
   const { container } = render(<LogoTile interactive />);
   expect(container.querySelector("img")).toBeNull();
-  const tile = container.querySelector(".logo-tile");
-  expect(tile).toHaveAttribute("data-logo-tile-state", "idle");
   expect(container.querySelector(".logo-tile .helios-logo")).toHaveAttribute(
     "data-logo-interactive",
   );
-  act(() => agentVisualStore.set("thinking"));
-  expect(tile).toHaveAttribute("data-logo-tile-state", "thinking");
-  act(() => agentVisualStore.set("streaming"));
-  expect(tile).toHaveAttribute("data-logo-tile-state", "streaming");
 });

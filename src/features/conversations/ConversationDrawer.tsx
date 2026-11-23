@@ -42,7 +42,7 @@ export function ConversationDrawer({
         aria-describedby={undefined}
         // A drawer pinned to the left edge slides in from it, rather than zooming from the centre
         // like a dialog.
-        className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 border-r border-white/[0.08] bg-[#0F1623]/95 p-0 backdrop-blur-xl shadow-pop duration-300 ease-(--ease-out) data-[state=closed]:slide-out-to-left data-[state=closed]:zoom-out-100! data-[state=open]:slide-in-from-left data-[state=open]:zoom-in-100! sm:max-w-[85%]"
+        className="inset-y-0 left-0 flex h-full w-72 max-w-[85%] translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-y-0 border-l-0 p-0 shadow-pop duration-300 ease-(--ease-out) data-[state=closed]:slide-out-to-left data-[state=closed]:zoom-out-100! data-[state=open]:slide-in-from-left data-[state=open]:zoom-in-100! sm:max-w-[85%]"
         onOpenAutoFocus={(event) => {
           if (!focusSearch) return;
           const search = content.current?.querySelector<HTMLInputElement>(
@@ -58,10 +58,10 @@ export function ConversationDrawer({
           document.querySelector<HTMLButtonElement>('button[aria-label="Conversations"]')?.focus();
         }}
       >
-        <DialogTitle className="flex h-12 shrink-0 items-center border-b border-white/[0.08] bg-[#080C14]/50 pl-3.5 text-xs font-medium tracking-wide text-muted-foreground">
+        <DialogTitle className="flex h-12 shrink-0 items-center pl-3 text-xs font-medium text-muted-foreground">
           Conversations
         </DialogTitle>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-3" onClick={closeOnPick}>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" onClick={closeOnPick}>
           <ThreadList />
         </div>
       </DialogContent>

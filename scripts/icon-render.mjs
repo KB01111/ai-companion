@@ -52,15 +52,6 @@ function markCoverage(shape, gx, gy) {
   return 0;
 }
 
-function markColor(shape, gx, gy) {
-  let rgb = gradientAt(gx, gy);
-  const d = Math.hypot(gx - CENTER, gy - CENTER);
-  if (shape.core.hot && d <= shape.core.r) {
-    rgb = mixRgb(rgb, hexToRgb(BRAND.hot), shape.core.hot * (1 - d / shape.core.r) ** 1.3);
-  }
-  return rgb;
-}
-
 /**
  * Render the mark to straight-alpha RGBA.
  * `plated` draws it on the dark rounded tile (app icon); otherwise it stands alone on transparent
@@ -81,8 +72,7 @@ export function renderIcon({ size, variant = "full", plated = true }) {
   const out = Buffer.alloc(size * size * 4);
   const top = hexToRgb(BRAND.tileTop);
   const bottom = hexToRgb(BRAND.tileBottom);
-  const teal = hexToRgb(BRAND.teal);
-  const orchid = hexToRgb(BRAND.orchid);
+  const blue = hexToRgb(BRAND.blue);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -107,17 +97,14 @@ export function renderIcon({ size, variant = "full", plated = true }) {
 
       const gx = CENTER + (x + 0.5 - cx) / k;
       const gy = CENTER + (y + 0.5 - cx) / k;
-      const ink = markColor(shape, gx, gy);
+      const ink = gradientAt(gx, gy);
       let rgb = ink;
       if (plated) {
-        // Charcoal tile with a faint vertical gradient and two soft palette glows.
+        // Midnight navy tile, lighter at the top, with one soft blue glow behind the light end.
         const u = (x + 0.5) / size;
         const v = (y + 0.5) / size;
         rgb = mixRgb(top, bottom, v);
-        const g1 = Math.exp(-(((u - 0.28) ** 2 + (v - 0.22) ** 2) / 0.09)) * 0.2;
-        const g2 = Math.exp(-(((u - 0.78) ** 2 + (v - 0.82) ** 2) / 0.09)) * 0.17;
-        rgb = mixRgb(rgb, teal, g1);
-        rgb = mixRgb(rgb, orchid, g2);
+        rgb = mixRgb(rgb, blue, Math.exp(-(((u - 0.42) ** 2 + (v - 0.18) ** 2) / 0.12)) * 0.16);
         rgb = mixRgb(rgb, ink, mark);
       }
       const i = (y * size + x) * 4;

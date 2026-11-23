@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import type * as WindowState from "@/features/window-controls/window-state";
 const h = vi.hoisted(() => ({
   role: "main",
@@ -34,19 +34,10 @@ vi.mock("@/lib/tauri", () => ({
 }));
 vi.mock("@/features/notices/notice-store", () => ({ notify: h.notify }));
 import { DEFAULT_SETTINGS, settingsStore } from "@/features/settings/settings-store";
-import { agentActivityStore, agentVisualStore } from "@/graphics/agent-state";
-import {
-  CompanionHeader,
-  PresenceCore,
-  type CompanionPresenceState,
-  type PresenceCoreProps,
-} from "./CompanionHeader";
 import { Titlebar } from "./Titlebar";
 beforeEach(() => {
   h.role = "main";
   settingsStore.set(DEFAULT_SETTINGS);
-  agentVisualStore.set("idle");
-  agentActivityStore.set("none");
   h.notify.mockReset();
   for (const fn of [
     h.minimize,
@@ -60,7 +51,6 @@ beforeEach(() => {
   ])
     fn.mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => vi.restoreAllMocks());
 it("uses shared maximize state for the restore action and preserves the full conversation title", () => {
   const props = {
     title: "A long conversation title",
@@ -191,57 +181,4 @@ it("opens a persisted companion conversation in main, leaving an unpersisted dra
   rerender(<Titlebar {...props} />);
   fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
   expect(h.showMain).toHaveBeenLastCalledWith(null);
-});
-
-it("maps real-time agent, voice, and memory states to presence states in CompanionHeader", () => {
-  const baseProps = {
-    title: "Live session",
-    onToggleHistory: () => {},
-    onNewConversation: () => {},
-  };
-  const { container, rerender } = render(<CompanionHeader {...baseProps} />);
-  const pill = container.querySelector('[data-slot="companion-presence"]')!;
-  expect(pill).toHaveAttribute("data-presence-state", "idle");
-  expect(pill).toHaveTextContent("Idle");
-
-  rerender(<CompanionHeader {...baseProps} listening />);
-  expect(pill).toHaveAttribute("data-presence-state", "listening");
-  expect(pill).toHaveTextContent("Listening");
-
-  rerender(<CompanionHeader {...baseProps} />);
-  act(() => agentVisualStore.set("thinking"));
-  expect(pill).toHaveAttribute("data-presence-state", "thinking");
-  expect(pill).toHaveTextContent("Thinking");
-
-  act(() => {
-    agentVisualStore.set("tool");
-    agentActivityStore.set("scan");
-  });
-  expect(pill).toHaveAttribute("data-presence-state", "memory-sync");
-  expect(pill).toHaveTextContent("Memory Sync");
-  expect(pill).toHaveAttribute("data-presence-detail", "Scanning memory & files");
-
-  act(() => agentVisualStore.set("streaming"));
-  expect(pill).toHaveAttribute("data-presence-state", "responding");
-  expect(pill).toHaveTextContent("Responding");
-
-  act(() => agentVisualStore.set("awaiting-approval"));
-  expect(pill).toHaveAttribute("data-presence-state", "awaiting-approval");
-  expect(pill).toHaveTextContent("Awaiting Approval");
-
-  act(() => agentVisualStore.set("error"));
-  expect(pill).toHaveAttribute("data-presence-state", "error");
-  expect(pill).toHaveTextContent("Error");
-});
-
-it("respects prefers-reduced-motion in PresenceCore", () => {
-  vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
-  const state: CompanionPresenceState = "responding";
-  const coreProps: PresenceCoreProps = { presence: state, compact: true };
-  const { container } = render(<PresenceCore {...coreProps} />);
-  const pill = container.querySelector('[data-slot="companion-presence"]')!;
-  const halo = container.querySelector('[data-slot="presence-halo"]')!;
-  expect(pill).toHaveAttribute("data-reduced-motion", "true");
-  expect(pill).toHaveAttribute("data-presence-state", "responding");
-  expect(halo).toHaveClass("opacity-0");
 });

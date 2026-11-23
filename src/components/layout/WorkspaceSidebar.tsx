@@ -50,9 +50,9 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
       <aside
         aria-label="Conversation navigation"
         data-collapsed={collapsed}
-        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-white/[0.08] bg-[#0F1623]/90 backdrop-blur-xl"
+        className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/50 bg-(--veil-side)"
       >
-        <div className="flex h-12 shrink-0 items-center border-b border-white/[0.08] px-2">
+        <div className="flex h-12 shrink-0 items-center px-2">
           <SidebarAction
             collapsed={collapsed}
             label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -65,7 +65,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
           </SidebarAction>
         </div>
         <div
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pt-2 pb-4"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4"
           onClick={(e) => {
             if (
               (e.target as HTMLElement).closest(
@@ -77,7 +77,7 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
         >
           <ThreadList collapsed={collapsed} onExpand={onToggleCollapsed} />
         </div>
-        <div className="space-y-1 border-t border-white/[0.08] bg-[#080C14]/40 p-2">
+        <div className="space-y-1 border-t border-border/50 p-2">
           {/* Only worth a row while it asks for something; once connected it is just noise. */}
           {!configured && (
             <SidebarAction
@@ -152,7 +152,7 @@ function SidebarAction({
           variant="ghost"
           aria-label={label}
           className={cn(
-            "h-9 w-full justify-start gap-0 overflow-hidden rounded-lg px-3 text-[13px] font-normal transition-colors hover:bg-[#162033]/80 active:scale-[0.98] motion-reduce:transition-none",
+            "h-9 w-full justify-start gap-0 overflow-hidden px-3 text-[13px] font-normal motion-reduce:transition-none",
             className,
           )}
           {...props}
@@ -199,8 +199,8 @@ function FooterAction({
           aria-label={label}
           aria-current={active ? "page" : undefined}
           className={cn(
-            "size-9 rounded-full text-muted-foreground transition-colors hover:bg-[#162033]/80 hover:text-foreground active:scale-[0.98] motion-reduce:transition-none [&_svg]:size-4",
-            active && "bg-[#162033] text-foreground ring-1 ring-white/[0.08]",
+            "size-9 rounded-full text-muted-foreground hover:text-foreground motion-reduce:transition-none [&_svg]:size-4",
+            active && "bg-muted text-foreground",
           )}
           onClick={onClick}
         >
@@ -213,11 +213,7 @@ function FooterAction({
         className="flex items-center gap-2 motion-reduce:animate-none"
       >
         {label}
-        {shortcut && (
-          <kbd className="rounded border border-white/[0.08] bg-[#080C14]/80 px-1.5 py-0.5 font-mono text-[10px] opacity-85">
-            {shortcut}
-          </kbd>
-        )}
+        {shortcut && <kbd className="font-sans opacity-70">{shortcut}</kbd>}
       </TooltipContent>
     </Tooltip>
   );

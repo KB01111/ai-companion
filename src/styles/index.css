@@ -87,7 +87,7 @@
   }
 
   body {
-    @apply bg-background text-foreground font-sans text-[14px] leading-[1.6];
+    @apply bg-background text-foreground font-sans text-[14px] leading-6;
     margin: 0;
     overflow: hidden; /* the app is a window, not a page */
     user-select: none; /* chrome is not selectable; message content opts back in */
@@ -140,11 +140,11 @@
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(6px) scale(0.99);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 
@@ -286,7 +286,7 @@ html:not(.dark) .css-dot {
 
 /* Two native windows, one visual system. The reading surface stays quiet over the aurora. */
 [data-window-role="main"] {
-  --workspace-thread-width: 48rem;
+  --workspace-thread-width: 50rem;
 }
 .app-window::after {
   content: "";
@@ -511,7 +511,7 @@ html:not(.dark) .css-dot {
 }
 [data-window-role="main"] .aui-thread-root {
   font-size: var(--chat-text-size, 15px);
-  line-height: 1.6;
+  line-height: 1.7;
 }
 [data-window-role="main"] [data-slot="aui_composer-shell"] {
   background: color-mix(in oklch, var(--card) 88%, transparent);
@@ -724,8 +724,8 @@ html:not(.dark) .css-dot {
 
 /* Children rise in one after another; anything past the eighth arrives with it. */
 .stagger > * {
-  animation: enter var(--duration-base) var(--ease-out) both;
-  animation-delay: calc(min(var(--stagger-index, 0), 8) * 18ms);
+  animation: enter var(--duration-slow) var(--ease-out) both;
+  animation-delay: calc(min(var(--stagger-index, 0), 8) * 45ms);
 }
 .stagger > :nth-child(2) {
   --stagger-index: 1;
@@ -769,7 +769,7 @@ html:not(.dark) .css-dot {
   border-color: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 .accent-option:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 .accent-option:focus-visible {
   box-shadow: var(--focus-ring);
@@ -839,7 +839,7 @@ html:not(.dark) .css-dot {
   color: var(--foreground);
 }
 .segmented-option:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 .segmented-option:focus-visible {
   box-shadow: var(--focus-ring);
@@ -886,7 +886,7 @@ html:not(.dark) .css-dot {
   border-radius: 1rem;
   background: var(--card);
 }
-/* The same soft aurora wash as the logo tile, drifting slowly behind the card's content. */
+/* A soft aurora wash, drifting slowly behind the card's content. */
 .prime-hero::before {
   content: "";
   position: absolute;
@@ -1151,7 +1151,7 @@ html:not(.dark) .css-dot {
   background: var(--secondary);
 }
 .market-source:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 .market-source:focus-visible {
   box-shadow: var(--focus-ring);
@@ -1275,20 +1275,14 @@ html:not(.dark) .css-dot {
   place-items: center;
   border: 1px solid var(--border);
   background-color: var(--card);
-  background-image:
-    radial-gradient(
-      circle at 25% 20%,
-      color-mix(in oklch, var(--aurora-1) 20%, transparent),
-      transparent 65%
-    ),
-    radial-gradient(
-      circle at 80% 85%,
-      color-mix(in oklch, var(--aurora-2) 22%, transparent),
-      transparent 65%
-    );
+  background-image: radial-gradient(
+    circle at 42% 12%,
+    color-mix(in oklch, var(--logo-2) 24%, transparent),
+    transparent 70%
+  );
 }
 .helios-logo {
-  --logo-halo: var(--aurora-2, #648eed);
+  --logo-halo: var(--logo-2, #2d8afc);
   position: relative;
   display: inline-block;
   flex-shrink: 0;
@@ -1720,7 +1714,7 @@ html:not(.dark) .css-dot {
 }
 .aui-composer-send:not(:disabled):active,
 .aui-composer-cancel:active {
-  transform: scale(0.98);
+  transform: scale(0.92);
 }
 
 /* ==== Tool activity (components/chat/ToolActivity.tsx) ============================
@@ -2107,16 +2101,22 @@ html:not(.dark) .css-dot {
 }
 
 /* ==== Arrival =====================================================================
-   Message entrances: subtle upward slide (translateY(8px) -> 0) and opacity fade (200ms–220ms)
-   with spring/ease-out damping, avoiding heavy stagger delays. Under reduced motion both simply appear. */
+   The one authored moment in the thread: a reply condenses out of the current, settling from a
+   soft blur and a short fall into sharp text, the way a glyph column resolves. Your own message
+   arrives the other way, rising from the composer. Under reduced motion both simply appear. */
 @keyframes condense {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    filter: blur(6px);
+    transform: translateY(-6px);
+  }
+  60% {
+    opacity: 1;
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    filter: none;
+    transform: none;
   }
 }
 @keyframes rise-in {
@@ -2126,14 +2126,14 @@ html:not(.dark) .css-dot {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 [data-slot="aui_assistant-message-root"].aui-arrive {
-  animation: condense var(--duration-base) var(--ease-out) both;
+  animation: condense var(--duration-slower) var(--ease-flow) both;
 }
 [data-slot="aui_user-message-root"].aui-arrive {
-  animation: rise-in var(--duration-base) var(--ease-out) both;
+  animation: rise-in var(--duration-slow) var(--ease-flow) both;
 }
 
 /* ==== Small touches ===============================================================

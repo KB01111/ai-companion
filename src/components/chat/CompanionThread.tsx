@@ -5,7 +5,6 @@ import { ContextPanel } from "@/features/conversations/ContextPanel";
 
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
-import { ThinkingAccordion } from "./ThinkingAccordion";
 import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
 import { AttachButton } from "./AttachButton";
@@ -39,7 +38,6 @@ const components: ThreadComponents = {
   ComposerExtra,
   ToolFallback: ToolCard,
   ToolGroup,
-  ReasoningGroup: ThinkingAccordion,
 };
 
 /** The full conversation view: assistant-ui's thread with this app's tool cards and composer extras. */
