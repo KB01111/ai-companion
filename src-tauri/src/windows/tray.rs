@@ -81,7 +81,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     builder.build(app)?;
     theme::remember_tray_variant(light);
     // The taskbar's right-click tasks are part of the same surface; fail-soft inside.
-    jumplist::install();
+    jumplist::install(&app.config().identifier);
     Ok(())
 }
 

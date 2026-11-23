@@ -118,7 +118,9 @@ function AssetCard({ asset }: { asset: AssetRef }) {
         <p className="text-xs text-muted-foreground">
           {asset.provenance === "explicit-primary-display-screenshot"
             ? "Explicit primary display capture"
-            : asset.provenance}
+            : asset.provenance === "explicit-display-screenshot"
+              ? "Explicit display capture"
+              : asset.provenance}
         </p>
       )}
       {!asset.conversationId.startsWith("temporary-") && (

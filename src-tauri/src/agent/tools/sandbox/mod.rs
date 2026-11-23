@@ -328,11 +328,24 @@ impl Drop for Scratch {
     }
 }
 
+/// Scratch folders younger than this may belong to a run that is still going, so the startup
+/// purge, which now runs after the UI is live, leaves them alone.
+const STALE_SCRATCH_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// Delete scratch folders left behind by an earlier run that was killed mid-command.
 pub fn purge_stale_scratch(root: &Path) {
+    purge_scratch_older_than(root, STALE_SCRATCH_AGE);
+}
+
+fn purge_scratch_older_than(root: &Path, min_age: std::time::Duration) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with("run-") {
+        if !entry.file_name().to_string_lossy().starts_with("run-") {
+            continue;
+        }
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        // Unknown age: keep it; the next launch retries.
+        if age.is_some_and(|age| age >= min_age) {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -832,9 +845,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("run-abc").join("deep")).unwrap();
         std::fs::write(dir.path().join("keep.txt"), "x").unwrap();
-        purge_stale_scratch(dir.path());
+        purge_scratch_older_than(dir.path(), std::time::Duration::ZERO);
         assert!(!dir.path().join("run-abc").exists());
         assert!(dir.path().join("keep.txt").exists());
+    }
+
+    #[test]
+    fn fresh_scratch_folders_of_a_possibly_live_run_survive_the_purge() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("run-live")).unwrap();
+        purge_stale_scratch(dir.path());
+        assert!(dir.path().join("run-live").exists());
     }
 
     #[test]

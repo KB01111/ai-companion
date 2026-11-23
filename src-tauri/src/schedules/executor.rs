@@ -80,6 +80,15 @@ pub async fn start(
   Ok(CapabilityResult::Connection{models:vec![]})}).await
  }).await
 }
+/// Wakes the executor loop early. The loop sleeps up to the ceiling, so a schedule created,
+/// resumed, edited or skipped meanwhile would otherwise fire up to 15 minutes late. `notify_one`
+/// stores a permit, so a wake that lands before the loop starts waiting is not lost.
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub fn wake() {
+    WAKE.notify_one();
+}
+
 pub fn spawn(db: Db, runtime: AgentRuntime, app: tauri::AppHandle) {
     // Idle integration sessions expire on their own fixed tick, independent of schedule timing:
     // the schedule wait can stretch to its ceiling without slowing expiry down.
@@ -98,13 +107,16 @@ pub fn spawn(db: Db, runtime: AgentRuntime, app: tauri::AppHandle) {
             let schedules = list(&db).unwrap_or_default();
             let anchored = crate::storage::now_ms();
             let wait = next_wait(anchored, &schedules);
-            tokio::time::sleep(wait).await;
+            let woken = tokio::select! {
+                _ = tokio::time::sleep(wait) => false,
+                _ = WAKE.notified() => true,
+            };
             let now = crate::storage::now_ms();
             // A wall clock that jumped past the requested wait (with the same 60 s grace the
             // fixed 15 s sleep used) means the clock skipped — sleep/resume or a manual change —
             // so missed work asks for one explicit catch-up instead of silently firing.
             let requested = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
-            let slept = now.saturating_sub(anchored).saturating_sub(requested) > 60_000;
+            let slept = !woken && now.saturating_sub(anchored).saturating_sub(requested) > 60_000;
             runtime.integrations().expire_idle().await;
             if let Ok(schedules) = list(&db) {
                 for mut s in schedules {

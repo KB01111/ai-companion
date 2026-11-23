@@ -325,9 +325,13 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
     })
 }
 
-/// The one gate every background toast shares: the notification setting, an in-front focused
-/// window and an exclusive-fullscreen or busy (Do Not Disturb) session all suppress it.
-pub fn notification_allowed(app: &AppHandle, settings: &crate::settings::AppSettings) -> bool {
+/// Pure gate decision. `respect_in_front` suppresses toasts while a window is visible and
+/// focused (background work); announcements the user asked for pass it.
+fn toast_allowed(notifications: bool, in_front: bool, busy: bool, respect_in_front: bool) -> bool {
+    notifications && !busy && !(respect_in_front && in_front)
+}
+
+fn toast_gate(app: &AppHandle, settings: &crate::settings::AppSettings, respect_in_front: bool) -> bool {
     if !settings.notifications {
         return false;
     }
@@ -335,16 +339,33 @@ pub fn notification_allowed(app: &AppHandle, settings: &crate::settings::AppSett
         app.get_webview_window(label)
             .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
     });
-    !in_front && !platform::windows::user_is_busy()
+    toast_allowed(settings.notifications, in_front, platform::windows::user_is_busy(), respect_in_front)
 }
 
-/// Show a background toast through the shared gate. Returns whether it was shown.
-pub fn gated_toast(app: &AppHandle, title: &str, body: &str) -> bool {
-    let allowed = app.try_state::<Arc<SettingsStore>>().is_some_and(|store| notification_allowed(app, &store.get()));
+/// The one gate every background toast shares: the notification setting, an in-front focused
+/// window and an exclusive-fullscreen or busy (Do Not Disturb) session all suppress it.
+pub fn notification_allowed(app: &AppHandle, settings: &crate::settings::AppSettings) -> bool {
+    toast_gate(app, settings, true)
+}
+
+fn show_toast(app: &AppHandle, title: &str, body: &str, respect_in_front: bool) -> bool {
+    let allowed =
+        app.try_state::<Arc<SettingsStore>>().is_some_and(|store| toast_gate(app, &store.get(), respect_in_front));
     if allowed {
         let _ = app.notification().builder().title(title).body(body).show();
     }
     allowed
+}
+
+/// Show a background toast through the shared gate. Returns whether it was shown.
+pub fn gated_toast(app: &AppHandle, title: &str, body: &str) -> bool {
+    show_toast(app, title, body, true)
+}
+
+/// Show a toast that announces something the user opted into while the app is in front, such as
+/// the startup update check. It still honours the notifications setting and Do Not Disturb.
+pub fn announce_toast(app: &AppHandle, title: &str, body: &str) -> bool {
+    show_toast(app, title, body, false)
 }
 
 /// Environment variable that moves everything the app stores (database, sandbox scratch space)
@@ -647,13 +668,21 @@ fn spawn_deferred_maintenance(db: Db, data_dir: std::path::PathBuf) {
         #[cfg(all(windows, feature = "prime-runtime"))]
         {
             let profile = data_dir.clone();
+            // Filesystem-only sweep: no reason to hold the database connection for it.
+            let scratch_profile = data_dir.clone();
+            match tokio::task::spawn_blocking(move || {
+                agent::prime::checkout_lifecycle::collect_scratch_at_startup(&scratch_profile)
+            })
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => tracing::warn!("startup prime scratch cleanup skipped: {error}"),
+                Err(_) => tracing::warn!("startup prime scratch cleanup stopped unexpectedly"),
+            }
             if let Err(error) = db
                 .call(move |c| {
                     agent::prime::checkout_lifecycle::collect_at_startup(c, &profile)
                         .map_err(|error| crate::error::AppError::Internal(format!("Coding cleanup failed: {error}")))?;
-                    agent::prime::checkout_lifecycle::collect_scratch_at_startup(&profile).map_err(|error| {
-                        crate::error::AppError::Internal(format!("Prime scratch cleanup failed: {error}"))
-                    })?;
                     agent::prime::checkpoint_lifecycle::collect_at_startup(c, &profile).map_err(|error| {
                         crate::error::AppError::Internal(format!("Prime checkpoint cleanup failed: {error}"))
                     })
@@ -664,8 +693,17 @@ fn spawn_deferred_maintenance(db: Db, data_dir: std::path::PathBuf) {
             }
         }
         let assets_profile = data_dir.clone();
-        if let Err(error) = db.call(move |c| storage::assets::cleanup(c, &assets_profile)).await {
-            tracing::warn!("startup asset cleanup skipped: {error}");
+        let listing_profile = assets_profile.clone();
+        match tokio::task::spawn_blocking(move || storage::assets::cleanup_candidates(&listing_profile)).await {
+            Ok(Ok(candidates)) => {
+                if let Err(error) =
+                    db.call(move |c| storage::assets::cleanup_candidates_on(c, &assets_profile, &candidates)).await
+                {
+                    tracing::warn!("startup asset cleanup skipped: {error}");
+                }
+            }
+            Ok(Err(error)) => tracing::warn!("startup asset cleanup skipped: {error}"),
+            Err(_) => tracing::warn!("startup asset cleanup stopped unexpectedly"),
         }
         let scratch_root = data_dir;
         if tokio::task::spawn_blocking(move || {
@@ -773,6 +811,10 @@ static PROCESS_START: OnceLock<std::time::Instant> = OnceLock::new();
 
 /// Report the launch-to-reveal total once, when the main window first becomes visible.
 pub fn startup_revealed() {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if REPORTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     if let Some(start) = PROCESS_START.get() {
         tracing::info!(elapsed_ms = start.elapsed().as_millis() as u64, "startup complete: main window revealed");
     }
@@ -879,6 +921,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_toast_gate_combines_setting_busy_state_and_in_front_suppression() {
+        // Background work: suppressed while the window is in front or the session is busy.
+        assert!(toast_allowed(true, false, false, true));
+        assert!(!toast_allowed(true, true, false, true), "an in-front window already shows the change");
+        assert!(!toast_allowed(true, false, true, true), "do-not-disturb suppresses background toasts");
+        assert!(!toast_allowed(false, false, false, true), "the notifications setting always wins");
+        // Opt-in announcements ignore only the in-front check.
+        assert!(toast_allowed(true, true, false, false));
+        assert!(!toast_allowed(true, true, true, false));
+        assert!(!toast_allowed(false, true, false, false));
+    }
 
     #[test]
     fn autostart_stays_quiet_and_cannot_erase_a_pending_activation() {

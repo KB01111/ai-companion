@@ -75,15 +75,16 @@ mod native {
         add_object: unsafe extern "system" fn(this: *mut core::ffi::c_void, task: *mut core::ffi::c_void) -> HRESULT,
     }
 
-    pub fn install() {
+    pub fn install(app_id: &str) {
         let Ok(exe) = std::env::current_exe() else {
             tracing::warn!("jump list skipped: the executable path is unavailable");
             return;
         };
         // Shell COM prefers its own apartment; the setup thread already belongs to
         // WebView2's. The work is small and every failure only costs the tasks list.
+        let app_id = app_id.to_owned();
         let spawned = std::thread::Builder::new().name("helios-jumplist".into()).spawn(move || {
-            if let Err(error) = install_tasks(&exe) {
+            if let Err(error) = install_tasks(&exe, &app_id) {
                 tracing::warn!("jump list not installed: {error}");
             }
         });
@@ -92,7 +93,7 @@ mod native {
         }
     }
 
-    fn install_tasks(exe: &std::path::Path) -> windows::core::Result<()> {
+    fn install_tasks(exe: &std::path::Path, app_id: &str) -> windows::core::Result<()> {
         unsafe {
             // SAFETY: this dedicated thread has no prior COM apartment to conflict with;
             // every COM pointer below is released before CoUninitialize.
@@ -109,6 +110,11 @@ mod native {
             // SAFETY: the destination-list object is created in this apartment and released by its wrapper.
             let list: ICustomDestinationList = CoCreateInstance(&DestinationList, None, CLSCTX_INPROC_SERVER)?;
             // The removed-destinations array is not inspected; dropping it releases it.
+            // The installer stamps the Start-menu and desktop shortcuts with the bundle identifier
+            // as their AppUserModelID; the list must carry the same one or the taskbar attaches
+            // the tasks to a different, anonymous group.
+            let app_id = wide(app_id);
+            list.SetAppID(PCWSTR(app_id.as_ptr()))?;
             let mut slots = 0u32;
             let _removed: IUnknown = list.BeginList(&mut slots)?;
 
@@ -193,4 +199,4 @@ mod native {
 #[cfg(windows)]
 pub use native::install;
 #[cfg(not(windows))]
-pub fn install() {}
+pub fn install(app_id: &str) {}

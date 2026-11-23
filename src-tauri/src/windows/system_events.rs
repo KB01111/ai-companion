@@ -39,8 +39,14 @@ mod native {
         }
     }
 
-    /// One cleanup per session end: the query already started it, so a later WM_ENDSESSION only
-    /// matters when our query never ran.
+    /// Only a confirmed session end (`WM_ENDSESSION(TRUE)`) triggers cleanup. The query is just a
+    /// question: another app can veto it, and then `WM_ENDSESSION(FALSE)` follows, so cancelling
+    /// runs on the query would tear the app down for a shutdown that never happens.
+    fn should_dispatch_cleanup(end: SessionEnd) -> bool {
+        matches!(end, SessionEnd::Ending(true))
+    }
+
+    /// One cleanup per session end.
     static EXIT_DISPATCHED: AtomicBool = AtomicBool::new(false);
 
     unsafe extern "system" fn on_message(
@@ -74,8 +80,7 @@ mod native {
             });
         } else if let Some(end) = session_end(message, wparam.0) {
             let query = matches!(end, SessionEnd::Query);
-            // WM_ENDSESSION(FALSE) is a cancelled shutdown, not an order to clean up.
-            if (query || matches!(end, SessionEnd::Ending(true))) && !EXIT_DISPATCHED.swap(true, Ordering::SeqCst) {
+            if should_dispatch_cleanup(end) && !EXIT_DISPATCHED.swap(true, Ordering::SeqCst) {
                 // SAFETY: reference data stays alive until WM_NCDESTROY on this same window thread.
                 let app = unsafe { &*(data as *const AppHandle) }.clone();
                 // Same enqueue shape as the geometry dispatch: the message pump never waits
@@ -119,6 +124,12 @@ mod native {
             assert!(geometry_notification(WM_POWERBROADCAST, PBT_APMRESUMESUSPEND as usize));
             assert!(!geometry_notification(WM_POWERBROADCAST, 4)); // suspend does not reveal the panel
             assert!(!geometry_notification(0, 0));
+        }
+        #[test]
+        fn only_a_confirmed_session_end_dispatches_cleanup() {
+            assert!(!should_dispatch_cleanup(SessionEnd::Query), "a query can still be vetoed");
+            assert!(!should_dispatch_cleanup(SessionEnd::Ending(false)), "a cancelled shutdown is not an order");
+            assert!(should_dispatch_cleanup(SessionEnd::Ending(true)));
         }
         #[test]
         fn session_end_messages_are_classified_with_their_wparam() {

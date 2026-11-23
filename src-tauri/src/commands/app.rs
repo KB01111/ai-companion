@@ -72,7 +72,9 @@ fn maybe_check_for_updates(app: &AppHandle) {
         match updates::check(&app, false).await {
             Ok(status) if status.available => {
                 let version = status.version.clone().unwrap_or_default();
-                let _ = crate::gated_toast(
+                // The check runs after the window is up and focused, which the background gate
+                // suppresses; the announcement still honours the notifications setting and DND.
+                let _ = crate::announce_toast(
                     &app,
                     "Helios AI update available",
                     &format!("Version {version} is available. Open Settings to review and install it."),
@@ -146,6 +148,20 @@ fn snap_rect(zone: SnapZone, area: WorkArea) -> (i32, i32, i32, i32) {
             (area.left + half_width, area.top + half_height, width - half_width, height - half_height)
         }
     }
+}
+
+/// Grow a snapped rectangle to the window's minimum size and slide it back inside the work area,
+/// so quadrants on small screens neither get clamped by the window chrome past the work-area edge
+/// nor leave the screen. The minimum yields to the work area when the area itself is smaller.
+fn clamp_snap_rect(rect: (i32, i32, i32, i32), area: WorkArea, min: (i32, i32)) -> (i32, i32, i32, i32) {
+    let (x, y, width, height) = rect;
+    let area_width = (area.right - area.left).max(1);
+    let area_height = (area.bottom - area.top).max(1);
+    let width = width.max(min.0).min(area_width);
+    let height = height.max(min.1).min(area_height);
+    let x = x.min(area.right - width).max(area.left);
+    let y = y.min(area.bottom - height).max(area.top);
+    (x, y, width, height)
 }
 
 /// Pure mapping from a control action to its zone; every snap action has one.
@@ -228,10 +244,11 @@ fn snap_main(w: &WebviewWindow, zone: SnapZone) -> CmdResult<()> {
     if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
         return Err(internal("Could not read the monitor's work area.").into());
     }
-    let (x, y, width, height) = snap_rect(
-        zone,
-        WorkArea { left: info.rcWork.left, top: info.rcWork.top, right: info.rcWork.right, bottom: info.rcWork.bottom },
-    );
+    let area =
+        WorkArea { left: info.rcWork.left, top: info.rcWork.top, right: info.rcWork.right, bottom: info.rcWork.bottom };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let min = ((companion::MAIN_MIN.0 * scale).ceil() as i32, (companion::MAIN_MIN.1 * scale).ceil() as i32);
+    let (x, y, width, height) = clamp_snap_rect(snap_rect(zone, area), area, min);
     // SAFETY: the live handle and plain coordinates are valid for the call; the flags keep the
     // z-order and focus untouched so snapping never raises the window above its peers.
     if unsafe { SetWindowPos(hwnd, None, x, y, width, height, SWP_NOZORDER | SWP_NOACTIVATE) }.is_err() {

@@ -122,6 +122,16 @@ async fn import_owned(
     }
 }
 
+/// The label records what was actually captured: the primary display by default, or the display
+/// the user picked.
+fn screenshot_provenance(monitor: Option<usize>) -> &'static str {
+    if monitor.is_some() {
+        "explicit-display-screenshot"
+    } else {
+        "explicit-primary-display-screenshot"
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn capture_screenshot(
@@ -137,8 +147,9 @@ pub async fn capture_screenshot(
             crate::storage::conversations::get(c, &conversation_id)?;
             let png = crate::screenshot::capture_monitor(monitor)?;
             let mut asset = assets::import(c, &dir, &conversation_id, "Screenshot.png", png.as_slice())?;
-            c.execute("UPDATE assets SET provenance='explicit-primary-display-screenshot' WHERE id=?1", [&asset.id])?;
-            asset.provenance = "explicit-primary-display-screenshot".into();
+            let provenance = screenshot_provenance(monitor);
+            c.execute("UPDATE assets SET provenance=?2 WHERE id=?1", rusqlite::params![asset.id, provenance])?;
+            asset.provenance = provenance.into();
             Ok(asset)
         })
         .await?)
@@ -256,4 +267,15 @@ pub async fn export_asset(
     db.call(move |c| crate::storage::recovery::atomic_write(&path, &assets::read(c, &dir, &conversation_id, &id)?))
         .await?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screenshot_provenance_names_the_display_that_was_captured() {
+        assert_eq!(screenshot_provenance(None), "explicit-primary-display-screenshot");
+        assert_eq!(screenshot_provenance(Some(1)), "explicit-display-screenshot");
+    }
 }
