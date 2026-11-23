@@ -1,3 +1,5 @@
+<img src="docs/brand/helios-logo.svg" alt="" width="72" height="72">
+
 # Helios AI
 
 A local desktop AI workspace and separate **Alt+Space** companion for Windows 11. Both windows have independent chats and drafts, shared history and settings, and the existing aurora artwork with accessible dark blue controls.

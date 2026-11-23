@@ -49,26 +49,28 @@ const channelDistance = (a: string, b: string) =>
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-it("keeps the brand hex values in step with the aurora tokens", () => {
+it("keeps the brand hex values in step with the Midnight logo tokens", () => {
   const tokens = readFileSync("src/styles/tokens.css", "utf8");
-  const aurora = (n: number) => {
-    const match = new RegExp(
-      `--aurora-${n}:\\s*oklch\\(([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)\\)`,
-    ).exec(tokens);
-    if (!match) throw new Error(`--aurora-${n} is not an oklch() token`);
+  // The brand is the dark Midnight mark; the light theme and the other presets only recolour it.
+  const midnight = /:root\.dark\[data-accent="midnight"\] \{[^}]*\}/.exec(tokens)?.[0] ?? "";
+  const logo = (n: number) => {
+    const match = new RegExp(`--logo-${n}:\\s*oklch\\(([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)\\)`).exec(
+      midnight,
+    );
+    if (!match) throw new Error(`--logo-${n} is not an oklch() token in dark Midnight`);
     return oklchToHex(Number(match[1]), Number(match[2]), Number(match[3]));
   };
   for (const [name, token] of [
-    ["teal", aurora(1)],
-    ["indigo", aurora(2)],
-    ["orchid", aurora(3)],
+    ["ice", logo(1)],
+    ["blue", logo(2)],
+    ["deep", logo(3)],
   ] as const) {
     expect(
       channelDistance(BRAND[name], token),
       `${name} drifted from its token`,
     ).toBeLessThanOrEqual(1);
   }
-  expect(GRADIENT.stops.map(([, hex]) => hex)).toEqual([BRAND.teal, BRAND.indigo, BRAND.orchid]);
+  expect(GRADIENT.stops.map(([, hex]) => hex)).toEqual([BRAND.ice, BRAND.blue, BRAND.deep]);
 });
 
 it("keeps the small variant legible at 16px: a heavy ring, a big core, no fine detail", () => {
@@ -116,13 +118,13 @@ it("builds arcs that start and end on their radius, and a round spark", () => {
 });
 
 it("samples the gradient between its stops", () => {
-  expect(gradientAt(GRADIENT.x1, GRADIENT.y1)).toEqual(hexToRgb(BRAND.teal));
-  expect(gradientAt(GRADIENT.x2, GRADIENT.y2)).toEqual(hexToRgb(BRAND.orchid));
+  expect(gradientAt(GRADIENT.x1, GRADIENT.y1)).toEqual(hexToRgb(BRAND.ice));
+  expect(gradientAt(GRADIENT.x2, GRADIENT.y2)).toEqual(hexToRgb(BRAND.deep));
 });
 
 it("generates a standalone SVG from the same geometry (the favicon)", () => {
   const svg = markSvg("small", { tile: true });
-  expect(svg).toContain(BRAND.teal);
+  expect(svg).toContain(BRAND.ice);
   expect(svg).toContain(arcPath(MARK.small.arcs[0]!));
   expect(svg).toContain("<rect");
   expect(markSvg("full")).toContain(arcPath(MARK.full.arcs[0]!));

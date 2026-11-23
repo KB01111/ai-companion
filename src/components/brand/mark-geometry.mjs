@@ -11,31 +11,33 @@ export const GRID = 64;
 export const CENTER = GRID / 2;
 
 /**
- * Brand colours as sRGB hex. The three aurora colours are the dark-theme `--aurora-1/2/3` tokens in
- * src/styles/tokens.css converted from OKLCH (a unit test keeps them in step). The rest only exist
- * for the raster tile and the state tints.
+ * Brand colours as sRGB hex: Midnight blue. The three ink colours are the Midnight `--logo-1/2/3`
+ * tokens in src/styles/tokens.css converted from OKLCH (a unit test keeps them in step); the tile
+ * is the Midnight night surface. The rest only exist for the state tints.
  */
 export const BRAND = {
-  teal: "#16bbbc",
-  indigo: "#648eed",
-  orchid: "#c282d0",
-  hot: "#f3fbff", // the sun's white-hot centre
-  tileTop: "#1b1d25",
-  tileBottom: "#0c0d11",
+  ice: "#bee5fa", // oklch(0.9 0.05 232)
+  blue: "#2d8afc", // oklch(0.64 0.19 256)
+  deep: "#284ecc", // oklch(0.48 0.2 266)
+  tileTop: "#0d1a32", // oklch(0.22 0.05 262)
+  tileBottom: "#030714", // oklch(0.13 0.032 262)
   warning: "#edb345",
   danger: "#f66c6d",
 };
 
-/** Teal to indigo to orchid along the diagonal, interpolated in sRGB like SVG does. */
+/**
+ * Ice to blue to deep blue, lit from just left of the top, interpolated in sRGB like SVG does.
+ * The spark in the upper right sits in the light end, so the companion is the brightest point.
+ */
 export const GRADIENT = {
-  x1: 10,
-  y1: 8,
-  x2: 54,
-  y2: 56,
+  x1: 24,
+  y1: 6,
+  x2: 40,
+  y2: 58,
   stops: [
-    [0, BRAND.teal],
-    [0.52, BRAND.indigo],
-    [1, BRAND.orchid],
+    [0, BRAND.ice],
+    [0.5, BRAND.blue],
+    [1, BRAND.deep],
   ],
 };
 
@@ -51,14 +53,14 @@ export const GRADIENT = {
 export const MARK = {
   full: {
     extent: 27.2,
-    core: { r: 10, hot: 0.4 },
+    core: { r: 9 },
     // The gap is 68 degrees wide and centred on the spark, at the upper right.
     arcs: [{ id: "arc-outer", r: 23, width: 5.6, from: 350, to: 642 }],
     spark: { r: 4.2, orbit: 23, angle: 316 },
   },
   small: {
     extent: 24.8,
-    core: { r: 9.6, hot: 0 },
+    core: { r: 9.6 },
     arcs: [{ id: "arc-outer", r: 21.6, width: 6.4, from: 350, to: 642 }],
     spark: null,
   },
@@ -141,15 +143,13 @@ export function markSvg(variant = "full", { tile = false, size = 64 } = {}) {
     ),
     m.spark ? `<path d="${sparkPath(m.spark)}" fill="url(#g)"/>` : "",
     `<circle cx="${CENTER}" cy="${CENTER}" r="${m.core.r}" fill="url(#g)"/>`,
-    m.core.hot ? `<circle cx="${CENTER}" cy="${CENTER}" r="${m.core.r}" fill="url(#h)"/>` : "",
   ].join("");
   const defs =
     `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${g.x1}" y1="${g.y1}" x2="${g.x2}" y2="${g.y2}">${stops}</linearGradient>` +
-    (m.core.hot
-      ? `<radialGradient id="h"><stop offset="0" stop-color="${BRAND.hot}" stop-opacity="${m.core.hot}"/><stop offset="1" stop-color="${BRAND.hot}" stop-opacity="0"/></radialGradient>`
-      : "") +
     (tile
-      ? `<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${BRAND.tileTop}"/><stop offset="1" stop-color="${BRAND.tileBottom}"/></linearGradient>`
+      ? `<linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${BRAND.tileTop}"/><stop offset="1" stop-color="${BRAND.tileBottom}"/></linearGradient>` +
+        // The raster tile's soft blue glow behind the mark's light end (icon-render.mjs).
+        `<radialGradient id="l" cx="0.4" cy="0.1" r="0.62"><stop offset="0" stop-color="${BRAND.blue}" stop-opacity="0.16"/><stop offset="0.35" stop-color="${BRAND.blue}" stop-opacity="0.1"/><stop offset="1" stop-color="${BRAND.blue}" stop-opacity="0"/></radialGradient>`
       : "");
   if (!tile) {
     // Scale about the centre so the extent fills the canvas as the unplated raster icons do.
@@ -163,6 +163,7 @@ export function markSvg(variant = "full", { tile = false, size = 64 } = {}) {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GRID} ${GRID}" width="${size}" height="${size}"><defs>${defs}</defs>` +
     `<rect x="${round(margin)}" y="${round(margin)}" width="${round(side)}" height="${round(side)}" rx="${round(side * TILE.radius)}" fill="url(#t)"/>` +
+    `<rect x="${round(margin)}" y="${round(margin)}" width="${round(side)}" height="${round(side)}" rx="${round(side * TILE.radius)}" fill="url(#l)"/>` +
     `<g transform="translate(${CENTER} ${CENTER}) scale(${round(k)}) translate(${-CENTER} ${-CENTER})">${body}</g></svg>`
   );
 }

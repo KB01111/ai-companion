@@ -1,7 +1,7 @@
 // Generates the app's raster icons and favicon from the shared mark geometry
 // (src/components/brand/mark-geometry.mjs), with no dependencies. `pnpm icons` runs three steps:
 //
-//   node scripts/make-icon.mjs            1024px master, tray icon, MSIX assets, favicon
+//   node scripts/make-icon.mjs            1024px master, tray icon, MSIX assets, favicon, brand SVGs
 //   tauri icon src-tauri/app-icon.png     the full icon set from the master
 //   node scripts/make-icon.mjs --finish   hand-built icon.ico and the small-size PNGs
 //
@@ -52,4 +52,7 @@ if (process.argv.includes("--finish")) {
     write(`src-tauri/copilot-key/assets/${name}`, renderPng({ size, variant, plated: false }));
   }
   write("public/favicon.svg", `${markSvg("small")}\n`);
+  // Vector brand files for docs and anywhere outside the app: the app icon and the bare mark.
+  write("docs/brand/helios-logo.svg", `${markSvg("full", { tile: true, size: 512 })}\n`);
+  write("docs/brand/helios-mark.svg", `${markSvg("full", { size: 512 })}\n`);
 }

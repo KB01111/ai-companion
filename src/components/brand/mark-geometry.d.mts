@@ -16,7 +16,7 @@ export interface MarkSpark {
 
 export interface MarkShape {
   extent: number;
-  core: { r: number; hot: number };
+  core: { r: number };
   arcs: MarkArc[];
   spark: MarkSpark | null;
 }
@@ -30,10 +30,9 @@ export const GRID: number;
 export const CENTER: number;
 
 export const BRAND: {
-  teal: string;
-  indigo: string;
-  orchid: string;
-  hot: string;
+  ice: string;
+  blue: string;
+  deep: string;
   tileTop: string;
   tileBottom: string;
   warning: string;

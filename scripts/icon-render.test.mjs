@@ -21,9 +21,9 @@ test("the core is drawn in the shared brand gradient on every variant", () => {
     const rgba = renderIcon({ size, variant, plated: false });
     const [r, g, b, a] = pixel(rgba, size, size / 2, size / 2);
     assert.equal(a, 255);
-    // The core sits mid-gradient, blue-violet: well clear of teal and of the dark tile.
-    assert.ok(r > hexToRgb(BRAND.teal)[0], `${variant} red ${r}`);
-    assert.ok(b > g, `${variant} core is blue-violet, not teal (${r},${g},${b})`);
+    // The core sits mid-gradient: Midnight blue, well clear of the ice end and of the navy tile.
+    assert.ok(b > g && g > r, `${variant} core is blue (${r},${g},${b})`);
+    assert.ok(r < hexToRgb(BRAND.ice)[0] - 60, `${variant} core is not ice (${r},${g},${b})`);
   }
 });
 
