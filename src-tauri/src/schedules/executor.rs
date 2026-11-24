@@ -479,7 +479,7 @@ mod tests {
                 token: tokio_util::sync::CancellationToken::new(),
                 completed: false,
             };
-            async move { async move { settle.complete() }.await }
+            async move { settle.complete() }
         };
         let finishing = job(ids[0].clone());
         assert_eq!(states(&db), vec!["running", "running"], "the closure returning must not settle the entry");
