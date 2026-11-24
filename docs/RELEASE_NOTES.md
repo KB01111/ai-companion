@@ -1,5 +1,7 @@
 # Helios AI — unreleased integration update
 
+- New **Settings → Agent → Engine**: run new chats on **Prime** (default) or on your own **Pi** agent (`pi --mode rpc`). Pi is opt-in and read-only by default; its tools run as you, outside Helios approvals and the sandbox. Pi accepts text only, and voice and scheduled work stay on Prime. See [architecture](architecture.md#engines-prime-and-the-users-own-pi).
+- **Interface blocks** ([OpenUI](https://github.com/thesysdev/openui)): the model can answer with tables, figures, bar charts, callouts and clickable choices, rendered from a fixed component library that cannot run code. Taught only to models with a known context window of at least 32k; toggle in Settings → Agent.
 - New **Settings → Knowledge**: choose an embedding model, add files or notes to a local vector index, and let Prime search them in Personal chats. Off until switched on. See [knowledge base](knowledge-base.md).
 - Signed identity-enabled installers register Helios AI in Windows' Copilot-key picker. Windows retains control of the user's selected app.
 - Normal builds enable in-app checks and confirmed installation of signature-verified updates from Settings → About. Release files must be published separately before downloads are available.

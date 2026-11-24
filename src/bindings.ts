@@ -82,6 +82,11 @@ export const commands = {
 	setNavigationReady: (ready: boolean) => __TAURI_INVOKE<void>("set_navigation_ready", { ready }),
 	getAppInfo: () => typedError<AppInfo, CommandError>(__TAURI_INVOKE("get_app_info")),
 	getSettings: () => __TAURI_INVOKE<AppSettings>("get_settings"),
+	/**
+	 *  Whether the user's own Pi agent is installed, and which model it would use. Reads only Pi's
+	 *  launcher location and its default model name, never its credentials.
+	 */
+	getPiStatus: () => __TAURI_INVOKE<PiStatus>("get_pi_status"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
 	getSandboxStatus: () => __TAURI_INVOKE<SandboxStatus>("get_sandbox_status"),
 	updateSettings: (patch: SettingsPatch) => typedError<AppSettings, CommandError>(__TAURI_INVOKE("update_settings", { patch })),
@@ -228,6 +233,9 @@ export type ActiveRunSnapshot = {
 	terminal: AgentEventPayload | null,
 };
 
+/**  Which agent engine runs a chat. Prime is the contained default; Pi is the user's own agent. */
+export type AgentEngine = "prime" | "pi";
+
 export type AgentEvent = {
 	v: number,
 	/**  Monotonic per run, starting at 0. */
@@ -349,6 +357,12 @@ export type AppSettings = {
 	desktopDriver?: DesktopDriverChoice,
 	/**  Whether the assistant may use agent-browser in its own isolated browser. */
 	browserDriver?: boolean,
+	/**  The engine that runs new chats. */
+	agentEngine?: AgentEngine,
+	/**  What Pi may do when it is the engine. */
+	piToolAccess?: PiToolAccess,
+	/**  Whether the model is taught to answer with interactive interface blocks. */
+	generativeUi?: boolean,
 	/**  Whether Personal chats may search the knowledge base. Off until the user opts in. */
 	knowledgeBaseEnabled?: boolean,
 	/**  Passages one knowledge search returns to the model. */
@@ -889,6 +903,26 @@ export type PermissionLevel =
 /**  Changes state; always requires explicit approval. */
 "write";
 
+export type PiStatus = {
+	found: boolean,
+	/**  Where the launcher is (a path on the user's own disk, shown so they can verify it). */
+	command: string | null,
+	agentDir: string | null,
+	/**  The model Pi uses by default, from its own settings. */
+	defaultModel: string | null,
+	detail: string,
+};
+
+/**
+ *  What Pi's own tools may do. Pi runs with the user's authority outside Helios's sandbox and
+ *  approval gate, so the default only lets it read.
+ */
+export type PiToolAccess = 
+/**  Read, search and list files only; the user's Pi extensions are not loaded. */
+"readOnly" | 
+/**  Pi's full personal configuration: its default tools (including edit, write and shell) and extensions. */
+"full";
+
 export type PluginAction = { type: "install"; request: InstallRequest } | { type: "setEnabled"; id: string; enabled: boolean } | { type: "uninstall"; id: string };
 
 export type PluginConnectorView = {
@@ -1098,6 +1132,9 @@ export type SettingsPatch = {
 	disabledTools?: string[] | null,
 	desktopDriver?: DesktopDriverChoice | null,
 	browserDriver?: boolean | null,
+	agentEngine?: AgentEngine | null,
+	piToolAccess?: PiToolAccess | null,
+	generativeUi?: boolean | null,
 	knowledgeBaseEnabled?: boolean | null,
 	knowledgeBaseResults?: number | null,
 	lastConversationId?: string | null,

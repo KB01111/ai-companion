@@ -27,6 +27,8 @@ pub mod observation;
 #[cfg(all(test, windows))]
 mod pdf_tests;
 #[cfg(all(windows, feature = "prime-runtime"))]
+mod pi_rpc;
+#[cfg(all(windows, feature = "prime-runtime"))]
 mod prime;
 mod profiles;
 pub mod reasoning;
@@ -125,6 +127,30 @@ pub struct RuntimeConfig {
     pub disabled_tools: Vec<String>,
     /// Computer-use drivers the user selected (each is offered only once installed).
     pub drivers: crate::automation::drivers::tool::Selection,
+}
+
+#[cfg(test)]
+mod generative_ui_tests {
+    use super::*;
+
+    #[test]
+    fn interface_block_instructions_need_the_setting_and_a_large_known_window() {
+        assert!(offers_generative_ui(true, false, 65_536));
+        assert!(offers_generative_ui(true, false, GENERATIVE_UI_MIN_WINDOW));
+        assert!(!offers_generative_ui(true, false, GENERATIVE_UI_MIN_WINDOW - 1));
+        // An unknown window is budgeted as 4096, so it never gets them.
+        assert!(!offers_generative_ui(true, false, context_budget::capacity(None, None).0));
+        assert!(!offers_generative_ui(false, false, 1_000_000));
+        // Pi's own model and window are not visible here.
+        assert!(offers_generative_ui(true, true, 4096));
+        assert!(!offers_generative_ui(false, true, 4096));
+    }
+
+    #[test]
+    fn the_embedded_instructions_name_the_fence_the_webview_renders() {
+        assert!(GENERATIVE_UI_PROMPT.contains("```openui-lang"));
+        assert!(GENERATIVE_UI_PROMPT.contains("Stack("));
+    }
 }
 
 #[cfg(test)]
@@ -587,6 +613,19 @@ pub struct StartRunRequest {
 }
 
 type FrontendKey = (String, String);
+
+/// Instructions that teach the model the interface blocks of the app. Generated from the component
+/// library by `pnpm genui:prompt`; app-authored, so it is trusted prompt text (unlike app context).
+const GENERATIVE_UI_PROMPT: &str = include_str!("../generative_ui_prompt.md");
+
+/// The instructions cost over a thousand tokens on every run, so a model whose context window is
+/// unknown (the budget then assumes 4096) or small does not get them. Pi supplies its own model
+/// and window, which this app cannot see, so it always does.
+const GENERATIVE_UI_MIN_WINDOW: u64 = 32_768;
+
+fn offers_generative_ui(enabled: bool, pi_engine: bool, window: u64) -> bool {
+    enabled && (pi_engine || window >= GENERATIVE_UI_MIN_WINDOW)
+}
 
 struct ActiveRun {
     conversation_id: String,
@@ -1488,6 +1527,15 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
+        // The user's own Pi agent, when chosen as the engine. Resolved here, under the lifecycle lock,
+        // because it reads settings. Voice sessions and other parent-owned runs always stay on Prime:
+        // they run unattended and need its contained authority.
+        #[cfg(all(windows, feature = "prime-runtime"))]
+        if parent.is_none() && matches!(&driver, RunDriver::InstalledPrime) {
+            if let Some(config) = self.pi_run_config()? {
+                driver = RunDriver::PiRpc(Box::new(config));
+            }
+        }
         #[cfg(all(windows, feature = "prime-runtime"))]
         let coding_workspace_lease = if matches!(&driver, RunDriver::InstalledPrime) {
             let (config, checkout) = self.installed_prime_turn(&req, parent).await?;
@@ -1504,6 +1552,14 @@ impl AgentRuntime {
         #[cfg(all(windows, feature = "prime-runtime"))]
         if matches!(&driver, RunDriver::Prime(_)) {
             native.push(pa_types::ai::PYTHON_TOOL_NAME);
+        }
+        #[cfg(all(windows, feature = "prime-runtime"))]
+        let pi_engine = matches!(&driver, RunDriver::PiRpc(_));
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
+        let pi_engine = false;
+        if pi_engine {
+            // Pi brings its own tools; the app interface tools are not offered to it.
+            req.frontend_tools.clear();
         }
         frontend::validate_tools(&req.frontend_tools, &native)?;
         frontend::validate_context(&req.context)?;
@@ -1529,22 +1585,38 @@ impl AgentRuntime {
             .await?;
 
         req.frontend_tools.retain(|t| assembly.tools.as_ref().is_none_or(|names| names.contains(&t.name)));
-        let provider_id = conversation.provider.as_deref().and_then(ProviderId::parse).ok_or_else(|| {
-            AppError::NotConfigured("Choose a provider and model for this conversation first.".into())
-        })?;
-        let model_name = conversation
-            .model
-            .clone()
-            .filter(|m| !m.trim().is_empty())
-            .ok_or_else(|| AppError::NotConfigured("Choose a model for this conversation first.".into()))?;
-        let api_key = inner
-            .secrets
-            .get(&provider_account(provider_id.as_str()))?
-            .filter(|k| !k.trim().is_empty())
-            .ok_or_else(|| AppError::from(ProviderError::not_configured(provider_id)))?;
-        let model =
-            ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
-                .completion_model(&model_name);
+        // Pi talks to its own model with its own sign-in: the provider choice and keys of this app
+        // are not used. The handle below is inert (it never makes a request) and only fills the field.
+        #[cfg(all(windows, feature = "prime-runtime"))]
+        let pi_model = match &driver {
+            RunDriver::PiRpc(config) => Some(config.model_label.clone()),
+            _ => None,
+        };
+        #[cfg(not(all(windows, feature = "prime-runtime")))]
+        let pi_model: Option<String> = None;
+        let (provider_id, model_name, model) = if let Some(label) = pi_model {
+            let model = ProviderHandle::new(ProviderId::OpenAi, "pi-engine-unused", None)?.completion_model(&label);
+            (ProviderId::OpenAi, label, model)
+        } else {
+            let provider_id = conversation.provider.as_deref().and_then(ProviderId::parse).ok_or_else(|| {
+                AppError::NotConfigured("Choose a provider and model for this conversation first.".into())
+            })?;
+            let model_name = conversation
+                .model
+                .clone()
+                .filter(|m| !m.trim().is_empty())
+                .ok_or_else(|| AppError::NotConfigured("Choose a model for this conversation first.".into()))?;
+            let api_key = inner
+                .secrets
+                .get(&provider_account(provider_id.as_str()))?
+                .filter(|k| !k.trim().is_empty())
+                .ok_or_else(|| AppError::from(ProviderError::not_configured(provider_id)))?;
+            let model =
+                ProviderHandle::new(provider_id, &api_key, endpoints.get(provider_id.as_str()).map(String::as_str))?
+                    .completion_model(&model_name);
+            (provider_id, model_name, model)
+        };
+        let provider_label = if pi_engine { "pi".to_string() } else { provider_id.as_str().to_string() };
         #[cfg(all(windows, feature = "prime-runtime"))]
         let prime_provider_route = super::tools::hash_params(&serde_json::json!({
             "provider": provider_id.as_str(),
@@ -1613,7 +1685,7 @@ impl AgentRuntime {
             let (user_id, parent_id, assistant_id) =
                 (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
             let (user_input, provider_name, model_label) =
-                (req.user_message.clone(), provider_id.as_str().to_string(), model_name.clone());
+                (req.user_message.clone(), provider_label.clone(), model_name.clone());
             let profile = store.profile_path()?;
             let used_memories = assembly.memory_ids.clone();
             let memory_provenance = assembly.used_memories.clone();
@@ -1685,7 +1757,8 @@ impl AgentRuntime {
         let workspace_display = workspace.as_ref().map(|w| w.root().to_string_lossy().into_owned());
         let advertise_file_tools = !inner.tools.all().is_empty();
         #[cfg(all(windows, feature = "prime-runtime"))]
-        let advertise_file_tools = advertise_file_tools && !matches!(&driver, RunDriver::Prime(_));
+        let advertise_file_tools =
+            advertise_file_tools && !matches!(&driver, RunDriver::Prime(_) | RunDriver::PiRpc(_));
         let mut system_tokens = context_budget::system_tokens(
             Some(assembly.instructions.as_str()),
             workspace_display.as_deref(),
@@ -1696,9 +1769,16 @@ impl AgentRuntime {
             workspace_display.as_deref(),
             advertise_file_tools,
         );
+        let (window, _) = context_budget::capacity(conversation.model_settings.context_window, cached_capacity);
+        let generative_ui = offers_generative_ui(
+            inner.db.with(|c| crate::settings::load(c)).map(|settings| settings.generative_ui).unwrap_or(true),
+            pi_engine,
+            window,
+        );
         let app_sections = [
             frontend::context_prompt(&req.context),
             frontend::tools_prompt(&req.frontend_tools),
+            generative_ui.then(|| GENERATIVE_UI_PROMPT.trim().to_string()),
             // Installed plugin skills: labelled, untrusted reference text (never the verified Prime assets).
             // Read from the profile database: temporary chats copy configuration only, not plugin rows.
             crate::plugins::skills_prompt(&inner.db),
@@ -1745,7 +1825,7 @@ impl AgentRuntime {
             conversation_id: conversation.id.clone(),
             assistant_id: req.assistant_message_id,
             user_id: req.user_message.id,
-            provider: provider_id.as_str().to_string(),
+            provider: provider_label,
             model_name: model_name.clone(),
             workspace,
             workspace_access,
@@ -1809,6 +1889,11 @@ impl AgentRuntime {
             #[cfg(all(windows, feature = "prime-runtime"))]
             RunDriver::Prime(config) => {
                 tokio::spawn(task.execute_prime(*config));
+            }
+            #[cfg(all(windows, feature = "prime-runtime"))]
+            RunDriver::PiRpc(mut config) => {
+                config.profile_id = _profile_policy.id.as_str().into();
+                tokio::spawn(task.execute_pi_rpc(*config));
             }
         }
         Ok(())
@@ -2173,6 +2258,9 @@ enum RunDriver {
     Prime(Box<prime::PrimePreviewConfig>),
     #[cfg(all(windows, feature = "prime-runtime"))]
     InstalledPrime,
+    /// The user's own Pi agent over its RPC protocol.
+    #[cfg(all(windows, feature = "prime-runtime"))]
+    PiRpc(Box<pi_rpc::PiRunConfig>),
 }
 
 #[cfg(test)]

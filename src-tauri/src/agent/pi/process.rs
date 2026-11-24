@@ -1,0 +1,266 @@
+//! Running `pi --mode rpc` as a child process: spawn, framed reading, writing and teardown.
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+};
+
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use serde_json::Value;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{ChildStdin, ChildStdout},
+    sync::mpsc,
+};
+
+use super::protocol::MAX_LINE_BYTES;
+use crate::{
+    error::{AppError, AppResult},
+    security::redact::redact,
+};
+
+/// How much of Pi's stderr is kept to explain a failure.
+const STDERR_KEEP: usize = 4096;
+
+/// What the reader task saw on Pi's stdout.
+#[derive(Debug)]
+pub enum PiLine {
+    Record(Value),
+    /// A record longer than [`MAX_LINE_BYTES`], or one that was not JSON, was dropped.
+    Skipped,
+    /// Stdout closed: Pi exited.
+    Closed,
+}
+
+/// What to run.
+pub struct SpawnConfig {
+    pub command: PathBuf,
+    pub cwd: PathBuf,
+    pub args: Vec<String>,
+}
+
+pub struct PiProcess {
+    child: Box<dyn ChildWrapper>,
+    stdin: Option<ChildStdin>,
+    pub lines: mpsc::Receiver<PiLine>,
+    stderr_tail: Arc<Mutex<String>>,
+}
+
+/// Pi inherits the user's environment (it is their own agent), minus anything that belongs to this
+/// app's own configuration, so a Pi extension cannot read Helios's data location or credential
+/// namespace.
+fn is_app_variable(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    ["HELIOS_", "TAURI_", "WEBVIEW2_", "AI_COMPANION_"].iter().any(|prefix| upper.starts_with(prefix))
+}
+
+pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
+    let mut command = tokio::process::Command::new(&config.command);
+    command
+        .args(&config.args)
+        .current_dir(&config.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1");
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(is_app_variable) {
+            command.env_remove(name);
+        }
+    }
+    let mut command = CommandWrap::from(command);
+    command.wrap(KillOnDrop);
+    #[cfg(windows)]
+    {
+        // The job object ends Pi and everything it started with the app, even if the app is killed.
+        use ::windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        use process_wrap::tokio::{CreationFlags, JobObject};
+        command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+    }
+    let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not start Pi: {e}")))?;
+    let stdin = child.stdin().take();
+    let stdout = child.stdout().take().ok_or_else(|| AppError::Io("Pi did not provide an output stream.".into()))?;
+    let stderr = child.stderr().take();
+
+    let (tx, rx) = mpsc::channel(256);
+    tokio::spawn(read_records(stdout, tx));
+    let stderr_tail = Arc::new(Mutex::new(String::new()));
+    if let Some(stderr) = stderr {
+        let tail = stderr_tail.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr.take(1024 * 1024));
+            let mut chunk = [0u8; 1024];
+            while let Ok(n) = reader.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                let mut tail = tail.lock().unwrap();
+                tail.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                if tail.len() > STDERR_KEEP {
+                    let mut cut = tail.len() - STDERR_KEEP;
+                    while !tail.is_char_boundary(cut) {
+                        cut += 1;
+                    }
+                    tail.drain(..cut);
+                }
+            }
+        });
+    }
+    Ok(PiProcess { child, stdin, lines: rx, stderr_tail })
+}
+
+/// Split stdout on LF only. U+2028/U+2029 are legal inside JSON strings, so a generic line reader
+/// would corrupt records; an over-long record is skipped without being held in memory.
+async fn read_records(stdout: ChildStdout, tx: mpsc::Sender<PiLine>) {
+    let mut reader = BufReader::new(stdout);
+    let mut line: Vec<u8> = Vec::new();
+    let mut overflow = false;
+    loop {
+        let available = match reader.fill_buf().await {
+            Ok(bytes) if !bytes.is_empty() => bytes,
+            _ => break,
+        };
+        match available.iter().position(|b| *b == b'\n') {
+            Some(end) => {
+                if !overflow && line.len() + end <= MAX_LINE_BYTES {
+                    line.extend_from_slice(&available[..end]);
+                } else {
+                    overflow = true;
+                }
+                let used = end + 1;
+                reader.consume(used);
+                let item = if overflow {
+                    PiLine::Skipped
+                } else {
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    match serde_json::from_slice::<Value>(&line) {
+                        Ok(value) => PiLine::Record(value),
+                        Err(_) if line.iter().all(u8::is_ascii_whitespace) => {
+                            line.clear();
+                            continue;
+                        }
+                        Err(_) => PiLine::Skipped,
+                    }
+                };
+                line.clear();
+                overflow = false;
+                if tx.send(item).await.is_err() {
+                    return;
+                }
+            }
+            None => {
+                let len = available.len();
+                if !overflow && line.len() + len <= MAX_LINE_BYTES {
+                    line.extend_from_slice(available);
+                } else {
+                    overflow = true;
+                    line.clear();
+                }
+                reader.consume(len);
+            }
+        }
+    }
+    let _ = tx.send(PiLine::Closed).await;
+}
+
+impl PiProcess {
+    pub async fn send(&mut self, line: &str) -> AppResult<()> {
+        let stdin = self.stdin.as_mut().ok_or_else(|| AppError::Io("Pi is no longer accepting input.".into()))?;
+        stdin.write_all(line.as_bytes()).await.map_err(|e| AppError::Io(format!("Could not write to Pi: {e}")))?;
+        stdin.flush().await.map_err(|e| AppError::Io(format!("Could not write to Pi: {e}")))
+    }
+
+    /// What Pi wrote to stderr, redacted, for an error message.
+    pub fn stderr_summary(&self) -> String {
+        let tail = self.stderr_tail.lock().unwrap();
+        let text = redact(tail.trim());
+        let last: Vec<&str> = text.lines().rev().take(6).collect();
+        last.into_iter().rev().collect::<Vec<_>>().join("\n")
+    }
+
+    /// Orderly shutdown (close stdin), then end the whole process tree.
+    pub async fn shutdown(mut self) {
+        self.stdin.take();
+        let wait = tokio::time::timeout(std::time::Duration::from_millis(500), self.child.wait());
+        if wait.await.is_err() {
+            let _ = Box::into_pin(self.child.kill()).await;
+        }
+    }
+}
+
+/// The Pi arguments for a run. `append_system_prompt` is a file the app wrote itself.
+pub fn rpc_args(read_only: bool, append_system_prompt: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = ["--mode", "rpc", "--no-session", "--no-approve"].map(String::from).to_vec();
+    if read_only {
+        // Read-only tools, and none of the user's extensions (which can add tools of their own).
+        args.extend(["--tools", "read,grep,find,ls", "--no-extensions", "--no-mcp"].map(String::from));
+    }
+    if let Some(file) = append_system_prompt {
+        args.push("--append-system-prompt".into());
+        args.push(file.display().to_string());
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_runs_restrict_tools_and_extensions() {
+        let args = rpc_args(true, Some(Path::new("C:/tmp/p.md")));
+        let joined = args.join(" ");
+        assert!(joined.starts_with("--mode rpc --no-session --no-approve"));
+        assert!(joined.contains("--tools read,grep,find,ls"));
+        assert!(joined.contains("--no-extensions") && joined.contains("--no-mcp"));
+        assert!(joined.ends_with("--append-system-prompt C:/tmp/p.md"));
+    }
+
+    #[test]
+    fn full_access_uses_the_users_own_configuration() {
+        let args = rpc_args(false, None);
+        assert_eq!(args, ["--mode", "rpc", "--no-session", "--no-approve"]);
+    }
+
+    #[test]
+    fn app_variables_are_not_passed_to_pi() {
+        for name in
+            ["HELIOS_AI_DATA_DIR", "helios_ai_credential_namespace", "TAURI_DEV_HOST", "WEBVIEW2_USER_DATA_FOLDER"]
+        {
+            assert!(is_app_variable(name), "{name}");
+        }
+        for name in ["PATH", "USERPROFILE", "OPENAI_API_KEY", "HELIOSX"] {
+            assert!(!is_app_variable(name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn frames_records_on_lf_only_and_skips_garbage() {
+        // A child that prints three lines: a record with U+2028 inside, junk, then a record.
+        let script = if cfg!(windows) {
+            None
+        } else {
+            Some(("sh", vec!["-c".to_string(), "printf '{\"a\":\"x\\u2028y\"}\\nnot json\\n{\"b\":2}\\n'".to_string()]))
+        };
+        let Some((program, args)) = script else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let mut process =
+            spawn(&SpawnConfig { command: PathBuf::from(program), cwd: dir.path().to_path_buf(), args }).unwrap();
+        let mut seen = Vec::new();
+        while let Some(line) = process.lines.recv().await {
+            let done = matches!(line, PiLine::Closed);
+            seen.push(line);
+            if done {
+                break;
+            }
+        }
+        assert!(matches!(&seen[0], PiLine::Record(v) if v["a"].as_str().unwrap().contains('\u{2028}')));
+        assert!(matches!(seen[1], PiLine::Skipped));
+        assert!(matches!(&seen[2], PiLine::Record(v) if v["b"] == 2));
+        assert!(matches!(seen[3], PiLine::Closed));
+        process.shutdown().await;
+    }
+}

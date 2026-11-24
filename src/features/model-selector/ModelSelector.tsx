@@ -99,6 +99,19 @@ export function ModelSelector() {
   const model = conversation?.model ?? settings.defaultModel;
   const label = model ? `${model}` : "Choose a model";
 
+  // Pi brings its own model and sign-in, so there is nothing to choose here.
+  if (settings.agentEngine === "pi") {
+    return (
+      <span
+        className="no-drag text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs"
+        title="Pi uses the model set in your own Pi configuration"
+      >
+        <Cpu className="size-3.5 shrink-0" />
+        Pi · your own model
+      </span>
+    );
+  }
+
   const trigger = (
     <Button
       type="button"

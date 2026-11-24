@@ -3,6 +3,7 @@
 
 pub mod events;
 pub mod permissions;
+pub mod pi;
 #[cfg(all(windows, feature = "prime-runtime"))]
 pub(crate) mod prime;
 pub mod providers;

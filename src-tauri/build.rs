@@ -70,6 +70,7 @@ const COMMANDS: &[&str] = &[
     "set_navigation_ready",
     "get_app_info",
     "get_settings",
+    "get_pi_status",
     "get_sandbox_status",
     "update_settings",
     "set_shortcut",

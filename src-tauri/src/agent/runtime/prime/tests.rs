@@ -258,6 +258,8 @@ impl ChatFixture {
                 &ModelSettings { context_window: Some(65_536), ..Default::default() },
             )?;
             kv::set(c, "providerEndpoints", &json!({"openai":format!("{}/v1",server.uri())}))?;
+            // These tests budget the exact request; the interface-block instructions are covered separately.
+            kv::set(c, "appSettings", &json!({"generativeUi": false}))?;
             Ok(())
         })
         .unwrap();
