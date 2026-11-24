@@ -180,7 +180,7 @@ export function ContentData({ data }: { data: MessagePart }) {
     case "reasoning-summary":
       return (
         <details className="group/reasoning my-1.5">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-xs text-muted-foreground transition-colors outline-none select-none hover:text-foreground focus-ring motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
             Reasoning summary
             <CaretRightIcon
               aria-hidden

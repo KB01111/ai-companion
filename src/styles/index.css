@@ -1,4 +1,7 @@
-@import "tailwindcss";
+/* Only src/ holds markup. Without an explicit source Tailwind walks the whole repository, and
+   untracked folders such as .claude/worktrees (full checkouts) made each rebuild take a minute
+   and could pull other branches' classes into this one's CSS. */
+@import "tailwindcss" source("..");
 @import "tw-animate-css";
 @import "./tokens.css";
 @import "tw-shimmer";
@@ -8,6 +11,13 @@
 @theme inline {
   --font-sans: var(--font-ui);
   --font-mono: var(--font-code);
+
+  /* Sizes below text-xs, and the 13px UI size, as named steps instead of text-[11px] and friends.
+     No line height of their own: they keep the surrounding one, as the arbitrary values did.
+     Registered with tailwind-merge in lib/utils.ts. */
+  --text-2xs: 0.625rem;
+  --text-caption: 0.6875rem;
+  --text-ui: 0.8125rem;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -130,11 +140,6 @@
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
-
-  .glass {
-    background: color-mix(in oklch, var(--surface-1) 78%, transparent);
-    backdrop-filter: blur(18px) saturate(1.2);
-  }
 }
 
 @keyframes enter {
@@ -159,6 +164,19 @@
 
 @utility animate-enter {
   animation: enter var(--duration-base) var(--ease-out) both;
+}
+
+/* The one focus treatment (tokens.css --focus-ring). It is drawn through Tailwind's ring slot, so
+   a shadow utility on the same element (shadow-sm, shadow-none) composes with it instead of
+   replacing it. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: none;
+    --tw-ring-shadow: var(--focus-ring);
+    box-shadow:
+      var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000),
+      var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
+  }
 }
 
 @utility animate-fade {
@@ -187,10 +205,6 @@ html:not([data-window-visible="true"]) *::after {
   }
 }
 @media (forced-colors: active) {
-  .glass {
-    background: Canvas;
-    backdrop-filter: none;
-  }
   :focus-visible {
     outline: 2px solid Highlight;
   }
@@ -251,7 +265,8 @@ html:not([data-window-visible="true"]) *::after {
   filter: opacity(var(--streak-strength, 1));
 }
 .css-backdrop[data-animated] .css-dot {
-  animation: streak-fall var(--rise) linear var(--delay) infinite;
+  /* 1.4x the listed fall time: the streaks keep the GPU rain's slow pace. */
+  animation: streak-fall calc(var(--rise) * 1.4) linear calc(var(--delay) * 1.4) infinite;
 }
 .css-backdrop[data-animated]:is(
     [data-activity="scan"],
@@ -259,7 +274,7 @@ html:not([data-window-visible="true"]) *::after {
     [data-activity="image"]
   )
   .css-dot {
-  animation-duration: calc(var(--rise) * 0.5);
+  animation-duration: calc(var(--rise) * 0.7);
 }
 .css-sonar {
   position: absolute;
@@ -668,6 +683,10 @@ html:not(.dark) .css-dot {
   border-color: transparent;
   background: transparent;
   color: var(--foreground);
+}
+/* The sliding indicator marks the chosen section, so the tab drops its own resting shadow; the
+   keyboard focus ring must survive that. */
+.settings-page [data-slot="tabs-trigger"][data-state="active"]:not(:focus-visible) {
   box-shadow: none;
 }
 .settings-page [data-slot="tabs-trigger"] svg {
@@ -782,6 +801,8 @@ html:not(.dark) .css-dot {
   width: 1rem;
   height: 1rem;
   border-radius: 9999px;
+  /* The swatch carries its own data-accent, so these are that preset's colours. */
+  background: linear-gradient(135deg, var(--aurora-1), var(--aurora-2), var(--aurora-3));
   box-shadow: inset 0 0 0 1px oklch(1 0 0 / 18%);
   transition: transform var(--duration-slow) var(--ease-spring);
 }
@@ -848,7 +869,43 @@ html:not(.dark) .css-dot {
   opacity: 0.5;
 }
 
-/* A dot that says "alive": it holds still unless its owner marks it live. */
+/* ==== Badge (components/ui/badge.tsx) ==============================================
+   One pill for labels, counts and states. A label badge is quiet text whose tone colours the text
+   and edge; a state badge leads with a dot whose tone colours the dot only. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.4375rem;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+  white-space: nowrap;
+}
+.badge[data-dot] {
+  gap: 0.4375rem;
+  padding: 0.0625rem 0.5625rem 0.0625rem 0.5rem;
+  background: color-mix(in oklch, var(--background) 70%, transparent);
+  color: var(--foreground);
+  line-height: 1.25rem;
+}
+.badge:not([data-dot])[data-tone="ok"] {
+  color: var(--foreground);
+}
+.badge:not([data-dot])[data-tone="warn"] {
+  border-color: color-mix(in oklch, var(--warning) 35%, transparent);
+  color: var(--warning);
+}
+.badge:not([data-dot])[data-tone="accent"] {
+  border-color: color-mix(in oklch, var(--link) 30%, transparent);
+  color: var(--link);
+}
+
+/* A dot that says "alive": it holds still unless its owner is doing live work. */
 @keyframes status-ping {
   0% {
     transform: scale(1);
@@ -867,7 +924,6 @@ html:not(.dark) .css-dot {
   border-radius: 9999px;
   background: currentColor;
 }
-.status-dot[data-live]::after,
 [data-tone="live"] > .status-dot::after {
   content: "";
   position: absolute;
@@ -886,7 +942,7 @@ html:not(.dark) .css-dot {
   border-radius: 1rem;
   background: var(--card);
 }
-/* A soft aurora wash, drifting slowly behind the card's content. */
+/* A soft, still aurora wash behind the card's content. */
 .prime-hero::before {
   content: "";
   position: absolute;
@@ -903,29 +959,9 @@ html:not(.dark) .css-dot {
       color-mix(in oklch, var(--aurora-3) 13%, transparent),
       transparent 46%
     );
-  animation: drift 16s ease-in-out infinite alternate;
 }
 .prime-hero > * {
   position: relative;
-}
-.prime-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4375rem;
-  padding: 0.0625rem 0.5625rem 0.0625rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 9999px;
-  background: color-mix(in oklch, var(--background) 70%, transparent);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.25rem;
-  color: var(--foreground);
-}
-.prime-status[data-tone="warn"] .status-dot {
-  color: var(--warning);
-}
-.prime-status[data-tone="off"] .status-dot {
-  color: var(--muted-foreground);
 }
 .prime-meter {
   display: flex;
@@ -1028,31 +1064,6 @@ html:not(.dark) .css-dot {
 }
 .plugin-tile[data-hue="2"] {
   --tile: var(--aurora-3);
-}
-.plugin-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0 0.4375rem;
-  border: 1px solid var(--border);
-  border-radius: 9999px;
-  background: var(--background);
-  color: var(--muted-foreground);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.125rem;
-  white-space: nowrap;
-}
-.plugin-chip[data-tone="ok"] {
-  color: var(--foreground);
-}
-.plugin-chip[data-tone="warn"] {
-  border-color: color-mix(in oklch, var(--warning) 35%, transparent);
-  color: var(--warning);
-}
-.plugin-chip[data-tone="accent"] {
-  border-color: color-mix(in oklch, var(--link) 30%, transparent);
-  color: var(--link);
 }
 .plugin-installed {
   display: inline-flex;
@@ -1220,8 +1231,12 @@ html:not(.dark) .css-dot {
 [data-tone="live"] > .status-dot {
   color: var(--link);
 }
-[data-tone="done"] > .status-dot {
+[data-tone="done"] > .status-dot,
+[data-tone="ready"] > .status-dot {
   color: var(--success);
+}
+[data-tone="off"] > .status-dot {
+  color: var(--muted-foreground);
 }
 [data-tone="warn"] > .status-dot {
   color: var(--warning);
@@ -1282,7 +1297,7 @@ html:not(.dark) .css-dot {
   );
 }
 .helios-logo {
-  --logo-halo: var(--logo-2, #2d8afc);
+  --logo-halo: var(--logo-2);
   position: relative;
   display: inline-block;
   flex-shrink: 0;
@@ -1327,15 +1342,6 @@ html:not(.dark) .css-dot {
   }
   60% {
     transform: scale(0.96);
-  }
-}
-@keyframes logo-shimmer {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.72;
   }
 }
 @keyframes logo-blink {
@@ -1433,13 +1439,8 @@ html:not(.dark) .css-dot {
   }
 }
 
-/* idle: the core breathes slowly and the ring shimmers faintly. */
-.helios-logo[data-logo-state="idle"] [data-part="core"] {
-  animation: logo-breathe 4.2s ease-in-out infinite;
-}
-.helios-logo[data-logo-state="idle"] [data-part^="arc"] {
-  animation: logo-shimmer 6s ease-in-out infinite;
-}
+/* idle: the finished mark, holding still. A logo that moves at rest pulls the eye from the
+   conversation and keeps the compositor busy for nothing; motion is kept for real activity. */
 
 /* thinking: the ring and the spark in its gap orbit the sun together, easing in and out. The two
    always share one animation: at different speeds the spark would run over the ring. */
@@ -1474,13 +1475,13 @@ html:not(.dark) .css-dot {
 
 /* awaiting-approval: an amber halo pulses and the spark turns amber; the ring holds still. */
 .helios-logo[data-logo-state="awaiting-approval"] {
-  --logo-halo: var(--warning, #edb345);
+  --logo-halo: var(--warning);
 }
 .helios-logo[data-logo-state="awaiting-approval"] [data-part="halo"] {
   animation: logo-halo-pulse 1.8s ease-in-out infinite;
 }
 .helios-logo[data-logo-state="awaiting-approval"] [data-part="spark-star"] path {
-  fill: var(--warning, #edb345);
+  fill: var(--warning);
 }
 .helios-logo[data-logo-state="awaiting-approval"] [data-part="spark-star"] {
   animation: logo-blink 1.8s ease-in-out infinite;
@@ -1488,7 +1489,7 @@ html:not(.dark) .css-dot {
 
 /* completed: a one-shot ripple and a flash of the spark. */
 .helios-logo[data-logo-state="completed"] {
-  --logo-halo: var(--aurora-1, #16bbbc);
+  --logo-halo: var(--aurora-1);
 }
 .helios-logo[data-logo-state="completed"] [data-part="halo"] {
   animation: logo-ripple 0.9s var(--ease-out) 1 both;
@@ -1499,15 +1500,15 @@ html:not(.dark) .css-dot {
 
 /* error: a short shake and a red tint while the error shows, then back to idle with the state. */
 .helios-logo[data-logo-state="error"] {
-  --logo-halo: var(--destructive, #f66c6d);
+  --logo-halo: var(--destructive);
   animation: logo-shake 0.5s ease-in-out 1;
 }
 .helios-logo[data-logo-state="error"] [data-part^="arc"] path {
-  stroke: var(--destructive, #f66c6d);
+  stroke: var(--destructive);
 }
 .helios-logo[data-logo-state="error"] [data-part="core"] circle:first-child,
 .helios-logo[data-logo-state="error"] [data-part="spark-star"] path {
-  fill: var(--destructive, #f66c6d);
+  fill: var(--destructive);
 }
 .helios-logo[data-logo-state="error"] [data-part="halo"] {
   animation: logo-ripple 0.9s var(--ease-out) 1 both;

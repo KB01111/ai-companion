@@ -26,7 +26,7 @@ describe("rendererConfig", () => {
   it("derives the frame cap and render scale from the applied profile", () => {
     expect(rendererConfig(base)).toMatchObject({
       targetFps: 120,
-      resolutionScale: 0.9,
+      resolutionScale: 0.65,
       appliedProfile: "high",
       intensity: 0.6,
     });
@@ -45,10 +45,10 @@ describe("rendererConfig", () => {
   });
 
   it.each([
-    ["ultra", 240, 1],
-    ["high", 120, 0.9],
-    ["balanced", 60, 0.75],
-    ["eco", 30, 0.5],
+    ["ultra", 240, 0.75],
+    ["high", 120, 0.65],
+    ["balanced", 60, 0.55],
+    ["eco", 30, 0.4],
   ] as const)(
     "applies the selected %s frame cap and resolution",
     (profile, targetFps, resolutionScale) => {
@@ -64,7 +64,7 @@ describe("rendererConfig", () => {
     expect(rendererConfig({ ...base, profile: "balanced", maxFps: 144 }).targetFps).toBe(144);
     expect(rendererConfig({ ...base, profile: "ultra", maxFps: 30 }).targetFps).toBe(30);
     // Resolution still follows the quality profile.
-    expect(rendererConfig({ ...base, profile: "eco", maxFps: 120 }).resolutionScale).toBe(0.5);
+    expect(rendererConfig({ ...base, profile: "eco", maxFps: 120 }).resolutionScale).toBe(0.4);
   });
 
   it("follows the profile when the max frame rate is Auto (0)", () => {

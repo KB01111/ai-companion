@@ -48,7 +48,7 @@ function ThreadProfileSelector() {
         value={profile}
         disabled={busy}
         onChange={(event) => void select(event.target.value as AgentProfileId)}
-        className="h-7 max-w-24 rounded-md border-0 bg-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        className="h-7 max-w-24 rounded-md border-0 bg-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-ring disabled:opacity-50"
       >
         <option value="personal">Personal</option>
         <option value="coding">Coding</option>

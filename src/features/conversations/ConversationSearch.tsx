@@ -120,7 +120,7 @@ function SearchRow({
           <>
             <Button
               variant="ghost"
-              className="h-9 min-w-0 flex-1 justify-start truncate px-2.5 text-[13px] font-normal"
+              className="h-9 min-w-0 flex-1 justify-start truncate px-2.5 text-ui font-normal"
               aria-current={selected === c.id ? "page" : undefined}
               data-slot="aui_thread-list-item-trigger"
               onClick={() => void aui.threads().switchToThread(c.id)}
@@ -162,7 +162,7 @@ function SearchRow({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 px-1 text-[11px]"
+          className="h-6 px-1 text-caption"
           disabled={busy}
           onClick={() => void archive()}
         >
@@ -172,7 +172,7 @@ function SearchRow({
           <Button
             size="sm"
             variant="ghost"
-            className="h-6 px-1 text-[11px]"
+            className="h-6 px-1 text-caption"
             disabled={busy}
             onClick={() => {
               setBusy(true);

@@ -30,7 +30,7 @@ pub enum Theme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum Accent {
-    /// Near-black navy with drifting blue-white bubbles: the default since the Midnight theme.
+    /// Near-black navy with a vivid blue and a glyph-rain background: the default since the Midnight theme.
     Midnight,
     Aurora,
     Ember,

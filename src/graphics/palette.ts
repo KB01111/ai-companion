@@ -27,7 +27,6 @@ function resolveLook(root: Element = document.documentElement): BackgroundLook {
   };
   return {
     curtain: read("--bg-curtain", DEFAULT_LOOK.curtain),
-    bubbles: read("--bg-bubbles", DEFAULT_LOOK.bubbles),
   };
 }
 
@@ -50,8 +49,7 @@ function useThemeValue<T>(resolve: () => T, equal: (a: T, b: T) => boolean): T {
   return value;
 }
 
-const looksEqual = (a: BackgroundLook, b: BackgroundLook) =>
-  a.curtain === b.curtain && a.bubbles === b.bubbles;
+const looksEqual = (a: BackgroundLook, b: BackgroundLook) => a.curtain === b.curtain;
 const readPalette = () => resolveAuroraPalette();
 const readLook = () => resolveLook();
 
@@ -64,7 +62,7 @@ export function useAuroraPalette(): Palette {
   return useThemeValue(readPalette, palettesEqual);
 }
 
-/** How strongly the current accent draws the curtains and the bubbles (`--bg-curtain/bubbles`). */
+/** How strongly the current accent draws the curtains (`--bg-curtain`). */
 export function useBackgroundLook(): BackgroundLook {
   return useThemeValue(readLook, looksEqual);
 }

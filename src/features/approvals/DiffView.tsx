@@ -23,7 +23,7 @@ export function DiffView({ diff, className }: { diff: DiffPreview; className?: s
       </div>
       <pre
         data-selectable
-        className="max-h-56 overflow-auto py-1 font-mono text-[12px] leading-5 whitespace-pre"
+        className="max-h-56 overflow-auto py-1 font-mono text-xs leading-5 whitespace-pre"
         aria-label="Proposed changes"
       >
         {lines.map((line, i) => (

@@ -38,7 +38,7 @@ function ZoneButton({ zone, onSnap }: { zone: SnapZone; onSnap: (zone: SnapZone)
       type="button"
       aria-label={ZONE_LABELS[zone]}
       onClick={() => onSnap(zone)}
-      className="aui-snap-zone hover:bg-accent/60 focus-visible:ring-ring focus-visible:bg-accent/60 active:scale-95 rounded-md p-1 outline-none focus-visible:ring-1 motion-reduce:active:scale-100"
+      className="aui-snap-zone hover:bg-accent/60 focus-ring focus-visible:bg-accent/60 active:scale-95 rounded-md p-1 outline-none motion-reduce:active:scale-100"
     >
       <span
         aria-hidden
@@ -178,7 +178,7 @@ export function SnapLayouts({
             suppressFocusOpen.current = false;
           }, 0);
         }}
-        className="aui-snap-layouts bg-popover text-popover-foreground dark:border-white/[0.08] dark:bg-[#0F1623] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 z-50 flex w-auto gap-2 rounded-xl border p-2 shadow-lg"
+        className="aui-snap-layouts bg-popover text-popover-foreground data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 z-50 flex w-auto gap-2 rounded-xl border p-2 shadow-lg"
       >
         <div role="group" aria-label="Halves" className="flex gap-1">
           {SNAP_ZONES.slice(0, 2).map((zone) => (

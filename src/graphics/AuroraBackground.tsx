@@ -64,7 +64,7 @@ function CssBackdrop({
     >
       <div
         className={cn(
-          "absolute -top-1/3 -left-1/4 h-[90%] w-[85%] rounded-full blur-3xl",
+          "css-backdrop-field absolute -top-1/3 -left-1/4 h-[90%] w-[85%] rounded-full",
           animated && "animate-[drift_26s_ease-in-out_infinite_alternate]",
         )}
         style={{
@@ -74,7 +74,7 @@ function CssBackdrop({
       />
       <div
         className={cn(
-          "absolute -top-1/4 -right-1/4 h-[80%] w-[80%] rounded-full blur-3xl",
+          "css-backdrop-field absolute -top-1/4 -right-1/4 h-[80%] w-[80%] rounded-full",
           animated && "animate-[drift_32s_ease-in-out_infinite_alternate-reverse]",
         )}
         style={{
@@ -121,9 +121,7 @@ export function AuroraBackground() {
   const visible = useWindowVisible();
   const visual = useAgentVisual();
   const activity = useAgentActivity();
-  // The glyph rain is the falling layer, so the aurora keeps its curtains but draws no bubbles.
-  const accentLook = useBackgroundLook();
-  const look = useMemo(() => ({ ...accentLook, bubbles: 0 }), [accentLook]);
+  const look = useBackgroundLook();
   const mode = useGraphicsMode();
   const reducedMotion = usePrefersReducedMotion();
   const forcedColors = useForcedColors();

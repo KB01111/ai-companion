@@ -9,7 +9,6 @@ import { DEFAULT_LOOK } from "./performance/profile";
 afterEach(() => {
   for (const n of [1, 2, 3]) document.documentElement.style.removeProperty(`--aurora-${n}`);
   document.documentElement.style.removeProperty("--bg-curtain");
-  document.documentElement.style.removeProperty("--bg-bubbles");
 });
 
 describe("useBackgroundLook", () => {
@@ -17,11 +16,10 @@ describe("useBackgroundLook", () => {
     const { result } = renderHook(() => useBackgroundLook());
     expect(result.current).toEqual(DEFAULT_LOOK);
     await act(async () => {
-      document.documentElement.style.setProperty("--bg-curtain", "1");
-      document.documentElement.style.setProperty("--bg-bubbles", "3");
+      document.documentElement.style.setProperty("--bg-curtain", "3");
       await Promise.resolve();
     });
-    expect(result.current).toEqual({ curtain: 1, bubbles: 1 });
+    expect(result.current).toEqual({ curtain: 1 });
   });
 });
 

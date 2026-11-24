@@ -101,7 +101,7 @@ export function PluginMarket({
                   </span>
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-sm font-medium">{source.name}</span>
-                    <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                    <span className="block truncate font-mono text-caption text-muted-foreground">
                       {repoPath(source.url)}
                     </span>
                   </span>
@@ -268,7 +268,7 @@ function Shelf({
           <Close />
         </Button>
       </div>
-      <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+      <p className="mt-2 text-caption leading-5 text-muted-foreground">
         Pinned to commit {preview.commitSha.slice(0, 12)}. External source review uses this
         marketplace commit. Install fetches the marketplace and any reviewed source at their exact
         commits, and stops if anything differs from the report.
@@ -407,7 +407,7 @@ function Shelf({
                   {open && (
                     <div className="plugin-panel animate-fade">
                       <Report components={plugin.components} warnings={plugin.warnings} />
-                      <p className="mt-2 text-[11px] text-muted-foreground">
+                      <p className="mt-2 text-caption text-muted-foreground">
                         Source: {plugin.source}
                       </p>
                     </div>

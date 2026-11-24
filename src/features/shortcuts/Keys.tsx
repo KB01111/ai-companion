@@ -9,7 +9,7 @@ export function Keys({ keys, className }: { keys: string; className?: string }) 
       {splitKeys(keys).map((key) => (
         <kbd
           key={key}
-          className="rounded-md border bg-background/60 px-1.5 py-0.5 font-sans text-[11px] leading-4 text-muted-foreground"
+          className="rounded-md border bg-background/60 px-1.5 py-0.5 font-sans text-caption leading-4 text-muted-foreground"
         >
           {key}
         </kbd>

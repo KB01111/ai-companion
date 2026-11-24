@@ -50,7 +50,7 @@ export interface LogoProps {
  * Each part is its own stacked layer: a plain <span> holding one <svg>, and the keyframes only
  * move or fade those spans. A transform animation on an SVG element (the outer <svg> included)
  * makes the browser restyle, and inside an SVG also lay out, the page on every frame; on an HTML
- * box it is handed to the compositor and costs nothing on the main thread. The mark animates all the time (it breathes while idle), so that matters.
+ * box it is handed to the compositor and costs nothing on the main thread. The mark animates whenever the assistant is working, so that matters.
  */
 export function Logo({
   className,

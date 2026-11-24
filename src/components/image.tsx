@@ -12,6 +12,7 @@ import { ArrowClockwiseIcon as RefreshCwIcon } from "@phosphor-icons/react/dist/
 import { ShieldWarningIcon as ShieldAlertIcon } from "@phosphor-icons/react/dist/csr/ShieldWarning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import type { ImageMessagePart, ImageMessagePartComponent } from "@assistant-ui/react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { hostOf, safeHref } from "@/components/assistant-ui/utils/href";
 
@@ -300,7 +301,7 @@ function ImageSource({ className, label, url, iconUrl, ...props }: ImageSourcePr
         <span
           data-slot="image-source-icon-fallback"
           aria-hidden="true"
-          className="bg-muted flex size-4 shrink-0 items-center justify-center rounded-sm text-[10px] font-medium"
+          className="bg-muted flex size-4 shrink-0 items-center justify-center rounded-sm text-2xs font-medium"
         >
           {displayLabel.charAt(0).toUpperCase()}
         </span>
@@ -425,7 +426,7 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
             data-slot="image-zoom-overlay"
             role="dialog"
             aria-modal="true"
-            className="aui-image-zoom-overlay fade-in animate-in fixed inset-0 z-50 flex items-center justify-center bg-black/80 duration-200"
+            className="aui-image-zoom-overlay fade-in animate-in fixed inset-0 z-50 flex items-center justify-center bg-background/90 duration-200"
             onClick={handleClose}
             aria-label="Zoomed image"
           >
@@ -439,18 +440,20 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
                 handleClose();
               }}
             />
-            <button
+            <Button
               ref={closeRef}
               type="button"
+              variant="secondary"
+              size="icon"
               aria-label="Close zoomed image"
               onClick={(e) => {
                 e.stopPropagation();
                 handleClose();
               }}
-              className="text-muted-foreground hover:text-foreground bg-background/80 absolute end-4 top-4 rounded-md p-2"
+              className="absolute end-4 top-4"
             >
               <XIcon className="size-5" />
-            </button>
+            </Button>
           </div>,
           document.body,
         )}
@@ -499,8 +502,10 @@ export type ImageActionsProps = {
 function RegenerateButton({ onRegenerate }: { onRegenerate: () => void | Promise<void> }) {
   const [isRegenerating, setIsRegenerating] = useState(false);
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon-sm"
       onClick={async () => {
         setIsRegenerating(true);
         try {
@@ -513,36 +518,37 @@ function RegenerateButton({ onRegenerate }: { onRegenerate: () => void | Promise
       disabled={isRegenerating}
       data-slot="image-regenerate"
       aria-label="Regenerate image"
-      className="hover:bg-muted inline-flex size-7 items-center justify-center rounded disabled:opacity-50"
     >
       <RefreshCwIcon className={cn("size-4", isRegenerating && "animate-spin")} />
-    </button>
+    </Button>
   );
 }
 
 function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
   return (
     <div data-slot="image-actions" className={cn("flex items-center gap-1 p-1", className)}>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-sm"
         onClick={() => downloadImagePart(part)}
         data-slot="image-download"
         aria-label="Download image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
         <DownloadIcon className="size-4" />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-sm"
         onClick={() => {
           copyImagePart(part).catch(() => {});
         }}
         data-slot="image-copy"
         aria-label="Copy image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
       >
         <CopyIcon className="size-4" />
-      </button>
+      </Button>
       {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} />}
     </div>
   );

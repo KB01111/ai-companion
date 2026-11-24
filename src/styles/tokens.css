@@ -6,8 +6,9 @@
  * the local components share them. Nothing else
  * defines colours.
  *
- * Dark is the default personality (charcoal, soft neutrals, one restrained accent); light mode is
- * the same system inverted. Colours are OKLCH so lightness steps are perceptually even.
+ * Dark is the default personality (accent-tinted near-black surfaces, one restrained accent);
+ * light mode is the same system inverted. Colours are OKLCH so lightness steps are perceptually
+ * even.
  */
 
 :root {
@@ -19,19 +20,15 @@
   --accent-k: 1;
   /* How much of the accent hue the neutral surfaces carry; graphite turns it down. */
   --tint-k: 1;
-  --aurora-1: oklch(0.72 0.12 195); /* teal */
-  --aurora-2: oklch(0.66 0.15 265); /* indigo */
-  --aurora-3: oklch(0.7 0.13 320); /* orchid */
   --gradient-brand: linear-gradient(135deg, var(--aurora-1), var(--aurora-2) 55%, var(--aurora-3));
   /* The logo's ink, light end to deep end (components/brand/Logo.tsx). Presets other than
      Midnight draw it in their aurora trio; Midnight, the brand, has its own blues. */
   --logo-1: var(--aurora-1);
   --logo-2: var(--aurora-2);
   --logo-3: var(--aurora-3);
-  /* How the background artwork is mixed, read by the render worker as numbers: the strength of
-     the flowing curtains and of the neon dot swarm. Midnight leans on the dots. */
+  /* How strongly the aurora curtains are drawn behind the glyph rain, read by the render worker
+     as a number. Accents that turn them down get a soft wash from above instead. */
   --bg-curtain: 1;
-  --bg-bubbles: 0.6;
 
   /* Surfaces, light theme */
   --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
@@ -137,7 +134,7 @@
 }
 
 .dark {
-  --chrome-background: oklch(0.19 calc(0.014 * var(--tint-k)) var(--accent-h));
+  --chrome-background: oklch(0.168 calc(0.018 * var(--tint-k)) var(--accent-h));
   --chrome-foreground: oklch(0.9 0.006 265);
   --chrome-title: oklch(0.72 0.01 265);
   --chrome-inactive: oklch(0.62 0.008 265);
@@ -148,16 +145,18 @@
   --chrome-pressed: oklch(0.9 0.006 265 / 13%);
   --chrome-selected: oklch(0.72 calc(0.15 * var(--accent-k)) var(--accent-h) / 15%);
   --chrome-selected-foreground: oklch(0.82 calc(0.09 * var(--accent-k)) var(--accent-h));
-  --surface-0: oklch(0.165 calc(0.011 * var(--tint-k)) var(--accent-h));
-  --surface-1: oklch(0.195 calc(0.013 * var(--tint-k)) var(--accent-h));
-  --surface-2: oklch(0.235 calc(0.015 * var(--tint-k)) var(--accent-h));
-  --surface-3: oklch(0.285 calc(0.017 * var(--tint-k)) var(--accent-h));
+  /* A step deeper and a little more tinted than a neutral charcoal, so every preset shares
+     Midnight's console ground; graphite's low --tint-k keeps it neutral. */
+  --surface-0: oklch(0.15 calc(0.016 * var(--tint-k)) var(--accent-h));
+  --surface-1: oklch(0.18 calc(0.019 * var(--tint-k)) var(--accent-h));
+  --surface-2: oklch(0.22 calc(0.022 * var(--tint-k)) var(--accent-h));
+  --surface-3: oklch(0.27 calc(0.026 * var(--tint-k)) var(--accent-h));
 
   --background: var(--surface-0);
   --foreground: oklch(0.955 0.003 270);
   --card: var(--surface-1);
   --card-foreground: var(--foreground);
-  --popover: oklch(0.215 calc(0.014 * var(--tint-k)) var(--accent-h));
+  --popover: oklch(0.2 calc(0.021 * var(--tint-k)) var(--accent-h));
   --popover-foreground: var(--foreground);
   --primary: oklch(0.54 calc(0.19 * var(--accent-k)) var(--accent-h));
   --primary-foreground: oklch(0.985 0 0);
@@ -166,7 +165,7 @@
   --secondary-foreground: oklch(0.9 0.004 270);
   --muted: var(--surface-2);
   --muted-foreground: oklch(0.72 0.01 270);
-  --accent: oklch(0.27 calc(0.03 * var(--tint-k)) var(--accent-h));
+  --accent: oklch(0.26 calc(0.036 * var(--tint-k)) var(--accent-h));
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.7 0.17 22);
   --destructive-foreground: oklch(0.15 0.01 22);
@@ -197,12 +196,23 @@
   }
 }
 
-/* Accent presets (Settings > Appearance). The base values above are the Aurora preset; every
-   preset, including the default Midnight, is selected through `data-accent`. */
+/* The Aurora preset's background trio, also on any element marked with it (the swatch in
+   Settings > Appearance), like every preset below. */
+:root,
+[data-accent="aurora"] {
+  --aurora-1: oklch(0.72 0.12 195); /* teal */
+  --aurora-2: oklch(0.66 0.15 265); /* indigo */
+  --aurora-3: oklch(0.7 0.13 320); /* orchid */
+}
 
-/* Midnight: a near-black navy console home screen, a vivid blue for actions, and drifting
-   blue-white neon dots instead of curtains. */
-:root[data-accent="midnight"] {
+/* Accent presets (Settings > Appearance). The base values above are the Aurora preset (teal,
+   indigo, orchid); every preset, including the default Midnight, is selected through
+   `data-accent`. The selectors are not tied to :root, so an element can wear a preset of its own:
+   Settings paints each accent swatch from that preset's real colours. */
+
+/* Midnight: a near-black navy console home screen, a vivid blue for actions, and blue glyph rain
+   over only a faint curtain glow. */
+[data-accent="midnight"] {
   --accent-h: 258;
   --accent-k: 1.05;
   --aurora-1: oklch(0.62 0.19 258); /* blue */
@@ -213,7 +223,6 @@
   --logo-2: oklch(0.56 0.2 258);
   --logo-3: oklch(0.45 0.19 266);
   --bg-curtain: 0.42;
-  --bg-bubbles: 1;
 }
 :root.dark[data-accent="midnight"] {
   --surface-0: oklch(0.135 0.032 262);
@@ -238,13 +247,13 @@
   --logo-2: oklch(0.64 0.19 256);
   --logo-3: oklch(0.48 0.2 266);
 }
-:root[data-accent="ember"] {
+[data-accent="ember"] {
   --accent-h: 55;
   --aurora-1: oklch(0.8 0.14 85);
   --aurora-2: oklch(0.7 0.18 45);
   --aurora-3: oklch(0.66 0.2 12);
 }
-:root[data-accent="forest"] {
+[data-accent="forest"] {
   --accent-h: 155;
   /* Green is luminous: at the shared action lightness white text drops below 4.5:1. */
   --primary: oklch(0.52 0.15 155);
@@ -252,13 +261,13 @@
   --aurora-2: oklch(0.72 0.12 195);
   --aurora-3: oklch(0.78 0.14 112);
 }
-:root[data-accent="rose"] {
+[data-accent="rose"] {
   --accent-h: 350;
   --aurora-1: oklch(0.78 0.13 25);
   --aurora-2: oklch(0.67 0.2 350);
   --aurora-3: oklch(0.68 0.18 305);
 }
-:root[data-accent="graphite"] {
+[data-accent="graphite"] {
   --accent-h: 260;
   --accent-k: 0.1;
   --tint-k: 0.35;

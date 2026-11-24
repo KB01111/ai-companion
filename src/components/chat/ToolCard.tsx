@@ -161,7 +161,7 @@ export const ToolCard: ToolCallMessagePartComponent = ({
   }
 
   return (
-    <div {...fx} className="tool-card my-0.5 rounded-lg border bg-card/50 text-[13px]">
+    <div {...fx} className="tool-card my-0.5 rounded-lg border bg-card/50 text-ui">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -185,16 +185,16 @@ export const ToolCard: ToolCallMessagePartComponent = ({
         </div>
       )}
       {open && (
-        <div data-selectable className="space-y-2 border-t px-3 py-2 font-mono text-[12px]">
+        <div data-selectable className="space-y-2 border-t px-3 py-2 font-mono text-xs leading-5">
           <div>
-            <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+            <div className="mb-0.5 font-sans text-caption tracking-wide text-muted-foreground uppercase">
               Arguments
             </div>
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap">{pretty(args)}</pre>
           </div>
           {finished && (
             <div>
-              <div className="mb-0.5 font-sans text-[11px] tracking-wide text-muted-foreground uppercase">
+              <div className="mb-0.5 font-sans text-caption tracking-wide text-muted-foreground uppercase">
                 Result
               </div>
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{pretty(result)}</pre>

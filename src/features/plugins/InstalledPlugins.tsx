@@ -21,7 +21,7 @@ interface InstalledPluginsProps {
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <h5 className="mb-1 text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+      <h5 className="mb-1 text-caption font-medium tracking-[0.14em] text-muted-foreground uppercase">
         {title}
       </h5>
       {children}
@@ -84,7 +84,7 @@ function Connectors({ plugin }: { plugin: InstalledPlugin }) {
           </li>
         ))}
       </ul>
-      <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
+      <p className="mt-1.5 text-caption leading-5 text-muted-foreground">
         Add a key or sign in, and choose its tools, under Connectors below. Turning this plugin off
         turns its connectors off and clears their saved credentials.
       </p>
@@ -105,7 +105,7 @@ function UninstallRow({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
-        <p className="min-w-0 text-[11px] text-muted-foreground">
+        <p className="min-w-0 text-caption text-muted-foreground">
           {plugin.marketplaceName} ·{" "}
           <span className="font-mono">@{plugin.commitSha.slice(0, 12)}</span> · added{" "}
           {new Date(plugin.installedAt).toLocaleDateString()}
@@ -143,7 +143,7 @@ function UninstallRow({
         )}
       </div>
       {confirming && (
-        <p role="status" className="text-[11px] text-muted-foreground">
+        <p role="status" className="text-caption text-muted-foreground">
           This removes its skills, prompts and connectors, and their saved credentials.
         </p>
       )}

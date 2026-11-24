@@ -13,38 +13,15 @@ const themes: readonly { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
 ];
 
-/** Swatches are painted from each preset's own three background colours (as in tokens.css). */
-const accents: readonly { value: Accent; label: string; swatch: string }[] = [
-  {
-    value: "midnight",
-    label: "Midnight",
-    swatch: "oklch(0.62 0.19 258), oklch(0.88 0.06 230), oklch(0.54 0.18 282)",
-  },
-  {
-    value: "aurora",
-    label: "Aurora",
-    swatch: "oklch(0.72 0.12 195), oklch(0.66 0.15 265), oklch(0.7 0.13 320)",
-  },
-  {
-    value: "ember",
-    label: "Ember",
-    swatch: "oklch(0.8 0.14 85), oklch(0.7 0.18 45), oklch(0.66 0.2 12)",
-  },
-  {
-    value: "forest",
-    label: "Forest",
-    swatch: "oklch(0.82 0.15 150), oklch(0.72 0.12 195), oklch(0.78 0.14 112)",
-  },
-  {
-    value: "rose",
-    label: "Rose",
-    swatch: "oklch(0.78 0.13 25), oklch(0.67 0.2 350), oklch(0.68 0.18 305)",
-  },
-  {
-    value: "graphite",
-    label: "Graphite",
-    swatch: "oklch(0.8 0.02 240), oklch(0.68 0.03 262), oklch(0.74 0.03 300)",
-  },
+/** Each swatch wears its own preset (`data-accent`), so it is painted from that preset's real
+ * background colours in tokens.css rather than a copy of them. */
+const accents: readonly { value: Accent; label: string }[] = [
+  { value: "midnight", label: "Midnight" },
+  { value: "aurora", label: "Aurora" },
+  { value: "ember", label: "Ember" },
+  { value: "forest", label: "Forest" },
+  { value: "rose", label: "Rose" },
+  { value: "graphite", label: "Graphite" },
 ];
 
 const TEXT_SIZES = [12, 14, 16, 18, 20] as const;
@@ -87,11 +64,7 @@ export function AppearanceSettings() {
                 onClick={() => save({ accent: item.value })}
                 className="accent-option"
               >
-                <span
-                  aria-hidden
-                  className="accent-swatch"
-                  style={{ background: `linear-gradient(135deg, ${item.swatch})` }}
-                />
+                <span aria-hidden className="accent-swatch" data-accent={item.value} />
                 {item.label}
               </button>
             ))}
@@ -121,7 +94,7 @@ export function AppearanceSettings() {
       </SettingsGroup>
       <SettingsGroup
         title="Background"
-        description="Glowing neon dots that gather into spinning spheres and react to what the assistant is doing. Drag across a sphere to pull some of its dots away."
+        description="A slow rain of glyphs behind the window that reacts to what the assistant is doing. Move the pointer across it to stir the columns."
       >
         <GraphicsSettings />
       </SettingsGroup>

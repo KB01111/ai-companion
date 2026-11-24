@@ -152,7 +152,7 @@ function SidebarAction({
           variant="ghost"
           aria-label={label}
           className={cn(
-            "h-9 w-full justify-start gap-0 overflow-hidden px-3 text-[13px] font-normal motion-reduce:transition-none",
+            "h-9 w-full justify-start gap-0 overflow-hidden px-3 text-ui font-normal motion-reduce:transition-none",
             className,
           )}
           {...props}

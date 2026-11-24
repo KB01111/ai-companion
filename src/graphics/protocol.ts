@@ -26,10 +26,9 @@ export const ACTIVITY_INDEX: Record<VisualActivity, number> = {
   image: 4,
 };
 
-/** How an accent mixes the background artwork (`--bg-curtain`, `--bg-bubbles`), each 0..1. */
+/** How strongly an accent draws the aurora curtains (`--bg-curtain`), 0..1. */
 export interface BackgroundLook {
   curtain: number;
-  bubbles: number;
 }
 
 export type GraphicsProfileName = "ultra" | "high" | "balanced" | "eco";
@@ -67,14 +66,12 @@ export interface PointerState {
   y: number;
   /** False once the pointer leaves the window or goes quiet. */
   active: boolean;
-  /** True while the primary button is held: dragging pulls dots out of the glowing balls. */
-  pressed?: boolean;
 }
 
 export interface RendererConfig {
   /** The accent's three background colours (`--aurora-1/2/3`). */
   palette: Palette;
-  /** How strongly the curtains and the bubbles are drawn for the current accent. */
+  /** How strongly the curtains are drawn for the current accent. */
   look: BackgroundLook;
   /** 0..1, how strong the effect is. */
   intensity: number;
