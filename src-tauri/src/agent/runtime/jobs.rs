@@ -207,28 +207,43 @@ pub fn save(conn: &rusqlite::Connection, job: &CapabilityJob) -> AppResult<()> {
 }
 
 fn list(conn: &rusqlite::Connection) -> AppResult<Vec<CapabilityJob>> {
-    let mut stmt = conn.prepare("SELECT state_json FROM capability_jobs ORDER BY updated_at DESC LIMIT 200")?;
-    let raw = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-    raw.into_iter()
-        .map(|v| {
-            serde_json::from_str(&v).map_err(|_| {
-                AppError::Database(
-                    "A capability job record is damaged. Preserve a complete backup before recovery.".into(),
-                )
-            })
+    let mut stmt = conn.prepare("SELECT id,state_json FROM capability_jobs ORDER BY updated_at DESC LIMIT 200")?;
+    let raw =
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(raw
+        .into_iter()
+        .filter_map(|(id, value)| match serde_json::from_str::<CapabilityJob>(&value) {
+            Ok(job) => Some(job),
+            Err(_) => {
+                tracing::warn!(job=%id, "capability job record is damaged; skipped");
+                None
+            }
         })
-        .collect()
+        .collect())
 }
 
 pub fn mark_interrupted(conn: &rusqlite::Connection) -> AppResult<()> {
-    let mut stmt =
-        conn.prepare("SELECT state_json FROM capability_jobs WHERE json_extract(state_json,'$.status')='running'")?;
-    let raw = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let mut stmt = conn.prepare("SELECT id FROM capability_jobs WHERE NOT json_valid(state_json)")?;
+    let damaged = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
     drop(stmt);
-    for value in raw {
-        let mut job: CapabilityJob = serde_json::from_str(&value).map_err(|_| {
-            AppError::Database("A capability job record is damaged. Preserve a complete backup before recovery.".into())
-        })?;
+    for id in damaged {
+        tracing::warn!(job=%id, "capability job record is damaged; left untouched");
+    }
+    // CASE guarantees json_extract never sees malformed JSON; a bare AND does not guarantee order.
+    let mut stmt = conn.prepare(
+        "SELECT id,state_json FROM capability_jobs WHERE CASE WHEN json_valid(state_json) THEN json_extract(state_json,'$.status') END='running'",
+    )?;
+    let raw =
+        stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    for (id, value) in raw {
+        let mut job: CapabilityJob = match serde_json::from_str(&value) {
+            Ok(job) => job,
+            Err(_) => {
+                tracing::warn!(job=%id, "capability job record is damaged; left untouched");
+                continue;
+            }
+        };
         job.status = JobStatus::Interrupted;
         job.error = Some("The app stopped before this operation completed. Start it again to retry.".into());
         job.updated_at = crate::storage::now_ms();
@@ -806,6 +821,61 @@ mod tests {
                     |r| r.get(0),
                 )?;
                 assert_eq!(remaining, 0);
+                Ok(())
+            })
+            .unwrap();
+    }
+    fn test_job(id: &str, status: JobStatus, updated_at: i64) -> CapabilityJob {
+        CapabilityJob {
+            id: id.into(),
+            conversation_id: None,
+            capability: "test".into(),
+            status,
+            progress: 0,
+            result: None,
+            error: None,
+            updated_at,
+        }
+    }
+    fn insert_raw_job(c: &rusqlite::Connection, id: &str, state: &str, updated_at: i64) -> rusqlite::Result<usize> {
+        c.execute(
+            "INSERT INTO capability_jobs(id,conversation_id,state_json,updated_at) VALUES(?1,NULL,?2,?3)",
+            rusqlite::params![id, state, updated_at],
+        )
+    }
+    #[test]
+    fn startup_recovery_skips_damaged_job_records_without_failing() {
+        let rt = runtime();
+        rt.inner
+            .db
+            .with(|c| {
+                save(c, &test_job("valid", JobStatus::Running, 1))?;
+                insert_raw_job(c, "malformed", "{not json", 2)?;
+                insert_raw_job(c, "wrong-shape", r#"{"status":"running"}"#, 3)?;
+                mark_interrupted(c)?;
+                let valid = list(c)?.into_iter().find(|j| j.id == "valid").unwrap();
+                assert_eq!(valid.status, JobStatus::Interrupted);
+                assert!(valid.error.is_some());
+                for (id, expected) in [("malformed", "{not json"), ("wrong-shape", r#"{"status":"running"}"#)] {
+                    let state: String =
+                        c.query_row("SELECT state_json FROM capability_jobs WHERE id = ?1", [id], |r| r.get(0))?;
+                    assert_eq!(state, expected);
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    #[test]
+    fn list_returns_only_parseable_job_records() {
+        let rt = runtime();
+        rt.inner
+            .db
+            .with(|c| {
+                save(c, &test_job("valid", JobStatus::Completed, 1))?;
+                insert_raw_job(c, "malformed", "{not json", 2)?;
+                insert_raw_job(c, "wrong-shape", r#"{"status":"running"}"#, 3)?;
+                let ids: Vec<String> = list(c)?.into_iter().map(|j| j.id).collect();
+                assert_eq!(ids, vec!["valid".to_string()]);
                 Ok(())
             })
             .unwrap();

@@ -287,6 +287,18 @@ pub fn apply_staged_reset(profile: &Path) -> AppResult<()> {
             fs::remove_file(path)?;
         }
     }
+    // Rotated upgrade backups (`pre-upgrade-<unix_ms>.sqlite`) hold the same user data as the latest one.
+    for entry in fs::read_dir(profile)? {
+        let path = entry?.path();
+        let rotated = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.strip_prefix("pre-upgrade-")
+                .and_then(|rest| rest.strip_suffix(".sqlite"))
+                .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit()))
+        });
+        if rotated && path.is_file() {
+            fs::remove_file(path)?;
+        }
+    }
     if scratch.exists() {
         fs::remove_dir_all(scratch)?;
     }
@@ -328,7 +340,12 @@ pub fn retain_operational(conn: &Connection, now: i64) -> AppResult<()> {
         [before],
     )?;
     tx.execute(
-        "DELETE FROM capability_jobs WHERE updated_at < ?1 AND json_extract(state_json,'$.status') != 'running'",
+        "DELETE FROM run_queue WHERE updated_at < ?1 AND state IN ('done','failed','cancelled','interrupted')",
+        [before],
+    )?;
+    tx.execute(
+        // Damaged records are never swept: json_extract would fail on them, and they are kept for recovery.
+        "DELETE FROM capability_jobs WHERE updated_at < ?1 AND CASE WHEN json_valid(state_json) THEN json_extract(state_json,'$.status') != 'running' ELSE 0 END",
         [before],
     )?;
     tx.commit()?;
@@ -453,6 +470,7 @@ fn clear_restored_permissions(c: &mut Connection) -> AppResult<()> {
         ("prime_runtime_sessions","UPDATE prime_runtime_sessions SET state='invalid',revision=revision+1,error_text='Host authority changed by restore' WHERE state<>'invalid'"),
         ("agent_profiles","UPDATE agent_profiles SET remote_embeddings_enabled=0,sync_enabled=0,revision=revision+1"),
         ("memory_transfer_grants","DELETE FROM memory_transfer_grants"),
+        ("run_queue","DELETE FROM run_queue"),
     ] {
         let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",[table],|r|r.get(0))?;
         if exists{tx.execute(sql,[])?;}
@@ -705,6 +723,7 @@ mod tests {
             fs::write(dir.path().join(name), b"private recovery data").unwrap();
         }
         fs::write(dir.path().join("window-state.json"), "position").unwrap();
+        fs::write(dir.path().join("pre-upgrade-1700000000000.sqlite"), b"rotated private data").unwrap();
         fs::create_dir(dir.path().join("vectors")).unwrap();
         fs::write(dir.path().join("vectors/private.lance"), "owned vector cache").unwrap();
         fs::create_dir(dir.path().join("prime-checkpoints")).unwrap();
@@ -720,6 +739,7 @@ mod tests {
         drop(db);
         apply_staged_reset(dir.path()).unwrap();
         assert!(!dir.path().join("window-state.json").exists());
+        assert!(!dir.path().join("pre-upgrade-1700000000000.sqlite").exists(), "reset retained a rotated backup");
         assert!(!dir.path().join("vectors").exists());
         assert!(!dir.path().join("prime-checkpoints").exists());
         let reset = Db::open(&dir.path().join("companion.db")).unwrap();

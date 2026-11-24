@@ -4,7 +4,7 @@
 
 A local desktop AI workspace and separate **Alt+Space** companion for Windows 11. Both windows have independent chats and drafts, shared history and settings, and the existing aurora artwork with accessible dark blue controls.
 
-**0.2.0 is a development candidate, not a qualified production release.** Current evidence and the remaining gates are in [verification](docs/verification-2026-11-04.md) and [release qualification](docs/release-qualification.md). Full six-library Python analysis is **known failed and disabled** under the required sandbox policy. Signing, installed upgrade/rollback, live services and current desktop acceptance remain separate owner gates.
+**This development build is not a qualified production release.** Current evidence and the remaining gates are in [verification](docs/verification-2026-11-04.md) and [release qualification](docs/release-qualification.md). Full six-library Python analysis is **known failed and disabled** under the required sandbox policy. Signing, installed upgrade/rollback, live services and current desktop acceptance remain separate owner gates.
 
 ## Use
 
