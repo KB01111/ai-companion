@@ -66,7 +66,7 @@ pnpm test:notices
 pnpm audit --prod
 ```
 
-`pnpm build` regenerates the full third-party notice bundle before building. The bundle is generated output; the lockfiles and verified notice sources are tracked in Git.
+`pnpm build` regenerates the third-party notice bundle before building; unchanged inputs (lockfiles, `src-tauri/Cargo.toml`, notice sources, generator scripts) skip regeneration via the git-ignored `.notices-cache.json`, `pnpm notices --force` bypasses it, and `pnpm notices:release` always regenerates. The bundle is generated output; the lockfiles and verified notice sources are tracked in Git.
 
 From `src-tauri`:
 

@@ -200,6 +200,8 @@ pub async fn schedule_action(
                     Ok(())
                 })
                 .await?;
+            // The executor sleeps toward the earliest due schedule; tell it the set just changed.
+            schedules::executor::wake();
         }
     }
     Ok(())

@@ -60,6 +60,20 @@ export const minimizeMain = () => api.controlMain("minimize");
 export const maximizeMain = () => api.controlMain("maximize");
 export const restoreMain = () => api.controlMain("restore");
 
+/** The six Windows 11 snap zones `control_main` accepts: both halves and the four corners. */
+export const SNAP_ZONES = [
+  "snapLeft",
+  "snapRight",
+  "snapTopLeft",
+  "snapTopRight",
+  "snapBottomLeft",
+  "snapBottomRight",
+] as const;
+export type SnapZone = (typeof SNAP_ZONES)[number];
+
+/** Move the main window into one snap zone (the flyout on the maximize button). */
+export const snapMain = (zone: SnapZone): Promise<null> => api.controlMain(zone);
+
 export function closeSettings(): void {
   settingsDialogStore.update((s) => ({ ...s, open: false }));
 }

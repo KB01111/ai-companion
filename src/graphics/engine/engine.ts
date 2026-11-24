@@ -55,6 +55,20 @@ interface LiveRegion {
 }
 
 /**
+ * Whether the render loop should be running: only with something to draw, while the owning
+ * window is visible, before destroy, and while motion is allowed. Pure so the hidden-window
+ * pause decision can be tested on its own.
+ */
+export function shouldRunLoop(state: {
+  rendererReady: boolean;
+  suspended: boolean;
+  destroyed: boolean;
+  reducedMotion: boolean;
+}): boolean {
+  return state.rendererReady && !state.suspended && !state.destroyed && !state.reducedMotion;
+}
+
+/**
  * The renderers, their animation loop and state smoothing. It runs identically on the main thread
  * and inside the worker; neither React nor the DOM is involved, so rendering cost never depends on
  * the UI re-rendering.
@@ -237,9 +251,14 @@ export class GraphicsEngine {
   }
 
   private syncLoop(): void {
-    const shouldRun =
-      this.renderer !== null && !this.suspended && !this.destroyed && !this.isStatic();
-    if (shouldRun) {
+    if (
+      shouldRunLoop({
+        rendererReady: this.renderer !== null,
+        suspended: this.suspended,
+        destroyed: this.destroyed,
+        reducedMotion: this.isStatic(),
+      })
+    ) {
       if (!this.loop.isRunning) {
         // Measure the display before the shader can drag the cadence down. If the first loaded
         // window sets the baseline instead, a slow start looks like the display's own rate and

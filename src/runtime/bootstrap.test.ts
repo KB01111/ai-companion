@@ -1,8 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { initializeNativeRuntime } from "./bootstrap";
+import { initializeNativeRuntime, markBoot, measureBoot } from "./bootstrap";
 import { nativePrimeRuntime } from "./native-runtime";
 
 afterEach(() => nativePrimeRuntime.set(false));
+
+it("measures a boot span with a real duration and reports it", async () => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  const start = markBoot("test-span:start");
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  measureBoot("test-span", start, markBoot("test-span:end"));
+  const entry = performance.getEntriesByName("helios:boot:test-span", "measure").at(-1);
+  expect(entry?.duration ?? 0).toBeGreaterThan(0);
+  expect(info).toHaveBeenCalledWith(expect.stringContaining("test-span took"));
+  info.mockRestore();
+});
 
 it("initializes the native Prime runtime", async () => {
   await initializeNativeRuntime({ native: true, info: async () => ({ nativePrime: true }) });

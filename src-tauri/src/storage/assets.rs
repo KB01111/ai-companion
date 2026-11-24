@@ -241,25 +241,47 @@ pub fn validate_parts(conn: &Connection, conversation: &str, parts: &[super::mod
 
 /// Only hash-named immutable blobs without any owner are eligible. Recovery copies retain blobs.
 pub fn cleanup(conn: &Connection, profile: &Path) -> AppResult<()> {
-    if profile.join("pre-restore.sqlite").exists()
-        || profile.join("pre-upgrade.sqlite").exists()
-        || profile.join("restore-transaction.json").exists()
-        || profile.join("restore-pending.sqlite").exists()
-    {
-        return Ok(());
+    let candidates = cleanup_candidates(profile)?;
+    cleanup_candidates_on(conn, profile, &candidates)
+}
+
+/// Blob hashes present on disk. Listing them needs no database access, so startup maintenance
+/// does it before taking the connection and the first UI reads do not queue behind the scan.
+pub fn cleanup_candidates(profile: &Path) -> AppResult<Vec<String>> {
+    if cleanup_blocked(profile) {
+        return Ok(Vec::new());
     }
+    let mut hashes = Vec::new();
     for entry in fs::read_dir(root(profile)?)? {
         let entry = entry?;
         let hash = entry.file_name().to_string_lossy().into_owned();
-        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) || !entry.file_type()?.is_file() {
-            continue;
+        if hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()) && entry.file_type()?.is_file() {
+            hashes.push(hash);
         }
-        let refs: i64 = conn.query_row("SELECT count(*) FROM assets WHERE sha256=?1", [&hash], |r| r.get(0))?;
+    }
+    Ok(hashes)
+}
+
+/// Removes the listed blobs that no asset row references. The reference check and the removal
+/// stay under one connection so a concurrent attach of the same content cannot lose its blob.
+pub fn cleanup_candidates_on(conn: &Connection, profile: &Path, hashes: &[String]) -> AppResult<()> {
+    if cleanup_blocked(profile) {
+        return Ok(());
+    }
+    for hash in hashes {
+        let refs: i64 = conn.query_row("SELECT count(*) FROM assets WHERE sha256=?1", [hash], |r| r.get(0))?;
         if refs == 0 {
-            fs::remove_file(blob_path(profile, &hash)?)?;
+            fs::remove_file(blob_path(profile, hash)?)?;
         }
     }
     Ok(())
+}
+
+fn cleanup_blocked(profile: &Path) -> bool {
+    profile.join("pre-restore.sqlite").exists()
+        || profile.join("pre-upgrade.sqlite").exists()
+        || profile.join("restore-transaction.json").exists()
+        || profile.join("restore-pending.sqlite").exists()
 }
 
 pub(crate) fn mime_for(filename: &str) -> AppResult<&'static str> {

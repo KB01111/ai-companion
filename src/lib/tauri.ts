@@ -135,7 +135,8 @@ export const api = {
     unwrap(commands.researchAction(conversationId, input, extract)),
   describeAttachment: (conversationId: string, id: string) =>
     unwrap(commands.describeAttachment(conversationId, id)),
-  captureScreenshot: (conversationId: string) => unwrap(commands.captureScreenshot(conversationId)),
+  captureScreenshot: (conversationId: string, monitor: number | null = null) =>
+    unwrap(commands.captureScreenshot(conversationId, monitor)),
   getCapabilityProfile: () => unwrap(commands.getCapabilityProfile()),
   testCapabilityService: (
     service: Parameters<typeof commands.testCapabilityService>[0],

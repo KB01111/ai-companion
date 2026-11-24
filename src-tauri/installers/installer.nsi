@@ -1022,6 +1022,10 @@ Section Uninstall
   ; and if not updating
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
+    ; Credential Manager entries are outside this uninstaller's reach: warn instead of
+    ; deleting, and keep credential deletion an in-app, owner-approved action.
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Helios AI / AI Companion keeps provider API keys, capability keys and the private update sign-in in Windows Credential Manager. Uninstall does not remove these entries.$\r$\nTo remove them, run Reset app data in Settings with 'Also delete saved API keys' checked before uninstalling." /SD IDOK
+
     ; Clear the install location $INSTDIR from registry
     DeleteRegKey SHCTX "${MANUPRODUCTKEY}"
     DeleteRegKey /ifempty SHCTX "${MANUKEY}"

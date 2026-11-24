@@ -390,11 +390,15 @@ fn platform(request: Request) -> AppResult<Value> {
                 Ok(serde_json::to_value(ctx.targets)?)
             }
             Request::Observe { parent, target } => {
-                let mut o = observation(&target, parent, &a)?.0;
+                // One tree walk per request: capture first, then observe once. The walk
+                // is the cross-process COM cost (up to 512 elements), and the revision it
+                // returns is the one `Act` re-checks against its own fresh observation, so
+                // that contract is unchanged. The old before/after pair only proved the
+                // screenshot did not race the second walk. The screenshot now precedes the
+                // walk, so the tree can be newer than the pixels, never older; the
+                // revision `Act` verifies comes from the tree, not the screenshot.
                 let screenshot = capture(&target);
-                if observation(&target, parent, &a)?.0.revision != o.revision {
-                    return Err(denied());
-                }
+                let mut o = observation(&target, parent, &a)?.0;
                 o.screenshot = screenshot;
                 Ok(serde_json::to_value(o)?)
             }

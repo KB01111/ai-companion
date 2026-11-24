@@ -48,6 +48,40 @@ pub fn user_is_busy() -> bool {
 pub fn user_is_busy() -> bool {
     false
 }
+
+/// Keep the system and display awake while a voice session records or reads aloud.
+/// `SetThreadExecutionState` is thread-local state, so the request and its release are serialized
+/// through one dedicated thread instead of whatever async worker happens to call this.
+#[cfg(windows)]
+pub fn set_power_request(active: bool) {
+    use std::sync::mpsc;
+    use std::sync::OnceLock;
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+
+    static POWER_THREAD: OnceLock<mpsc::Sender<bool>> = OnceLock::new();
+    let sender = POWER_THREAD.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<bool>();
+        // If the thread cannot start, the dropped receiver turns every later request into a
+        // silent no-op instead of failing the voice session that asked for it.
+        let _ = std::thread::Builder::new().name("voice-power-request".into()).spawn(move || {
+            while let Ok(active) = receiver.recv() {
+                let flags =
+                    if active { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+                // SAFETY: SetThreadExecutionState takes plain state flags and returns the
+                // previous state, which this owned thread does not need.
+                let _ = unsafe { SetThreadExecutionState(flags) };
+            }
+        });
+        sender
+    });
+    let _ = sender.send(active);
+}
+
+#[cfg(not(windows))]
+pub fn set_power_request(_active: bool) {}
+
 /// A narrow URL-only system browser launch; callers validate the scheme first.
 #[cfg(windows)]
 pub fn open_browser(url: &str) -> crate::error::AppResult<()> {

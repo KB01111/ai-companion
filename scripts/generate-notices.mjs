@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cachedNoticeTexts } from "./notice-cache.mjs";
+import { parseNoticesArgs, runNoticesGeneration } from "./notices-cache.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -15,28 +16,6 @@ const digest = (path) =>
 function command(program, args, cwd = root) {
   return execFileSync(program, args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
-const js = JSON.parse(
-  process.platform === "win32"
-    ? command("cmd.exe", ["/d", "/s", "/c", "pnpm licenses list --prod --json"])
-    : command("pnpm", ["licenses", "list", "--prod", "--json"]),
-);
-const rust = JSON.parse(
-  command(
-    "cargo",
-    [
-      "metadata",
-      "--locked",
-      "--format-version",
-      "1",
-      "--all-features",
-      "--filter-platform",
-      "x86_64-pc-windows-msvc",
-    ],
-    join(root, "src-tauri"),
-  ),
-);
-const resolvedRust = new Set(rust.resolve.nodes.map((node) => node.id));
-const primeSource = resolve(root, "src-tauri/vendor/prime");
 
 function texts(directory, explicit) {
   const files = new Set(
@@ -66,86 +45,118 @@ function texts(directory, explicit) {
   }));
 }
 
-const packages = Object.values(js)
-  .flat()
-  .map((pkg) => ({
-    ecosystem: "JavaScript",
-    name: pkg.name,
-    version: pkg.versions.join(", "),
-    license: pkg.license,
-    source: pkg.homepage ?? "",
-    author: typeof pkg.author === "string" ? pkg.author : "",
-    texts: texts(pkg.paths[0]),
-  }));
-packages.push(
-  ...rust.packages
-    .filter(
-      (pkg) =>
-        (pkg.source ||
-          resolve(pkg.manifest_path).startsWith(primeSource + "/") ||
-          resolve(pkg.manifest_path).startsWith(primeSource + "\\")) &&
-        resolvedRust.has(pkg.id),
-    )
+function noticeBundle(release) {
+  const js = JSON.parse(
+    process.platform === "win32"
+      ? command("cmd.exe", ["/d", "/s", "/c", "pnpm licenses list --prod --json"])
+      : command("pnpm", ["licenses", "list", "--prod", "--json"]),
+  );
+  const rust = JSON.parse(
+    command(
+      "cargo",
+      [
+        "metadata",
+        "--locked",
+        "--format-version",
+        "1",
+        "--all-features",
+        "--filter-platform",
+        "x86_64-pc-windows-msvc",
+      ],
+      join(root, "src-tauri"),
+    ),
+  );
+  const resolvedRust = new Set(rust.resolve.nodes.map((node) => node.id));
+  const primeSource = resolve(root, "src-tauri/vendor/prime");
+
+  const packages = Object.values(js)
+    .flat()
     .map((pkg) => ({
-      ecosystem: "Rust",
+      ecosystem: "JavaScript",
       name: pkg.name,
-      version: pkg.version,
-      license: pkg.license ?? "See licence file",
-      source: pkg.repository ?? pkg.homepage ?? `https://crates.io/crates/${pkg.name}`,
-      author: pkg.authors.join(", "),
-      texts: pkg.source ? texts(dirname(pkg.manifest_path), pkg.license_file) : texts(primeSource),
-    })),
-);
-packages.sort((a, b) =>
-  compare(`${a.ecosystem}/${a.name}/${a.version}`, `${b.ecosystem}/${b.name}/${b.version}`),
-);
-const unresolved = [];
-for (const pkg of packages) {
-  if (!pkg.texts.length) {
-    try {
-      pkg.texts = cachedNoticeTexts(
-        `${pkg.ecosystem}/${pkg.name}/${pkg.version}`,
-        join(root, "scripts/notice-sources"),
-        process.argv.includes("--release"),
-      );
-    } catch (error) {
-      unresolved.push(error.message);
+      version: pkg.versions.join(", "),
+      license: pkg.license,
+      source: pkg.homepage ?? "",
+      author: typeof pkg.author === "string" ? pkg.author : "",
+      texts: texts(pkg.paths[0]),
+    }));
+  packages.push(
+    ...rust.packages
+      .filter(
+        (pkg) =>
+          (pkg.source ||
+            resolve(pkg.manifest_path).startsWith(primeSource + "/") ||
+            resolve(pkg.manifest_path).startsWith(primeSource + "\\")) &&
+          resolvedRust.has(pkg.id),
+      )
+      .map((pkg) => ({
+        ecosystem: "Rust",
+        name: pkg.name,
+        version: pkg.version,
+        license: pkg.license ?? "See licence file",
+        source: pkg.repository ?? pkg.homepage ?? `https://crates.io/crates/${pkg.name}`,
+        author: pkg.authors.join(", "),
+        texts: pkg.source
+          ? texts(dirname(pkg.manifest_path), pkg.license_file)
+          : texts(primeSource),
+      })),
+  );
+  packages.sort((a, b) =>
+    compare(`${a.ecosystem}/${a.name}/${a.version}`, `${b.ecosystem}/${a.name}/${b.version}`),
+  );
+  const unresolved = [];
+  for (const pkg of packages) {
+    if (!pkg.texts.length) {
+      try {
+        pkg.texts = cachedNoticeTexts(
+          `${pkg.ecosystem}/${pkg.name}/${pkg.version}`,
+          join(root, "scripts/notice-sources"),
+          release,
+        );
+      } catch (error) {
+        unresolved.push(error.message);
+      }
     }
   }
+  assert.equal(unresolved.length, 0, unresolved.join("\n"));
+  const output =
+    [
+      "THIRD-PARTY NOTICES — generated by pnpm notices; do not edit.",
+      "Scope: production JavaScript; resolved Windows x64 Rust graph including optional/build/dev dependencies.",
+      "Application code is MIT; dependencies retain their own terms. Entries reproduce distributed licence/notice files.",
+      `pnpm-lock.yaml SHA-256: ${digest("pnpm-lock.yaml")}`,
+      `src-tauri/Cargo.lock SHA-256: ${digest("src-tauri/Cargo.lock")}`,
+      ...packages.map((pkg) =>
+        [
+          "=".repeat(80),
+          `${pkg.ecosystem}: ${pkg.name}@${pkg.version}`,
+          `License: ${pkg.license}`,
+          `Source: ${pkg.source}`,
+          pkg.author ? `Author: ${pkg.author}` : "",
+          ...pkg.texts.map(({ file, text }) => `--- ${file} ---\n${text}`),
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      ),
+    ].join("\n\n") + "\n";
+  assert(packages.length > 0, "The dependency inventory must not be empty");
+  assert.equal(
+    new Set(packages.map((pkg) => `${pkg.ecosystem}/${pkg.name}/${pkg.version}`)).size,
+    packages.length,
+    "Dependency entries must be unique",
+  );
+  assert(
+    packages.every((pkg) => pkg.license && pkg.license !== "Unknown"),
+    "Every dependency must declare a licence",
+  );
+  assert(!output.includes(root), "Generated notices must not contain local machine paths");
+  return { output, dependencyCount: packages.length };
 }
-assert.equal(unresolved.length, 0, unresolved.join("\n"));
-const output =
-  [
-    "THIRD-PARTY NOTICES — generated by pnpm notices; do not edit.",
-    "Scope: production JavaScript; resolved Windows x64 Rust graph including optional/build/dev dependencies.",
-    "Application code is MIT; dependencies retain their own terms. Entries reproduce distributed licence/notice files.",
-    `pnpm-lock.yaml SHA-256: ${digest("pnpm-lock.yaml")}`,
-    `src-tauri/Cargo.lock SHA-256: ${digest("src-tauri/Cargo.lock")}`,
-    ...packages.map((pkg) =>
-      [
-        "=".repeat(80),
-        `${pkg.ecosystem}: ${pkg.name}@${pkg.version}`,
-        `License: ${pkg.license}`,
-        `Source: ${pkg.source}`,
-        pkg.author ? `Author: ${pkg.author}` : "",
-        ...pkg.texts.map(({ file, text }) => `--- ${file} ---\n${text}`),
-      ]
-        .filter(Boolean)
-        .join("\n\n"),
-    ),
-  ].join("\n\n") + "\n";
-assert(packages.length > 0, "The dependency inventory must not be empty");
-assert.equal(
-  new Set(packages.map((pkg) => `${pkg.ecosystem}/${pkg.name}/${pkg.version}`)).size,
-  packages.length,
-  "Dependency entries must be unique",
-);
-assert(
-  packages.every((pkg) => pkg.license && pkg.license !== "Unknown"),
-  "Every dependency must declare a licence",
-);
-assert(!output.includes(root), "Generated notices must not contain local machine paths");
-writeFileSync(join(root, "THIRD-PARTY-NOTICES.txt"), output);
-console.log(
-  `Generated notices for ${packages.length} dependencies with licence texts. Use --release to require complete upstream provenance.`,
-);
+
+const { release, force } = parseNoticesArgs(process.argv.slice(2));
+runNoticesGeneration({
+  root,
+  release,
+  force,
+  generate: () => noticeBundle(release),
+});

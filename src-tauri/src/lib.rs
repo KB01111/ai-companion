@@ -59,8 +59,7 @@ pub mod windows;
 #[cfg(all(not(debug_assertions), any(feature = "devtools", feature = "mcp-bridge")))]
 compile_error!("the `devtools` and `mcp-bridge` features are for debug builds only");
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_global_shortcut::ShortcutState;
@@ -260,20 +259,41 @@ fn init_tracing() {
         .try_init();
 }
 
+/// The bounded exit every deliberate stop shares: cancel running agents, stop background services
+/// and remember the window geometry. Fails when an unsaved answer refused to be discarded.
+async fn bounded_exit(app: &AppHandle) -> crate::error::AppResult<()> {
+    if let Some(runtime) = app.try_state::<AgentRuntime>() {
+        runtime.prepare_exit().await?;
+    }
+    if let Some(vectors) = app.try_state::<Arc<vector::VectorStore>>() {
+        vectors.shutdown().await;
+    }
+    let _ = app.save_window_state(STATE_FLAGS);
+    Ok(())
+}
+
 /// Gracefully stop: cancel running agents, remember the window position, then exit.
 pub fn quit(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Some(runtime) = app.try_state::<AgentRuntime>() {
-            if runtime.prepare_exit().await.is_err() {
-                companion::show_main(&app, None);
-                return;
-            }
+        if bounded_exit(&app).await.is_err() {
+            companion::show_main(&app, None);
+            return;
         }
-        if let Some(vectors) = app.try_state::<Arc<vector::VectorStore>>() {
-            vectors.shutdown().await;
+        app.exit(0);
+    });
+}
+
+/// Windows is ending the session (shutdown, restart, sign-out): the same bounded exit runs, but
+/// nothing can veto the session. An unsaved answer is recovered by `mark_interrupted` at the
+/// next start instead of blocking here; the process exits once cleanup returns.
+#[cfg(windows)]
+pub fn session_end(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = bounded_exit(&app).await {
+            tracing::warn!("session-end cleanup stopped: {error}");
         }
-        let _ = app.save_window_state(STATE_FLAGS);
         app.exit(0);
     });
 }
@@ -298,33 +318,130 @@ fn make_observer(app: AppHandle, settings: Arc<SettingsStore>) -> Observer {
             AgentEventPayload::RunFailed { message, .. } => ("Request failed".to_string(), message.clone()),
             _ => return,
         };
-        if !settings.get().notifications {
-            return;
-        }
-        let in_front = [MAIN, COMPANION].iter().any(|label| {
-            app.get_webview_window(label)
-                .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
-        });
-        if in_front || platform::windows::user_is_busy() {
+        if !notification_allowed(&app, &settings.get()) {
             return;
         }
         let _ = app.notification().builder().title(format!("Helios AI — {title}")).body(body).show();
     })
 }
 
+/// Pure gate decision. `respect_in_front` suppresses toasts while a window is visible and
+/// focused (background work); announcements the user asked for pass it.
+fn toast_allowed(notifications: bool, in_front: bool, busy: bool, respect_in_front: bool) -> bool {
+    notifications && !busy && !(respect_in_front && in_front)
+}
+
+fn toast_gate(app: &AppHandle, settings: &crate::settings::AppSettings, respect_in_front: bool) -> bool {
+    if !settings.notifications {
+        return false;
+    }
+    let in_front = [MAIN, COMPANION].iter().any(|label| {
+        app.get_webview_window(label)
+            .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+    });
+    toast_allowed(settings.notifications, in_front, platform::windows::user_is_busy(), respect_in_front)
+}
+
+/// The one gate every background toast shares: the notification setting, an in-front focused
+/// window and an exclusive-fullscreen or busy (Do Not Disturb) session all suppress it.
+pub fn notification_allowed(app: &AppHandle, settings: &crate::settings::AppSettings) -> bool {
+    toast_gate(app, settings, true)
+}
+
+fn show_toast(app: &AppHandle, title: &str, body: &str, respect_in_front: bool) -> bool {
+    let allowed =
+        app.try_state::<Arc<SettingsStore>>().is_some_and(|store| toast_gate(app, &store.get(), respect_in_front));
+    if allowed {
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+    allowed
+}
+
+/// Show a background toast through the shared gate. Returns whether it was shown.
+pub fn gated_toast(app: &AppHandle, title: &str, body: &str) -> bool {
+    show_toast(app, title, body, true)
+}
+
+/// Show a toast that announces something the user opted into while the app is in front, such as
+/// the startup update check. It still honours the notifications setting and Do Not Disturb.
+pub fn announce_toast(app: &AppHandle, title: &str, body: &str) -> bool {
+    show_toast(app, title, body, false)
+}
+
 /// Environment variable that moves everything the app stores (database, sandbox scratch space)
 /// to another folder: a portable install, or an isolated profile for automated tests. Credentials
 /// stay in Windows Credential Manager either way.
 pub const DATA_DIR_ENV: &str = "HELIOS_AI_DATA_DIR";
-struct LaunchActivation(AtomicBool);
+
+/// Where a launch activation should take the app. Jump-list and shortcut arguments map to the
+/// same destinations the tray menu offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LaunchRoute {
+    Main,
+    NewConversation,
+    Settings,
+    Companion,
+}
+
+/// Route launch arguments. `--autostart` must stay quiet and wins over every other argument;
+/// an ordinary launch (or unknown arguments) reopens the main window.
+fn launch_route(args: &[String]) -> Option<LaunchRoute> {
+    if args.iter().any(|arg| arg == "--autostart") {
+        return None;
+    }
+    if args.iter().any(|arg| arg == "--new-conversation") {
+        return Some(LaunchRoute::NewConversation);
+    }
+    if args.iter().any(|arg| arg == "--settings") {
+        return Some(LaunchRoute::Settings);
+    }
+    if args.iter().any(|arg| arg == "--companion") {
+        return Some(LaunchRoute::Companion);
+    }
+    Some(LaunchRoute::Main)
+}
+
+/// Act on a recorded launch destination, exactly like the tray's menu entries do.
+fn route_launch(app: &AppHandle, route: LaunchRoute) {
+    match route {
+        LaunchRoute::Main => companion::show_main(app, None),
+        LaunchRoute::NewConversation => companion::show_main(app, Some(Navigate::NewConversation)),
+        LaunchRoute::Settings => {
+            companion::show_main(app, Some(Navigate::Settings { section: companion::SettingsSection::General }));
+        }
+        LaunchRoute::Companion => companion::show(app),
+    }
+}
+
+struct LaunchActivation {
+    /// The destination a secondary instance asked for before setup could act on it.
+    pending: Mutex<Option<LaunchRoute>>,
+}
 
 impl LaunchActivation {
-    fn request(&self, args: &[String]) -> bool {
-        if args.iter().any(|arg| arg == "--autostart") {
-            return false;
+    fn request(&self, args: &[String]) -> Option<LaunchRoute> {
+        let route = launch_route(args)?;
+        *self.pending.lock().unwrap() = Some(route);
+        Some(route)
+    }
+    #[cfg(test)]
+    fn pending(&self) -> Option<LaunchRoute> {
+        *self.pending.lock().unwrap()
+    }
+    fn take_pending(&self) -> Option<LaunchRoute> {
+        self.pending.lock().unwrap().take()
+    }
+    /// A cold start from a jump list behaves like a warm activation, so an explicit route is
+    /// seeded before setup can observe it. Ordinary launches keep their existing reveal path,
+    /// and `--autostart` stays quiet.
+    fn seed(args: &[String]) -> Self {
+        let activation = Self { pending: Mutex::new(None) };
+        if let Some(route @ (LaunchRoute::NewConversation | LaunchRoute::Settings | LaunchRoute::Companion)) =
+            launch_route(args)
+        {
+            *activation.pending.lock().unwrap() = Some(route);
         }
-        self.0.store(true, Ordering::SeqCst);
-        true
+        activation
     }
 }
 
@@ -358,10 +475,17 @@ fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Opt
         .transpose()
 }
 
+/// One timing mark per setup phase; the durations feed the startup baseline in docs/perf-baseline.md.
+fn startup_phase(started: std::time::Instant, phase: &'static str) {
+    tracing::info!(phase, elapsed_ms = started.elapsed().as_millis() as u64, "startup phase");
+}
+
 fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let setup_started = std::time::Instant::now();
     let handle = app.handle().clone();
     let data_dir = resolve_data_dir(app.path().app_data_dir()?, environment::read("DATA_DIR")?)?;
     std::fs::create_dir_all(&data_dir)?;
+    let open_started = std::time::Instant::now();
     let open = (|| {
         storage::recovery::apply_staged_reset(&data_dir)?;
         storage::recovery::apply_staged_restore(&data_dir)?;
@@ -375,6 +499,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
             return Ok(());
         }
     };
+    startup_phase(open_started, "storage-open");
+    let reconcile_started = std::time::Instant::now();
     db.cleanup_stale_temporary()?;
     let interrupted = db.with(|c| messages::mark_interrupted(c))?;
     if interrupted > 0 {
@@ -382,18 +508,12 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     }
     db.with(|conn| storage::prime_sessions::reconcile_interrupted(conn))?;
     db.with(|conn| storage::coding_workspaces::reconcile_interrupted(conn))?;
-    db.with(|c| storage::recovery::retain_operational(c, storage::now_ms()))?;
-    #[cfg(all(windows, feature = "prime-runtime"))]
-    db.with(|conn| {
-        agent::prime::checkout_lifecycle::collect_at_startup(conn, &data_dir)
-            .map_err(|error| crate::error::AppError::Internal(format!("Coding cleanup failed: {error}")))?;
-        agent::prime::checkout_lifecycle::collect_scratch_at_startup(&data_dir)
-            .map_err(|error| crate::error::AppError::Internal(format!("Prime scratch cleanup failed: {error}")))?;
-        agent::prime::checkpoint_lifecycle::collect_at_startup(conn, &data_dir)
-            .map_err(|error| crate::error::AppError::Internal(format!("Prime checkpoint cleanup failed: {error}")))
-    })?;
-    db.with(|c| storage::assets::cleanup(c, &data_dir))?;
+    startup_phase(reconcile_started, "interrupted-reconcile");
+    // Retention, the prime lifecycle sweeps, asset cleanup and the sandbox scratch purges used
+    // to run inline here; they are maintenance, not prerequisites, so they now run from
+    // `spawn_deferred_maintenance` once the critical path is done.
     tauri::async_runtime::spawn(storage::recovery::maintain_operational(db.clone()));
+    let wiring_started = std::time::Instant::now();
 
     let settings = Arc::new(SettingsStore::load(db.clone())?);
     let settings_app = handle.clone();
@@ -407,8 +527,6 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     // to the model while the chosen backend exists on this machine.
     let sandbox_backend = sandbox::default_backend();
     let sandbox_dir = data_dir.join("sandbox");
-    sandbox::purge_stale_scratch(&sandbox_dir);
-    sandbox::purge_stale_scratch(&data_dir.join("analysis-scratch"));
     let sandbox_tool = SandboxTool::new(
         sandbox_backend.clone(),
         {
@@ -496,7 +614,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(vectors);
     app.manage(db);
     app.manage(update_auth::UpdateAuth::new(&data_dir));
-    app.manage(storage::recovery::DataProfile(data_dir));
+    app.manage(storage::recovery::DataProfile(data_dir.clone()));
     app.manage(settings.clone());
     app.manage(Secrets(secrets));
     app.manage(state::Http);
@@ -508,14 +626,15 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     schedules::recover(app.state::<Db>().inner(), storage::now_ms())?;
     schedules::executor::spawn(app.state::<Db>().inner().clone(), background_runtime, handle.clone());
     app.manage(controller.clone());
-    if app.state::<LaunchActivation>().0.load(Ordering::SeqCst) {
-        companion::show_main(&handle, None);
+    if let Some(route) = app.state::<LaunchActivation>().take_pending() {
+        route_launch(&handle, route);
     }
     app.manage(shortcuts.clone());
     windows::system_events::install(&handle)?;
 
     tray::build(&handle)?;
     shortcut::register_with_fallback(&handle, &shortcuts, &current.shortcut);
+    startup_phase(wiring_started, "state-wiring");
 
     if let Some(w) = companion::window(&handle) {
         let _ = w.set_always_on_top(current.always_on_top);
@@ -531,7 +650,72 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
         }))?;
     }
     companion::reconcile_geometry(&handle);
+    // Maintenance that no longer delays first paint. Spawned once everything else is wired, so
+    // it cannot contend with the setup reads on the database connection.
+    spawn_deferred_maintenance(app.state::<Db>().inner().clone(), data_dir);
+    startup_phase(setup_started, "setup-complete");
     Ok(())
+}
+
+/// Startup maintenance that must not block the reveal: operational retention, the prime checkout
+/// and checkpoint sweeps, asset cleanup and the stale sandbox scratch purges. Each step is
+/// fail-soft and logged; the next launch retries whatever did not finish.
+fn spawn_deferred_maintenance(db: Db, data_dir: std::path::PathBuf) {
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = db.call(|c| storage::recovery::retain_operational(c, storage::now_ms())).await {
+            tracing::warn!("startup retention skipped: {error}");
+        }
+        #[cfg(all(windows, feature = "prime-runtime"))]
+        {
+            let profile = data_dir.clone();
+            // Filesystem-only sweep: no reason to hold the database connection for it.
+            let scratch_profile = data_dir.clone();
+            match tokio::task::spawn_blocking(move || {
+                agent::prime::checkout_lifecycle::collect_scratch_at_startup(&scratch_profile)
+            })
+            .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => tracing::warn!("startup prime scratch cleanup skipped: {error}"),
+                Err(_) => tracing::warn!("startup prime scratch cleanup stopped unexpectedly"),
+            }
+            if let Err(error) = db
+                .call(move |c| {
+                    agent::prime::checkout_lifecycle::collect_at_startup(c, &profile)
+                        .map_err(|error| crate::error::AppError::Internal(format!("Coding cleanup failed: {error}")))?;
+                    agent::prime::checkpoint_lifecycle::collect_at_startup(c, &profile).map_err(|error| {
+                        crate::error::AppError::Internal(format!("Prime checkpoint cleanup failed: {error}"))
+                    })
+                })
+                .await
+            {
+                tracing::warn!("startup prime lifecycle cleanup skipped: {error}");
+            }
+        }
+        let assets_profile = data_dir.clone();
+        let listing_profile = assets_profile.clone();
+        match tokio::task::spawn_blocking(move || storage::assets::cleanup_candidates(&listing_profile)).await {
+            Ok(Ok(candidates)) => {
+                if let Err(error) =
+                    db.call(move |c| storage::assets::cleanup_candidates_on(c, &assets_profile, &candidates)).await
+                {
+                    tracing::warn!("startup asset cleanup skipped: {error}");
+                }
+            }
+            Ok(Err(error)) => tracing::warn!("startup asset cleanup skipped: {error}"),
+            Err(_) => tracing::warn!("startup asset cleanup stopped unexpectedly"),
+        }
+        let scratch_root = data_dir;
+        if tokio::task::spawn_blocking(move || {
+            sandbox::purge_stale_scratch(&scratch_root.join("sandbox"));
+            sandbox::purge_stale_scratch(&scratch_root.join("analysis-scratch"));
+        })
+        .await
+        .is_err()
+        {
+            tracing::warn!("sandbox scratch purge stopped unexpectedly");
+        }
+    });
 }
 
 /// Setup returns to the event loop before showing recovery dialogs: no blocking on the UI thread.
@@ -621,7 +805,24 @@ fn close_or_recover(initialized: bool, hide: impl FnOnce(), exit_recovery: impl 
     }
 }
 
+/// The whole-process startup clock, taken when `run` begins. The reveal path reports its total
+/// against this mark.
+static PROCESS_START: OnceLock<std::time::Instant> = OnceLock::new();
+
+/// Report the launch-to-reveal total once, when the main window first becomes visible.
+pub fn startup_revealed() {
+    static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if REPORTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    if let Some(start) = PROCESS_START.get() {
+        tracing::info!(elapsed_ms = start.elapsed().as_millis() as u64, "startup complete: main window revealed");
+    }
+}
+
 pub fn run() {
+    // Startup timing starts at the first instruction of the process's event loop.
+    let _ = PROCESS_START.set(std::time::Instant::now());
     // CrabNebula DevTools installs the global tracing subscriber itself (and panics if one
     // exists), so when it is enabled it replaces ours instead of running beside it.
     #[cfg(all(debug_assertions, feature = "devtools"))]
@@ -643,7 +844,8 @@ pub fn run() {
         tracing::warn!("could not export TypeScript bindings: {e}");
     }
 
-    let autostart_launch = std::env::args().any(|a| a == "--autostart");
+    let launch_args: Vec<String> = std::env::args().collect();
+    let autostart_launch = launch_args.iter().any(|a| a == "--autostart");
     let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
     if let Some(filename) =
         window_state_filename(environment::read("DATA_DIR").expect("conflicting data profile aliases"))
@@ -654,14 +856,14 @@ pub fn run() {
 
     // The single-instance plugin must be registered first.
     let tauri_builder = tauri::Builder::default()
-        .manage(LaunchActivation(AtomicBool::new(false)))
+        .manage(LaunchActivation::seed(&launch_args))
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Record intent before checking setup: either setup or this callback will queue it.
-            if !app.state::<LaunchActivation>().request(&args) {
+            let Some(route) = app.state::<LaunchActivation>().request(&args) else {
                 return;
-            }
+            };
             if app.try_state::<Arc<WindowController>>().is_some() {
-                companion::show_main(app, None);
+                route_launch(app, route);
             }
         }))
         .plugin(window_state.build())
@@ -721,14 +923,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn secondary_autostart_stays_quiet_without_losing_an_ordinary_reopen() {
-        let activation = LaunchActivation(AtomicBool::new(false));
-        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
-        assert!(!activation.0.load(Ordering::SeqCst));
-        assert!(activation.request(&["helios-ai.exe".into()]));
-        assert!(activation.0.load(Ordering::SeqCst), "ordinary reopen is retained during setup");
-        assert!(!activation.request(&["helios-ai.exe".into(), "--autostart".into()]));
-        assert!(activation.0.load(Ordering::SeqCst), "background startup cannot erase a pending reopen");
+    fn the_toast_gate_combines_setting_busy_state_and_in_front_suppression() {
+        // Background work: suppressed while the window is in front or the session is busy.
+        assert!(toast_allowed(true, false, false, true));
+        assert!(!toast_allowed(true, true, false, true), "an in-front window already shows the change");
+        assert!(!toast_allowed(true, false, true, true), "do-not-disturb suppresses background toasts");
+        assert!(!toast_allowed(false, false, false, true), "the notifications setting always wins");
+        // Opt-in announcements ignore only the in-front check.
+        assert!(toast_allowed(true, true, false, false));
+        assert!(!toast_allowed(true, true, true, false));
+        assert!(!toast_allowed(false, true, false, false));
+    }
+
+    #[test]
+    fn autostart_stays_quiet_and_cannot_erase_a_pending_activation() {
+        let activation = LaunchActivation::seed(&["helios-ai.exe".into()]);
+        assert_eq!(activation.pending(), None, "an ordinary cold start has nothing queued");
+        assert_eq!(activation.request(&["helios-ai.exe".into(), "--autostart".into()]), None);
+        assert_eq!(activation.pending(), None, "a background startup records nothing");
+        assert_eq!(activation.request(&["helios-ai.exe".into()]), Some(LaunchRoute::Main));
+        assert_eq!(activation.pending(), Some(LaunchRoute::Main), "ordinary reopen is retained during setup");
+        assert_eq!(activation.request(&["helios-ai.exe".into(), "--autostart".into()]), None);
+        assert_eq!(activation.pending(), Some(LaunchRoute::Main), "background startup cannot erase a pending reopen");
+        assert_eq!(activation.take_pending(), Some(LaunchRoute::Main));
+        assert_eq!(activation.take_pending(), None, "a consumed activation is not replayed");
+    }
+
+    #[test]
+    fn launch_arguments_map_to_the_tray_destinations() {
+        let exe = "helios-ai.exe".to_string();
+        assert_eq!(launch_route(std::slice::from_ref(&exe)), Some(LaunchRoute::Main));
+        assert_eq!(launch_route(&[]), Some(LaunchRoute::Main));
+        for (arg, route) in [
+            ("--new-conversation", LaunchRoute::NewConversation),
+            ("--settings", LaunchRoute::Settings),
+            ("--companion", LaunchRoute::Companion),
+        ] {
+            assert_eq!(launch_route(&[exe.clone(), arg.into()]), Some(route));
+        }
+        // The quiet launch wins over an explicit route, exactly like autostart itself.
+        assert_eq!(launch_route(&[exe, "--autostart".into(), "--settings".into()]), None);
+    }
+
+    #[test]
+    fn a_cold_start_from_a_jump_list_seeds_only_explicit_routes() {
+        let quiet = LaunchActivation::seed(&["helios-ai.exe".into(), "--autostart".into(), "--settings".into()]);
+        assert_eq!(quiet.pending(), None);
+        let ordinary = LaunchActivation::seed(&["helios-ai.exe".into(), "--unknown-flag".into()]);
+        assert_eq!(ordinary.pending(), None, "an ordinary launch keeps its existing reveal path");
+        for (arg, route) in [
+            ("--new-conversation", LaunchRoute::NewConversation),
+            ("--settings", LaunchRoute::Settings),
+            ("--companion", LaunchRoute::Companion),
+        ] {
+            let cold = LaunchActivation::seed(&["helios-ai.exe".into(), arg.into()]);
+            assert_eq!(cold.pending(), Some(route), "a jump-list cold start keeps its destination");
+        }
     }
 
     #[test]

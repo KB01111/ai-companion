@@ -61,7 +61,7 @@ export const commands = {
 	closeTemporaryChats: () => typedError<null, CommandError>(__TAURI_INVOKE("close_temporary_chats")),
 	/**  The frontend has mounted: reveal the window (unless this is a background autostart). */
 	appReady: () => __TAURI_INVOKE<boolean>("app_ready"),
-	captureScreenshot: (conversationId: string) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("capture_screenshot", { conversationId })),
+	captureScreenshot: (conversationId: string, monitor: number | null) => typedError<AssetRef, CommandError>(__TAURI_INVOKE("capture_screenshot", { conversationId, monitor })),
 	researchAction: (conversationId: string, input: string, extract: boolean) => typedError<string, CommandError>(__TAURI_INVOKE("research_action", { conversationId, input, extract })),
 	describeAttachment: (conversationId: string, id: string) => typedError<string, CommandError>(__TAURI_INVOKE("describe_attachment", { conversationId, id })),
 	getCapabilityProfile: () => typedError<CapabilityProfile, CommandError>(__TAURI_INVOKE("get_capability_profile")),
@@ -317,6 +317,11 @@ export type AppSettings = {
 	hideOnBlur?: boolean,
 	shortcut?: string,
 	notifications?: boolean,
+	/**
+	 *  Whether the app quietly checks for updates after startup and toasts when one exists.
+	 *  Off by default: nothing leaves the machine unless the user opts in.
+	 */
+	autoUpdateCheck?: boolean,
 	customInstructions?: string,
 	/**  Whether the assistant may propose sandboxed commands (each one still needs approval). */
 	sandboxEnabled?: boolean,
@@ -612,7 +617,7 @@ export type DriverAction =
 /**  Download the pinned release from GitHub, verify every file and install it. */
 { type: "install"; id: DriverId } | 
 /**  Stop this driver's active process trees without stopping unrelated chats. */
-{ type: "forceExit"; id: DriverId } |
+{ type: "forceExit"; id: DriverId } | 
 /**  Delete the driver and its private home folder. */
 { type: "remove"; id: DriverId };
 
@@ -747,7 +752,7 @@ export type KnowledgeState = {
 	passages: number,
 };
 
-export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide";
+export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide" | "snapLeft" | "snapRight" | "snapTopLeft" | "snapTopRight" | "snapBottomLeft" | "snapBottomRight";
 
 export type MarketplacePreview = {
 	url: string,
@@ -955,7 +960,11 @@ export type Project = {
 	libraryId: string,
 };
 
-export type ProviderId = "openai" | "anthropic" | "openrouter" | "opencodego" | "commandcode" |
+export type ProviderId = "openai" | "anthropic" | "openrouter" | 
+/**  OpenCode Go subscription, reached with an API key over an OpenAI-compatible endpoint. */
+"opencodego" | 
+/**  Command Code, reached with an API key over an OpenAI-compatible endpoint. */
+"commandcode" | 
 /**
  *  The user's own ChatGPT, Claude, Grok or Meta AI sign-ins, reached through a local
  *  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
@@ -1075,6 +1084,7 @@ export type SettingsPatch = {
 	alwaysOnTop?: boolean | null,
 	hideOnBlur?: boolean | null,
 	notifications?: boolean | null,
+	autoUpdateCheck?: boolean | null,
 	customInstructions?: string | null,
 	sandboxEnabled?: boolean | null,
 	sandboxBackend?: SandboxBackendChoice | null,

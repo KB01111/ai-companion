@@ -125,6 +125,9 @@ pub struct AppSettings {
     pub hide_on_blur: bool,
     pub shortcut: String,
     pub notifications: bool,
+    /// Whether the app quietly checks for updates after startup and toasts when one exists.
+    /// Off by default: nothing leaves the machine unless the user opts in.
+    pub auto_update_check: bool,
     pub custom_instructions: String,
     /// Whether the assistant may propose sandboxed commands (each one still needs approval).
     pub sandbox_enabled: bool,
@@ -184,6 +187,7 @@ impl Default for AppSettings {
             hide_on_blur: false,
             shortcut: DEFAULT_SHORTCUT.into(),
             notifications: true,
+            auto_update_check: false,
             custom_instructions: String::new(),
             sandbox_enabled: true,
             sandbox_backend: SandboxBackendChoice::ProcessContainer,
@@ -229,6 +233,7 @@ pub struct SettingsPatch {
     pub always_on_top: Option<bool>,
     pub hide_on_blur: Option<bool>,
     pub notifications: Option<bool>,
+    pub auto_update_check: Option<bool>,
     pub custom_instructions: Option<String>,
     pub sandbox_enabled: Option<bool>,
     pub sandbox_backend: Option<SandboxBackendChoice>,
@@ -301,6 +306,9 @@ impl AppSettings {
         }
         if let Some(v) = patch.notifications {
             self.notifications = v;
+        }
+        if let Some(v) = patch.auto_update_check {
+            self.auto_update_check = v;
         }
         if let Some(v) = patch.custom_instructions {
             if v.chars().count() > 4000 {
@@ -440,6 +448,23 @@ fn text_size_is_validated_and_survives_restart() {
         Ok(())
     })
     .unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn update_checks_are_opt_in_and_survive_restart() {
+    let mut s = AppSettings::default();
+    assert!(!s.auto_update_check, "the startup check must be opt-in");
+    s.apply(SettingsPatch { auto_update_check: Some(true), ..Default::default() }).unwrap();
+    assert!(s.auto_update_check);
+    // Settings saved before the field existed load with the safe default.
+    let old: AppSettings = serde_json::from_value(serde_json::json!({"theme":"light"})).unwrap();
+    assert!(!old.auto_update_check);
+    assert_eq!(
+        serde_json::to_value(s).unwrap().get("autoUpdateCheck"),
+        Some(&serde_json::json!(true)),
+        "the persisted field name is camelCase"
+    );
 }
 
 #[cfg(test)]
