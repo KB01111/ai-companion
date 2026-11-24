@@ -166,6 +166,32 @@ it("redraws the slow aurora at 30 Hz at rest and 60 Hz while a tool effect runs"
   }
 });
 
+it("redraws the throttled aurora on the next frame after a resize clears the canvas", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+    );
+    settleProbe(raf);
+    raf.tick(1000 / 240, 3); // the aurora has just drawn; the next frames are throttled out
+    draw.mockClear();
+    engine.resize(200, 150);
+    raf.tick(1000 / 240, 1);
+    expect(draw).toHaveBeenCalledTimes(1);
+  } finally {
+    engine.destroy();
+  }
+});
+
 it("probes the display with the GPU idle before drawing animated frames", async () => {
   const raf = installRaf();
   const engine = new GraphicsEngine({ metrics() {}, failed() {} });

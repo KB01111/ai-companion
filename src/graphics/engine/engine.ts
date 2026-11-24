@@ -335,8 +335,12 @@ export class GraphicsEngine {
     const width = Math.max(1, Math.round(this.size.width * scale));
     const height = Math.max(1, Math.round(this.size.height * scale));
     // Assigning an unchanged size would needlessly reallocate the swap chain.
-    if (this.canvas.width !== width) this.canvas.width = width;
-    if (this.canvas.height !== height) this.canvas.height = height;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      // Resizing clears the canvas, so the throttled aurora must redraw on the very next frame.
+      this.lastAuroraAt = Number.NEGATIVE_INFINITY;
+    }
 
     // Glyphs are small, high-contrast shapes: full resolution until the tuner steps down twice.
     if (this.glyphCanvas) {
