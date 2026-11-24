@@ -1,6 +1,5 @@
 import type { ComponentProps } from "react";
-import { api, errorMessage } from "@/lib/tauri";
-import { notify } from "@/features/notices/notice-store";
+import { openHttpUrl } from "@/lib/open-http-url";
 
 /** Model text is inert until a real user activates an HTTP(S) link. */
 export function ExternalLink({ href, children, ...props }: ComponentProps<"a">) {
@@ -11,21 +10,8 @@ export function ExternalLink({ href, children, ...props }: ComponentProps<"a">) 
       rel="noreferrer noopener"
       onClick={(event) => {
         event.preventDefault();
-        if (!event.isTrusted || !href) return;
-        let url: URL;
-        try {
-          url = new URL(href);
-        } catch {
-          return;
-        }
-        if (
-          !["http:", "https:"].includes(url.protocol) ||
-          !url.hostname ||
-          url.username ||
-          url.password
-        )
-          return;
-        void api.openExternal(url.href).catch((error) => notify("error", errorMessage(error)));
+        if (!event.isTrusted) return;
+        openHttpUrl(href);
       }}
     >
       {children}

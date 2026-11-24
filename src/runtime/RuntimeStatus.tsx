@@ -2,6 +2,8 @@ import { useAuiState } from "@assistant-ui/react";
 import { useStore } from "@/lib/store";
 import { runtimeProgress } from "./context-notices";
 
+const engines: Record<string, string> = { prime: "Prime", pi: "Pi" };
+
 const labels: Record<string, string> = {
   preparing: "Starting",
   running: "Working",
@@ -42,8 +44,7 @@ export function RuntimeStatus() {
     <section aria-label="Agent progress" className="runtime-status mb-3 text-xs">
       <p role="status" className="runtime-pill" data-tone={tones[progress.phase]}>
         <span aria-hidden className="status-dot" />
-        {progress.engine === "prime" ? "Prime" : progress.engine} · {profile} ·{" "}
-        {labels[progress.phase]}
+        {engines[progress.engine] ?? progress.engine} · {profile} · {labels[progress.phase]}
       </p>
       {progress.subagents.length > 0 && (
         <ul aria-label="Subagents" className="runtime-helpers">

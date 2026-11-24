@@ -24,10 +24,17 @@ import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cn } from "@/lib/utils";
 import { ExternalLink } from "@/components/external-link";
+import { GenerativeUiBlock } from "@/features/generative-ui/GenerativeUiBlock";
+import { GENERATIVE_UI_FENCE } from "@/features/generative-ui/library";
 
 type MarkdownTextProps = Partial<TextMessagePartProps> & {
   components?: Parameters<typeof memoizeMarkdownComponents>[0];
   componentsByLanguage?: MarkdownTextPrimitiveProps["componentsByLanguage"];
+};
+
+/** Fenced `openui-lang` programs render as interfaces built from the app's own component library. */
+const builtInLanguages: NonNullable<MarkdownTextPrimitiveProps["componentsByLanguage"]> = {
+  [GENERATIVE_UI_FENCE]: { SyntaxHighlighter: GenerativeUiBlock },
 };
 
 const remarkPlugins: MarkdownTextPrimitiveProps["remarkPlugins"] = [remarkGfm, remarkMath];
@@ -63,6 +70,10 @@ const useShallowStable = <T extends Record<string, unknown> | undefined>(value: 
 const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLanguage }) => {
   const stableComponents = useShallowStable(components);
   const stableComponentsByLanguage = useShallowStable(componentsByLanguage);
+  const languages = useMemo(
+    () => ({ ...builtInLanguages, ...stableComponentsByLanguage }),
+    [stableComponentsByLanguage],
+  );
   const markdownComponents = useMemo(() => {
     if (!stableComponents) return defaultComponents;
     return {
@@ -78,7 +89,7 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({ components, componentsByLangu
       skipHtml
       className="aui-md"
       components={markdownComponents}
-      componentsByLanguage={stableComponentsByLanguage}
+      componentsByLanguage={languages}
       defer
     />
   );

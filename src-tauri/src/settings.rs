@@ -92,6 +92,27 @@ pub enum DesktopDriverChoice {
     CuaDriver,
 }
 
+/// Which agent engine runs a chat. Prime is the contained default; Pi is the user's own agent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentEngine {
+    #[default]
+    Prime,
+    Pi,
+}
+
+/// What Pi's own tools may do. Pi runs with the user's authority outside Helios's sandbox and
+/// approval gate, so the default only lets it read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PiToolAccess {
+    /// Read, search and list files only; the user's Pi extensions are not loaded.
+    #[default]
+    ReadOnly,
+    /// Pi's full personal configuration: its default tools (including edit, write and shell) and extensions.
+    Full,
+}
+
 /// Reference drivers retained only for the host contract test suite.
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -153,6 +174,12 @@ pub struct AppSettings {
     pub desktop_driver: DesktopDriverChoice,
     /// Whether the assistant may use agent-browser in its own isolated browser.
     pub browser_driver: bool,
+    /// The engine that runs new chats.
+    pub agent_engine: AgentEngine,
+    /// What Pi may do when it is the engine.
+    pub pi_tool_access: PiToolAccess,
+    /// Whether the model is taught to answer with interactive interface blocks.
+    pub generative_ui: bool,
     /// Whether Personal chats may search the knowledge base. Off until the user opts in.
     pub knowledge_base_enabled: bool,
     /// Passages one knowledge search returns to the model.
@@ -201,6 +228,9 @@ impl Default for AppSettings {
             disabled_tools: Vec::new(),
             desktop_driver: DesktopDriverChoice::Off,
             browser_driver: false,
+            agent_engine: AgentEngine::Prime,
+            pi_tool_access: PiToolAccess::ReadOnly,
+            generative_ui: true,
             knowledge_base_enabled: false,
             knowledge_base_results: 4,
             last_conversation_id: None,
@@ -247,6 +277,9 @@ pub struct SettingsPatch {
     pub disabled_tools: Option<Vec<String>>,
     pub desktop_driver: Option<DesktopDriverChoice>,
     pub browser_driver: Option<bool>,
+    pub agent_engine: Option<AgentEngine>,
+    pub pi_tool_access: Option<PiToolAccess>,
+    pub generative_ui: Option<bool>,
     pub knowledge_base_enabled: Option<bool>,
     pub knowledge_base_results: Option<u8>,
     pub last_conversation_id: Option<String>,
@@ -324,6 +357,15 @@ impl AppSettings {
         }
         if let Some(v) = patch.web_search_enabled {
             self.web_search_enabled = v;
+        }
+        if let Some(v) = patch.agent_engine {
+            self.agent_engine = v;
+        }
+        if let Some(v) = patch.pi_tool_access {
+            self.pi_tool_access = v;
+        }
+        if let Some(v) = patch.generative_ui {
+            self.generative_ui = v;
         }
         if let Some(v) = patch.prime_max_steps {
             if !PRIME_STEPS.contains(&v) {

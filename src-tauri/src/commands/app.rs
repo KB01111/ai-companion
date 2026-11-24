@@ -282,6 +282,14 @@ pub fn get_app_info(
     })
 }
 
+/// Whether the user's own Pi agent is installed, and which model it would use. Reads only Pi's
+/// launcher location and its default model name, never its credentials.
+#[tauri::command]
+#[specta::specta]
+pub fn get_pi_status() -> crate::agent::pi::locate::PiStatus {
+    crate::agent::pi::locate::status()
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_settings(settings: State<'_, Arc<SettingsStore>>) -> AppSettings {

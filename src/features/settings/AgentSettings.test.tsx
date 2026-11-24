@@ -7,6 +7,7 @@ vi.mock("@/lib/tauri", () => ({
   api: {
     updateSettings: update,
     getSettings: vi.fn(),
+    getPiStatus: vi.fn().mockResolvedValue({ found: false, detail: "Pi was not found." }),
     computerDrivers: vi.fn().mockResolvedValue([]),
     computerDriverAction: vi.fn(),
   },

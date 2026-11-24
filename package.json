@@ -20,6 +20,7 @@
     "tauri": "node scripts/tauri.mjs",
     "tauri:dev": "node scripts/tauri.mjs dev --features devtools,mcp-bridge",
     "bindings": "cargo +1.95.0 test --manifest-path src-tauri/Cargo.toml export_bindings",
+    "genui:prompt": "node scripts/genui-prompt.mjs",
     "prime:prepare": "node scripts/prime-build.mjs",
     "prime:config": "node scripts/prime-preview-config.mjs",
     "prime:qualify": "powershell -NoProfile -File scripts/test-prime-runtime.ps1",
@@ -39,6 +40,7 @@
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",
     "@assistant-ui/react-markdown": "^0.14.24",
+    "@openuidev/react-lang": "^1.1.1",
     "@phosphor-icons/react": "^2.1.10",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-autostart": "^2.7.0",

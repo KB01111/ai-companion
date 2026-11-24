@@ -80,6 +80,7 @@
     "allow-set-navigation-ready",
     "allow-get-app-info",
     "allow-get-settings",
+    "allow-get-pi-status",
     "allow-get-sandbox-status",
     "allow-update-settings",
     "allow-set-shortcut",

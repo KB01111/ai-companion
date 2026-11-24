@@ -13,6 +13,7 @@ import { errorMessage } from "@/lib/tauri";
 import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
 import { ComputerDrivers } from "./ComputerDrivers";
+import { EngineSettings } from "./EngineSettings";
 import { Field } from "./Field";
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
@@ -135,9 +136,11 @@ export function AgentSettings() {
         </p>
       </section>
 
+      <EngineSettings />
+
       <SettingsGroup
         title="Pace"
-        description="How far Prime may go on one request. Changes apply from the next run."
+        description="How far Prime may go on one request. Changes apply from the next run. Pi follows its own limits."
         aside={
           pace !== "balanced" && (
             <Button

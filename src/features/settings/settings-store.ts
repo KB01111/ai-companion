@@ -1,8 +1,10 @@
 import type {
   Accent,
+  AgentEngine,
   AppSettings,
   DesktopDriverChoice,
   GraphicsProfile,
+  PiToolAccess,
   Presentation,
   SandboxBackendChoice,
   SettingsPatch,
@@ -35,6 +37,12 @@ export type Settings = {
   sandboxEnabled: boolean;
   sandboxBackend: SandboxBackendChoice;
   webSearchEnabled: boolean;
+  /** The engine that runs new chats: Prime (contained) or the user's own Pi agent. */
+  agentEngine: AgentEngine;
+  /** What Pi's own tools may do. Pi runs outside the Helios sandbox, so the default is read-only. */
+  piToolAccess: PiToolAccess;
+  /** Whether the model is taught to answer with interactive interface blocks. */
+  generativeUi: boolean;
   /** Prime run limits (Settings > Agent). A run keeps the limits it started with. */
   primeMaxSteps: number;
   primeStallTimeoutSecs: number;
@@ -83,6 +91,9 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   webSearchEnabled: true,
+  agentEngine: "prime",
+  piToolAccess: "readOnly",
+  generativeUi: true,
   primeMaxSteps: 8,
   primeStallTimeoutSecs: 120,
   primeRetries: 2,
@@ -125,6 +136,9 @@ export function normalizeSettings(raw: AppSettings): Settings {
     sandboxEnabled: raw.sandboxEnabled ?? d.sandboxEnabled,
     sandboxBackend: raw.sandboxBackend ?? d.sandboxBackend,
     webSearchEnabled: raw.webSearchEnabled ?? d.webSearchEnabled,
+    agentEngine: raw.agentEngine ?? d.agentEngine,
+    piToolAccess: raw.piToolAccess ?? d.piToolAccess,
+    generativeUi: raw.generativeUi ?? d.generativeUi,
     primeMaxSteps: raw.primeMaxSteps ?? d.primeMaxSteps,
     primeStallTimeoutSecs: raw.primeStallTimeoutSecs ?? d.primeStallTimeoutSecs,
     primeRetries: raw.primeRetries ?? d.primeRetries,
