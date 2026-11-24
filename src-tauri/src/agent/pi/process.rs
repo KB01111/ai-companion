@@ -9,7 +9,7 @@ use std::{
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use serde_json::Value;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout},
     sync::mpsc,
 };
@@ -110,56 +110,65 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
     Ok(PiProcess { child, stdin, lines: rx, stderr_tail })
 }
 
-/// Split stdout on LF only. U+2028/U+2029 are legal inside JSON strings, so a generic line reader
-/// would corrupt records; an over-long record is skipped without being held in memory.
-async fn read_records(stdout: ChildStdout, tx: mpsc::Sender<PiLine>) {
-    let mut reader = BufReader::new(stdout);
-    let mut line: Vec<u8> = Vec::new();
-    let mut overflow = false;
+/// Splits Pi's output into records on LF only. U+2028/U+2029 are legal inside JSON strings, so a
+/// generic line reader would corrupt records; an over-long record is skipped without being held.
+#[derive(Default)]
+struct Framer {
+    line: Vec<u8>,
+    overflow: bool,
+}
+
+impl Framer {
+    fn feed(&mut self, mut chunk: &[u8], out: &mut Vec<PiLine>) {
+        while !chunk.is_empty() {
+            let Some(end) = chunk.iter().position(|b| *b == b'\n') else {
+                self.extend(chunk);
+                return;
+            };
+            self.extend(&chunk[..end]);
+            out.extend(self.finish_line());
+            chunk = &chunk[end + 1..];
+        }
+    }
+
+    fn extend(&mut self, bytes: &[u8]) {
+        if self.overflow || self.line.len() + bytes.len() > MAX_LINE_BYTES {
+            self.overflow = true;
+            self.line.clear();
+        } else {
+            self.line.extend_from_slice(bytes);
+        }
+    }
+
+    fn finish_line(&mut self) -> Option<PiLine> {
+        let overflow = std::mem::take(&mut self.overflow);
+        let mut line = std::mem::take(&mut self.line);
+        if overflow {
+            return Some(PiLine::Skipped);
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return None;
+        }
+        Some(serde_json::from_slice::<Value>(&line).map_or(PiLine::Skipped, PiLine::Record))
+    }
+}
+
+async fn read_records(mut stdout: ChildStdout, tx: mpsc::Sender<PiLine>) {
+    let mut framer = Framer::default();
+    let mut chunk = vec![0u8; 16 * 1024];
     loop {
-        let available = match reader.fill_buf().await {
-            Ok(bytes) if !bytes.is_empty() => bytes,
+        let n = match stdout.read(&mut chunk).await {
+            Ok(n) if n > 0 => n,
             _ => break,
         };
-        match available.iter().position(|b| *b == b'\n') {
-            Some(end) => {
-                if !overflow && line.len() + end <= MAX_LINE_BYTES {
-                    line.extend_from_slice(&available[..end]);
-                } else {
-                    overflow = true;
-                }
-                let used = end + 1;
-                reader.consume(used);
-                let item = if overflow {
-                    PiLine::Skipped
-                } else {
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                    match serde_json::from_slice::<Value>(&line) {
-                        Ok(value) => PiLine::Record(value),
-                        Err(_) if line.iter().all(u8::is_ascii_whitespace) => {
-                            line.clear();
-                            continue;
-                        }
-                        Err(_) => PiLine::Skipped,
-                    }
-                };
-                line.clear();
-                overflow = false;
-                if tx.send(item).await.is_err() {
-                    return;
-                }
-            }
-            None => {
-                let len = available.len();
-                if !overflow && line.len() + len <= MAX_LINE_BYTES {
-                    line.extend_from_slice(available);
-                } else {
-                    overflow = true;
-                    line.clear();
-                }
-                reader.consume(len);
+        let mut items = Vec::new();
+        framer.feed(&chunk[..n], &mut items);
+        for item in items {
+            if tx.send(item).await.is_err() {
+                return;
             }
         }
     }
@@ -167,6 +176,19 @@ async fn read_records(stdout: ChildStdout, tx: mpsc::Sender<PiLine>) {
 }
 
 impl PiProcess {
+    /// Read until Pi reports that it has settled or its output ends.
+    pub async fn until_settled(&mut self) {
+        while let Some(line) = self.lines.recv().await {
+            match line {
+                PiLine::Closed => return,
+                PiLine::Record(record) if record.get("type").and_then(Value::as_str) == Some("agent_settled") => {
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub async fn send(&mut self, line: &str) -> AppResult<()> {
         let stdin = self.stdin.as_mut().ok_or_else(|| AppError::Io("Pi is no longer accepting input.".into()))?;
         stdin.write_all(line.as_bytes()).await.map_err(|e| AppError::Io(format!("Could not write to Pi: {e}")))?;
@@ -235,6 +257,32 @@ mod tests {
         for name in ["PATH", "USERPROFILE", "OPENAI_API_KEY", "HELIOSX"] {
             assert!(!is_app_variable(name), "{name}");
         }
+    }
+
+    fn framed(chunks: &[&[u8]]) -> Vec<PiLine> {
+        let mut framer = Framer::default();
+        let mut out = Vec::new();
+        for chunk in chunks {
+            framer.feed(chunk, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn records_split_across_chunks_are_reassembled_and_blank_lines_ignored() {
+        let out = framed(&[b"{\"a\"", b":1}\r\n\n  \n{\"b\":", b"2}\nnot json\n"]);
+        assert!(matches!(&out[0], PiLine::Record(v) if v["a"] == 1));
+        assert!(matches!(&out[1], PiLine::Record(v) if v["b"] == 2));
+        assert!(matches!(out[2], PiLine::Skipped));
+        assert_eq!(out.len(), 3);
+    }
+
+    #[test]
+    fn an_oversized_record_is_skipped_and_the_next_one_still_parses() {
+        let big = vec![b'x'; MAX_LINE_BYTES + 10];
+        let out = framed(&[&big[..1000], &big[1000..], b"\n{\"ok\":true}\n"]);
+        assert!(matches!(out[0], PiLine::Skipped));
+        assert!(matches!(&out[1], PiLine::Record(v) if v["ok"] == true));
     }
 
     #[tokio::test]

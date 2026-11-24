@@ -179,110 +179,137 @@ impl RunTask {
     }
 
     async fn pump_pi(&self, pi: &mut process::PiProcess, prompt: &str) -> AppResult<String> {
-        let s = &self.shared;
-        let idle = s.inner.config.idle_timeout;
-        let mut translator = Translator::new();
-        let mut open_tools = 0usize;
-        let mut output_tokens = 0u32;
-        let mut finish = "stop".to_string();
-        let mut failure: Option<String> = None;
-
-        pi.send(&protocol::prompt_command(&s.run_id, prompt)).await?;
+        let mut run = PiRunState::default();
+        pi.send(&protocol::prompt_command(&self.shared.run_id, prompt)).await?;
         loop {
-            let waiting = if open_tools > 0 { None } else { Some(idle) };
+            let record = self.next_pi_record(pi, run.open_tools).await?;
+            for action in run.translator.feed(&record) {
+                if let Some(done) = self.apply_pi_action(pi, &mut run, action).await {
+                    return done;
+                }
+            }
+        }
+    }
+
+    /// The next record Pi wrote. A stall ends the run, except while a tool runs (tools may take
+    /// as long as they need); cancellation asks Pi to stop and gives it a moment to say so.
+    async fn next_pi_record(&self, pi: &mut process::PiProcess, open_tools: usize) -> AppResult<serde_json::Value> {
+        let s = &self.shared;
+        let limit = (open_tools == 0).then_some(s.inner.config.idle_timeout);
+        loop {
             let next = tokio::select! {
                 biased;
                 _ = s.token.cancelled() => {
-                    // Ask Pi to stop; whatever it already streamed stays in the saved answer.
                     let _ = pi.send(&protocol::abort_command()).await;
-                    let _ = tokio::time::timeout(ABORT_GRACE, async { while let Some(line) = pi.lines.recv().await {
-                        if matches!(line, PiLine::Closed) { break; }
-                        if let PiLine::Record(record) = &line {
-                            if record.get("type").and_then(|t| t.as_str()) == Some("agent_settled") { break; }
-                        }
-                    } }).await;
+                    let _ = tokio::time::timeout(ABORT_GRACE, pi.until_settled()).await;
                     return Err(ProviderError::new(ProviderErrorKind::Cancelled, "The run was cancelled.").into());
                 }
                 line = async {
-                    match waiting {
+                    match limit {
                         Some(limit) => tokio::time::timeout(limit, pi.lines.recv()).await.ok(),
                         None => Some(pi.lines.recv().await),
                     }
                 } => line,
             };
-            let line = match next {
+            match next {
                 None => return Err(ProviderError::new(ProviderErrorKind::Timeout, "Pi stopped responding.").into()),
-                Some(None) | Some(Some(PiLine::Closed)) => {
+                Some(None | Some(PiLine::Closed)) => {
                     return Err(AppError::Io("Pi exited before the answer was complete.".into()));
                 }
-                Some(Some(line)) => line,
-            };
-            let PiLine::Record(record) = line else { continue };
-            for action in translator.feed(&record) {
-                match action {
-                    PiAction::Text(delta) => {
-                        s.push_text(&delta);
-                        s.emit(AgentEventPayload::MessageDelta { text: delta });
-                    }
-                    PiAction::ToolProposed { id, name, args } => s.ensure_proposed(&id, &name, &args),
-                    PiAction::ToolStarted { id, name, args } => {
-                        s.ensure_proposed(&id, &name, &args);
-                        open_tools += 1;
-                        s.emit(AgentEventPayload::ToolStarted { tool_call_id: id });
-                    }
-                    PiAction::ToolFinished { id, result, is_error } => {
-                        open_tools = open_tools.saturating_sub(1);
-                        s.ensure_proposed(&id, "tool", &json!({}));
-                        let value = if is_error { json!({ "error": result }) } else { json!({ "output": result }) };
-                        s.set_tool_result(&id, value.clone(), is_error);
-                        if is_error {
-                            s.emit(AgentEventPayload::ToolFailed {
-                                tool_call_id: id,
-                                kind: ToolFailureKind::Error,
-                                message: redact(&result),
-                                result: Some(value),
-                            });
-                        } else {
-                            s.emit(AgentEventPayload::ToolCompleted { tool_call_id: id, result: value });
-                        }
-                        let _ = s.checkpoint().await;
-                    }
-                    PiAction::Usage { input, output } => {
-                        output_tokens = output_tokens.saturating_add(output.unwrap_or(0));
-                        let usage = {
-                            let mut st = s.state.lock().unwrap();
-                            if input.is_some() {
-                                st.usage.input_tokens = input;
-                            }
-                            st.usage.output_tokens = Some(output_tokens);
-                            st.usage.clone()
-                        };
-                        s.emit(AgentEventPayload::UsageUpdated { usage });
-                    }
-                    PiAction::MessageDone { stop_reason } => {
-                        finish = finish_from_pi(stop_reason.as_deref()).to_string();
-                        s.emit(AgentEventPayload::MessageCompleted { finish_reason: finish.clone() });
-                        let _ = s.checkpoint().await;
-                    }
-                    PiAction::DialogRequest { id } => {
-                        // The user's extensions may ask questions; Helios cannot show them faithfully, so decline.
-                        let _ = pi.send(&protocol::cancel_dialog(&id)).await;
-                    }
-                    PiAction::Error(message) => failure = Some(message),
-                    PiAction::Rejected(message) => return Err(AppError::Internal(redact(&message))),
-                    PiAction::Settled { aborted } => {
-                        if let Some(message) = failure {
-                            return Err(AppError::Internal(redact(&message)));
-                        }
-                        if aborted && !s.token.is_cancelled() {
-                            return Err(AppError::Internal("Pi stopped the run.".into()));
-                        }
-                        // A reason of "error" without a message would already have set `failure`.
-                        return Ok(finish);
-                    }
-                }
+                Some(Some(PiLine::Record(record))) => return Ok(record),
+                Some(Some(PiLine::Skipped)) => {}
             }
         }
+    }
+
+    /// Apply one translated action. `Some` ends the run with that result.
+    async fn apply_pi_action(
+        &self,
+        pi: &mut process::PiProcess,
+        run: &mut PiRunState,
+        action: PiAction,
+    ) -> Option<AppResult<String>> {
+        let s = &self.shared;
+        match action {
+            PiAction::Text(delta) => {
+                s.push_text(&delta);
+                s.emit(AgentEventPayload::MessageDelta { text: delta });
+            }
+            PiAction::ToolProposed { id, name, args } => s.ensure_proposed(&id, &name, &args),
+            PiAction::ToolStarted { id, name, args } => {
+                s.ensure_proposed(&id, &name, &args);
+                run.open_tools += 1;
+                s.emit(AgentEventPayload::ToolStarted { tool_call_id: id });
+            }
+            PiAction::ToolFinished { id, result, is_error } => {
+                run.open_tools = run.open_tools.saturating_sub(1);
+                self.finish_pi_tool(id, result, is_error).await;
+            }
+            PiAction::Usage { input, output } => {
+                run.output_tokens = run.output_tokens.saturating_add(output.unwrap_or(0));
+                let usage = {
+                    let mut st = s.state.lock().unwrap();
+                    if input.is_some() {
+                        st.usage.input_tokens = input;
+                    }
+                    st.usage.output_tokens = Some(run.output_tokens);
+                    st.usage.clone()
+                };
+                s.emit(AgentEventPayload::UsageUpdated { usage });
+            }
+            PiAction::MessageDone { stop_reason } => {
+                run.finish = finish_from_pi(stop_reason.as_deref()).to_string();
+                s.emit(AgentEventPayload::MessageCompleted { finish_reason: run.finish.clone() });
+                let _ = s.checkpoint().await;
+            }
+            PiAction::DialogRequest { id } => {
+                // The user's extensions may ask questions; Helios cannot show them faithfully, so decline.
+                let _ = pi.send(&protocol::cancel_dialog(&id)).await;
+            }
+            PiAction::Error(message) => run.failure = Some(message),
+            PiAction::Rejected(message) => return Some(Err(AppError::Internal(redact(&message)))),
+            PiAction::Settled { aborted } => {
+                return Some(match run.failure.take() {
+                    Some(message) => Err(AppError::Internal(redact(&message))),
+                    None if aborted && !s.token.is_cancelled() => Err(AppError::Internal("Pi stopped the run.".into())),
+                    None => Ok(run.finish.clone()),
+                });
+            }
+        }
+        None
+    }
+
+    async fn finish_pi_tool(&self, id: String, result: String, is_error: bool) {
+        let s = &self.shared;
+        s.ensure_proposed(&id, "tool", &json!({}));
+        let value = if is_error { json!({ "error": result }) } else { json!({ "output": result }) };
+        s.set_tool_result(&id, value.clone(), is_error);
+        if is_error {
+            s.emit(AgentEventPayload::ToolFailed {
+                tool_call_id: id,
+                kind: ToolFailureKind::Error,
+                message: redact(&result),
+                result: Some(value),
+            });
+        } else {
+            s.emit(AgentEventPayload::ToolCompleted { tool_call_id: id, result: value });
+        }
+        let _ = s.checkpoint().await;
+    }
+}
+
+/// Mutable state of one Pi run while its output is consumed.
+struct PiRunState {
+    translator: Translator,
+    open_tools: usize,
+    output_tokens: u32,
+    finish: String,
+    failure: Option<String>,
+}
+
+impl Default for PiRunState {
+    fn default() -> Self {
+        Self { translator: Translator::new(), open_tools: 0, output_tokens: 0, finish: "stop".into(), failure: None }
     }
 }
 

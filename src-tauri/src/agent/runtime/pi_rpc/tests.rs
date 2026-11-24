@@ -43,6 +43,16 @@ rl.on("line", (line) => {
 rl.on("close", () => process.exit(0));
 "#;
 
+/// One user turn to start.
+struct Turn<'a> {
+    run: &'a str,
+    user: &'a str,
+    assistant: &'a str,
+    parent: Option<&'a str>,
+    text: &'a str,
+    read_only: bool,
+}
+
 struct Fixture {
     runtime: AgentRuntime,
     db: Db,
@@ -90,26 +100,26 @@ impl Fixture {
         }
     }
 
-    async fn start(&self, run: &str, user: &str, assistant: &str, parent: Option<&str>, text: &str, read_only: bool) {
+    async fn start(&self, turn: Turn<'_>) {
         self.runtime
             .start_run_inner(
                 StartRunRequest {
-                    run_id: run.into(),
+                    run_id: turn.run.into(),
                     conversation_id: "conv".into(),
                     user_message: UserMessageInput {
-                        id: user.into(),
-                        parent_id: parent.map(str::to_string),
-                        text: text.into(),
+                        id: turn.user.into(),
+                        parent_id: turn.parent.map(str::to_string),
+                        text: turn.text.into(),
                         parts: None,
                     },
-                    assistant_message_id: assistant.into(),
+                    assistant_message_id: turn.assistant.into(),
                     frontend_tools: vec![],
                     context: vec![],
                 },
                 self.sink.clone(),
                 "main",
                 None,
-                RunDriver::PiRpc(Box::new(self.config(read_only))),
+                RunDriver::PiRpc(Box::new(self.config(turn.read_only))),
             )
             .await
             .unwrap();
@@ -137,7 +147,15 @@ impl Fixture {
 #[tokio::test]
 async fn a_pi_run_streams_records_and_saves_like_any_other_run() {
     let f = Fixture::new();
-    f.start("pi-run-1", "pi-user-1", "pi-answer-1", None, "read my notes", true).await;
+    f.start(Turn {
+        run: "pi-run-1",
+        user: "pi-user-1",
+        assistant: "pi-answer-1",
+        parent: None,
+        text: "read my notes",
+        read_only: true,
+    })
+    .await;
     f.finished().await;
 
     let types = f.sink.types();
@@ -179,9 +197,25 @@ async fn a_pi_run_streams_records_and_saves_like_any_other_run() {
 #[tokio::test]
 async fn a_follow_up_replays_the_recorded_conversation_as_quoted_data() {
     let f = Fixture::new();
-    f.start("pi-run-a", "pi-user-a", "pi-answer-a", None, "first question", false).await;
+    f.start(Turn {
+        run: "pi-run-a",
+        user: "pi-user-a",
+        assistant: "pi-answer-a",
+        parent: None,
+        text: "first question",
+        read_only: false,
+    })
+    .await;
     f.finished().await;
-    f.start("pi-run-b", "pi-user-b", "pi-answer-b", Some("pi-answer-a"), "second question", false).await;
+    f.start(Turn {
+        run: "pi-run-b",
+        user: "pi-user-b",
+        assistant: "pi-answer-b",
+        parent: Some("pi-answer-a"),
+        text: "second question",
+        read_only: false,
+    })
+    .await;
     f.finished().await;
 
     let log = f.log();
@@ -197,7 +231,15 @@ async fn a_follow_up_replays_the_recorded_conversation_as_quoted_data() {
 #[tokio::test]
 async fn stopping_a_pi_run_keeps_what_it_already_said() {
     let f = Fixture::new();
-    f.start("pi-run-stop", "pi-user-stop", "pi-answer-stop", None, "HANG please", true).await;
+    f.start(Turn {
+        run: "pi-run-stop",
+        user: "pi-user-stop",
+        assistant: "pi-answer-stop",
+        parent: None,
+        text: "HANG please",
+        read_only: true,
+    })
+    .await;
     tokio::time::timeout(Duration::from_secs(20), async {
         while !f.sink.types().contains(&"message.delta") {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -217,7 +259,15 @@ async fn stopping_a_pi_run_keeps_what_it_already_said() {
 #[tokio::test]
 async fn a_pi_failure_becomes_a_failed_run_with_the_reason() {
     let f = Fixture::new();
-    f.start("pi-run-fail", "pi-user-fail", "pi-answer-fail", None, "FAIL now", true).await;
+    f.start(Turn {
+        run: "pi-run-fail",
+        user: "pi-user-fail",
+        assistant: "pi-answer-fail",
+        parent: None,
+        text: "FAIL now",
+        read_only: true,
+    })
+    .await;
     f.finished().await;
     let events = f.sink.events();
     let failed = events.iter().find_map(|e| match &e.payload {
