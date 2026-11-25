@@ -117,6 +117,10 @@ export const commands = {
 	setProviderEndpoint: (provider: ProviderId, endpoint: string | null) => typedError<null, CommandError>(__TAURI_INVOKE("set_provider_endpoint", { provider, endpoint })),
 	accountProxyStatus: () => typedError<AccountProxyStatus, CommandError>(__TAURI_INVOKE("account_proxy_status")),
 	accountProxyAction: (action: AccountProxyAction) => typedError<AccountProxyStatus, CommandError>(__TAURI_INVOKE("account_proxy_action", { action })),
+	localAiStatus: () => typedError<LocalAiStatus, CommandError>(__TAURI_INVOKE("local_ai_status")),
+	localAiAction: (action: LocalAiAction) => typedError<LocalAiStatus, CommandError>(__TAURI_INVOKE("local_ai_action", { action })),
+	/**  Stop the download or model load that is in progress. A download keeps what it has so far. */
+	localAiCancel: () => typedError<null, CommandError>(__TAURI_INVOKE("local_ai_cancel")),
 	listConversations: (query: string | null) => typedError<ConversationSummary[], CommandError>(__TAURI_INVOKE("list_conversations", { query })),
 	conversationPage: (query: string | null, after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("conversation_page", { query, after })),
 	archivedConversationPage: (after: string | null) => typedError<ConversationPage, CommandError>(__TAURI_INVOKE("archived_conversation_page", { after })),
@@ -766,6 +770,75 @@ export type KnowledgeState = {
 	passages: number,
 };
 
+export type LocalAiAction = 
+/**
+ *  Download (once) the server and a model, configure and start. Replaces any Local AI key and
+ *  address saved before. Without a model it uses the recommended one.
+ */
+{ type: "setUp"; model: string | null } | { type: "start" } | { type: "stop" } | 
+/**  Download another model without switching to it. */
+{ type: "installModel"; model: string } | 
+/**  Run a downloaded model. A running server restarts on it. */
+{ type: "useModel"; model: string } | 
+/**  Delete a downloaded model. */
+{ type: "removeModel"; model: string } | 
+/**  Use the graphics card (true) or only the processor (false). */
+{ type: "setGpu"; enabled: boolean } | 
+/**  Download the pinned files again over changed ones. Keeps the other models and the key. */
+{ type: "repair" } | 
+/**  Stop and delete the server, every model, its settings and the client key. */
+{ type: "remove" };
+
+export type LocalAiPhase = 
+/**  Downloading the server program. */
+"server" | 
+/**  Downloading a model. */
+"model" | 
+/**  Loading the model into memory. */
+"starting";
+
+export type LocalAiProgress = {
+	phase: LocalAiPhase,
+	/**  The model being downloaded or loaded, when there is one. */
+	model: string | null,
+	doneBytes: number,
+	totalBytes: number,
+};
+
+export type LocalAiStatus = {
+	/**  False on anything but Windows x64, where there is no pinned build. */
+	supported: boolean,
+	serverVersion: string,
+	serverBytes: number,
+	/**  The server program is on this PC. */
+	installed: boolean,
+	/**  The server program does not match the pin. Repair downloads it again. */
+	damaged: boolean,
+	/**  Set up by this app (a port was chosen and a client key saved). */
+	configured: boolean,
+	running: boolean,
+	port: number | null,
+	gpu: boolean,
+	models: LocalModelStatus[],
+	/**  Set while something is being downloaded or loaded. */
+	progress: LocalAiProgress | null,
+};
+
+export type LocalModelStatus = {
+	id: string,
+	label: string,
+	description: string,
+	sizeBytes: number,
+	memoryGb: number,
+	license: string,
+	/**  The file is on this PC and has the pinned size. */
+	downloaded: boolean,
+	/**  A partial download is waiting to be continued. */
+	partial: boolean,
+	selected: boolean,
+	recommended: boolean,
+};
+
 export type MainWindowAction = "minimize" | "maximize" | "restore" | "hide" | "snapLeft" | "snapRight" | "snapTopLeft" | "snapTopRight" | "snapBottomLeft" | "snapBottomRight";
 
 export type MarketplacePreview = {
@@ -1004,7 +1077,13 @@ export type ProviderId = "openai" | "anthropic" | "openrouter" |
  *  [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
  *  logins; this app only ever has the proxy's own client key.
  */
-"accounts";
+"accounts" | 
+/**
+ *  A model that runs on this PC: a pinned llama.cpp server with an Unsloth GGUF model, which
+ *  this app installs and starts when the user asks (see `crate::localai`). To the app it is an
+ *  OpenAI-compatible server with one client key.
+ */
+"localai";
 
 export type ProviderStatus = {
 	id: ProviderId,

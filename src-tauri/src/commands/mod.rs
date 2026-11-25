@@ -11,6 +11,7 @@ pub mod conversations;
 pub mod data;
 pub mod integrations;
 pub mod knowledge;
+pub mod local_ai;
 pub mod media;
 pub mod plugins;
 pub mod providers;

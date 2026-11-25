@@ -26,6 +26,7 @@ const PROVIDER_LABEL: Record<ProviderId, string> = {
   opencodego: "OpenCode Go",
   commandcode: "Command Code",
   accounts: "Accounts",
+  localai: "Local AI",
 };
 
 const PRESETS = [

@@ -13,6 +13,7 @@ import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { ManagedAccounts } from "./ManagedAccounts";
+import { ManagedLocalAi } from "./ManagedLocalAi";
 import { refreshProviders, useProviders, useProviderLoadState } from "./providers-store";
 import { updateSettings } from "./settings-store";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
@@ -29,7 +30,38 @@ const KEY_HELP: Record<ProviderId, string> = {
     "Create an API key in your Command Code account. Models are discovered automatically; change the endpoint if your plan uses a different one.",
   accounts:
     "Use your own ChatGPT, Claude, Grok or Meta AI sign-in, paid or free, instead of an API key. The sign-ins stay in CLIProxyAPI, an open-source server you run on this PC. This app only talks to that server.",
+  localai:
+    "Run an open model on this PC with no account and no usage fees. Chats stay on your computer. It uses Unsloth's GGUF models with the llama.cpp server, and works offline once downloaded.",
 };
+
+/** The local AI is a server this app can install and run for you, so it needs steps an API key does not. */
+function LocalAiGuide() {
+  return (
+    <>
+      <ManagedLocalAi />
+      <details className="text-xs">
+        <summary className="cursor-pointer text-muted-foreground select-none hover:text-foreground">
+          Use Unsloth Studio or another server instead
+        </summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
+          <li>
+            Start any OpenAI-compatible server on this PC, for example Unsloth Studio (
+            <span className="font-mono select-all">unsloth studio</span>) or{" "}
+            <span className="font-mono select-all">llama-server</span>.
+          </li>
+          <li>
+            Under Advanced below, set the endpoint to its address (Unsloth Studio listens on{" "}
+            <span className="font-mono select-all">http://127.0.0.1:8888/v1</span>).
+          </li>
+          <li>
+            Enter its API key (in Unsloth Studio: Settings, then API), then choose Test and choose
+            model.
+          </li>
+        </ol>
+      </details>
+    </>
+  );
+}
 
 /** The accounts provider is a local server the user runs, so it needs steps an API key does not. */
 function AccountsGuide() {
@@ -79,7 +111,8 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [model, setModel] = useState("");
   const accounts = provider.id === "accounts";
-  const keyName = accounts ? "client key" : "API key";
+  const localAi = provider.id === "localai";
+  const keyName = accounts || localAi ? "client key" : "API key";
 
   async function run<T>(
     kind: NonNullable<typeof busy>,
@@ -109,10 +142,13 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
       </div>
       <p className="text-xs text-muted-foreground">{KEY_HELP[provider.id]}</p>
       {accounts && <AccountsGuide />}
+      {localAi && <LocalAiGuide />}
       <p className="text-xs text-muted-foreground">
         {accounts
           ? "Set up for me fills in the client key below. If you run CLIProxyAPI yourself: 1. Start it. 2. Enter its client key. 3. Test the connection and choose a model."
-          : "1. Enter a key. 2. Test the connection. 3. Choose your chat model."}
+          : localAi
+            ? "Set up for me fills in the client key below. With a server of your own: 1. Start it and set its endpoint. 2. Enter its key. 3. Test the connection and choose a model."
+            : "1. Enter a key. 2. Test the connection. 3. Choose your chat model."}
       </p>
 
       <div className="flex gap-2">
@@ -128,7 +164,9 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
                 ? "Enter a new key to replace the saved one"
                 : accounts
                   ? "Paste the client key from config.yaml"
-                  : "Paste your API key"
+                  : localAi
+                    ? "Filled in by Set up for me"
+                    : "Paste your API key"
             }
             aria-label={`${provider.label} ${keyName}`}
             className="h-8 pr-8 font-mono text-xs"
@@ -335,7 +373,9 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
           <p className="text-muted-foreground">
             {accounts
               ? "Where CLIProxyAPI listens. Change it only if you moved it off the default port. HTTPS only (plain HTTP is allowed for localhost)."
-              : "HTTPS only (plain HTTP is allowed for localhost). Use this for an OpenAI-compatible local server."}
+              : localAi
+                ? "Where the local AI server listens. Set up for me manages this; change it only to use a server of your own. HTTPS only (plain HTTP is allowed for localhost)."
+                : "HTTPS only (plain HTTP is allowed for localhost). Use this for an OpenAI-compatible local server."}
           </p>
         </div>
       </details>

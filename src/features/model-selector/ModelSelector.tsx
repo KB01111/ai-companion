@@ -241,7 +241,9 @@ function PickerBody({
           <p className="text-muted-foreground">
             {browsing === "accounts"
               ? "Use your own ChatGPT, Claude, Grok or Meta AI sign-in through CLIProxyAPI. Connect it in Settings to see its models."
-              : `Add an API key for ${providerLabel(browsing)} to use its models.`}
+              : browsing === "localai"
+                ? "Run an open model on this PC, with no account and nothing sent anywhere. Set it up in Settings to see its models."
+                : `Add an API key for ${providerLabel(browsing)} to use its models.`}
           </p>
           <Button
             size="sm"
@@ -250,7 +252,12 @@ function PickerBody({
               openSettings("providers");
             }}
           >
-            <KeyRound /> {browsing === "accounts" ? "Connect accounts" : "Add API key"}
+            <KeyRound />{" "}
+            {browsing === "accounts"
+              ? "Connect accounts"
+              : browsing === "localai"
+                ? "Set up local AI"
+                : "Add API key"}
           </Button>
         </div>
       ) : (

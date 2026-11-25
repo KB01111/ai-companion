@@ -309,6 +309,8 @@ pub struct AccountProxyStatus {
 
 struct Running {
     child: Box<dyn ChildWrapper>,
+    /// Ends the server if the app ends without stopping it. Dropped with the server.
+    _ends_with_app: Option<crate::platform::job::EndsWithApp>,
 }
 
 /// The one managed server process. The lock also keeps installs, starts and sign-ins from overlapping.
@@ -510,12 +512,13 @@ async fn start_locked(profile: &Path, port: u16, client_key: &str, running: &mut
     command.wrap(KillOnDrop);
     #[cfg(windows)]
     {
-        // The job object ends the server with the app, even if the app is killed.
         use ::windows::Win32::System::Threading::CREATE_NO_WINDOW;
-        use process_wrap::tokio::{CreationFlags, JobObject};
-        command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
+        use process_wrap::tokio::CreationFlags;
+        command.wrap(CreationFlags(CREATE_NO_WINDOW));
     }
     let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not start the account server: {e}")))?;
+    // Ends the server with the app, even if the app is killed.
+    let ends_with_app = crate::platform::job::end_with_app(child.as_ref(), "the account server");
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(2))
@@ -529,7 +532,7 @@ async fn start_locked(profile: &Path, port: u16, client_key: &str, running: &mut
             )));
         }
         if client.get(&url).bearer_auth(client_key).send().await.is_ok_and(|r| r.status().is_success()) {
-            *running = Some(Running { child });
+            *running = Some(Running { child, _ends_with_app: ends_with_app });
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;

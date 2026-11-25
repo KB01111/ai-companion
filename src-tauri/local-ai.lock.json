@@ -1,0 +1,151 @@
+{
+  "runtime": {
+    "name": "llama.cpp",
+    "version": "b12556",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-vulkan-x64.zip",
+    "sha256": "73f3346fbbad14db8f5a5b35c4e9dbae7debf306309bfc77aca4a17096cb2f93",
+    "size": 38690012,
+    "source": "https://github.com/ggml-org/llama.cpp/releases/tag/b12556",
+    "license": "MIT",
+    "files": {
+      "LICENSE-LLVM-OpenMP": {
+        "sha256": "fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4",
+        "size": 19741
+      },
+      "ggml-base.dll": {
+        "sha256": "c527cf6a057a84b8211698dfa01d9fc7698779dd42f14f836fa04544473fcd00",
+        "size": 840704
+      },
+      "ggml-cpu-alderlake.dll": {
+        "sha256": "9247c23c4d010073aea1b8718804fbd8d05cefa063637d7b0242f5575086e660",
+        "size": 1496576
+      },
+      "ggml-cpu-cannonlake.dll": {
+        "sha256": "a0948065fc41831ab24d66bdca12b3c2b3902e94475d9585fe2c0462b50c3aef",
+        "size": 1731584
+      },
+      "ggml-cpu-cascadelake.dll": {
+        "sha256": "f2fa0b3db2aca65e22157e4007c95e552d2b26313050c317365dcdbaa8f178b9",
+        "size": 1700352
+      },
+      "ggml-cpu-cooperlake.dll": {
+        "sha256": "7687c91ddc5a26b20efaaca166abb8de2b9b7e2086bad0769d0c7fbd5943d4f7",
+        "size": 1709568
+      },
+      "ggml-cpu-haswell.dll": {
+        "sha256": "d1da26d62da8cc165bdfb6940e20f92948301760c13696cddbca7f03df5f5050",
+        "size": 1503232
+      },
+      "ggml-cpu-icelake.dll": {
+        "sha256": "08b45932cd8051eb9e6857323fe0bbf54a1c3925b91ca10e962653fb86bfb70a",
+        "size": 1708544
+      },
+      "ggml-cpu-ivybridge.dll": {
+        "sha256": "dc216ccf1c05492131c331865dc1d809497bcc728cec23db32b5cd699890971f",
+        "size": 1370112
+      },
+      "ggml-cpu-piledriver.dll": {
+        "sha256": "f3b04e47a437af6b7060e7917701b52f98d7fb22d9ed351b599d5c6e64da0f5e",
+        "size": 1365504
+      },
+      "ggml-cpu-sandybridge.dll": {
+        "sha256": "dcc3448c44b0a9a5916959a536ba650341500cee079f60b457b3f568a4d445e0",
+        "size": 1339904
+      },
+      "ggml-cpu-sapphirerapids.dll": {
+        "sha256": "4e18f663449a526decae39ee3b0ec6aacc0698708726869553900be0aaa27ddc",
+        "size": 1988608
+      },
+      "ggml-cpu-skylakex.dll": {
+        "sha256": "b95e95754a5146fe8820b60491ed41112ff3fde4c0f115c2ce4454366c5f82fb",
+        "size": 1722880
+      },
+      "ggml-cpu-sse42.dll": {
+        "sha256": "12d24817895339ec517b5aac0fade2c5e7f796fec00d3552f474fe73b813508f",
+        "size": 963072
+      },
+      "ggml-cpu-x64.dll": {
+        "sha256": "3ffc1c9f15a6f05063447e56010032b021400819a026cb4448e20a46844a6858",
+        "size": 956928
+      },
+      "ggml-cpu-zen4.dll": {
+        "sha256": "d828eb2738927a5349922bea1aa857d50914c37a34ffb63a127d6aad6ebbf1ad",
+        "size": 1718272
+      },
+      "ggml-vulkan.dll": {
+        "sha256": "5d1114acf28efed59e0c419ba4b9db59ffb0f67a19a71c6aa1049313e953bb77",
+        "size": 44831232
+      },
+      "ggml.dll": {
+        "sha256": "a2d48a3a177ff603119364e70fde7d3239170af12e4621ab67db9ccd86c8863f",
+        "size": 78336
+      },
+      "libomp.dll": {
+        "sha256": "1e4222f195d84e7355109d778e751dfe3c085e42c947f7fe3d7853181329dd40",
+        "size": 856064
+      },
+      "llama-common.dll": {
+        "sha256": "18f8bb9dd953621fb2ea7ed6ca56841ea7e6a50cc4a62d9d257caa503682bab9",
+        "size": 8630272
+      },
+      "llama-server-impl.dll": {
+        "sha256": "7dd6b623b656eca59c16766c536cbc25089c8421cfea187bbbc7ea8644b18a2e",
+        "size": 9607680
+      },
+      "llama-server.exe": {
+        "sha256": "5db6134330ad3ab36cbf750b60a937fee971f7491f366ccef11a0d9d2bd4a97b",
+        "size": 9728
+      },
+      "llama.dll": {
+        "sha256": "a07715b34b90dd9263a5629890c88ba74464d41a17e24ac117883d4707d9e4d7",
+        "size": 3955200
+      },
+      "mtmd.dll": {
+        "sha256": "3259b24e317176b5b2feab1b4350b4bea4ea53b24b6e8d71dd98a5cb1a1fb130",
+        "size": 2980864
+      }
+    }
+  },
+  "defaultModel": "qwen3-4b-instruct-2507",
+  "models": [
+    {
+      "id": "qwen3.5-2b",
+      "label": "Qwen3.5 2B",
+      "description": "Smallest and fastest. Good for short answers on a modest PC; tool use is limited.",
+      "repo": "unsloth/Qwen3.5-2B-GGUF",
+      "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+      "file": "Qwen3.5-2B-Q4_K_M.gguf",
+      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+      "size": 1280835840,
+      "license": "Apache-2.0",
+      "memoryGb": 4,
+      "context": 65536
+    },
+    {
+      "id": "qwen3-4b-instruct-2507",
+      "label": "Qwen3 4B Instruct",
+      "description": "A good balance of speed and ability, with reliable tool calls.",
+      "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+      "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+      "size": 2497281120,
+      "license": "Apache-2.0",
+      "memoryGb": 8,
+      "context": 65536
+    },
+    {
+      "id": "qwen3.5-9b",
+      "label": "Qwen3.5 9B",
+      "description": "The strongest choice here. Slower, and best with a graphics card or plenty of memory.",
+      "repo": "unsloth/Qwen3.5-9B-GGUF",
+      "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+      "file": "Qwen3.5-9B-Q4_K_M.gguf",
+      "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+      "size": 5680522464,
+      "license": "Apache-2.0",
+      "memoryGb": 9,
+      "context": 65536
+    }
+  ]
+}

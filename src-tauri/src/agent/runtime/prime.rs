@@ -361,7 +361,7 @@ impl RunTask {
             ProviderPolicy {
                 max_retries: cfg.max_retries,
                 retry_base_delay: cfg.retry_base_delay,
-                idle_timeout: cfg.idle_timeout,
+                idle_timeout: crate::agent::providers::idle_timeout(self.provider_id, cfg.idle_timeout),
                 max_output_tokens: output,
                 context_tokens: capacity,
                 temperature: self.settings.temperature.map(f64::from),

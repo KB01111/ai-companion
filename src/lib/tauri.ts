@@ -200,6 +200,10 @@ export const api = {
   accountProxyStatus: () => unwrap(commands.accountProxyStatus()),
   accountProxyAction: (action: Parameters<typeof commands.accountProxyAction>[0]) =>
     unwrap(commands.accountProxyAction(action)),
+  localAiStatus: () => unwrap(commands.localAiStatus()),
+  localAiAction: (action: Parameters<typeof commands.localAiAction>[0]) =>
+    unwrap(commands.localAiAction(action)),
+  localAiCancel: () => unwrap(commands.localAiCancel()),
   setProviderEndpoint: (
     provider: Parameters<typeof commands.setProviderEndpoint>[0],
     endpoint: string | null,

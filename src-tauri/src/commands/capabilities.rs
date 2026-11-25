@@ -24,9 +24,7 @@ pub(crate) fn observer(app: AppHandle) -> JobObserver {
         if let Some(owner) = &job.conversation_id {
             SharedStateChanged::history(&app, owner, false);
         }
-        for label in [crate::windows::companion::MAIN, crate::windows::companion::COMPANION] {
-            let _ = CapabilityJobChanged { job: job.clone() }.emit_to(&app, label);
-        }
+        crate::shared_state::emit_to_windows(&app, CapabilityJobChanged { job: job.clone() });
     })
 }
 #[tauri::command]
