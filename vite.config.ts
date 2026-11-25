@@ -14,6 +14,9 @@ export default defineConfig({
   },
   // Keep Tauri's Rust compiler output visible in the terminal.
   clearScreen: false,
+  // Pre-bundling starts from the app page only; the default crawls every .html in the repository,
+  // including the thousands under src-tauri/target.
+  optimizeDeps: { entries: ["index.html"] },
   server: {
     port: 1420,
     strictPort: true,

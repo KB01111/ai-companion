@@ -55,6 +55,38 @@ or `Rig`) in `src-tauri/src/settings.rs` is `#[cfg(test)]` too. The Pi Durable h
 is not in this tree. `src/runtime/legacy-pi.ts` is inspection only: it reads an old Pi database and never starts or
 loads the old harness.
 
+### Engines: Prime and the user's own Pi
+
+New chats run on **Prime** (the contained default) or on **Pi**, the user's own agent
+(`Settings > Agent > Engine`). Voice sessions and anything started by a parent run stay on Prime.
+
+Pi runs as `pi --mode rpc --no-session` (`src-tauri/src/agent/pi`): one JSON object per LF-terminated line in each
+direction, in a Windows job object so the whole process tree ends with the run or the app. Helios still owns admission,
+the conversation, cancellation and the save: the `RunDriver::PiRpc` driver (`runtime/pi_rpc.rs`) rebuilds the branch from
+the database, replays earlier turns to Pi as quoted data (Pi has no session of its own, so there is never a second copy
+of the chat), translates Pi's events (`protocol.rs`, pure and unit tested) into the normal run events, and finishes
+through the same `finish_inner` as every other driver. A stalled Pi (no output while no tool runs) ends the run; Stop
+sends `abort` and then ends the tree.
+
+What Pi's tools do is Pi's, and runs with the user's authority, **outside Helios approvals and sandbox**. That is why the
+engine is opt-in and why the default is read-only: `--tools read,grep,find,ls --no-extensions --no-mcp`. "Full access" runs
+the user's complete Pi configuration. In both modes `--no-approve` stops a repository's own `.pi` config from loading, the
+child gets the user's environment minus `HELIOS_*`/`TAURI_*`, extension dialogs are answered "cancelled", and text-only
+messages are required. Pi is found only at `~/.pi/agent/bin` or on `PATH`; the settings hold no executable path. The audit
+trail records `run.engine` with the tool mode. Pi supplies its own model, so the app's provider keys are never used.
+
+### Generative UI (OpenUI)
+
+The model may answer with a fenced `openui-lang` block ([OpenUI](https://github.com/thesysdev/openui)). The webview parses it
+with `@openuidev/react-lang` and renders it **only** from the component library in `src/features/generative-ui/library.tsx`
+(Stack, Card, Row, Table, Stat, BarChart, Callout, Button, FollowUps, ...). A block cannot run script or reach files,
+providers or tools: its buttons can post a visible message as the user or open an http(s) link, and only on a real user
+gesture. A program that never becomes renderable is shown as source. The instructions that teach the model the language are
+generated from that library into `src-tauri/src/agent/generative_ui_prompt.md` (`pnpm genui:prompt`; a test fails when it is
+stale), embedded in the Rust runtime and added as app-authored prompt text when `Settings > Agent > Interface blocks` is on and the model's context window is known to be at least 32k (the instructions cost over a thousand tokens per run; Pi, whose window is not visible, always gets them).
+`@openuidev/lang-core` ships an install-time telemetry script; it is blocked in `pnpm-workspace.yaml` (`allowBuilds`), and its
+runtime telemetry is opt-in via an environment variable and never sent from a browser runtime.
+
 ### Approvals
 
 `ApprovalManager` keeps pending approvals in memory (also recorded in SQLite for the audit trail). An approval is created

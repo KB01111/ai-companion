@@ -123,7 +123,7 @@ export function ComputerDrivers() {
                   {d.label} <span className="font-normal text-muted-foreground">{d.version}</span>
                 </p>
                 <p className="mt-0.5 leading-5 text-muted-foreground">{ABOUT[d.id]}</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                <p className="mt-0.5 text-caption text-muted-foreground">
                   {d.license} ·{" "}
                   {d.installed ? "Installed" : `${megabytes(d.downloadBytes)} download from GitHub`}
                 </p>
@@ -158,7 +158,7 @@ export function ComputerDrivers() {
           ))}
         </ul>
       )}
-      <p className="px-1 pb-2 text-[11px] leading-5 text-muted-foreground">
+      <p className="px-1 pb-2 text-caption leading-5 text-muted-foreground">
         Drivers are pinned open-source releases, checked against known hashes before every start.
         Each runs with its own private folder. Force exit closes that driver's managed processes and
         ends its sessions in active chats; those chats can no longer call that driver. Removing the

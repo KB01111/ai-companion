@@ -4,6 +4,7 @@ import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/Puzzle
 import type { InstalledPlugin, MarketplacePreview, PluginPreview } from "@/bindings";
 import { InstalledPlugins } from "@/features/plugins/InstalledPlugins";
 import { PluginMarket } from "@/features/plugins/PluginMarket";
+import { Badge } from "@/components/ui/badge";
 import { notifyPluginsChanged } from "@/features/plugins/events";
 import { plural } from "@/features/plugins/parts";
 import { loadRecent, rememberRecent } from "@/features/plugins/sources";
@@ -150,7 +151,7 @@ export function PluginSettings() {
     : installed.length === 0
       ? (["off", "None installed"] as const)
       : active.length > 0
-        ? (["live", `${active.length} on`] as const)
+        ? (["ready", `${active.length} on`] as const)
         : (["off", "All off"] as const);
 
   return (
@@ -166,10 +167,9 @@ export function PluginSettings() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h3 className="text-base font-semibold tracking-tight">Plugins for Prime</h3>
-              <p role="status" className="prime-status" data-tone={tone}>
-                <span aria-hidden className="status-dot" />
+              <Badge as="p" role="status" dot tone={tone}>
                 {status}
-              </p>
+              </Badge>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {installed && installed.length > 0
@@ -191,7 +191,7 @@ export function PluginSettings() {
             </div>
           ))}
         </dl>
-        <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+        <p className="mt-3 text-caption leading-5 text-muted-foreground">
           Only skill text, prompt commands and remote HTTPS MCP servers are installed. Hooks,
           agents, bundled programs and locally launched servers never are. Skill text reaches Prime
           labelled as untrusted reference, and it cannot grant permissions or skip an approval.

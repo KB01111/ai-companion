@@ -4,6 +4,7 @@ import { CheckCircleIcon as CheckCircle } from "@phosphor-icons/react/dist/csr/C
 import { MinusCircleIcon as MinusCircle } from "@phosphor-icons/react/dist/csr/MinusCircle";
 
 import type { ComponentReport } from "@/bindings";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 type Kind = ComponentReport["kind"];
@@ -35,12 +36,9 @@ export function PluginTile({ name, className }: { name: string; className?: stri
   );
 }
 
+/** A quiet label badge for plugin facts (counts, formats, notes). */
 export function Chip({ tone, children }: { tone?: "ok" | "warn" | "accent"; children: ReactNode }) {
-  return (
-    <span className="plugin-chip" data-tone={tone}>
-      {children}
-    </span>
-  );
+  return <Badge tone={tone}>{children}</Badge>;
 }
 
 /** What a plugin adds at a glance: one chip per kind that installs, one for everything left out. */

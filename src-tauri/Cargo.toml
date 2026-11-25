@@ -51,7 +51,7 @@ serde_json = "1"
 # Tool argument/result schemas are derived from the Rust types that parse and produce them.
 schemars = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "process", "io-util"] }
 tokio-util = "0.7"
 futures-util = "0.3"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }

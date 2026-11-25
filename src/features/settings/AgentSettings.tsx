@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import type { SettingsPatch } from "@/bindings";
 import { LogoTile } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { errorMessage } from "@/lib/tauri";
 import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
 import { ComputerDrivers } from "./ComputerDrivers";
+import { EngineSettings } from "./EngineSettings";
 import { Field } from "./Field";
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
@@ -30,12 +32,18 @@ function PrimeStatus() {
   const available = useStore(nativePrimeRuntime);
   const visual = useAgentVisual();
   const activity = ACTIVITY[visual];
-  const tone = !available ? "off" : visual === "awaiting-approval" ? "warn" : "live";
+  // Only real work pings; a runtime that is merely ready holds a still dot.
+  const tone = !available
+    ? "off"
+    : visual === "awaiting-approval"
+      ? "warn"
+      : activity
+        ? "live"
+        : "ready";
   return (
-    <p role="status" className="prime-status" data-tone={tone}>
-      <span aria-hidden className="status-dot" data-live={available ? "" : undefined} />
+    <Badge as="p" role="status" dot tone={tone}>
       {available ? (activity ?? "Ready") : "Not available in this build"}
-    </p>
+    </Badge>
   );
 }
 
@@ -129,15 +137,17 @@ export function AgentSettings() {
           </div>
           <StepMeter steps={limits.primeMaxSteps} />
         </div>
-        <p className="mt-3 text-[11px] leading-5 text-muted-foreground">
+        <p className="mt-3 text-caption leading-5 text-muted-foreground">
           Your history, keys, folder access and approvals stay in Helios. Code Prime writes runs in
           a locked-down container with no network.
         </p>
       </section>
 
+      <EngineSettings />
+
       <SettingsGroup
         title="Pace"
-        description="How far Prime may go on one request. Changes apply from the next run."
+        description="How far Prime may go on one request. Changes apply from the next run. Pi follows its own limits."
         aside={
           pace !== "balanced" && (
             <Button
@@ -290,7 +300,7 @@ export function AgentSettings() {
         />
       </SettingsGroup>
 
-      <p className="px-1 text-[11px] leading-5 text-muted-foreground">
+      <p className="px-1 text-caption leading-5 text-muted-foreground">
         Results from before Prime remain available to read; continuing one starts a fresh Prime run.
       </p>
     </div>

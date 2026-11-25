@@ -17,7 +17,6 @@ import { GpuContext } from "./gpu-context";
 import { QualityTuner } from "./quality-tuner";
 import { AuroraRenderer } from "./renderer";
 import { approach, EffectSmoother, StateSmoother, type VisualParams } from "./state-params";
-import { Swarm } from "./swarm";
 
 export interface EngineHost {
   metrics(metrics: Metrics): void;
@@ -47,6 +46,8 @@ const FX_REDUCED_SCALE = 0.75;
  * every display refresh.
  */
 const AMBIENT_INTERVAL_S = 1 / 60;
+/** The aurora's cadence at rest (see `auroraDue`). */
+const AURORA_REST_INTERVAL_S = 1 / 30;
 
 interface LiveRegion {
   region: FxRegion;
@@ -106,15 +107,13 @@ export class GraphicsEngine {
   private glyphTime = 7.3;
   private pointerTarget: PointerState = { x: 0.5, y: 0.5, active: false };
   private pointer = { x: 0.5, y: 0.5, strength: 0 };
-  private readonly swarm = new Swarm();
-  private readonly swarmPointer = { x: 0.5, y: 0.5, strength: 0, pressed: false };
-  private readonly swarmFrame = { bp: 0, time: 0, aspect: 1, density: 0, align: 0 };
 
   private frames = 0;
   private cpuMsTotal = 0;
   private lastReport = 0;
   private lastMetrics = { fps: 0, frameMs: 0 };
-  /** When each ambient layer last drew, on the aurora's animation clock. */
+  /** When each layer last drew, on the animation clock. */
+  private lastAuroraAt = Number.NEGATIVE_INFINITY;
   private lastGlyphAt = Number.NEGATIVE_INFINITY;
   private lastFxAt = Number.NEGATIVE_INFINITY;
   /** Seconds of glyph motion since the last time the (60 Hz) rain pass actually drew. */
@@ -336,8 +335,12 @@ export class GraphicsEngine {
     const width = Math.max(1, Math.round(this.size.width * scale));
     const height = Math.max(1, Math.round(this.size.height * scale));
     // Assigning an unchanged size would needlessly reallocate the swap chain.
-    if (this.canvas.width !== width) this.canvas.width = width;
-    if (this.canvas.height !== height) this.canvas.height = height;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      // Resizing clears the canvas, so the throttled aurora must redraw on the very next frame.
+      this.lastAuroraAt = Number.NEGATIVE_INFINITY;
+    }
 
     // Glyphs are small, high-contrast shapes: full resolution until the tuner steps down twice.
     if (this.glyphCanvas) {
@@ -378,48 +381,11 @@ export class GraphicsEngine {
       this.effect.step(0, false);
     }
     this.stepPointer(dt, moving);
-    const sp = this.swarmPointer;
-    sp.x = this.pointer.x;
-    sp.y = this.pointer.y;
-    sp.strength = this.pointer.strength;
-    sp.pressed = this.pointerTarget.active && !!this.pointerTarget.pressed;
-    const sf = this.swarmFrame;
-    sf.bp = this.smoother.bubblePhase;
-    sf.time = this.time;
-    sf.aspect = canvas.width / Math.max(1, canvas.height);
-    sf.density = p.particles;
-    // The compute effect (ACTIVITY_INDEX 3) lines the dots up in columns, as in the shader.
-    sf.align = this.effect.id === 3 ? this.effect.amount * 0.85 : 0;
-    this.swarm.step(dt, sf, sp, moving);
     // One command buffer for every pass. Three separate submits serialise the queue and let the
     // aurora, the glyphs and the overlay land in different frames.
     const encoder = this.gpu?.device.createCommandEncoder() ?? null;
     try {
-      renderer.draw(
-        {
-          width: canvas.width,
-          height: canvas.height,
-          phase: this.smoother.phase,
-          intensity: config.intensity,
-          flow: p.flow,
-          pulse: p.pulse,
-          particles: p.particles,
-          tint: p.tint,
-          tintAmount: p.tintAmount,
-          light: config.light,
-          octaves: this.tuner.current.octaves,
-          palette: config.palette,
-          pointer: this.pointer,
-          time: this.time,
-          bubblePhase: this.smoother.bubblePhase,
-          bubbleLayers: this.tuner.current.bubbleLayers,
-          effect: this.effect.id,
-          effectAmount: this.effect.amount,
-          look: config.look,
-          swarm: this.swarm,
-        },
-        encoder ?? undefined,
-      );
+      if (this.auroraDue(moving)) this.drawAurora(renderer, config, canvas, p, encoder);
       this.drawGlyphs(config, p, dt, moving, encoder ?? undefined);
       this.drawFx(config, p, dt, moving, encoder ?? undefined);
       if (encoder) this.gpu?.device.queue.submit([encoder.finish()]);
@@ -430,6 +396,53 @@ export class GraphicsEngine {
       return;
     }
     this.record(started, animate);
+  }
+
+  /**
+   * The curtains drift over tens of seconds, so redrawing them on every display refresh (up to
+   * 240 Hz) is invisible work: they are drawn at 30 Hz at rest and at 60 Hz while a tool effect or
+   * the pointer moves something faster. The canvas keeps showing the last frame in between.
+   * Still frames (reduced motion, one-off redraws) always draw.
+   */
+  private auroraDue(moving: boolean): boolean {
+    if (!moving) return true;
+    const lively = this.effect.amount > 0.001 || this.pointer.strength > 0.01;
+    const interval = lively ? AMBIENT_INTERVAL_S : AURORA_REST_INTERVAL_S;
+    // A little tolerance: summed frame times land a hair under the interval (8 x 1/240 s is not
+    // exactly 1/30 s in floating point), which would otherwise skip one extra display frame.
+    if (this.time - this.lastAuroraAt < interval - 1e-4) return false;
+    this.lastAuroraAt = this.time;
+    return true;
+  }
+
+  private drawAurora(
+    renderer: AuroraRenderer,
+    config: RendererConfig,
+    canvas: CanvasLike,
+    p: Readonly<VisualParams>,
+    encoder: GPUCommandEncoder | null,
+  ): void {
+    renderer.draw(
+      {
+        width: canvas.width,
+        height: canvas.height,
+        phase: this.smoother.phase,
+        intensity: config.intensity,
+        flow: p.flow,
+        pulse: p.pulse,
+        tint: p.tint,
+        tintAmount: p.tintAmount,
+        light: config.light,
+        octaves: this.tuner.current.octaves,
+        palette: config.palette,
+        pointer: this.pointer,
+        time: this.time,
+        effect: this.effect.id,
+        effectAmount: this.effect.amount,
+        look: config.look,
+      },
+      encoder ?? undefined,
+    );
   }
 
   private stepPointer(dt: number, moving: boolean): void {
@@ -508,6 +521,8 @@ export class GraphicsEngine {
             ]
           : null,
         calm: config.light ? 0.82 : 0.72,
+        light: config.light,
+        layers: this.tuner.current.rainLayers,
       },
       encoder,
     );

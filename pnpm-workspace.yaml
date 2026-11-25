@@ -8,6 +8,8 @@ allowBuilds:
   # Pulled in by pi-ai's provider SDKs, which never load in the webview (Rust owns provider calls).
   "@google/genai": false
   protobufjs: false
+  # Install-time PostHog telemetry postinstall; this app ships no telemetry.
+  "@openuidev/lang-core": false
 minimumReleaseAgeExclude:
   - eslint@10.14.0
 # Published rehype/micromark still request ^0.16; qualify their shared render API

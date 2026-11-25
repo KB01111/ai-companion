@@ -62,7 +62,7 @@ export function ApprovalCard({
         <ShieldAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="font-medium [overflow-wrap:anywhere]">
-            {preview.action}: <span className="font-mono text-[13px]">{preview.target}</span>
+            {preview.action}: <span className="font-mono text-ui">{preview.target}</span>
           </div>
           <p className="mt-0.5 text-muted-foreground">{preview.effect}</p>
         </div>

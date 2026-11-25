@@ -65,7 +65,7 @@ export function GraphicsSettings() {
       <Field
         id="gfx-enabled"
         label="Animated background"
-        hint="GPU-rendered neon dots and light that react to what the assistant is doing: sonar rings while it searches the web, a scanning light while it reads, streaming columns while it runs commands. The interface works the same without it."
+        hint="GPU-rendered glyph rain and soft light that react to what the assistant is doing: sonar rings while it searches the web, a scanning light while it reads, denser columns while it runs commands. The interface works the same without it."
         control={
           <Switch
             id="gfx-enabled"
@@ -106,7 +106,7 @@ export function GraphicsSettings() {
             <Label htmlFor="gfx-max-fps" className="text-xs font-medium">
               Max frame rate
             </Label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               Auto uses the quality level&apos;s rate. A chosen rate applies to every level but
               cannot exceed your display&apos;s refresh rate.
             </p>

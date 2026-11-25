@@ -18,6 +18,15 @@ const LABELS: Record<string, string> = {
   generate_image: "Generate image",
   propose_memory: "Suggest a memory",
   add_note: "Add note",
+  // The user's own Pi agent.
+  read: "Read file",
+  write: "Write file",
+  edit: "Edit file",
+  bash: "Run command",
+  powershell: "Run command",
+  grep: "Search files",
+  find: "Find files",
+  ls: "List folder",
 };
 
 /** What a tool call is doing, in broad strokes: picks its icon, animation and wording. */
@@ -52,6 +61,14 @@ const KINDS: Record<string, ToolKind> = {
   edit_image: "image",
   propose_memory: "memory",
   add_note: "memory",
+  read: "read",
+  write: "write",
+  edit: "write",
+  bash: "command",
+  powershell: "command",
+  grep: "folder",
+  find: "folder",
+  ls: "folder",
 };
 
 /** Anything unrecognised (integration and plugin tools) is "generic". */

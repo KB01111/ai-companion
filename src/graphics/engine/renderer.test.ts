@@ -50,7 +50,6 @@ const params: DrawParams = {
   intensity: 0.6,
   flow: 0.5,
   pulse: 0,
-  particles: 0.5,
   tint: [0, 0, 0],
   tintAmount: 0,
   light: false,
@@ -58,12 +57,9 @@ const params: DrawParams = {
   palette: DEFAULT_PALETTE,
   pointer: { x: 0.5, y: 0.5, strength: 0 },
   time: 0,
-  bubblePhase: 0,
-  bubbleLayers: 1,
   effect: 0,
   effectAmount: 0,
-  look: { curtain: 0.42, bubbles: 1 },
-  swarm: { write() {} },
+  look: { curtain: 0.42 },
 };
 
 describe("AuroraRenderer uniforms", () => {

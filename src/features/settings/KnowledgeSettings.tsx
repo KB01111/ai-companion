@@ -5,6 +5,7 @@ import { FileTextIcon as FileText } from "@phosphor-icons/react/dist/csr/FileTex
 import { NoteIcon as Note } from "@phosphor-icons/react/dist/csr/Note";
 import { TrashIcon as Trash } from "@phosphor-icons/react/dist/csr/Trash";
 
+import { Badge } from "@/components/ui/badge";
 import type { KnowledgeHit, KnowledgeSetup, KnowledgeState, ProviderId } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,13 +68,12 @@ function Status({ state, enabled }: { state: KnowledgeState | null; enabled: boo
       : state.documents.length === 0
         ? (["off", "Empty"] as const)
         : enabled
-          ? (["live", "In use"] as const)
+          ? (["ready", "In use"] as const)
           : (["off", "Off"] as const);
   return (
-    <p role="status" className="prime-status" data-tone={tone}>
-      <span aria-hidden className="status-dot" />
+    <Badge as="p" role="status" dot tone={tone}>
       {text}
-    </p>
+    </Badge>
   );
 }
 
@@ -386,7 +386,7 @@ export function KnowledgeSettings() {
                     <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm">{document.title}</p>
-                      <p className="text-[11px] text-muted-foreground tabular-nums">
+                      <p className="text-caption text-muted-foreground tabular-nums">
                         {count(document.passages, "passage")} · {size(document.bytes)} ·{" "}
                         {new Date(document.createdAt).toLocaleDateString()}
                       </p>
@@ -471,7 +471,7 @@ export function KnowledgeSettings() {
                   key={`${hit.documentId}:${hit.passage}`}
                   className="rounded-lg border bg-background/60 px-3 py-2"
                 >
-                  <div className="flex items-baseline justify-between gap-3 text-[11px]">
+                  <div className="flex items-baseline justify-between gap-3 text-caption">
                     <span className="truncate font-medium">
                       {hit.title} · passage {hit.passage}
                     </span>

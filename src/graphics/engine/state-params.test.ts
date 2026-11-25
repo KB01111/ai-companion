@@ -46,18 +46,9 @@ describe("StateSmoother", () => {
     const s = new StateSmoother();
     s.setState("tool");
     const p = s.step(1 / 60);
-    const gap = STATE_PARAMS.tool.particles - STATE_PARAMS.idle.particles;
-    expect(p.particles).toBeGreaterThan(STATE_PARAMS.idle.particles);
-    expect(p.particles - STATE_PARAMS.idle.particles).toBeLessThan(gap * 0.2);
-  });
-
-  it("lets the bubbles rise on their own clock, and holds them still without animation", () => {
-    const s = new StateSmoother();
-    s.step(1, true);
-    expect(s.bubblePhase).toBeGreaterThan(0);
-    const before = s.bubblePhase;
-    s.step(1, false);
-    expect(s.bubblePhase).toBe(before);
+    const gap = STATE_PARAMS.tool.flow - STATE_PARAMS.idle.flow;
+    expect(p.flow).toBeGreaterThan(STATE_PARAMS.idle.flow);
+    expect(p.flow - STATE_PARAMS.idle.flow).toBeLessThan(gap * 0.2);
   });
 
   it("accumulates phase from speed, so changing speed never makes the picture jump", () => {
@@ -82,15 +73,7 @@ describe("StateSmoother", () => {
 describe("agent visual states", () => {
   it.each(ALL_STATES)("%s has parameters inside the ranges the shader expects", (state) => {
     const p = STATE_PARAMS[state];
-    for (const v of [
-      p.speed,
-      p.flow,
-      p.pulse,
-      p.particles,
-      p.bubbleSpeed,
-      p.tintAmount,
-      ...p.tint,
-    ]) {
+    for (const v of [p.speed, p.flow, p.pulse, p.tintAmount, ...p.tint]) {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(1);
     }
@@ -103,14 +86,14 @@ describe("agent visual states", () => {
     expect(calmest).toBe("awaiting-approval");
   });
 
-  it("always shows some bubbles, most while a tool runs and fewest when paused or failed", () => {
-    for (const s of ALL_STATES) expect(STATE_PARAMS[s].particles).toBeGreaterThan(0);
-    const busiest = ALL_STATES.reduce((a, b) =>
-      STATE_PARAMS[a].particles >= STATE_PARAMS[b].particles ? a : b,
+  it("the rain always falls, fastest while streaming and slower than at rest when paused or failed", () => {
+    for (const s of ALL_STATES) expect(STATE_PARAMS[s].rain).toBeGreaterThan(0);
+    const fastest = ALL_STATES.reduce((a, b) =>
+      STATE_PARAMS[a].rain >= STATE_PARAMS[b].rain ? a : b,
     );
-    expect(busiest).toBe("tool");
+    expect(fastest).toBe("streaming");
     for (const s of ["awaiting-approval", "error"] as const) {
-      expect(STATE_PARAMS[s].particles).toBeLessThan(STATE_PARAMS.idle.particles);
+      expect(STATE_PARAMS[s].rain).toBeLessThan(STATE_PARAMS.idle.rain);
     }
   });
 });

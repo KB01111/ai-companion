@@ -106,7 +106,7 @@ export function ToolSettings() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="text-sm font-medium">{toolLabel(tool.name)}</span>
-                    <code className="text-[11px] text-muted-foreground">{tool.name}</code>
+                    <code className="text-caption text-muted-foreground">{tool.name}</code>
                   </div>
                   <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
                     {tool.description}
