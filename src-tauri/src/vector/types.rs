@@ -57,7 +57,11 @@ impl VectorConfig {
         if let Some(e) = &self.embedding {
             if matches!(
                 e.provider,
-                ProviderId::Anthropic | ProviderId::Accounts | ProviderId::OpenCodeGo | ProviderId::CommandCode
+                ProviderId::Anthropic
+                    | ProviderId::Accounts
+                    | ProviderId::OpenCodeGo
+                    | ProviderId::CommandCode
+                    | ProviderId::LocalAi
             ) || e.model.trim().is_empty()
                 || e.model.len() > 256
             {

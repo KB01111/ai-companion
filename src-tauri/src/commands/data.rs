@@ -165,13 +165,14 @@ pub async fn restore_data(
 
 #[tauri::command]
 #[specta::specta]
-#[allow(clippy::too_many_arguments)] // Eight arguments are injected native context; only delete_credentials is IPC data.
+#[allow(clippy::too_many_arguments)] // All but delete_credentials are injected native context, not IPC data.
 pub async fn reset_data(
     app: AppHandle,
     db: State<'_, Db>,
     runtime: State<'_, AgentRuntime>,
     profile: State<'_, DataProfile>,
     account_proxy: State<'_, crate::accounts::AccountProxy>,
+    local_ai: State<'_, crate::localai::LocalAi>,
     secrets: State<'_, Secrets>,
     window: State<'_, Arc<WindowController>>,
     caller: WebviewWindow,
@@ -193,6 +194,9 @@ pub async fn reset_data(
             delete_provider_credentials(&*secrets.0)?;
             // The managed account server keeps its account sign-ins on disk, outside Credential Manager.
             account_proxy.remove(&profile.0).await?;
+            // The local AI keeps its key in a file on disk, outside Credential Manager. Its downloaded
+            // models are not credentials and stay, so setting it up again needs no new download.
+            local_ai.forget_credentials(&profile.0).await?;
         }
         let dir = profile.0.clone();
         tokio::task::spawn_blocking(move || recovery::stage_reset(&dir))

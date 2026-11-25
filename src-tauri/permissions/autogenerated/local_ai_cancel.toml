@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-ai-cancel"
+description = "Enables the local_ai_cancel command without any pre-configured scope."
+commands.allow = ["local_ai_cancel"]
+
+[[permission]]
+identifier = "deny-local-ai-cancel"
+description = "Denies the local_ai_cancel command without any pre-configured scope."
+commands.deny = ["local_ai_cancel"]

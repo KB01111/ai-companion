@@ -36,6 +36,7 @@ pub mod commands;
 pub mod documents;
 pub mod environment;
 pub mod error;
+pub mod localai;
 pub mod media_audio;
 pub mod media_http;
 pub mod media_images;
@@ -92,8 +93,8 @@ use crate::{
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
     use commands::{
         accounts::*, analysis::*, app::*, assets::*, automation::*, capabilities::*, chat::*, coding::*, context::*,
-        conversations::*, data::*, integrations::*, knowledge::*, media::*, plugins::*, providers::*, research::*,
-        vector::*,
+        conversations::*, data::*, integrations::*, knowledge::*, local_ai::*, media::*, plugins::*, providers::*,
+        research::*, vector::*,
     };
     tauri_specta::Builder::<tauri::Wry>::new()
         .commands(tauri_specta::collect_commands![
@@ -186,6 +187,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             set_provider_endpoint,
             account_proxy_status,
             account_proxy_action,
+            local_ai_status,
+            local_ai_action,
+            local_ai_cancel,
             list_conversations,
             conversation_page,
             archived_conversation_page,
@@ -628,6 +632,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(runtime);
     app.manage(accounts::AccountProxy::default());
     commands::accounts::start_in_background(&handle);
+    app.manage(localai::LocalAi::default());
+    commands::local_ai::start_in_background(&handle);
     let background_runtime = app.state::<AgentRuntime>().inner().clone();
     // Work that was mid-start when the app stopped is marked interrupted, never replayed; waiting work
     // stays queued and is re-checked against its live schedule before it can start. Must not veto startup.

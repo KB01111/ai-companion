@@ -7,7 +7,6 @@ use crate::agent::{
 };
 use crate::storage::run_queue;
 use std::sync::Arc;
-use tauri_specta::Event;
 
 /// Shortest the executor loop ever sleeps, so due work, catch-up marks and fresh edits stay responsive.
 const WAIT_FLOOR_MS: u64 = 15_000;
@@ -51,9 +50,7 @@ impl EventSink for Sink {
         }
         if let Some(app) = &self.app {
             let observation = crate::shared_state::AgentObservation { owner_window: self.owner.clone(), event };
-            for label in ["main", "companion"] {
-                let _ = observation.emit_to(app, label);
-            }
+            crate::shared_state::emit_to_windows(app, observation);
         }
     }
 }

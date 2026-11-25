@@ -75,6 +75,9 @@ impl ProviderError {
                 ProviderId::Accounts => {
                     "Accounts are not connected. Add your CLIProxyAPI client key in Settings.".to_string()
                 }
+                ProviderId::LocalAi => {
+                    "The local AI is not set up. Choose Set up for me in Settings > Providers.".to_string()
+                }
                 _ => format!("No API key is configured for {}. Add one in Settings.", provider.label()),
             },
         )
@@ -229,11 +232,22 @@ pub enum ProviderId {
     /// [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server. It holds the account
     /// logins; this app only ever has the proxy's own client key.
     Accounts,
+    /// A model that runs on this PC: a pinned llama.cpp server with an Unsloth GGUF model, which
+    /// this app installs and starts when the user asks (see `crate::localai`). To the app it is an
+    /// OpenAI-compatible server with one client key.
+    LocalAi,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 6] =
-        [Self::OpenAi, Self::Anthropic, Self::OpenRouter, Self::OpenCodeGo, Self::CommandCode, Self::Accounts];
+    pub const ALL: [ProviderId; 7] = [
+        Self::OpenAi,
+        Self::Anthropic,
+        Self::OpenRouter,
+        Self::OpenCodeGo,
+        Self::CommandCode,
+        Self::Accounts,
+        Self::LocalAi,
+    ];
 
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -243,6 +257,7 @@ impl ProviderId {
             Self::OpenCodeGo => "opencodego",
             Self::CommandCode => "commandcode",
             Self::Accounts => "accounts",
+            Self::LocalAi => "localai",
         }
     }
 
@@ -254,6 +269,7 @@ impl ProviderId {
             Self::OpenCodeGo => "OpenCode Go",
             Self::CommandCode => "Command Code",
             Self::Accounts => "Accounts",
+            Self::LocalAi => "Local AI",
         }
     }
 
@@ -269,6 +285,7 @@ impl ProviderId {
             Self::OpenCodeGo => "https://opencode.ai/zen/go/v1",
             Self::CommandCode => "https://api.commandcode.ai/provider/v1",
             Self::Accounts => "http://127.0.0.1:8317/v1",
+            Self::LocalAi => "http://127.0.0.1:8321/v1",
         }
     }
 }
@@ -294,6 +311,10 @@ pub fn known_context(provider: ProviderId, model: &str) -> Option<u32> {
     if provider == ProviderId::Accounts {
         // One server, several vendors' models: recognise each family by its own name.
         return known_context(ProviderId::Anthropic, m).or_else(|| known_context(ProviderId::OpenAi, m));
+    }
+    if provider == ProviderId::LocalAi {
+        // The managed server runs each model with the window pinned for it.
+        return crate::localai::context_window(model);
     }
     match provider {
         ProviderId::OpenCodeGo => {
@@ -359,6 +380,17 @@ pub fn known_context(provider: ProviderId, model: &str) -> Option<u32> {
     }
 }
 
+/// How long a reply may stay silent before the run treats it as stalled. A model on this PC reads
+/// the whole prompt before its first word, which on a processor takes minutes for a long chat, so it
+/// gets far more room than a hosted provider; every other provider keeps the configured limit.
+pub fn idle_timeout(provider: ProviderId, configured: Duration) -> Duration {
+    if provider == ProviderId::LocalAi {
+        configured.max(Duration::from_secs(600))
+    } else {
+        configured
+    }
+}
+
 /// Per-provider base URL overrides chosen by the user (validated when saved).
 pub fn endpoint_overrides(conn: &rusqlite::Connection) -> AppResult<HashMap<String, String>> {
     Ok(kv::get::<HashMap<String, String>>(conn, ENDPOINTS_KEY)?.unwrap_or_default())
@@ -400,7 +432,7 @@ impl ProviderHandle {
                 }
                 Client::OpenAi { client: Box::new(config.client()), custom_endpoint: base.is_some() }
             }
-            ProviderId::Accounts | ProviderId::OpenCodeGo | ProviderId::CommandCode => {
+            ProviderId::Accounts | ProviderId::OpenCodeGo | ProviderId::CommandCode | ProviderId::LocalAi => {
                 let base = base.unwrap_or_else(|| self.id.default_endpoint().to_string());
                 let config = OpenAIConfig::new(self.api_key.clone()).with_base_url(base);
                 Client::OpenAi { client: Box::new(config.client()), custom_endpoint: true }
@@ -493,6 +525,7 @@ impl ProviderHandle {
         .map_err(|e| ProviderError::from_rig(&e))?;
         Ok(match self.id {
             ProviderId::Accounts => "Connected to CLIProxyAPI. Its client key was accepted.".to_string(),
+            ProviderId::LocalAi => "Connected to the local AI server. Its client key was accepted.".to_string(),
             id => format!("Connected to {}. The API key was accepted.", id.label()),
         })
     }
@@ -531,6 +564,16 @@ pub fn is_openai_chat_model(id: &str) -> bool {
 mod tests {
     use super::*;
     use http::StatusCode;
+
+    #[test]
+    fn a_local_model_may_stay_silent_longer_than_a_hosted_one() {
+        let configured = Duration::from_secs(120);
+        assert_eq!(idle_timeout(ProviderId::LocalAi, configured), Duration::from_secs(600));
+        assert_eq!(idle_timeout(ProviderId::LocalAi, Duration::from_secs(900)), Duration::from_secs(900));
+        for hosted in [ProviderId::OpenAi, ProviderId::Anthropic, ProviderId::Accounts, ProviderId::OpenRouter] {
+            assert_eq!(idle_timeout(hosted, configured), configured);
+        }
+    }
 
     #[test]
     fn provider_ids_roundtrip() {

@@ -75,9 +75,7 @@ pub async fn start_voice(
         channel: on_event,
     });
     let observer = Arc::new(move |session: VoiceSnapshot| {
-        for label in [crate::windows::companion::MAIN, crate::windows::companion::COMPANION] {
-            let _ = VoiceChanged { session: session.clone() }.emit_to(&app, label);
-        }
+        crate::shared_state::emit_to_windows(&app, VoiceChanged { session });
     });
     let input = crate::voice::SessionInput {
         runtime: runtime.inner().clone(),

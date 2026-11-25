@@ -45,4 +45,5 @@ export const PROVIDER_ORDER: readonly ProviderId[] = [
   "opencodego",
   "commandcode",
   "accounts",
+  "localai",
 ];

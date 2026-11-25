@@ -19,11 +19,29 @@ pub enum SharedStateChanged {
     Unsaved,
 }
 
+/// Emit a typed event to the main and companion windows, from the main thread.
+///
+/// `emit_to` called on a worker thread locks Tauri's list of webviews and then waits for the main
+/// thread to run the script in each. The main thread, answering an IPC request from a page, needs
+/// that same lock, so each waits for the other for good: the window stops responding and every
+/// command hangs (seen in the stacks of a hung process). Emitting on the main thread has no wait.
+/// Events keep their order because the main thread's queue is first in, first out.
+pub fn emit_to_windows<E>(app: &AppHandle, event: E)
+where
+    E: Event + Serialize + Clone + Send + 'static,
+{
+    let handle = app.clone();
+    // An error only means the app is already exiting.
+    let _ = app.run_on_main_thread(move || {
+        for label in [MAIN, COMPANION] {
+            let _ = event.emit_to(&handle, label);
+        }
+    });
+}
+
 impl SharedStateChanged {
     pub fn broadcast(&self, app: &AppHandle) {
-        for label in [MAIN, COMPANION] {
-            let _ = self.emit_to(app, label);
-        }
+        emit_to_windows(app, self.clone());
     }
     pub fn history(app: &AppHandle, id: &str, deleted: bool) {
         Self::History { conversation_id: id.into(), deleted }.broadcast(app);
@@ -47,8 +65,6 @@ impl crate::agent::events::EventSink for WindowRunSink {
     fn emit(&self, event: AgentEvent) {
         let _ = self.channel.send(event.clone());
         let observation = AgentObservation { owner_window: self.owner_window.clone(), event };
-        for label in [MAIN, COMPANION] {
-            let _ = observation.emit_to(&self.app, label);
-        }
+        emit_to_windows(&self.app, observation);
     }
 }

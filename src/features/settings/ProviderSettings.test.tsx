@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   listProviders: vi.fn(),
   accountProxyStatus: vi.fn(),
+  localAiStatus: vi.fn(),
 }));
 vi.mock("@assistant-ui/react", () => ({ useAuiState: () => undefined }));
 vi.mock("@/lib/tauri", () => ({ api: h, errorMessage: (e: unknown) => String(e) }));
@@ -26,6 +27,7 @@ beforeEach(async () => {
   Object.values(h).forEach((fn) => fn.mockReset());
   h.listProviders.mockResolvedValue([provider]);
   h.accountProxyStatus.mockResolvedValue({ supported: false });
+  h.localAiStatus.mockResolvedValue({ supported: false });
   h.testProvider.mockResolvedValue("Connected");
   h.saveApiKey.mockResolvedValue(undefined);
   h.listModels.mockResolvedValue([
@@ -83,4 +85,26 @@ it("explains the accounts provider as a local server with a client key, and its 
   await screen.findByLabelText("Accounts chat model");
   expect(h.testProvider).toHaveBeenCalledWith("accounts", "local-client-key");
   expect(h.saveApiKey).toHaveBeenCalledWith("accounts", "local-client-key");
+});
+it("explains the local AI as a model on this PC, with a way to use another server instead", async () => {
+  h.listProviders.mockResolvedValue([
+    {
+      id: "localai",
+      label: "Local AI",
+      hasKey: false,
+      endpoint: "http://127.0.0.1:8321/v1",
+      defaultEndpoint: "http://127.0.0.1:8321/v1",
+      customEndpoint: false,
+    },
+  ]);
+  await refreshProviders();
+  render(<ProviderSettings />);
+  expect(screen.getByText(/Run an open model on this PC with no account/)).toBeInTheDocument();
+  expect(screen.getByText("Use Unsloth Studio or another server instead")).toBeInTheDocument();
+  expect(screen.getByPlaceholderText("Filled in by Set up for me")).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText("Local AI client key"), "studio-key");
+  await userEvent.click(screen.getByRole("button", { name: "Test and choose model" }));
+  await screen.findByLabelText("Local AI chat model");
+  expect(h.testProvider).toHaveBeenCalledWith("localai", "studio-key");
+  expect(h.saveApiKey).toHaveBeenCalledWith("localai", "studio-key");
 });

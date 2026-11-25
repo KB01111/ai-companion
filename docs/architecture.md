@@ -151,6 +151,16 @@ capability services (speech, images, transcription) still need an OpenAI key.
 Whether a subscription may be used from another app is each service's decision, and some restrict it. Settings says
 so next to the setup steps.
 
+### Local AI (Unsloth models)
+
+The **Local AI** provider (`ProviderId::LocalAi`), is a model on this PC. **Set up for me**
+(`localai/`, Windows x64) follows the Accounts pattern: pinned artifacts in
+[`local-ai.lock.json`](../src-tauri/local-ai.lock.json), verified before every start, a hidden server inside a job object,
+loopback only, a generated client key in Credential Manager. Differences: two artifact kinds (a llama.cpp release
+archive and Unsloth GGUF models from fixed Hugging Face commits), downloads that are **resumable and cancellable**
+with live progress that Settings polls, a key **file** instead of a command-line key, and a model chosen from a small
+catalog. See [local-ai.md](local-ai.md).
+
 Rig 0.45 needs Rust 1.97.1; the project builds on 1.95 (`rust-toolchain.toml`), hence 0.44.
 
 ### Resilience (tokio-prompt-orchestrator)
