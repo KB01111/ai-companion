@@ -55,7 +55,7 @@ export function Welcome() {
             <KeyRound />
             Add an API key
           </Button>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-caption text-muted-foreground">
             Your key is stored in Windows Credential Manager.
           </p>
         </>

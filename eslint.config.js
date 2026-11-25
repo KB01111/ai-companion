@@ -8,6 +8,8 @@ export default tseslint.config(
   {
     ignores: [
       ".claude/**", // worktrees and a locally installed Impeccable skill
+      ".kilo/**", // another agent's worktrees and state
+      ".swarm/**", // local agent tooling (bundled skills with their own scripts)
       "dist",
       "node_modules",
       "src-tauri",

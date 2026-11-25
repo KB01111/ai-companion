@@ -279,7 +279,7 @@ function PickerBody({
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="break-words leading-snug">{m.name ?? m.id}</span>
                     {m.name && m.name !== m.id && (
-                      <span className="break-all font-mono text-[11px] leading-snug text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
+                      <span className="break-all font-mono text-caption leading-snug text-muted-foreground group-data-[selected=true]/command-item:text-accent-foreground">
                         {m.id}
                       </span>
                     )}
@@ -302,11 +302,11 @@ function PickerBody({
             )}
           </CommandList>
           <div className="flex items-center justify-between border-t px-2 py-1">
-            <span className="text-[11px] text-muted-foreground">{models.length} models</span>
+            <span className="text-caption text-muted-foreground">{models.length} models</span>
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 gap-1 px-2 text-[11px]"
+              className="h-6 gap-1 px-2 text-caption"
               onClick={() => void refresh()}
             >
               <RefreshCw className="size-3" /> Refresh
@@ -323,7 +323,7 @@ function PickerBody({
         </p>
       )}
       {hasMessages && provider && browsing !== provider && (
-        <p className="border-t bg-warning/10 p-2 text-[11px] text-muted-foreground">
+        <p className="border-t bg-warning/10 p-2 text-caption text-muted-foreground">
           This conversation already has messages. Picking a model here sends the <em>next</em>{" "}
           message to {providerLabel(browsing)}; earlier replies stay marked with the model that
           wrote them.
@@ -409,7 +409,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               }
               aria-label="Temperature"
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               Some reasoning models reject a custom temperature.
             </p>
           </div>
@@ -447,7 +447,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
                 void save({ contextWindow: value ? Number(value) : null });
               }}
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               Use the model's supported limit. Older complete turns may be omitted; saved history
               stays intact.
             </p>

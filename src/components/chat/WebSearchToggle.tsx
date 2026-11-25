@@ -30,7 +30,7 @@ export function WebSearchToggle() {
       className={cn(
         "no-drag group inline-flex size-7 items-center justify-center rounded-full text-xs outline-hidden",
         "transition-[background-color,border-color,color,scale] duration-150 active:scale-[0.96] motion-reduce:transition-none",
-        "focus-visible:ring-1 focus-visible:ring-foreground/20 forced-colors:border-[ButtonText]",
+        "focus-ring forced-colors:border-[ButtonText]",
         webSearchEnabled
           ? "bg-[color-mix(in_oklch,var(--aurora-1)_16%,transparent)] text-foreground"
           : "text-muted-foreground hover:bg-foreground/[0.06]",

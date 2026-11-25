@@ -23,7 +23,7 @@ export function SettingsGroup({
     <section aria-label={title} className={cn("settings-group", className)}>
       <header className="mb-2 flex items-end justify-between gap-4 px-1">
         <div className="min-w-0">
-          <h3 className="text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+          <h3 className="text-caption font-medium tracking-[0.14em] text-muted-foreground uppercase">
             {title}
           </h3>
           {description && <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>}

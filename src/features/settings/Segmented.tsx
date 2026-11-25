@@ -59,7 +59,7 @@ export function Segmented<T extends string | number>({
         >
           <span className="text-xs font-medium">{option.label}</span>
           {option.hint && (
-            <span className="text-[10px] leading-4 font-normal text-muted-foreground">
+            <span className="text-2xs leading-4 font-normal text-muted-foreground">
               {option.hint}
             </span>
           )}

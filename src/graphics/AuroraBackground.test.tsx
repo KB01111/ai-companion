@@ -22,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const blobs = (root: HTMLElement) => root.querySelectorAll(".blur-3xl");
+const blobs = (root: HTMLElement) => root.querySelectorAll(".css-backdrop-field");
 
 describe("AuroraBackground", () => {
   it("shows a static background instead of stale FPS when reduced motion stops animation", () => {

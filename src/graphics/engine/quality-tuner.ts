@@ -15,20 +15,20 @@ export interface QualityLevel {
   scale: number;
   /** Noise octaves in the aurora shader (the main per-pixel cost). */
   octaves: number;
-  /** Depth layers of neon dots; the large, soft far glows go first. */
-  bubbleLayers: number;
+  /** Depth layers of glyph rain (1 to 3); the small far layer goes first, then the soft near one. */
+  rainLayers: number;
 }
 
 /** Index 0 is full quality. Each step trades detail for frame time. */
 export const QUALITY_LEVELS: readonly QualityLevel[] = [
-  { scale: 1, octaves: 4, bubbleLayers: 3 },
-  { scale: 0.85, octaves: 4, bubbleLayers: 3 },
-  { scale: 0.7, octaves: 3, bubbleLayers: 2 },
-  { scale: 0.55, octaves: 2, bubbleLayers: 1 },
+  { scale: 1, octaves: 4, rainLayers: 3 },
+  { scale: 0.85, octaves: 4, rainLayers: 3 },
+  { scale: 0.7, octaves: 3, rainLayers: 2 },
+  { scale: 0.55, octaves: 2, rainLayers: 2 },
   // 120/240 Hz leaves only 8.3/4.2 ms for a full-screen procedural shader on a laptop GPU. The
   // lowest step gives up resolution and noise detail so the frame rate (and the UI's own
   // compositing) can be held instead of leaving the GPU saturated.
-  { scale: 0.4, octaves: 1, bubbleLayers: 1 },
+  { scale: 0.4, octaves: 1, rainLayers: 1 },
 ];
 
 const WINDOW = 90;

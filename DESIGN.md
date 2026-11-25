@@ -144,7 +144,7 @@ Helios is a console home screen at night: near-black navy panes, one vivid blue 
 
 The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. It behaves as a **current**: the glyph rain bends on a slow sway, its colour drifts across the aurora trio, and it calms behind the reading column. Two quiet threads tie the interface to it: a hairline under the titlebar that carries the same current while a run is live, and replies that condense out of a soft blur as they arrive. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
 
-Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below.
+Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below. In dark mode every preset sits on the same near-black, accent-tinted ground as Midnight (Graphite turns the tint down).
 
 **Key Characteristics:**
 
@@ -209,6 +209,7 @@ A cool navy ground with a single electric blue and a pale ice highlight; warm co
 - **Title** (600, 13px / 0.8125rem, -0.015em): the Helios wordmark and compact headings.
 - **Label** (500, 12px / 0.75rem, 1.25rem): setting values, captions, window title text; tabular numerals for numeric values.
 - **Code** (Cascadia, 11px, -0.025em tracking): tool output, inline and block code, with syntax colours drawn from the same tokens.
+- **Small steps:** below the scale above, use the named sizes `text-ui` (13px), `text-caption` (11px) and `text-2xs` (10px) rather than `text-[13px]`-style arbitrary values. They are registered with tailwind-merge in `lib/utils.ts`, which would otherwise drop them next to a text colour.
 
 ### Named Rules
 
@@ -230,7 +231,7 @@ Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Li
 
 - **Soft** (`0 1px 2px shadow, 0 8px 24px -8px shadow`): the main-window composer.
 - **Pop** (`0 2px 4px shadow, 0 16px 40px -12px shadow`): menus, popovers and dialogs. In dark themes the shadow colour is black at 45%.
-- **Focus** (`0 0 0 2px ring, 0 0 0 5px ring at 22%`): the one focus treatment: a crisp ring with a soft halo of the same colour.
+- **Focus** (`0 0 0 2px ring, 0 0 0 5px ring at 22%`): the one focus treatment: a crisp ring with a soft halo of the same colour. In markup it is the `focus-ring` utility, drawn through Tailwind's ring slot so it composes with shadow utilities; window chrome keeps its inset outline.
 
 ### Named Rules
 
@@ -258,7 +259,7 @@ All controls are compact, native-Windows-feeling and refined: the accent appears
 ### Inputs / Fields
 
 - **Style:** translucent Night Raised fill, 1px Field Edge, 8px radius, 36px height, shadow-xs.
-- **Focus:** border shifts to Focus Ice and the 3px ring appears.
+- **Focus:** border shifts to Focus Ice and the shared ring + halo appears.
 - **Error:** Danger border with a faint Danger ring. **Disabled:** 50% opacity, no pointer events.
 
 ### Composer (signature)
@@ -273,18 +274,24 @@ Three round shapes: a sun core, an orbit ring and a companion spark in the ring'
 
 A nearly solid Night Chrome bar (86%, blurred) with a 1px divider, the Helios mark, wordmark and centred conversation title. Under the divider runs **the current**: a 1px line that is invisible at rest, carries the moving aurora trio while the assistant thinks, streams or runs a tool, holds Warning amber while it waits for approval, and flashes Success or Danger when a run ends. It follows the real agent state (`data-agent` on the root), the same events the rain answers; under reduced motion it holds still but keeps its colour. Chrome buttons are 32px with 6px radius; hover and pressed use low-alpha foreground washes; pressed-state toggles (Keep on top, open history) use a faint accent tint. Minimise / maximise / close are 46px-wide, full-height, square; close turns Caption Close red on hover. An inactive window dims its text and keyline. Forced-colors mode maps everything to system colours.
 
+### Badges
+
+One pill (`components/ui/badge.tsx`) for labels, counts and states. A label badge is quiet muted text whose tone (`ok`, `warn`, `accent`) colours its text and edge; a state badge leads with a 7px dot whose tone colours the dot only. Only `live` animates (the dot pings) and it means work happening now; a feature that is merely on or available is `ready`, a still green dot.
+
 ### Navigation (sidebar)
 
 Conversation rows are 38px tall with 10px radius and 13px text. A "new conversation" button sits above, bordered and Night Base filled. The active row is a tinted row with a fine accent edge. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
 
 ### Background (signature)
 
-Behind everything, a GPU-rendered layer of falling katakana and digit columns (two layers, soft trail, brighter heads) with gentle colour curtains, tinted from the aurora trio. The rain is a current: the field bends on a slow, height-dependent sway (far layers bend less, for depth) and the trail colour drifts from aurora-1 toward aurora-3 across the window. It answers only real agent events:
+Behind everything, a GPU-rendered layer of falling katakana and digit columns with gentle colour curtains, tinted from the aurora trio. It has depth: a crisp middle layer, a larger defocused near layer that falls faster and bends further, and (when the GPU has headroom) a small dim far layer. Each falling head carries a soft bloom, each glyph slowly swaps to another character, and the trail cools from the head colour toward aurora-3 as it ages. The rain is a current: the field bends on a slow, height-dependent sway and the trail colour drifts from aurora-1 toward aurora-3 across the window. On the light theme the heads take the deep accent and the trail darkens and saturates, so the rain reads as colour rather than grey. It answers only real agent events:
 
 - **Pace:** resting pace when idle, quicker while streaming or running tools, nearly still while waiting for approval, slowed on error.
 - **Tint and breath:** each state leans the rain toward its tint (amber for approval, teal for tools, green on completion, red on error); thinking adds a slow breath.
 - **Tools:** web search sends sonar rings rippling through the glyphs, reading sweeps a band of light down the window, commands pack the columns denser, image work blooms.
 - **Pointer:** columns near the pointer are stirred and glow, then settle.
+
+Its pace is slow on purpose: a glyph swaps character every few seconds, the sway and colour drift take tens of seconds, and the curtains barely move at rest. It is also cheap: the curtains render below full resolution (they are soft gradients) and redraw at 30 Hz at rest, 60 Hz while a tool effect or the pointer is moving them; the rain and the overlay redraw at 60 Hz at full resolution, whatever the display rate. Auto-tuning drops the far rain layer first, then the soft near one.
 
 It calms behind the reading column (see the Calm Column Rule) and falls back to a CSS scatter of falling light streaks that sway like the rain, or a still backdrop when effects are off or motion is reduced.
 

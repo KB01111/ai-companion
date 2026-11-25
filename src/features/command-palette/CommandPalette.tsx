@@ -259,7 +259,7 @@ export function CommandPalette({ actions }: { actions: PaletteActions }) {
           </CommandItem>
         </CommandGroup>
       </CommandList>
-      <p className="border-t px-3 py-2 text-[11px] text-muted-foreground">
+      <p className="border-t px-3 py-2 text-caption text-muted-foreground">
         {PALETTE_SHORTCUT} opens this from anywhere in the app.
       </p>
     </CommandDialog>

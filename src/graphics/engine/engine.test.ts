@@ -57,18 +57,19 @@ it("changes rendered frame rate and canvas resolution without restarting the eng
       nextFrame(now);
     }
     for (const [profile, fps, width, height] of [
-      ["ultra", 240, 1000, 800],
-      ["high", 120, 900, 720],
-      ["balanced", 60, 750, 600],
-      ["eco", 30, 500, 400],
+      ["ultra", 240, 750, 600],
+      ["high", 120, 650, 520],
+      ["balanced", 60, 550, 440],
+      ["eco", 30, 400, 320],
     ] as const) {
       engine.setConfig(config(profile));
-      draw.mockClear();
+      submit.mockClear();
       for (let frame = 0; frame < 240; frame++) {
         now += 1000 / 240;
         nextFrame(now);
       }
-      expect(draw).toHaveBeenCalledTimes(fps);
+      // One submission per rendered frame (the aurora itself redraws less often; see below).
+      expect(submit).toHaveBeenCalledTimes(fps);
       expect(canvas).toMatchObject({ width, height });
     }
   } finally {
@@ -123,10 +124,69 @@ it("submits every pass in one command buffer per frame", async () => {
     submit.mockClear();
     draw.mockClear();
     raf.tick(1000 / 240, 10);
-    expect(draw).toHaveBeenCalledTimes(10);
+    // The slow aurora only redraws every few frames at rest; the frames still submit once each.
+    expect(draw.mock.calls.length).toBeLessThanOrEqual(2);
     // All passes share one command buffer: the aurora and the overlay can never land in
     // different frames, and the queue sees one submission instead of three.
     expect(submit).toHaveBeenCalledTimes(10);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("redraws the slow aurora at 30 Hz at rest and 60 Hz while a tool effect runs", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+    );
+    settleProbe(raf);
+    draw.mockClear();
+    raf.tick(1000 / 240, 240); // one second at 240 Hz
+    expect(draw.mock.calls.length).toBeGreaterThanOrEqual(29);
+    expect(draw.mock.calls.length).toBeLessThanOrEqual(31);
+
+    engine.setActivity("web");
+    raf.tick(1000 / 240, 24); // let the effect start
+    draw.mockClear();
+    raf.tick(1000 / 240, 240);
+    expect(draw.mock.calls.length).toBeGreaterThanOrEqual(58);
+    expect(draw.mock.calls.length).toBeLessThanOrEqual(61);
+  } finally {
+    engine.destroy();
+  }
+});
+
+it("redraws the throttled aurora on the next frame after a resize clears the canvas", async () => {
+  const raf = installRaf();
+  const engine = new GraphicsEngine({ metrics() {}, failed() {} });
+  try {
+    await engine.init(
+      { width: 1, height: 1 } as HTMLCanvasElement,
+      { width: 100, height: 100 },
+      rendererConfig({
+        profile: "ultra",
+        maxFps: 240,
+        intensity: 0.6,
+        reducedMotion: false,
+        light: false,
+      }),
+    );
+    settleProbe(raf);
+    raf.tick(1000 / 240, 3); // the aurora has just drawn; the next frames are throttled out
+    draw.mockClear();
+    engine.resize(200, 150);
+    raf.tick(1000 / 240, 1);
+    expect(draw).toHaveBeenCalledTimes(1);
   } finally {
     engine.destroy();
   }
@@ -148,14 +208,17 @@ it("probes the display with the GPU idle before drawing animated frames", async 
       }),
     );
     draw.mockClear();
+    submit.mockClear();
     raf.tick(1000 / 240, 10);
     // The static frame from init is on screen; the probe deliberately draws nothing so the
     // measured cadence is the display's, not the shader's.
     expect(draw).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
     raf.tick(1000 / 240, 1);
-    expect(draw).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(draw).toHaveBeenCalledTimes(1); // the first animated frame draws everything
     raf.tick(1000 / 240, 1);
-    expect(draw).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledTimes(2);
   } finally {
     engine.destroy();
   }
@@ -179,9 +242,9 @@ it("honours an explicit max frame rate above or below the profile's cap", async 
       [120, 120],
     ] as const) {
       engine.setConfig(config(maxFps));
-      draw.mockClear();
+      submit.mockClear();
       raf.tick(1000 / 240, 240);
-      expect(draw).toHaveBeenCalledTimes(expected);
+      expect(submit).toHaveBeenCalledTimes(expected);
     }
   } finally {
     engine.destroy();
@@ -203,10 +266,10 @@ it("lowers resolution and shader detail when frame pacing slips, and reports it"
     await engine.init(canvas, { width: 1000, height: 800 }, config);
     settleProbe(raf, 120);
     raf.tick(1000 / 120, 400); // healthy 120 Hz
-    expect(canvas.width).toBe(1000);
+    expect(canvas.width).toBe(750); // Ultra renders the soft aurora at 0.75
     expect(draw.mock.lastCall?.[0]).toMatchObject({ octaves: 4 });
     raf.tick(25, 90 * 8); // the display cadence collapses under load
-    expect(canvas.width).toBeLessThan(1000);
+    expect(canvas.width).toBeLessThan(750);
     expect(draw.mock.lastCall?.[0].octaves).toBeLessThan(4);
     expect(metrics.mock.lastCall?.[0].quality).toBeGreaterThan(0);
   } finally {
@@ -289,17 +352,17 @@ it("stops the animation loop when the window is hidden and resumes drawing on sh
     );
     settleProbe(raf);
     raf.tick(1000 / 60, 10);
-    expect(draw.mock.calls.length).toBeGreaterThan(0);
+    expect(submit.mock.calls.length).toBeGreaterThan(0);
 
     engine.suspend(); // the window is hidden: not throttled, stopped
     raf.tick(1000 / 60, 60);
-    const hidden = draw.mock.calls.length;
+    const hidden = submit.mock.calls.length;
     expect(hidden).toBeGreaterThan(0);
 
     engine.resume();
     settleProbe(raf);
     raf.tick(1000 / 60, 5);
-    expect(draw.mock.calls.length).toBe(hidden + 5);
+    expect(submit.mock.calls.length).toBe(hidden + 5);
   } finally {
     engine.destroy();
   }
@@ -496,7 +559,7 @@ it("passes the theme palette to both passes", async () => {
 
 it("eases a tool effect in, swaps it only after fading out, and passes the accent's look", async () => {
   const raf = installRaf();
-  const look = { curtain: 0.3, bubbles: 0.9 };
+  const look = { curtain: 0.3 };
   const engine = new GraphicsEngine({ metrics() {}, failed() {} });
   try {
     await engine.init(
@@ -512,7 +575,6 @@ it("eases a tool effect in, swaps it only after fading out, and passes the accen
     );
     settleProbe(raf);
     expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 0, effectAmount: 0, look });
-    expect(draw.mock.lastCall?.[0].bubbleLayers).toBe(3);
 
     engine.setActivity("web");
     raf.tick(1000 / 240, 4);
@@ -528,11 +590,6 @@ it("eases a tool effect in, swaps it only after fading out, and passes the accen
     expect(draw.mock.lastCall?.[0].effect).toBe(1); // the sonar fades out first
     raf.tick(1000 / 240, 720);
     expect(draw.mock.lastCall?.[0]).toMatchObject({ effect: 3 });
-
-    // The bubbles keep rising on their own clock.
-    const phase = draw.mock.lastCall?.[0].bubblePhase as number;
-    raf.tick(1000 / 240, 60);
-    expect(draw.mock.lastCall?.[0].bubblePhase).toBeGreaterThan(phase);
   } finally {
     engine.destroy();
   }

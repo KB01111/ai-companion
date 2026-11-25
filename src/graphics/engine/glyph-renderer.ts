@@ -28,20 +28,25 @@ export interface GlyphDrawParams {
   /** The reading column in canvas pixels [x0, y0, x1, y1], and how far the rain calms there. */
   calmRect: readonly [number, number, number, number] | null;
   calm: number;
+  /** A light page: the rain takes deeper, more saturated colours so it does not wash out. */
+  light: boolean;
+  /** Depth layers to draw (1 to 3), lowered by auto-tuning. */
+  layers: number;
 }
 
 /** The look: glyph size in CSS pixels, fall speed in screen heights per second, and so on. */
 const CELL_CSS = 15;
-const SPEED = 0.2;
+const SPEED = 0.13;
 const DENSITY = 0.11;
 const TRAIL = 0.65;
 const GLOW = 1.3;
-const LAYERS = 2;
 const STIR = 0.7;
 const STIR_RADIUS_CSS = 260;
 const SETTLE_SECONDS = 0.9;
+/** How often (per second of rain time, before per-cell variation) a glyph swaps character. */
+const MUTATION = 0.12;
 const WAKE_RES = 256;
-const UNIFORM_FLOATS = 36;
+const UNIFORM_FLOATS = 40;
 const ATLAS_CELL = 64;
 const NO_RECT = [0, 0, 0, 0] as const;
 const CHARSET = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789Z*+-<>¦=:.";
@@ -205,7 +210,7 @@ export class GlyphRenderer {
     u[7] = DENSITY;
     u[8] = TRAIL;
     u[9] = GLOW;
-    u[10] = LAYERS;
+    u[10] = Math.min(3, Math.max(1, Math.round(p.layers)));
     u[11] = this.wakeTouched ? STIR : 0;
     u.set(p.palette[0], 12);
     u[15] = p.opacity;
@@ -220,6 +225,8 @@ export class GlyphRenderer {
     u[30] = p.pulse;
     u[31] = p.calmRect ? p.calm : 0;
     u.set(p.calmRect ?? NO_RECT, 32);
+    u[36] = p.light ? 1 : 0;
+    u[37] = MUTATION;
     this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
 
     const encoder = sharedEncoder ?? this.device.createCommandEncoder();

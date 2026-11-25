@@ -2,18 +2,20 @@ import { DEFAULT_PALETTE } from "../../lib/color";
 import type { BackgroundLook, GraphicsProfileName, Palette, RendererConfig } from "../protocol";
 
 /** Midnight's mix, used when the caller does not pass the accent's look. */
-export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42, bubbles: 1 };
+export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42 };
 
 /**
- * Frame-rate target and render scale per profile. Targets, not guarantees. The neon dots are only
- * a few pixels across, so the scale stays high enough to keep them crisp; auto-tuning still
- * lowers it when the frame rate cannot be held.
+ * Frame-rate target and render scale per profile. Targets, not guarantees. The scale applies to
+ * the aurora canvas only: its curtains are soft gradients and its thinnest lines (the sonar rings)
+ * are dozens of pixels wide, so it upscales invisibly from well below full size. The glyph rain has
+ * its own full-resolution canvas. Auto-tuning lowers the scale further when the frame rate cannot
+ * be held.
  */
 export const PROFILES: Record<GraphicsProfileName, { fps: number; scale: number }> = {
-  ultra: { fps: 240, scale: 1 },
-  high: { fps: 120, scale: 0.9 },
-  balanced: { fps: 60, scale: 0.75 },
-  eco: { fps: 30, scale: 0.5 },
+  ultra: { fps: 240, scale: 0.75 },
+  high: { fps: 120, scale: 0.65 },
+  balanced: { fps: 60, scale: 0.55 },
+  eco: { fps: 30, scale: 0.4 },
 };
 
 /** Frame rate while the user is away: the background is ambient, so it need not run flat out. */
@@ -41,7 +43,7 @@ export function rendererConfig(args: {
   light: boolean;
   /** Theme colours; the built-in aurora ramp when omitted. */
   palette?: Palette;
-  /** The accent's curtain/bubble mix; Midnight's when omitted. */
+  /** The accent's curtain strength; Midnight's when omitted. */
   look?: BackgroundLook;
 }): RendererConfig & { appliedProfile: GraphicsProfileName } {
   const appliedProfile = args.profile;

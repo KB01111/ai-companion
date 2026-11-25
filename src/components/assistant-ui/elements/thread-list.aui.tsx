@@ -510,7 +510,7 @@ export const ThreadListItem: FC = () => {
               aria-label={title}
               data-slot="aui_thread-list-item-trigger"
               className={cn(
-                "focus-visible:ring-ring flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-md px-2.5 text-start text-sm outline-none focus-visible:ring-1",
+                "focus-ring flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-md px-2.5 text-start text-sm outline-none",
                 !collapsed &&
                   "group-hover:pe-9 group-has-focus-visible:pe-9 group-has-data-[state=open]:pe-9 group-data-active:pe-9",
               )}

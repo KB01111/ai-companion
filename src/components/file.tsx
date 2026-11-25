@@ -297,7 +297,7 @@ const FileImpl: FileMessagePartComponent = ({ filename, data, mimeType, sourceTy
           {showSize && (
             <FileSize
               bytes={kind === "data-uri" ? getDataUrlSize(data) : getBase64Size(data)}
-              className="text-muted-foreground text-[11px]"
+              className="text-muted-foreground text-caption"
             />
           )}
           <FileDownload

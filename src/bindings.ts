@@ -179,7 +179,7 @@ export const events = {
 /* Types */
 /**  The colour accent: it sets the hue of the interface and the colours of the aurora and effects. */
 export type Accent = 
-/**  Near-black navy with drifting blue-white bubbles: the default since the Midnight theme. */
+/**  Near-black navy with a vivid blue and a glyph-rain background: the default since the Midnight theme. */
 "midnight" | "aurora" | "ember" | "forest" | "rose" | "graphite";
 
 export type AccountProxyAction = 

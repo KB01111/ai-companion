@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip, Disclosure } from "@/features/plugins/parts";
+import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { api, errorMessage } from "@/lib/tauri";
 import { unchanged } from "@/lib/unchanged";
 
@@ -25,7 +26,7 @@ const blank = (): Connector => ({
   tools: [],
 });
 
-const STATE: Record<string, readonly [tone: string, text: string]> = {
+const STATE: Record<string, readonly [tone: BadgeTone, text: string]> = {
   toolsReady: ["done", "Ready"],
   configured: ["off", "No tools yet"],
   credentialRequired: ["warn", "Needs a credential"],
@@ -122,10 +123,9 @@ export function IntegrationSettings() {
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                     <p className="min-w-0 truncate text-sm font-medium">{c.title}</p>
-                    <p className="prime-status" data-tone={tone}>
-                      <span aria-hidden className="status-dot" />
+                    <Badge as="p" dot tone={tone}>
                       {text}
-                    </p>
+                    </Badge>
                     {c.publicNetworkOnly && <Chip>From a plugin</Chip>}
                   </div>
                   <p className="truncate text-xs text-muted-foreground">

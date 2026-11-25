@@ -245,8 +245,8 @@ export class GraphicsController {
   // -- pointer and effect regions -------------------------------------------------------------
 
   /**
-   * Forward the pointer, at most once per frame, so the background can lean toward it, and whether
-   * the primary button is held, so a drag can pull dots out of the glowing balls.
+   * Forward the pointer, at most once per frame, so the background can lean toward it and the rain
+   * near it is stirred.
    */
   private watchPointer(): void {
     let frame = 0;
@@ -254,7 +254,6 @@ export class GraphicsController {
     let quietTimer: ReturnType<typeof setTimeout> | undefined;
     /** The latest pointer position, in client coordinates. */
     let last = { x: 0, y: 0 };
-    let pressed = false;
     // The container box is read at most once per animation frame. `pointermove` can fire at a
     // kilohertz on a gaming mouse, and calling getBoundingClientRect() for each event forces a
     // synchronous layout that makes typing and scrolling stutter.
@@ -268,7 +267,6 @@ export class GraphicsController {
           x: Math.min(1, Math.max(0, (last.x - rect.left) / rect.width)),
           y: Math.min(1, Math.max(0, (last.y - rect.top) / rect.height)),
           active,
-          pressed: active && pressed,
         },
       });
     };
@@ -298,33 +296,14 @@ export class GraphicsController {
         emit(true);
       });
     };
-    const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      track(event);
-      pressed = true;
-      push(true);
-    };
-    const onUp = () => {
-      if (!pressed) return;
-      pressed = false;
-      push(true);
-    };
     const onLeave = () => {
       clearTimeout(quietTimer);
-      pressed = false;
       push(false);
     };
     window.addEventListener("pointermove", onMove, { passive: true });
-    // Capture phase: a component that stops propagation must not leave the press stuck.
-    window.addEventListener("pointerdown", onDown, { passive: true, capture: true });
-    window.addEventListener("pointerup", onUp, { passive: true, capture: true });
-    window.addEventListener("pointercancel", onUp, { passive: true, capture: true });
     document.documentElement.addEventListener("pointerleave", onLeave);
     this.stopPointer = () => {
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerdown", onDown, { capture: true });
-      window.removeEventListener("pointerup", onUp, { capture: true });
-      window.removeEventListener("pointercancel", onUp, { capture: true });
       document.documentElement.removeEventListener("pointerleave", onLeave);
       cancelAnimationFrame(frame);
       clearTimeout(quietTimer);
