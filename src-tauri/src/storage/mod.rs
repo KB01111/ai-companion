@@ -22,6 +22,7 @@ pub mod messages;
 pub mod models;
 pub mod prime_sessions;
 pub mod recovery;
+pub mod run_queue;
 
 use std::{
     path::Path,
@@ -93,6 +94,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 19, name: "primary_prime", sql: include_str!("../../migrations/0019_primary_prime.sql") },
     Migration { version: 20, name: "plugins", sql: include_str!("../../migrations/0020_plugins.sql") },
     Migration { version: 21, name: "knowledge_base", sql: include_str!("../../migrations/0021_knowledge_base.sql") },
+    Migration { version: 22, name: "run_queue", sql: include_str!("../../migrations/0022_run_queue.sql") },
 ];
 
 pub fn now_ms() -> i64 {
@@ -116,7 +118,9 @@ impl Db {
         if current > 0 {
             recovery::validate(&conn)?;
             if current < MIGRATIONS.last().unwrap().version {
-                recovery::backup_to(&conn, &path.with_file_name("pre-upgrade.sqlite"))?;
+                let backup = path.with_file_name("pre-upgrade.sqlite");
+                rotate_previous_backup(&backup)?;
+                recovery::backup_to(&conn, &backup)?;
             }
         }
         Self::init(conn, MIGRATIONS)
@@ -162,6 +166,42 @@ impl Db {
     pub fn schema_version(&self) -> AppResult<i32> {
         self.with(|c| Ok(c.pragma_query_value(None, "user_version", |r| r.get(0))?))
     }
+}
+
+/// Newest rotated `pre-upgrade-<unix_ms>.sqlite` copies kept beside the latest `pre-upgrade.sqlite`.
+const PRE_UPGRADE_KEPT: usize = 3;
+
+/// Move an existing `pre-upgrade.sqlite` aside before a new backup replaces it, so an earlier
+/// upgrade's backup is never overwritten. Only the newest `PRE_UPGRADE_KEPT` rotated copies remain.
+fn rotate_previous_backup(latest: &Path) -> AppResult<()> {
+    if !latest.exists() {
+        return Ok(());
+    }
+    let dir = latest.parent().unwrap_or_else(|| Path::new("."));
+    let mut stamp = now_ms();
+    let rotated = loop {
+        let candidate = dir.join(format!("pre-upgrade-{stamp}.sqlite"));
+        if !candidate.exists() {
+            break candidate;
+        }
+        stamp += 1;
+    };
+    std::fs::rename(latest, &rotated)?;
+    let mut copies: Vec<(i64, std::path::PathBuf)> = std::fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter_map(|p| {
+            let ms =
+                p.file_name()?.to_str()?.strip_prefix("pre-upgrade-")?.strip_suffix(".sqlite")?.parse::<i64>().ok()?;
+            Some((ms, p))
+        })
+        .collect();
+    copies.sort_by_key(|c| std::cmp::Reverse(c.0));
+    for (_, stale) in copies.into_iter().skip(PRE_UPGRADE_KEPT) {
+        if let Err(e) = std::fs::remove_file(&stale) {
+            tracing::warn!(error = %e, path = %stale.display(), "could not prune rotated pre-upgrade backup");
+        }
+    }
+    Ok(())
 }
 
 /// Apply every migration newer than `PRAGMA user_version`, each in its own transaction.
@@ -238,6 +278,47 @@ mod tests {
             "tool_executions",
         ] {
             assert!(tables.iter().any(|x| x == t), "missing table {t}");
+        }
+    }
+
+    #[test]
+    fn second_upgrade_rotates_the_previous_pre_upgrade_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.db");
+        drop(Db::open_with_migrations(&path, &MIGRATIONS[..10]).unwrap());
+        drop(Db::open(&path).unwrap());
+        let first = std::fs::read(dir.path().join("pre-upgrade.sqlite")).unwrap();
+        // A second v10 database at the same path upgrades again and must not destroy the first backup.
+        std::fs::remove_file(&path).unwrap();
+        drop(Db::open_with_migrations(&path, &MIGRATIONS[..10]).unwrap());
+        drop(Db::open(&path).unwrap());
+        let rotated: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("pre-upgrade-"))
+            .collect();
+        assert_eq!(rotated.len(), 1);
+        assert_eq!(std::fs::read(&rotated[0]).unwrap(), first);
+        assert!(dir.path().join("pre-upgrade.sqlite").exists());
+    }
+
+    #[test]
+    fn rotated_pre_upgrade_backups_keep_only_the_newest_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let latest = dir.path().join("pre-upgrade.sqlite");
+        for ms in 1..=5 {
+            std::fs::write(dir.path().join(format!("pre-upgrade-{ms}.sqlite")), ms.to_string()).unwrap();
+        }
+        std::fs::write(&latest, "latest").unwrap();
+        rotate_previous_backup(&latest).unwrap();
+        assert!(!latest.exists());
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), PRE_UPGRADE_KEPT);
+        for old in ["pre-upgrade-1.sqlite", "pre-upgrade-2.sqlite", "pre-upgrade-3.sqlite"] {
+            assert!(!names.iter().any(|n| n == old), "{old} should have been pruned");
         }
     }
 

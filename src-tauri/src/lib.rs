@@ -250,7 +250,12 @@ fn init_tracing() {
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,helios_ai_lib=info"));
     // SDK wire diagnostics can contain peer payloads or authorization data, even at debug.
     let safe = filter_fn(|m| {
-        !["rmcp", "reqwest", "hyper", "sse_stream", "process_wrap", "qdrant_client", "tonic", "lance", "datafusion"]
+        // Network SDKs pass at warn and above so connection failures stay diagnosable; debug and trace stay dropped.
+        let network = ["rmcp", "reqwest", "hyper"].iter().any(|p| m.target().starts_with(p));
+        if network {
+            return *m.level() <= tracing::Level::WARN;
+        }
+        !["sse_stream", "process_wrap", "qdrant_client", "tonic", "lance", "datafusion"]
             .iter()
             .any(|p| m.target().starts_with(p))
     });
@@ -624,6 +629,13 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(accounts::AccountProxy::default());
     commands::accounts::start_in_background(&handle);
     let background_runtime = app.state::<AgentRuntime>().inner().clone();
+    // Work that was mid-start when the app stopped is marked interrupted, never replayed; waiting work
+    // stays queued and is re-checked against its live schedule before it can start. Must not veto startup.
+    match app.state::<Db>().inner().with(|c| storage::run_queue::recover(c, storage::now_ms())) {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(interrupted = n, "run queue entries were interrupted by the last shutdown"),
+        Err(e) => tracing::warn!(error = %e, "could not recover the run queue"),
+    }
     schedules::recover(app.state::<Db>().inner(), storage::now_ms())?;
     schedules::executor::spawn(app.state::<Db>().inner().clone(), background_runtime, handle.clone());
     app.manage(controller.clone());

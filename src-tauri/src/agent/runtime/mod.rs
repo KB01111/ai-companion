@@ -23,6 +23,7 @@ mod external;
 pub mod frontend;
 pub mod history;
 pub mod jobs;
+pub mod lanes;
 pub mod observation;
 #[cfg(all(test, windows))]
 mod pdf_tests;
@@ -613,6 +614,9 @@ pub struct StartRunRequest {
 }
 
 type FrontendKey = (String, String);
+
+/// Maximum running, starting and retained-unsaved runs admitted app-wide.
+const MAX_ACTIVE_RUNS: usize = 16;
 
 /// Instructions that teach the model the interface blocks of the app. Generated from the component
 /// library by `pnpm genui:prompt`; app-authored, so it is trusted prompt text (unlike app context).
@@ -1306,7 +1310,13 @@ impl AgentRuntime {
                 let mut q = self.inner.early_cancels.lock().unwrap();
                 q.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
                 if q.len() >= 64 {
-                    q.pop_front();
+                    if let Some((evicted, _)) = q.pop_front() {
+                        tracing::warn!(
+                            evicted_run_id = %evicted,
+                            new_run_id = %run_id,
+                            "early cancel buffer full; evicted oldest pending cancel"
+                        );
+                    }
                 }
                 q.push_back((run_id.to_string(), Instant::now()));
             }
@@ -1493,7 +1503,9 @@ impl AgentRuntime {
                     "Answer not saved. Retry save or discard it before sending another message.".into(),
                 ));
             }
-            if pending.len() + inner.runs.lock().unwrap().len() >= 16 {
+            // Retained unsaved answers deliberately share the cap: they hold their bytes in memory and are
+            // never evicted, so a full set refuses new work until the user saves or discards one.
+            if pending.len() + inner.runs.lock().unwrap().len() >= MAX_ACTIVE_RUNS {
                 return Err(AppError::InvalidInput(
                     "Save or discard pending answers before starting another run.".into(),
                 ));

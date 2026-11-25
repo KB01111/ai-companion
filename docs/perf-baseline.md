@@ -1,6 +1,6 @@
 # Performance baseline and measurement protocol
 
-Evidence collected while implementing the Windows-integration and performance plan (`.kilo/plans/1795367224039-windows-integration-perf-plan.md`). Numbers below are **measured** unless marked _pending live run_. Re-measure after each optimization lands and keep this file updated: no runtime change should merge without a number before and after.
+Evidence collected while implementing the Windows-integration and performance plan (plans live in `docs/superpowers/plans/`). Numbers below are **measured** unless marked _pending live run_. Re-measure after each optimization lands and keep this file updated: no runtime change should merge without a number before and after.
 
 ## Bundle weight (measured, `pnpm exec vite build`, same code before/after)
 

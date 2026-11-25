@@ -32,9 +32,20 @@ pub struct ScheduleRun {
 }
 pub fn list(db: &Db) -> AppResult<Vec<Schedule>> {
     db.with(|c| {
-        let mut q = c.prepare("SELECT config_json FROM local_schedules ORDER BY id")?;
-        let rows = q.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter().map(|r| serde_json::from_str(&r).map_err(AppError::from)).collect()
+        let mut q = c.prepare("SELECT id, config_json FROM local_schedules ORDER BY id")?;
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, raw)| match serde_json::from_str::<Schedule>(&raw) {
+                Ok(s) => Some(s),
+                Err(_) => {
+                    tracing::warn!(schedule_row = %id, "skipping unreadable schedule row");
+                    None
+                }
+            })
+            .collect())
     })
 }
 pub fn save(db: &Db, s: Schedule) -> AppResult<()> {
@@ -196,5 +207,19 @@ mod tests {
         assert!(db.with(|c| cancel_on(c, &b.id)).unwrap().is_empty());
         assert_eq!(db.with(|c| cancel_on(c, &a.id)).unwrap(), vec!["backend-job-a"]);
         assert!(claim(&db, &b.id, 60_000, false).unwrap().is_none());
+    }
+    #[test]
+    fn one_unreadable_row_does_not_hide_valid_schedules() {
+        let (db, s) = fixture();
+        save(&db, s.clone()).unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO local_schedules VALUES(?1,?2,?3)", params!["bad", s.conversation_id, "{not json"])?;
+            Ok(())
+        })
+        .unwrap();
+        let listed = list(&db).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, s.id);
+        assert!(!matches!(claim(&db, "bad", 60_000, false), Ok(Some(_))));
     }
 }

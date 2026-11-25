@@ -44,25 +44,16 @@ Failure handling: transient provider errors (network, timeout, 5xx, 429) are **r
 produced** (after that, retrying would duplicate text); a stream that is quiet for 120 s is aborted, except while a tool
 is waiting for the user; shutdown cancels active runs and waits for them (bounded).
 
-### Harness-driven runs (Pi Durable)
+### Shipping runtime (Prime) and test-only harness
 
-The loop of a run can be owned by an external **harness** instead of Rig. Pi Durable (`src/runtime/harness/pi`) runs in
-the webview with its state in IndexedDB, so a run cut off by a crash resumes from its last step. It decides _when_ to ask
-the model again and _when_ the run is over; Rust still owns everything that needs trust. `start_harness_run` starts the
-run (recording `run.harness` in the audit trail) and then the harness uses four commands, each addressed by `runId` and
-checked against the window that owns the run:
+The shipping runtime is Prime: the Windows `prime-runtime` feature, enabled by default. Run start in shipping builds
+goes to the installed Prime driver; non-Windows builds without the feature refuse to start a run.
 
-- `harness_run_info`: the tools it may offer and the model in use. Never keys.
-- `harness_turn`: ONE model turn through the provider guard, retries and context budget. The text is streamed to the UI
-  by Rust as `message.delta`; the harness gets plain data back.
-- `harness_tool`: ONE tool call through the registry, the hash-bound approval gate, the sandbox and the audit trail.
-  Interface tools take the same path and still wait for the UI.
-- `harness_finish`: persist the finished turn into history and emit the terminal event.
-
-The model context of every turn is rebuilt from what Rust itself recorded for the run, so history, search, export and
-unsaved-run recovery are unchanged. Pi only ever has a conversation per _run_, never a second copy of the chat. After a
-restart Pi's first turn finds that Rust lost the run; the harness starts a new Rust run (`<id>-r1`) seeded with the
-parts Pi already recorded and continues. A window that cannot own Pi's database (a Web Lock guards it) runs on Rig.
+The external **harness** path is test-only. `start_harness_run`, `harness_turn`, `harness_tool` and `harness_finish`
+live in `src-tauri/src/agent/runtime/external.rs`, which is `#[cfg(test)]`, and the `AgentHarness` selector (`PiDurable`
+or `Rig`) in `src-tauri/src/settings.rs` is `#[cfg(test)]` too. The Pi Durable harness path `src/runtime/harness/pi`
+is not in this tree. `src/runtime/legacy-pi.ts` is inspection only: it reads an old Pi database and never starts or
+loads the old harness.
 
 ### Engines: Prime and the user's own Pi
 

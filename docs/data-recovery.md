@@ -33,7 +33,9 @@ staged and prepared images before installation. Interrupted installation resumes
 an already-installed image only needs cleanup, so retries never recapture the recovery copy.
 The transaction record is removed after the pending files. If cleanup is blocked, close other apps
 using the data folder and restart before choosing another backup. Before schema upgrades, `pre-upgrade.sqlite` keeps a
-consistent copy of the previous schema. Future schema versions are refused.
+consistent copy of the previous schema. A later upgrade first moves the earlier copy aside as
+`pre-upgrade-<unix_ms>.sqlite` (the three newest are kept), so it is never overwritten; reset deletes all of them.
+Future schema versions are refused.
 
 If the primary database is corrupt or newer than this app supports, startup shows a native
 recovery dialog and preserves the data. Choose a valid SQLite backup to stage recovery and
