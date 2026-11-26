@@ -92,11 +92,15 @@ pub enum DesktopDriverChoice {
     CuaDriver,
 }
 
-/// Which agent engine runs a chat. Prime is the contained default; Pi is the user's own agent.
+/// Which agent engine runs a chat. The Helios harness is the default; Prime is the contained
+/// alternative (and the fallback when the harness runtime is not available); Pi is the user's own agent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentEngine {
+    /// The Helios agent harness: a durable agent loop in a sidecar whose tools all run in Helios,
+    /// behind the normal approvals.
     #[default]
+    Harness,
     Prime,
     Pi,
 }
@@ -228,7 +232,7 @@ impl Default for AppSettings {
             disabled_tools: Vec::new(),
             desktop_driver: DesktopDriverChoice::Off,
             browser_driver: false,
-            agent_engine: AgentEngine::Prime,
+            agent_engine: AgentEngine::Harness,
             pi_tool_access: PiToolAccess::ReadOnly,
             generative_ui: true,
             knowledge_base_enabled: false,

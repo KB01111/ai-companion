@@ -18,6 +18,7 @@ export default tseslint.config(
       "src/components/assistant-ui/**", // vendored assistant-ui components (customised in place)
       "src/components/{file,image,markdown-text}.tsx", // vendored assistant-ui registry components
       "coverage",
+      "services/harness/**", // the vendored agent harness has its own toolchain and lint-free style
       "services/update-gateway/dist/**",
       "services/update-gateway/.wrangler/**",
     ],

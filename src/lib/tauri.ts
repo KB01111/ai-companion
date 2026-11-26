@@ -172,6 +172,7 @@ export const api = {
   getSettings: () => commands.getSettings(),
   getSandboxStatus: () => commands.getSandboxStatus(),
   getPiStatus: () => commands.getPiStatus(),
+  getHarnessStatus: () => commands.getHarnessStatus(),
   updateSettings: (patch: Parameters<typeof commands.updateSettings>[0]) =>
     unwrap(commands.updateSettings(patch)),
   setShortcut: (accelerator: string) => unwrap(commands.setShortcut(accelerator)),

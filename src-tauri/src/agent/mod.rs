@@ -2,6 +2,7 @@
 //! module knows about React or windows; it communicates through [`events::AgentEvent`]s.
 
 pub mod events;
+pub mod harness;
 pub mod permissions;
 pub mod pi;
 #[cfg(all(windows, feature = "prime-runtime"))]

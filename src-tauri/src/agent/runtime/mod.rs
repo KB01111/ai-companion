@@ -21,6 +21,8 @@ pub mod context_budget;
 #[cfg(test)]
 mod external;
 pub mod frontend;
+#[cfg(all(windows, feature = "prime-runtime"))]
+mod harness_rpc;
 pub mod history;
 pub mod jobs;
 pub mod lanes;
@@ -1546,6 +1548,8 @@ impl AgentRuntime {
         if parent.is_none() && matches!(&driver, RunDriver::InstalledPrime) {
             if let Some(config) = self.pi_run_config()? {
                 driver = RunDriver::PiRpc(Box::new(config));
+            } else if let Some(config) = self.harness_run_config(&req)? {
+                driver = RunDriver::Harness(Box::new(config));
             }
         }
         #[cfg(all(windows, feature = "prime-runtime"))]
@@ -1906,6 +1910,11 @@ impl AgentRuntime {
             RunDriver::PiRpc(mut config) => {
                 config.profile_id = _profile_policy.id.as_str().into();
                 tokio::spawn(task.execute_pi_rpc(*config));
+            }
+            #[cfg(all(windows, feature = "prime-runtime"))]
+            RunDriver::Harness(mut config) => {
+                config.profile_id = _profile_policy.id.as_str().into();
+                tokio::spawn(task.execute_harness(*config));
             }
         }
         Ok(())
@@ -2273,6 +2282,9 @@ enum RunDriver {
     /// The user's own Pi agent over its RPC protocol.
     #[cfg(all(windows, feature = "prime-runtime"))]
     PiRpc(Box<pi_rpc::PiRunConfig>),
+    /// The Helios agent harness in a sidecar; its tools run here, behind the normal approvals.
+    #[cfg(all(windows, feature = "prime-runtime"))]
+    Harness(Box<harness_rpc::HarnessRunConfig>),
 }
 
 #[cfg(test)]

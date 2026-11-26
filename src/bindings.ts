@@ -87,6 +87,11 @@ export const commands = {
 	 *  launcher location and its default model name, never its credentials.
 	 */
 	getPiStatus: () => __TAURI_INVOKE<PiStatus>("get_pi_status"),
+	/**
+	 *  Whether the Helios agent harness can run here (its sidecar is installed and a usable Node.js is
+	 *  found). Probing Node starts a process the first time, so it runs off the UI thread.
+	 */
+	getHarnessStatus: () => __TAURI_INVOKE<HarnessStatus>("get_harness_status"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
 	getSandboxStatus: () => __TAURI_INVOKE<SandboxStatus>("get_sandbox_status"),
 	updateSettings: (patch: SettingsPatch) => typedError<AppSettings, CommandError>(__TAURI_INVOKE("update_settings", { patch })),
@@ -237,8 +242,16 @@ export type ActiveRunSnapshot = {
 	terminal: AgentEventPayload | null,
 };
 
-/**  Which agent engine runs a chat. Prime is the contained default; Pi is the user's own agent. */
-export type AgentEngine = "prime" | "pi";
+/**
+ *  Which agent engine runs a chat. The Helios harness is the default; Prime is the contained
+ *  alternative (and the fallback when the harness runtime is not available); Pi is the user's own agent.
+ */
+export type AgentEngine = 
+/**
+ *  The Helios agent harness: a durable agent loop in a sidecar whose tools all run in Helios,
+ *  behind the normal approvals.
+ */
+"harness" | "prime" | "pi";
 
 export type AgentEvent = {
 	v: number,
@@ -680,6 +693,12 @@ export type FrontendToolSpec = {
 };
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
+
+export type HarnessStatus = {
+	found: boolean,
+	nodeVersion: string | null,
+	detail: string,
+};
 
 export type ImageRequest = {
 	prompt: string,

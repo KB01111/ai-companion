@@ -168,6 +168,8 @@ impl RunTask {
             command: config.command.clone(),
             cwd,
             args: process::rpc_args(config.read_only, Some(&system_file)),
+            env: None,
+            label: "Pi",
         })?;
         let outcome = self.pump_pi(&mut pi, &prompt).await;
         let detail = pi.stderr_summary();

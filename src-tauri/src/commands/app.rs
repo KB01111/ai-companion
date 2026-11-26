@@ -290,6 +290,20 @@ pub fn get_pi_status() -> crate::agent::pi::locate::PiStatus {
     crate::agent::pi::locate::status()
 }
 
+/// Whether the Helios agent harness can run here (its sidecar is installed and a usable Node.js is
+/// found). Probing Node starts a process the first time, so it runs off the UI thread.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_harness_status() -> crate::agent::harness::locate::HarnessStatus {
+    tokio::task::spawn_blocking(crate::agent::harness::locate::status).await.unwrap_or_else(|_| {
+        crate::agent::harness::locate::HarnessStatus {
+            found: false,
+            node_version: None,
+            detail: "The Helios harness could not be checked.".into(),
+        }
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_settings(settings: State<'_, Arc<SettingsStore>>) -> AppSettings {

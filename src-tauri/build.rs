@@ -71,6 +71,7 @@ const COMMANDS: &[&str] = &[
     "get_app_info",
     "get_settings",
     "get_pi_status",
+    "get_harness_status",
     "get_sandbox_status",
     "update_settings",
     "set_shortcut",

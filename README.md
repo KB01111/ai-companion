@@ -21,7 +21,7 @@ Closing a window hides that window; tray **Quit Helios AI** exits. Main and comp
 - Owned text/document/PDF/image attachments, OCR and local observations, with explicit external vision where needed. See [attachments and research](docs/attachments-and-research.md).
 - Dictation, selected-agent voice, Realtime read-aloud, local recording controls and immutable generated/edited image versions. Paid actions have explicit previews. See [voice and images](docs/voice-and-images.md).
 - Optional MCP stdio and HTTPS connectors, per-tool enablement, scope-bound vault credentials, OAuth PKCE and persistent conversation-owned sessions. Every invocation needs exact approval; remote annotations and output confer no authority.
-- Two agent engines: **Prime** (default, contained, approval-gated) or your own **Pi** agent (`pi --mode rpc`; opt-in, read-only by default, runs outside Helios approvals). See [architecture](docs/architecture.md#engines-prime-and-the-users-own-pi).
+- Three agent engines: the **Helios harness** (default; a durable agent loop whose every tool still runs inside Helios, behind the normal approvals), **Prime** (contained, approval-gated; answers attachments, voice, schedules and anything the harness cannot run) or your own **Pi** agent (`pi --mode rpc`; opt-in, read-only by default, runs outside Helios approvals). See [the harness engine](docs/harness-engine.md) and [architecture](docs/architecture.md#engines-the-helios-harness-prime-and-the-users-own-pi).
 - **Interface blocks**: the model can answer with tables, figures, charts and clickable choices rendered with [OpenUI](https://github.com/thesysdev/openui) from a fixed component library; they cannot run code. Toggle in Settings > Agent.
 - Local schedules run while the app is running, using the selected native agent and normal approvals. Downtime offers one catch-up; interrupted or uncertain work pauses for inspection and is never replayed automatically. Scheduled file writes show the canonical proposed diff.
 - Optional controlled automation in **Settings → Commands**: install the pinned managed browser, start an explicit HTTPS target, or refresh and grant a specific Windows window. Inspect controls/screenshots, preview a typed action, approve it, and **Stop and revoke** at any time. Rig sees only granted targets and the preset's allowed tools.
@@ -54,7 +54,7 @@ This project takes the ESLint + Prettier route:
 
 ## Build and verify
 
-Windows 11, Node 22+, pnpm 11, Rust **1.95**, Visual Studio C++ build tools, WebView2 and `protoc` are required. Run `./scripts/setup-protoc.ps1` in your PowerShell session before building to configure the pinned protobuf compiler for LanceDB. Tauri/React remain in place; Rig stays on **0.44**, windows-rs on **0.62**, and MCP SDK on patched **1.4.0**.
+Windows 11, Node 22.19+ (the Helios harness needs it), pnpm 11, Rust **1.95**, Visual Studio C++ build tools, WebView2 and `protoc` are required. Run `./scripts/setup-protoc.ps1` in your PowerShell session before building to configure the pinned protobuf compiler for LanceDB. Tauri/React remain in place; Rig stays on **0.44**, windows-rs on **0.62**, and MCP SDK on patched **1.4.0**.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -63,6 +63,7 @@ pnpm build
 pnpm exec vitest run --maxWorkers=4
 pnpm lint
 pnpm test:release
+pnpm test:harness
 pnpm notices
 pnpm test:notices
 pnpm audit --prod

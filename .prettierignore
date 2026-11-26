@@ -10,6 +10,7 @@ tools/**/nuget-locks
 tools/**/*.lock.json
 src/components/ui
 src/components/assistant-ui
+services/harness
 .husky
 .superpowers
 .claude/worktrees

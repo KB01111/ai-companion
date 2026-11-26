@@ -44,21 +44,30 @@ Failure handling: transient provider errors (network, timeout, 5xx, 429) are **r
 produced** (after that, retrying would duplicate text); a stream that is quiet for 120 s is aborted, except while a tool
 is waiting for the user; shutdown cancels active runs and waits for them (bounded).
 
-### Shipping runtime (Prime) and test-only harness
+### Shipping runtime (Prime) and the test-only reference harness
 
-The shipping runtime is Prime: the Windows `prime-runtime` feature, enabled by default. Run start in shipping builds
-goes to the installed Prime driver; non-Windows builds without the feature refuse to start a run.
+The shipping runtime is the Windows `prime-runtime` feature, enabled by default. Run start in shipping builds goes to
+the installed driver (the Helios harness, Prime or Pi; see the next section); non-Windows builds without the feature
+refuse to start a run.
 
-The external **harness** path is test-only. `start_harness_run`, `harness_turn`, `harness_tool` and `harness_finish`
-live in `src-tauri/src/agent/runtime/external.rs`, which is `#[cfg(test)]`, and the `AgentHarness` selector (`PiDurable`
-or `Rig`) in `src-tauri/src/settings.rs` is `#[cfg(test)]` too. The Pi Durable harness path `src/runtime/harness/pi`
-is not in this tree. `src/runtime/legacy-pi.ts` is inspection only: it reads an old Pi database and never starts or
-loads the old harness.
+The in-process **reference harness** is test-only. `start_harness_run`, `harness_turn`, `harness_tool` and
+`harness_finish` live in `src-tauri/src/agent/runtime/external.rs`, which is `#[cfg(test)]`, and the `AgentHarness`
+selector (`PiDurable` or `Rig`) in `src-tauri/src/settings.rs` is `#[cfg(test)]` too. It is a contract fixture for the
+run pipeline and is **not** the Helios harness engine described below. The old in-webview Pi Durable path
+`src/runtime/harness/pi` is not in this tree. `src/runtime/legacy-pi.ts` is inspection only: it reads an old Pi
+database and never starts or loads the old harness.
 
-### Engines: Prime and the user's own Pi
+### Engines: the Helios harness, Prime and the user's own Pi
 
-New chats run on **Prime** (the contained default) or on **Pi**, the user's own agent
-(`Settings > Agent > Engine`). Voice sessions and anything started by a parent run stay on Prime.
+New chats run on the **Helios harness** (the default), on **Prime** (contained) or on **Pi**, the user's own agent
+(`Settings > Agent > Engine`). Voice sessions, schedules and anything started by a parent run stay on Prime.
+
+The **Helios harness** (`services/harness`, [details](harness-engine.md)) is a durable agent loop that runs as a
+short-lived Node sidecar per run, over stdin/stdout only. Helios keeps the credentials, the history, the save and every
+tool: the sidecar's tool calls are requests that run through the normal broker (exact approvals, workspace limits,
+sandbox, audit), and the sidecar itself runs under Node's permission model with a minimal environment. The
+`RunDriver::Harness` driver (`runtime/harness_rpc.rs`) mirrors the Pi driver's structure and finishes through the same
+`finish_inner`. It falls back to Prime when its runtime is missing or the message has attachments.
 
 Pi runs as `pi --mode rpc --no-session` (`src-tauri/src/agent/pi`): one JSON object per LF-terminated line in each
 direction, in a Windows job object so the whole process tree ends with the run or the app. Helios still owns admission,
