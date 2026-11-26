@@ -288,13 +288,6 @@ impl ProviderId {
             Self::LocalAi => "http://127.0.0.1:8321/v1",
         }
     }
-
-    pub fn default_model_catalog_endpoint(&self) -> Option<&'static str> {
-        match self {
-            Self::OpenCodeGo => Some("https://opencode.ai/inference/go/v1/models"),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -458,11 +451,6 @@ impl ProviderHandle {
                 }
                 Client::Anthropic(Box::new(config.client()))
             }
-            ProviderId::OpenCodeGo | ProviderId::CommandCode => {
-                let base = base.unwrap_or_else(|| self.id.default_endpoint().to_string());
-                let config = OpenAIConfig::new(self.api_key.clone()).with_base_url(base);
-                Client::OpenAi { client: Box::new(config.client()), custom_endpoint: true }
-            }
         }
     }
 
@@ -475,20 +463,14 @@ impl ProviderHandle {
         AnthropicConfig::new(self.api_key.clone()).with_base_url(root).client()
     }
 
+    /// Both providers serve their catalog at `<base>/models`, the same root as Chat Completions.
     fn catalog_endpoint(&self) -> Option<String> {
-        match self.id {
-            ProviderId::OpenCodeGo => Some(
-                self.endpoint
-                    .as_deref()
-                    .map(|endpoint| format!("{}/models", endpoint.trim_end_matches('/')))
-                    .or_else(|| self.id.default_model_catalog_endpoint().map(str::to_string))?,
-            ),
-            ProviderId::CommandCode => Some(format!(
+        matches!(self.id, ProviderId::OpenCodeGo | ProviderId::CommandCode).then(|| {
+            format!(
                 "{}/models",
                 self.endpoint.as_deref().unwrap_or_else(|| self.id.default_endpoint()).trim_end_matches('/')
-            )),
-            _ => None,
-        }
+            )
+        })
     }
 
     async fn provider_catalog(&self) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -499,12 +481,8 @@ impl ProviderHandle {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| ProviderError::new(ProviderErrorKind::Network, format!("network error: {error}")))?;
-        let response = client
-            .get(&endpoint)
-            .bearer_auth(&self.api_key)
-            .send()
-            .await
-            .map_err(provider_catalog_request_error)?;
+        let response =
+            client.get(&endpoint).bearer_auth(&self.api_key).send().await.map_err(provider_catalog_request_error)?;
         let status = response.status();
         let retry_after_secs = response
             .headers()
@@ -648,18 +626,21 @@ fn model_info_from_catalog_row(row: &Value) -> Option<ModelInfo> {
 }
 
 fn command_code_supports_chat(row: &Value) -> bool {
-    row.get("supported_endpoints")
-        .or_else(|| row.get("supportedEndpoints"))
-        .and_then(Value::as_array)
-        .is_some_and(|endpoints| {
+    row.get("supported_endpoints").or_else(|| row.get("supportedEndpoints")).and_then(Value::as_array).is_some_and(
+        |endpoints| {
             endpoints.iter().filter_map(Value::as_str).any(|endpoint| {
                 matches!(
                     endpoint.to_ascii_lowercase().as_str(),
-                    "chat completions" | "chat_completions" | "chat/completions" | "anthropic messages"
-                        | "anthropic_messages" | "messages"
+                    "chat completions"
+                        | "chat_completions"
+                        | "chat/completions"
+                        | "anthropic messages"
+                        | "anthropic_messages"
+                        | "messages"
                 )
             })
-        })
+        },
+    )
 }
 
 fn is_claude_model(model: &str) -> bool {
@@ -794,6 +775,45 @@ mod tests {
         assert!(!narrows_to_chat_models(ProviderId::OpenRouter, None));
         assert!(!narrows_to_chat_models(ProviderId::Accounts, None), "account models keep the proxy's names");
         assert!(!is_openai_chat_model("llama-3.1-8b-instruct"), "the name filter alone would have hidden this");
+    }
+
+    #[test]
+    fn provider_catalogs_parse_rows_and_hide_non_chat_command_code_models() {
+        let body = r#"{"data":[
+            {"id":"claude-sonnet-4-5","display_name":"Claude Sonnet 4.5","context_length":200000,
+             "supported_endpoints":["Anthropic Messages"]},
+            {"id":"system-one-only","supported_endpoints":["System One"]},
+            {"id":"gpt-5","supported_endpoints":["chat/completions"],"context_window":131072},
+            {"id":"no-endpoints"}
+        ]}"#;
+
+        let command_code = parse_provider_catalog(ProviderId::CommandCode, body).unwrap();
+        assert_eq!(command_code.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["claude-sonnet-4-5", "gpt-5"]);
+        assert_eq!(command_code[0].name.as_deref(), Some("Claude Sonnet 4.5"));
+        assert_eq!(command_code[0].context_window, Some(200_000));
+        assert_eq!(command_code[1].context_window, Some(131_072));
+
+        // OpenCode Go does not use `supported_endpoints`, so every row survives.
+        assert_eq!(parse_provider_catalog(ProviderId::OpenCodeGo, body).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn provider_catalog_endpoints_follow_the_provider_base() {
+        let go = ProviderHandle::new(ProviderId::OpenCodeGo, "k", None).unwrap();
+        assert_eq!(go.catalog_endpoint().as_deref(), Some("https://opencode.ai/zen/go/v1/models"));
+
+        let custom = ProviderHandle::new(ProviderId::CommandCode, "k", Some("https://example.test/v1")).unwrap();
+        assert_eq!(custom.catalog_endpoint().as_deref(), Some("https://example.test/v1/models"));
+
+        assert_eq!(ProviderHandle::new(ProviderId::OpenAi, "k", None).unwrap().catalog_endpoint(), None);
+    }
+
+    #[test]
+    fn command_code_routes_only_claude_models_through_messages() {
+        assert!(is_claude_model("anthropic/claude-sonnet-4-5"));
+        assert!(is_claude_model("claude-opus-4-1"));
+        assert!(!is_claude_model("deepseek-v4"));
+        assert!(!is_claude_model("gpt-5"));
     }
 
     #[tokio::test]

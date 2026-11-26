@@ -10,14 +10,13 @@ Add OpenCode Go and Command Code as separate API-key providers in Helios AI. Use
 
 ### Provider identity and credentials
 
-Add first-class provider IDs `opencode-go` and `command-code`. Each gets its own Windows Credential Manager entry, model-cache key, connection test, and optional endpoint override. Continue using the existing provider status and error handling paths so the UI never reads a saved secret.
+Add first-class provider IDs `opencodego` and `commandcode`. Each gets its own Windows Credential Manager entry, model-cache key, connection test, and optional endpoint override. Continue using the existing provider status and error handling paths so the UI never reads a saved secret.
 
 ### OpenCode Go
 
-- Use `https://opencode.ai/inference/go/openai/v1` for OpenAI Chat Completions requests.
-- Fetch its model catalog from `https://opencode.ai/inference/go/v1/models`; this path differs from the completion base URL.
-- With the default endpoint, use OpenCode’s separate catalog route. If the user saves a custom endpoint, treat it as an OpenAI-compatible base URL and discover models at its `/models` route.
-- Send `x-opencode-session` on each chat request. Derive its stable value from the conversation ID so the same conversation reuses the same Go session.
+- Use `https://opencode.ai/zen/go/v1` for OpenAI Chat Completions requests and model discovery at `<base>/models`.
+- If the user saves a custom endpoint, treat it as an OpenAI-compatible base URL and discover models at its `/models` route.
+- Send `x-opencode-session` on each chat request. Derive its stable value from the conversation ID so the same conversation reuses the same Go session. (Planned follow-up; not part of this PR.)
 - Use the OpenAI-compatible Chat Completions route for the app’s text and tool requests.
 
 OpenCode documents the Go base URL, model endpoint, and required session header in its [harness documentation](https://opencode.ai/docs/console/harnesses/).
@@ -46,5 +45,4 @@ Reuse provider error classification and redaction. Keep provider endpoint valida
 
 ## Validation plan
 
-Review provider ID serialization, secure credential naming, endpoint paths, model filtering/routing, UI labels/order, and the changed diff. No test code or test execution is included in this feature scope.
-
+Review provider ID serialization, secure credential naming, endpoint paths, model filtering/routing, UI labels/order, and the changed diff. Unit tests cover catalog parsing, endpoint derivation, and Claude routing; the repository's typecheck, lint, and test commands run as part of the change.

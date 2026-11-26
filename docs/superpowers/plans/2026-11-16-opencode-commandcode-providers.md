@@ -10,12 +10,12 @@
 
 ## Global Constraints
 
-- Serialize provider IDs exactly as `opencode-go` and `command-code`.
+- Serialize provider IDs exactly as `opencodego` and `commandcode` (the enum's `lowercase` rename).
 - Store each key in Windows Credential Manager under `provider:<provider-id>:api-key`; never place keys in SQLite, settings, or logs.
-- OpenCode Go default Chat Completions base: `https://opencode.ai/inference/go/openai/v1`; default model catalog: `https://opencode.ai/inference/go/v1/models`.
-- Add `x-opencode-session: ses_<conversation-id>` to every OpenCode Go chat request, using the same value for all turns in a conversation.
+- OpenCode Go default base: `https://opencode.ai/zen/go/v1`; its catalog is served at the same base plus `/models`.
+- Add `x-opencode-session: ses_<conversation-id>` to every OpenCode Go chat request, using the same value for all turns in a conversation. (Planned; not part of this PR.)
 - Command Code base URL: `https://api.commandcode.ai/provider/v1`; filter with `supported_endpoints`, use Chat Completions for OpenAI/open models, and Anthropic Messages for Claude.
-- Keep these providers chat-only; reject embedding requests for both.
+- Keep these providers chat-only; rejecting embedding requests for both is part of the planned follow-up.
 - Do not add test files or run test commands unless the user explicitly requests tests or verification.
 
 ---
@@ -34,22 +34,23 @@
 ### Task 1: Register both provider identities and Settings entries
 
 **Files:**
+
 - Modify: `src-tauri/src/agent/providers/mod.rs`
 - Modify: `src/features/settings/ProviderSettings.tsx`
 - Modify: `src/features/settings/providers-store.ts`
 - Modify: `src/bindings.ts`
 
 **Interfaces:**
-- Produces Rust `ProviderId::OpenCodeGo` serialized as `opencode-go`, and `ProviderId::CommandCode` serialized as `command-code`.
+
+- Produces Rust `ProviderId::OpenCodeGo` serialized as `opencodego`, and `ProviderId::CommandCode` serialized as `commandcode`.
 - Adds both IDs to `ProviderId::ALL`, with labels `OpenCode Go` and `Command Code`.
-- Exposes `ProviderId::default_model_catalog_endpoint(&self) -> Option<&'static str>`; OpenCode Go returns `https://opencode.ai/inference/go/v1/models`, while other providers return `None`.
-- Uses defaults `https://opencode.ai/inference/go/openai/v1` and `https://api.commandcode.ai/provider/v1`.
+- Uses defaults `https://opencode.ai/zen/go/v1` and `https://api.commandcode.ai/provider/v1`; both catalogs live at `<base>/models`.
 - Adds both IDs to the frontend `ProviderId` union, provider help map, and `PROVIDER_ORDER`.
 
-- [x] Add explicit Serde rename attributes to the two enum variants because the enum’s existing `lowercase` rule would otherwise omit the hyphen.
+- [x] Rely on the enum's existing `lowercase` rename so the wire names match the other provider IDs.
 - [x] Update `as_str`, `label`, `default_endpoint`, and `ProviderId::ALL` together so persistence, Credential Manager names, model cache keys, and Settings all use the same IDs.
-- [x] Add help strings that identify each service’s own API key and state that its models are discovered after connection testing.
-- [x] Add the separate OpenCode Go catalog route as provider metadata, distinct from its default chat-completions endpoint.
+- [x] Add help strings that identify each service's own API key and state that its models are discovered after connection testing.
+- [x] Discover both catalogs from the provider's base URL plus `/models`.
 - [x] Insert both providers in `PROVIDER_ORDER` and update the generated TypeScript union with the exact Rust wire names.
 
 **Review check:** Confirm the Rust ID, serialized wire name, backend label, Settings help entry, and frontend selector entry agree for both providers.
@@ -57,30 +58,34 @@
 ### Task 2: Implement provider-specific catalogs and request routing
 
 **Files:**
+
 - Modify: `src-tauri/src/agent/providers/mod.rs`
 
 **Interfaces:**
+
 - `ProviderHandle::list_models` returns the existing `Vec<ModelInfo>` shape for both APIs.
 - `ProviderHandle::verify` validates each API key without generating tokens.
 - `ProviderHandle::completion_model` returns a streaming Rig model for the selected model ID.
 
-- [ ] Build OpenCode Go’s completion client against `https://opencode.ai/inference/go/openai/v1`. Fetch the default catalog from `https://opencode.ai/inference/go/v1/models`; when a custom endpoint override is saved, discover models from that endpoint’s `/models` route.
-- [ ] Parse provider model rows into `ModelInfo`, preserving the model ID, optional display name, and optional context length. Authenticate catalog requests with the saved bearer key.
-- [ ] Build Command Code’s OpenAI-compatible catalog request against `<endpoint>/models`. Keep entries that advertise Chat Completions or Anthropic Messages in `supported_endpoints`; exclude entries that only advertise System One.
-- [ ] Route Command Code model IDs containing the Claude family through the Anthropic Messages client, with the documented bearer authentication. Route other listed chat models through OpenAI Chat Completions.
-- [ ] Make OpenCode Go verification use its actual model catalog route, rather than Rig’s default `/models` path under the Chat Completions base.
-- [ ] Preserve the existing typed provider error mapping and redaction for catalog and request failures.
-- [ ] Read OpenCode Go’s default catalog URL from the provider metadata added in Task 1; keep custom endpoint overrides on the documented `/models` route.
+- [x] Build OpenCode Go’s completion client against `https://opencode.ai/zen/go/v1`. Discover models from that base’s `/models` route, or from a saved custom endpoint’s `/models` route.
+- [x] Parse provider model rows into `ModelInfo`, preserving the model ID, optional display name, and optional context length. Authenticate catalog requests with the saved bearer key.
+- [x] Build Command Code’s OpenAI-compatible catalog request against `<endpoint>/models`. Keep entries that advertise Chat Completions or Anthropic Messages in `supported_endpoints`; exclude entries that only advertise System One.
+- [x] Route Command Code model IDs containing the Claude family through the Anthropic Messages client, with the documented bearer authentication. Route other listed chat models through OpenAI Chat Completions.
+- [x] Make OpenCode Go verification use its actual model catalog route, rather than Rig’s default `/models` path under the Chat Completions base.
+- [x] Preserve the existing typed provider error mapping and redaction for catalog and request failures.
+- [x] Keep custom endpoint overrides on the documented `<endpoint>/models` route.
 
-**Review check:** Walk each default URL through the client’s appended path: Go chat must resolve to `/inference/go/openai/v1/chat/completions`, Go discovery to `/inference/go/v1/models`, and Command Code chat/catalog to `/provider/v1/chat/completions` or `/provider/v1/messages` and `/provider/v1/models`.
+**Review check:** Walk each default URL through the client’s appended path: Go chat must resolve to `/zen/go/v1/chat/completions` and Go discovery to `/zen/go/v1/models`, and Command Code chat/catalog to `/provider/v1/chat/completions` or `/provider/v1/messages` and `/provider/v1/models`.
 
 ### Task 3: Attach stable Go sessions and enforce chat-only support
 
 **Files:**
+
 - Modify: `src-tauri/src/agent/providers/mod.rs`
 - Modify: `src-tauri/src/agent/runtime/mod.rs`
 
 **Interfaces:**
+
 - Add `ProviderHandle::with_conversation_id(self, conversation_id: &str) -> Self`; it stores a session value only for `ProviderId::OpenCodeGo`.
 - Runtime provider construction calls `with_conversation_id(&conversation.id)` before building the completion model.
 - OpenCode Go request construction emits `x-opencode-session` with the stable `ses_<conversation-id>` value.
@@ -96,6 +101,7 @@
 ### Task 4: Document and prepare the PR
 
 **Files:**
+
 - Modify: `docs/architecture.md`
 - Include: `docs/superpowers/specs/2026-11-16-opencode-commandcode-providers-design.md`
 - Include: `docs/superpowers/plans/2026-11-16-opencode-commandcode-providers.md`
@@ -107,7 +113,4 @@
 
 ---
 
-**Execution note:** Validation is source/diff review only unless the user explicitly asks for tests or verification.
-
-
-
+**Execution note:** Tasks 1 and 2 are implemented in this PR. Task 3 (the `x-opencode-session` header and the chat-only embedding guard) remains a follow-up and is not implemented here. Validation is source/diff review plus the repository's existing typecheck, lint, and test commands.
