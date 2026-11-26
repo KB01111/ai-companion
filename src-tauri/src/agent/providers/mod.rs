@@ -458,7 +458,64 @@ impl ProviderHandle {
                 }
                 Client::Anthropic(Box::new(config.client()))
             }
+            ProviderId::OpenCodeGo | ProviderId::CommandCode => {
+                let base = base.unwrap_or_else(|| self.id.default_endpoint().to_string());
+                let config = OpenAIConfig::new(self.api_key.clone()).with_base_url(base);
+                Client::OpenAi { client: Box::new(config.client()), custom_endpoint: true }
+            }
         }
+    }
+
+    /// Command Code exposes Anthropic Messages at the same API root as its OpenAI-compatible
+    /// endpoint. Rig's Messages client owns the wire format and appends `/v1/messages`, so its
+    /// base must be the provider root rather than the saved `/v1` endpoint.
+    fn command_code_messages_client(&self) -> Anthropic {
+        let endpoint = self.endpoint.as_deref().unwrap_or_else(|| self.id.default_endpoint());
+        let root = endpoint.trim_end_matches('/').trim_end_matches("/v1");
+        AnthropicConfig::new(self.api_key.clone()).with_base_url(root).client()
+    }
+
+    fn catalog_endpoint(&self) -> Option<String> {
+        match self.id {
+            ProviderId::OpenCodeGo => Some(
+                self.endpoint
+                    .as_deref()
+                    .map(|endpoint| format!("{}/models", endpoint.trim_end_matches('/')))
+                    .or_else(|| self.id.default_model_catalog_endpoint().map(str::to_string))?,
+            ),
+            ProviderId::CommandCode => Some(format!(
+                "{}/models",
+                self.endpoint.as_deref().unwrap_or_else(|| self.id.default_endpoint()).trim_end_matches('/')
+            )),
+            _ => None,
+        }
+    }
+
+    async fn provider_catalog(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        let endpoint = self
+            .catalog_endpoint()
+            .expect("provider_catalog is only used by providers with an explicit catalog endpoint");
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| ProviderError::new(ProviderErrorKind::Network, format!("network error: {error}")))?;
+        let response = client
+            .get(&endpoint)
+            .bearer_auth(&self.api_key)
+            .send()
+            .await
+            .map_err(provider_catalog_request_error)?;
+        let status = response.status();
+        let retry_after_secs = response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        let body = response.text().await.map_err(provider_catalog_request_error)?;
+        if !status.is_success() {
+            return Err(ProviderError::from_status(Some(status.as_u16()), &body, retry_after_secs));
+        }
+        parse_provider_catalog(self.id, &body)
     }
 
     pub fn embedding_model(
@@ -480,6 +537,14 @@ impl ProviderHandle {
     /// assumed to be an OpenAI-compatible server and uses Chat Completions, which those servers
     /// implement far more widely.
     pub fn completion_model(&self, model: &str) -> DynModel<Completion> {
+        if self.id == ProviderId::CommandCode && is_claude_model(model) {
+            let client = self.command_code_messages_client();
+            let mut model = client.completion(model);
+            if model.wire.default_max_tokens.is_none() {
+                model.wire = model.wire.with_default_max_tokens(ANTHROPIC_DEFAULT_MAX_TOKENS);
+            }
+            return model.erase();
+        }
         match self.client() {
             Client::OpenAi { client, custom_endpoint: true } => client.chat(model).erase(),
             Client::OpenAi { client, custom_endpoint: false } => {
@@ -503,6 +568,9 @@ impl ProviderHandle {
     }
 
     pub async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        if matches!(self.id, ProviderId::OpenCodeGo | ProviderId::CommandCode) {
+            return self.provider_catalog().await;
+        }
         let list = match self.client() {
             Client::OpenAi { client, .. } => client.list_models().await,
             Client::Anthropic(client) => client.list_models().await,
@@ -525,6 +593,10 @@ impl ProviderHandle {
 
     /// Check that the provider accepts the credential, without generating tokens.
     pub async fn verify(&self) -> Result<String, ProviderError> {
+        if matches!(self.id, ProviderId::OpenCodeGo | ProviderId::CommandCode) {
+            self.provider_catalog().await?;
+            return Ok(format!("Connected to {}. The API key was accepted.", self.id.label()));
+        }
         match self.client() {
             Client::OpenAi { client, .. } => client.verify().await,
             Client::Anthropic(client) => client.verify().await,
@@ -536,6 +608,62 @@ impl ProviderHandle {
             id => format!("Connected to {}. The API key was accepted.", id.label()),
         })
     }
+}
+
+fn provider_catalog_request_error(error: reqwest::Error) -> ProviderError {
+    let kind = if error.is_timeout() { ProviderErrorKind::Timeout } else { ProviderErrorKind::Network };
+    ProviderError::new(kind, format!("network error: {error}"))
+}
+
+fn parse_provider_catalog(provider: ProviderId, body: &str) -> Result<Vec<ModelInfo>, ProviderError> {
+    let value: Value = serde_json::from_str(body)
+        .map_err(|error| ProviderError::protocol(format!("invalid model catalog response: {error}")))?;
+    let rows = value
+        .get("data")
+        .or_else(|| value.get("models"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| ProviderError::protocol("invalid model catalog response: missing model list"))?;
+    let mut models: Vec<ModelInfo> = rows
+        .iter()
+        .filter(|row| provider != ProviderId::CommandCode || command_code_supports_chat(row))
+        .filter_map(model_info_from_catalog_row)
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    Ok(models)
+}
+
+fn model_info_from_catalog_row(row: &Value) -> Option<ModelInfo> {
+    let id = row.get("id").and_then(Value::as_str)?.to_string();
+    let name = ["name", "display_name", "displayName"]
+        .into_iter()
+        .find_map(|field| row.get(field).and_then(Value::as_str))
+        .filter(|name| *name != id.as_str())
+        .map(str::to_string);
+    let context_window = ["context_length", "context_window", "contextWindow"]
+        .into_iter()
+        .find_map(|field| row.get(field).and_then(Value::as_u64))
+        .and_then(|length| u32::try_from(length).ok());
+    Some(ModelInfo { id, name, context_window })
+}
+
+fn command_code_supports_chat(row: &Value) -> bool {
+    row.get("supported_endpoints")
+        .or_else(|| row.get("supportedEndpoints"))
+        .and_then(Value::as_array)
+        .is_some_and(|endpoints| {
+            endpoints.iter().filter_map(Value::as_str).any(|endpoint| {
+                matches!(
+                    endpoint.to_ascii_lowercase().as_str(),
+                    "chat completions" | "chat_completions" | "chat/completions" | "anthropic messages"
+                        | "anthropic_messages" | "messages"
+                )
+            })
+        })
+}
+
+fn is_claude_model(model: &str) -> bool {
+    model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase().contains("claude")
 }
 
 /// Whether a provider's model list is narrowed to chat models: only OpenAI's own catalog, which
