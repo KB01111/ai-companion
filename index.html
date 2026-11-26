@@ -6,6 +6,10 @@
     <meta name="color-scheme" content="dark light" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Helios AI</title>
+    <!-- Apply the cached theme and accent before first paint (keys: src/app/providers/theme.ts).
+         A same-origin file, not inline, because the production CSP allows only 'self' scripts.
+         Without a cache, or if storage is blocked, the dark default above stays in place. -->
+    <script src="/theme-boot.js"></script>
   </head>
   <body>
     <div id="root"></div>

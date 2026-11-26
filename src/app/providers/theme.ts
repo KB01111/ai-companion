@@ -2,6 +2,22 @@ import { useEffect, useRef } from "react";
 
 import type { Accent, Theme } from "@/bindings";
 
+/*
+ * public/theme-boot.js reads these keys before React mounts, so the first paint already uses the
+ * saved theme and accent instead of the static dark default. They are a per-viewer cache of the
+ * saved settings; the settings store stays the source of truth.
+ */
+const THEME_CACHE_KEY = "helios-theme";
+const ACCENT_CACHE_KEY = "helios-accent";
+
+function cache(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage can be blocked; the first paint then falls back to the static dark default.
+  }
+}
+
 /**
  * Apply a look change as a short cross-fade instead of a hard cut. The first application (startup)
  * is instant, and so is any change while reduced motion is on, the window is hidden or the
@@ -32,6 +48,7 @@ function applyLook(apply: () => void, animate: boolean): void {
 export function useApplyAccent(accent: Accent): void {
   const applied = useRef(false);
   useEffect(() => {
+    cache(ACCENT_CACHE_KEY, accent);
     const root = document.documentElement;
     // Nothing to animate when the accent is already in place (startup, a repeated effect).
     if (root.dataset.accent !== accent) {
@@ -47,6 +64,7 @@ export function useApplyAccent(accent: Accent): void {
 export function useApplyTheme(theme: Theme): void {
   const applied = useRef(false);
   useEffect(() => {
+    cache(THEME_CACHE_KEY, theme);
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     const wanted = () =>
       theme === "dark" || (theme === "system" && query.matches) ? "dark" : "light";
