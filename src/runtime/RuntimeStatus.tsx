@@ -2,7 +2,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { useStore } from "@/lib/store";
 import { runtimeProgress } from "./context-notices";
 
-const engines: Record<string, string> = { prime: "Prime", pi: "Pi" };
+const engines: Record<string, string> = { harness: "Helios harness", prime: "Prime", pi: "Pi" };
 
 const labels: Record<string, string> = {
   preparing: "Starting",

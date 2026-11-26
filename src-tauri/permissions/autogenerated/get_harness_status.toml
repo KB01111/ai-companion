@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-harness-status"
+description = "Enables the get_harness_status command without any pre-configured scope."
+commands.allow = ["get_harness_status"]
+
+[[permission]]
+identifier = "deny-get-harness-status"
+description = "Denies the get_harness_status command without any pre-configured scope."
+commands.deny = ["get_harness_status"]

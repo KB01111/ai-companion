@@ -164,6 +164,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_app_info,
             get_settings,
             get_pi_status,
+            get_harness_status,
             get_sandbox_status,
             update_settings,
             set_shortcut,
@@ -614,6 +615,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     });
 
     let current = settings.get();
+    // Where the installer put the bundled harness runtime (absent in development builds, which use the checkout).
+    agent::harness::locate::set_resource_root(app.path().resource_dir()?.join("harness-runtime"));
     #[cfg(all(windows, feature = "prime-runtime"))]
     runtime.configure_prime_installation(app.path().resource_dir()?.join("prime-runtime"))?;
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));

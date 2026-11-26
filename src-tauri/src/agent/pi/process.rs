@@ -1,4 +1,5 @@
-//! Running `pi --mode rpc` as a child process: spawn, framed reading, writing and teardown.
+//! Running a JSON-lines child process (`pi --mode rpc`, or the Helios harness sidecar): spawn, framed
+//! reading, writing and teardown.
 
 use std::{
     path::{Path, PathBuf},
@@ -38,6 +39,11 @@ pub struct SpawnConfig {
     pub command: PathBuf,
     pub cwd: PathBuf,
     pub args: Vec<String>,
+    /// `None` inherits the user's environment minus this app's own variables (the user's own Pi).
+    /// `Some` starts from an empty environment with exactly these variables (the contained harness).
+    pub env: Option<Vec<(String, String)>>,
+    /// Name used in error messages.
+    pub label: &'static str,
 }
 
 pub struct PiProcess {
@@ -45,6 +51,7 @@ pub struct PiProcess {
     stdin: Option<ChildStdin>,
     pub lines: mpsc::Receiver<PiLine>,
     stderr_tail: Arc<Mutex<String>>,
+    label: &'static str,
 }
 
 /// Pi inherits the user's environment (it is their own agent), minus anything that belongs to this
@@ -64,9 +71,19 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("NO_COLOR", "1");
-    for (name, _) in std::env::vars_os() {
-        if name.to_str().is_some_and(is_app_variable) {
-            command.env_remove(name);
+    match &config.env {
+        Some(env) => {
+            command.env_clear();
+            for (name, value) in env {
+                command.env(name, value);
+            }
+        }
+        None => {
+            for (name, _) in std::env::vars_os() {
+                if name.to_str().is_some_and(is_app_variable) {
+                    command.env_remove(name);
+                }
+            }
         }
     }
     let mut command = CommandWrap::from(command);
@@ -78,9 +95,11 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
         use process_wrap::tokio::{CreationFlags, JobObject};
         command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
     }
-    let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not start Pi: {e}")))?;
+    let label = config.label;
+    let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not start {label}: {e}")))?;
     let stdin = child.stdin().take();
-    let stdout = child.stdout().take().ok_or_else(|| AppError::Io("Pi did not provide an output stream.".into()))?;
+    let stdout =
+        child.stdout().take().ok_or_else(|| AppError::Io(format!("{label} did not provide an output stream.")))?;
     let stderr = child.stderr().take();
 
     let (tx, rx) = mpsc::channel(256);
@@ -107,7 +126,7 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
             }
         });
     }
-    Ok(PiProcess { child, stdin, lines: rx, stderr_tail })
+    Ok(PiProcess { child, stdin, lines: rx, stderr_tail, label })
 }
 
 /// Splits Pi's output into records on LF only. U+2028/U+2029 are legal inside JSON strings, so a
@@ -190,9 +209,11 @@ impl PiProcess {
     }
 
     pub async fn send(&mut self, line: &str) -> AppResult<()> {
-        let stdin = self.stdin.as_mut().ok_or_else(|| AppError::Io("Pi is no longer accepting input.".into()))?;
-        stdin.write_all(line.as_bytes()).await.map_err(|e| AppError::Io(format!("Could not write to Pi: {e}")))?;
-        stdin.flush().await.map_err(|e| AppError::Io(format!("Could not write to Pi: {e}")))
+        let label = self.label;
+        let stdin =
+            self.stdin.as_mut().ok_or_else(|| AppError::Io(format!("{label} is no longer accepting input.")))?;
+        stdin.write_all(line.as_bytes()).await.map_err(|e| AppError::Io(format!("Could not write to {label}: {e}")))?;
+        stdin.flush().await.map_err(|e| AppError::Io(format!("Could not write to {label}: {e}")))
     }
 
     /// What Pi wrote to stderr, redacted, for an error message.
@@ -295,8 +316,14 @@ mod tests {
         };
         let Some((program, args)) = script else { return };
         let dir = tempfile::tempdir().unwrap();
-        let mut process =
-            spawn(&SpawnConfig { command: PathBuf::from(program), cwd: dir.path().to_path_buf(), args }).unwrap();
+        let mut process = spawn(&SpawnConfig {
+            command: PathBuf::from(program),
+            cwd: dir.path().to_path_buf(),
+            args,
+            env: None,
+            label: "Pi",
+        })
+        .unwrap();
         let mut seen = Vec::new();
         while let Some(line) = process.lines.recv().await {
             let done = matches!(line, PiLine::Closed);

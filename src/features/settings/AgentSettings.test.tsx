@@ -8,6 +8,9 @@ vi.mock("@/lib/tauri", () => ({
     updateSettings: update,
     getSettings: vi.fn(),
     getPiStatus: vi.fn().mockResolvedValue({ found: false, detail: "Pi was not found." }),
+    getHarnessStatus: vi
+      .fn()
+      .mockResolvedValue({ found: false, nodeVersion: null, detail: "Not installed." }),
     computerDrivers: vi.fn().mockResolvedValue([]),
     computerDriverAction: vi.fn(),
   },
@@ -22,7 +25,8 @@ import { formatPatience, paceFor } from "./prime-limits";
 import { DEFAULT_SETTINGS, settingsStore } from "./settings-store";
 
 beforeEach(() => {
-  settingsStore.set(DEFAULT_SETTINGS);
+  // These tests cover Prime's own settings; the harness engine adds its own status line.
+  settingsStore.set({ ...DEFAULT_SETTINGS, agentEngine: "prime" });
   nativePrimeRuntime.set(true);
   // The backend answers with the full settings; echo the patch over what is stored.
   update

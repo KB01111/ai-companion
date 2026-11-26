@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import type { AgentEngine, PiStatus, PiToolAccess, SettingsPatch } from "@/bindings";
+import type { AgentEngine, HarnessStatus, PiStatus, PiToolAccess, SettingsPatch } from "@/bindings";
 import { Switch } from "@/components/ui/switch";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -11,6 +11,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { updateSettings, useSettings } from "./settings-store";
 
 const ENGINES: { value: AgentEngine; label: string; name: string }[] = [
+  { value: "harness", label: "Helios harness", name: "Helios harness engine" },
   { value: "prime", label: "Prime", name: "Prime engine" },
   { value: "pi", label: "Pi", name: "Pi engine" },
 ];
@@ -24,10 +25,12 @@ const ACCESS: { value: PiToolAccess; label: string; name: string }[] = [
 export function EngineSettings() {
   const settings = useSettings();
   const [pi, setPi] = useState<PiStatus | null>(null);
+  const [harness, setHarness] = useState<HarnessStatus | null>(null);
   const change = (patch: SettingsPatch) => {
     void updateSettings(patch).catch((error: unknown) => notify("error", errorMessage(error)));
   };
   const usesPi = settings.agentEngine === "pi";
+  const usesHarness = settings.agentEngine === "harness";
 
   useEffect(() => {
     let current = true;
@@ -40,6 +43,18 @@ export function EngineSettings() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!usesHarness) return;
+    let current = true;
+    api
+      .getHarnessStatus()
+      .then((status) => current && setHarness(status))
+      .catch(() => current && setHarness(null));
+    return () => {
+      current = false;
+    };
+  }, [usesHarness]);
+
   return (
     <>
       <SettingsGroup
@@ -49,7 +64,7 @@ export function EngineSettings() {
         <div className="space-y-2 py-3">
           <Segmented
             label="Agent engine"
-            className="max-w-xs"
+            className="max-w-md"
             options={ENGINES}
             value={settings.agentEngine}
             onChange={(value) => change({ agentEngine: value })}
@@ -70,6 +85,18 @@ export function EngineSettings() {
                 conversation and shows the answer, but Pi&apos;s tools do not go through Helios
                 approvals or its sandbox: they run as you. Pi accepts text only, with no
                 attachments.
+              </p>
+            </div>
+          ) : usesHarness ? (
+            <div className="space-y-2 px-1 text-xs text-muted-foreground">
+              <p role="status" data-found={harness?.found ? "true" : "false"}>
+                {harness === null ? "Checking the Helios harness…" : harness.detail}
+              </p>
+              <p>
+                The Helios harness plans, delegates to read-only helpers and checks its work in a
+                durable agent loop, using your Helios provider and model. Every action it takes
+                still runs inside Helios, behind the same approvals, workspace limits and sandbox as
+                Prime. Messages with attachments are answered by Prime.
               </p>
             </div>
           ) : (

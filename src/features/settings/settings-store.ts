@@ -91,7 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sandboxEnabled: true,
   sandboxBackend: "processContainer",
   webSearchEnabled: true,
-  agentEngine: "prime",
+  agentEngine: "harness",
   piToolAccess: "readOnly",
   generativeUi: true,
   primeMaxSteps: 8,

@@ -4,8 +4,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const update = vi.hoisted(() => vi.fn());
 const piStatus = vi.hoisted(() => vi.fn());
+const harnessStatus = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/tauri", () => ({
-  api: { updateSettings: update, getSettings: vi.fn(), getPiStatus: piStatus },
+  api: {
+    updateSettings: update,
+    getSettings: vi.fn(),
+    getPiStatus: piStatus,
+    getHarnessStatus: harnessStatus,
+  },
   errorMessage: String,
 }));
 
@@ -24,13 +30,39 @@ beforeEach(() => {
     defaultModel: "nvidia/moonshotai/kimi-k3",
     detail: "Pi was found. Runs use your own Pi configuration, models and sign-ins.",
   });
+  harnessStatus.mockReset().mockResolvedValue({
+    found: true,
+    nodeVersion: "v24.15.0",
+    detail: "The Helios harness is ready (Node.js 24.15.0).",
+  });
 });
 
-it("keeps Prime as the engine by default and hides Pi's controls", () => {
+it("makes the Helios harness the engine by default and hides Pi's controls", async () => {
+  render(<EngineSettings />);
+  expect(screen.getByRole("radio", { name: "Helios harness engine" })).toBeChecked();
+  expect(screen.queryByRole("radio", { name: "Pi may only read" })).not.toBeInTheDocument();
+  expect(await screen.findByText(/The Helios harness is ready/)).toBeInTheDocument();
+  expect(screen.getByText(/behind the same approvals/)).toBeInTheDocument();
+});
+
+it("says when the harness is unavailable and chats fall back to Prime", async () => {
+  harnessStatus.mockResolvedValue({
+    found: false,
+    nodeVersion: null,
+    detail:
+      "Node.js 22.19 or newer is required for the Helios harness and was not found. Chats use Prime until then.",
+  });
+  render(<EngineSettings />);
+  const status = await screen.findByText(/Chats use Prime until then/);
+  expect(status).toHaveAttribute("data-found", "false");
+});
+
+it("describes Prime as the contained engine when it is chosen", () => {
+  settingsStore.set({ ...DEFAULT_SETTINGS, agentEngine: "prime" });
   render(<EngineSettings />);
   expect(screen.getByRole("radio", { name: "Prime engine" })).toBeChecked();
-  expect(screen.queryByRole("radio", { name: "Pi may only read" })).not.toBeInTheDocument();
   expect(screen.getByText(/locked-down container/)).toBeInTheDocument();
+  expect(harnessStatus).not.toHaveBeenCalled();
 });
 
 it("switches to Pi as one change", async () => {
