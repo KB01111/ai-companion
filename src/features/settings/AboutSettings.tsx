@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
+import { SettingsGroup } from "./SettingsGroup";
 import { Field } from "./Field";
 
 export function AboutSettings() {
@@ -101,120 +102,125 @@ export function AboutSettings() {
   }
 
   return (
-    <div className="divide-y">
-      <div className="space-y-1 py-3 text-sm">
-        <div className="text-base font-semibold">Helios AI {info?.version}</div>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-          <dt>WebView2</dt>
-          <dd>{info?.webviewVersion ?? "unknown"}</dd>
-          <dt>Data folder</dt>
-          <dd className="truncate font-mono" title={info?.dataDir}>
-            {info?.dataDir}
-          </dd>
-        </dl>
-        <p className="pt-2 text-xs text-muted-foreground">
-          No telemetry or analytics. Provider requests use the native backend and your own key.
-          Google sign-in identifies your update account. Private update checks and downloads go
-          through the Helios update service; your conversations are not uploaded.
-        </p>
-      </div>
-
-      <Field
-        id="updates"
-        label="Updates"
-        hint={
-          operation === "install"
-            ? "Downloading and verifying the update. Helios AI will restart to install it."
-            : (authError ?? update?.message ?? auth?.message ?? "Checking update sign-in status…")
-        }
-      >
-        {authError && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={checking}
-            onClick={() => void retryStatus()}
-          >
-            Retry sign-in status
-          </Button>
-        )}
-        {auth?.configured && (
-          <div className="flex flex-wrap items-center gap-2">
-            {auth.signedIn ? (
-              <>
-                <span className="text-sm text-muted-foreground">{auth.email}</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={checking}
-                  onClick={() => void changeAccount(false)}
-                >
-                  Sign out
-                </Button>
-              </>
-            ) : (
-              <Button size="sm" disabled={checking} onClick={() => void changeAccount(true)}>
-                {operation === "sign-in" && <Loader2 className="animate-spin" />}
-                {operation === "sign-in" ? "Signing in…" : "Sign in with Google"}
-              </Button>
-            )}
-            {operation === "sign-in" && (
-              <Button size="sm" variant="outline" onClick={() => void changeAccount(false)}>
-                Cancel sign-in
-              </Button>
-            )}
-          </div>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={checking || !auth?.signedIn}
-          onClick={() => void check(false)}
+    <div className="space-y-6 pb-4">
+      <SettingsGroup title="Installation">
+        <div className="space-y-1 py-3 text-sm">
+          <div className="text-base font-semibold">Helios AI {info?.version}</div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+            <dt>WebView2</dt>
+            <dd>{info?.webviewVersion ?? "unknown"}</dd>
+            <dt>Data folder</dt>
+            <dd className="truncate font-mono" title={info?.dataDir}>
+              {info?.dataDir}
+            </dd>
+          </dl>
+          <p className="pt-2 text-xs text-muted-foreground">
+            No telemetry or analytics. Provider requests use the native backend and your own key.
+            Google sign-in identifies your update account. Private update checks and downloads go
+            through the Helios update service; your conversations are not uploaded.
+          </p>
+        </div>
+      </SettingsGroup>
+      <SettingsGroup title="Update service">
+        <Field
+          id="updates"
+          label="Updates"
+          hint={
+            operation === "install"
+              ? "Downloading and verifying the update. Helios AI will restart to install it."
+              : (authError ?? update?.message ?? auth?.message ?? "Checking update sign-in status…")
+          }
         >
-          {(operation === "check" || operation === "install") && (
-            <Loader2 className="animate-spin" />
+          {authError && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={checking}
+              onClick={() => void retryStatus()}
+            >
+              Retry sign-in status
+            </Button>
           )}
-          {operation === "install" ? "Installing update…" : "Check for updates"}
-        </Button>
-        {auth?.signedIn && update?.available && !confirming && (
-          <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>
-            Install update…
-          </Button>
-        )}
-        {confirming && (
-          <div role="alertdialog" aria-label="Install update" className="space-y-2">
-            <p className="text-sm">
-              Stop or finish active work and save or discard unsaved answers first. Installation
-              stops remaining work and restarts the app. A failed download can be retried.
-            </p>
-            <Button size="sm" disabled={checking} onClick={() => void check(true)}>
-              Confirm installation and restart
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-          </div>
-        )}
-      </Field>
-      <Field
-        id="quit"
-        label="Quit Helios AI"
-        hint="Closing a window keeps Helios AI running in the tray. Quitting stops it, the activation shortcut and any scheduled work."
-        control={
+          {auth?.configured && (
+            <div className="flex flex-wrap items-center gap-2">
+              {auth.signedIn ? (
+                <>
+                  <span className="text-sm text-muted-foreground">{auth.email}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={checking}
+                    onClick={() => void changeAccount(false)}
+                  >
+                    Sign out
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" disabled={checking} onClick={() => void changeAccount(true)}>
+                  {operation === "sign-in" && <Loader2 className="animate-spin" />}
+                  {operation === "sign-in" ? "Signing in…" : "Sign in with Google"}
+                </Button>
+              )}
+              {operation === "sign-in" && (
+                <Button size="sm" variant="outline" onClick={() => void changeAccount(false)}>
+                  Cancel sign-in
+                </Button>
+              )}
+            </div>
+          )}
           <Button
-            id="quit"
             size="sm"
             variant="outline"
-            onClick={() =>
-              void Promise.resolve(api.quitApp()).catch((e: unknown) =>
-                notify("error", errorMessage(e)),
-              )
-            }
+            disabled={checking || !auth?.signedIn}
+            onClick={() => void check(false)}
           >
-            Quit
+            {(operation === "check" || operation === "install") && (
+              <Loader2 className="animate-spin" />
+            )}
+            {operation === "install" ? "Installing update…" : "Check for updates"}
           </Button>
-        }
-      />
+          {auth?.signedIn && update?.available && !confirming && (
+            <Button size="sm" disabled={checking} onClick={() => setConfirming(true)}>
+              Install update…
+            </Button>
+          )}
+          {confirming && (
+            <div role="alertdialog" aria-label="Install update" className="space-y-2">
+              <p className="text-sm">
+                Stop or finish active work and save or discard unsaved answers first. Installation
+                stops remaining work and restarts the app. A failed download can be retried.
+              </p>
+              <Button size="sm" disabled={checking} onClick={() => void check(true)}>
+                Confirm installation and restart
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </Field>
+      </SettingsGroup>
+      <SettingsGroup title="Application">
+        <Field
+          id="quit"
+          label="Quit Helios AI"
+          hint="Closing a window keeps Helios AI running in the tray. Quitting stops it, the activation shortcut and any scheduled work."
+          control={
+            <Button
+              id="quit"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void Promise.resolve(api.quitApp()).catch((e: unknown) =>
+                  notify("error", errorMessage(e)),
+                )
+              }
+            >
+              Quit
+            </Button>
+          }
+        />
+      </SettingsGroup>
     </div>
   );
 }

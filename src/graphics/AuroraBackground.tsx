@@ -50,9 +50,11 @@ const CSS_DOTS: readonly (readonly [x: number, size: number, rise: number, delay
  */
 function CssBackdrop({
   animated,
+  intensity,
   activity = "none",
 }: {
   animated: boolean;
+  intensity: number;
   activity?: VisualActivity;
 }) {
   return (
@@ -60,6 +62,7 @@ function CssBackdrop({
       aria-hidden
       data-animated={animated || undefined}
       data-activity={activity}
+      style={{ opacity: intensity }}
       className="css-backdrop absolute inset-0 overflow-hidden"
     >
       <div
@@ -67,20 +70,12 @@ function CssBackdrop({
           "css-backdrop-field absolute -top-1/3 -left-1/4 h-[90%] w-[85%] rounded-full",
           animated && "animate-[drift_26s_ease-in-out_infinite_alternate]",
         )}
-        style={{
-          background:
-            "radial-gradient(closest-side, color-mix(in oklch, var(--aurora-1) 40%, transparent), transparent)",
-        }}
       />
       <div
         className={cn(
           "css-backdrop-field absolute -top-1/4 -right-1/4 h-[80%] w-[80%] rounded-full",
           animated && "animate-[drift_32s_ease-in-out_infinite_alternate-reverse]",
         )}
-        style={{
-          background:
-            "radial-gradient(closest-side, color-mix(in oklch, var(--aurora-2) 38%, transparent), transparent)",
-        }}
       />
       {CSS_DOTS.map(([x, size, rise, delay]) => (
         <span
@@ -199,9 +194,15 @@ export function AuroraBackground() {
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
       >
         {!forcedColors && !gpuActive && mode !== "off" && (
-          <CssBackdrop animated={!reducedMotion && visible} activity={activity} />
+          <CssBackdrop
+            animated={!reducedMotion && visible}
+            activity={activity}
+            intensity={settings.auroraIntensity}
+          />
         )}
-        {!forcedColors && !settings.graphicsEnabled && <CssBackdrop animated={false} />}
+        {!forcedColors && !settings.graphicsEnabled && (
+          <CssBackdrop animated={false} intensity={settings.auroraIntensity} />
+        )}
         <PerfOverlay />
       </div>
       {/* Above the content, never in the way: element effects (rims, halos, orbs) are drawn here. */}

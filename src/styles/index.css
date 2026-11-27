@@ -223,7 +223,28 @@ html:not([data-window-visible="true"]) *::after {
    Still unless data-animated is set; a running web search adds a sonar pulse and other tools
    quicken the streaks. */
 .css-backdrop {
-  opacity: 0.75;
+  background: radial-gradient(
+    ellipse at 100% 36%,
+    color-mix(in oklch, var(--aurora-3) 16%, transparent),
+    transparent 55%
+  );
+}
+.css-backdrop-field {
+  background: radial-gradient(
+    ellipse at 50% 0%,
+    transparent 50%,
+    color-mix(in oklch, var(--aurora-1) 28%, transparent) 64%,
+    color-mix(in oklch, var(--aurora-2) 34%, transparent) 68%,
+    transparent 80%
+  );
+}
+.css-backdrop-field:nth-child(2) {
+  background: radial-gradient(
+    ellipse at 60% 0%,
+    transparent 48%,
+    color-mix(in oklch, var(--aurora-3) 32%, transparent) 62%,
+    transparent 80%
+  );
 }
 @keyframes streak-fall {
   from {
@@ -247,7 +268,7 @@ html:not([data-window-visible="true"]) *::after {
   left: var(--x);
   top: 0;
   width: max(1px, calc(var(--size) * 0.45));
-  height: calc(var(--size) * 22);
+  height: calc(var(--size) * 14);
   border-radius: 9999px;
   /* A trail that brightens toward a white-hot head, like a falling glyph column. */
   background: linear-gradient(
@@ -529,12 +550,12 @@ html:not(.dark) .css-dot {
   line-height: 1.7;
 }
 [data-window-role="main"] [data-slot="aui_composer-shell"] {
-  background: color-mix(in oklch, var(--card) 88%, transparent);
+  background: var(--composer-surface);
   backdrop-filter: blur(16px) saturate(1.15);
   box-shadow: var(--shadow-soft), var(--edge-light);
 }
 [data-window-role="companion"] [data-slot="aui_composer-shell"] {
-  background: color-mix(in oklch, var(--card) 82%, transparent);
+  background: var(--composer-surface);
   backdrop-filter: blur(16px) saturate(1.15);
   box-shadow: var(--edge-light);
 }
@@ -672,47 +693,17 @@ html:not(.dark) .css-dot {
 .workspace-sidebar-frame {
   transition: width var(--duration-base) var(--ease-out);
 }
-/* ==== Settings ====================================================================
-   One highlight slides between the sections (the same tinted row as the active conversation),
-   panels rise in a short stagger, and single-choice controls share a sliding thumb. */
-.settings-page [data-slot="tabs-trigger"] {
-  z-index: 1;
-  transition: color var(--duration-base) var(--ease-out);
+/* Settings keeps its own reading surface over the animated workspace. */
+.settings-page {
+  background: color-mix(in oklch, var(--background) 94%, transparent);
 }
-.settings-page [data-slot="tabs-trigger"][data-state="active"] {
-  border-color: transparent;
-  background: transparent;
-  color: var(--foreground);
-}
-/* The sliding indicator marks the chosen section, so the tab drops its own resting shadow; the
-   keyboard focus ring must survive that. */
-.settings-page [data-slot="tabs-trigger"][data-state="active"]:not(:focus-visible) {
-  box-shadow: none;
-}
-.settings-page [data-slot="tabs-trigger"] svg {
-  transition:
-    color var(--duration-base) var(--ease-out),
-    transform var(--duration-slow) var(--ease-spring);
-}
-.settings-page [data-slot="tabs-trigger"]:hover:not([data-state="active"]) svg {
-  transform: translateX(1px);
-}
-.settings-page [data-slot="tabs-trigger"][data-state="active"] svg {
-  color: var(--link);
-  transform: scale(1.08);
-}
-.settings-nav-indicator {
-  position: absolute;
-  inset-inline: 0;
-  top: 0;
-  height: 2.5rem;
-  border-radius: 0.5rem;
+.settings-nav [role="tab"][data-state="active"] {
   background: var(--row-active);
-  box-shadow: inset 0 0 0 1px var(--row-active-edge);
-  /* Rows are 2.5rem tall with a 0.25rem gap. */
-  transform: translateY(calc(var(--index, 0) * 2.75rem));
-  transition: transform var(--duration-slow) var(--ease-spring);
-  pointer-events: none;
+  color: var(--foreground);
+  border-color: var(--row-active-edge);
+}
+.settings-nav [role="tab"][data-state="active"] svg {
+  color: var(--link);
 }
 .settings-heading-icon {
   color: var(--link);
@@ -1263,13 +1254,13 @@ html:not(.dark) .css-dot {
   top: -0.0625rem;
 }
 @media (forced-colors: active) {
-  .settings-nav-indicator,
   .segmented-thumb {
     forced-color-adjust: none;
     background: Highlight;
   }
   .segmented-option[aria-checked="true"],
-  .settings-page [data-slot="tabs-trigger"][data-state="active"] {
+  .settings-nav [role="tab"][data-state="active"] {
+    background: Highlight;
     forced-color-adjust: none;
     color: HighlightText;
   }

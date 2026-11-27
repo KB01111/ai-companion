@@ -1,6 +1,8 @@
 import { useState } from "react";
 
 import type { GraphicsProfile } from "@/bindings";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -56,6 +58,8 @@ export function GraphicsSettings() {
   const g = useGraphicsStatus();
   // The value under the thumb while dragging; saved only when the drag ends.
   const [intensityDraft, setIntensityDraft] = useState<number | null>(null);
+  const [customFps, setCustomFps] = useState<string | null>(null);
+  const customRate = customFps !== null || !FPS_OPTIONS.some((option) => option.value === s.maxFps);
   const intensity = intensityDraft ?? s.auroraIntensity;
   const apply = (patch: Parameters<typeof updateSettings>[0]) =>
     void updateSettings(patch).catch((e: unknown) => notify("error", errorMessage(e)));
@@ -101,8 +105,8 @@ export function GraphicsSettings() {
           disabled={!s.graphicsEnabled}
           onChange={(value) => apply({ graphicsProfile: value })}
         />
-        <div className="flex items-center justify-between gap-4 pt-2">
-          <div className="min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <div className="min-w-[min(12rem,100%)] flex-1">
             <Label htmlFor="gfx-max-fps" className="text-xs font-medium">
               Max frame rate
             </Label>
@@ -111,23 +115,62 @@ export function GraphicsSettings() {
               cannot exceed your display&apos;s refresh rate.
             </p>
           </div>
-          <div className="w-48 shrink-0">
+          <div className="w-48 max-w-full">
             <select
               id="gfx-max-fps"
               aria-label="Max frame rate"
               className="settings-select"
               disabled={!s.graphicsEnabled}
-              value={s.maxFps}
-              onChange={(e) => apply({ maxFps: Number(e.target.value) })}
+              value={customRate ? "custom" : s.maxFps}
+              onChange={(event) => {
+                if (event.target.value === "custom") {
+                  setCustomFps(String(s.maxFps || 60));
+                } else {
+                  setCustomFps(null);
+                  apply({ maxFps: Number(event.target.value) });
+                }
+              }}
             >
               {FPS_OPTIONS.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
                 </option>
               ))}
+              <option value="custom">Custom frame rate</option>
             </select>
           </div>
         </div>
+        {customRate && (
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const rate = Number(customFps ?? s.maxFps);
+              if (Number.isInteger(rate) && rate >= 15 && rate <= UNLIMITED_FPS) {
+                apply({ maxFps: rate });
+                setCustomFps(null);
+              }
+            }}
+          >
+            <div className="space-y-1">
+              <Label htmlFor="custom-fps">Custom limit (15–1000 FPS)</Label>
+              <Input
+                id="custom-fps"
+                type="number"
+                min={15}
+                max={UNLIMITED_FPS}
+                step={1}
+                required
+                disabled={!s.graphicsEnabled}
+                value={customFps ?? s.maxFps}
+                onChange={(event) => setCustomFps(event.target.value)}
+              />
+            </div>
+            <Button type="submit" size="sm" variant="outline" disabled={!s.graphicsEnabled}>
+              Apply
+            </Button>
+          </form>
+        )}
       </Field>
 
       <Field

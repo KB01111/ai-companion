@@ -71,7 +71,8 @@
   /* The panes over the animated background: mostly opaque so text stays easy to read, with
      enough of the background showing through that the window feels alive. */
   --veil-main: color-mix(in oklch, var(--background) 76%, transparent);
-  --veil-side: color-mix(in oklch, var(--card) 68%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
+  --composer-surface: color-mix(in oklch, var(--popover) 94%, transparent);
   --code-number: oklch(0.52 0.13 55);
 
   /* One focus treatment everywhere: a crisp ring and a soft glow in the same colour. */
@@ -183,7 +184,8 @@
   --row-active-edge: color-mix(in oklch, var(--link) 20%, transparent);
 
   --veil-main: color-mix(in oklch, var(--background) 66%, transparent);
-  --veil-side: color-mix(in oklch, var(--card) 72%, transparent);
+  --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
+  --composer-surface: color-mix(in oklch, var(--surface-2) 92%, transparent);
   --code-number: oklch(0.82 0.11 75);
 }
 
@@ -241,7 +243,6 @@
      quiets it behind the reading column). The sidebar is all text, so it stays nearly opaque:
      glyph columns running through conversation titles hurt legibility. */
   --veil-main: color-mix(in oklch, var(--background) 42%, transparent);
-  --veil-side: color-mix(in oklch, var(--card) 74%, transparent);
   /* The brand mark: ice to Midnight blue to deep blue (mark-geometry.mjs keeps the hex in step). */
   --logo-1: oklch(0.9 0.05 232);
   --logo-2: oklch(0.64 0.19 256);

@@ -422,17 +422,18 @@ export function KnowledgeSettings() {
           label="Passages per search"
           hint="More passages give Prime more to work with and use more of the model's context."
         >
-          <Segmented
-            label="Passages per search"
-            className="max-w-xs"
-            options={[2, 4, 6, 8, 10].map((value) => ({
-              value,
-              label: String(value),
-              name: `${value} passages`,
-            }))}
+          <select
+            id="knowledge-results"
+            className="settings-select max-w-36"
             value={settings.knowledgeBaseResults}
-            onChange={(value) => change({ knowledgeBaseResults: value })}
-          />
+            onChange={(event) => change({ knowledgeBaseResults: Number(event.target.value) })}
+          >
+            {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => (
+              <option key={count} value={count}>
+                {count} {count === 1 ? "passage" : "passages"}
+              </option>
+            ))}
+          </select>
         </Field>
         <Field
           id="knowledge-query"

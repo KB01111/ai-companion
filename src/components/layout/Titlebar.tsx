@@ -1,3 +1,5 @@
+import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
+import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ClockCounterClockwiseIcon as History } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { PushPinIcon as Pin } from "@phosphor-icons/react/dist/csr/PushPin";
@@ -17,6 +19,7 @@ import {
   restoreMain,
   snapMain,
   toggleAlwaysOnTop,
+  togglePresentation,
 } from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
 import { notify } from "@/features/notices/notice-store";
@@ -44,7 +47,7 @@ export function Titlebar({
   maximized = false,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
-  const { alwaysOnTop } = useSettings();
+  const { alwaysOnTop, presentation } = useSettings();
   return (
     <header
       data-tauri-drag-region
@@ -92,6 +95,15 @@ export function Titlebar({
         <div className="titlebar-actions">
           {companion ? (
             <>
+              <TooltipIconButton
+                tooltip={
+                  presentation === "expanded" ? "Restore compact companion" : "Expand companion"
+                }
+                className={iconButton}
+                onClick={() => safe(togglePresentation())}
+              >
+                {presentation === "expanded" ? <ArrowsInIcon /> : <ArrowsOutIcon />}
+              </TooltipIconButton>
               <TooltipIconButton
                 tooltip="Open in app"
                 className={iconButton}

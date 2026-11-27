@@ -101,7 +101,7 @@ it("is off until switched on, and saves the passage count", async () => {
   await userEvent.click(screen.getByRole("switch", { name: "Use in Personal chats" }));
   expect(api.updateSettings).toHaveBeenLastCalledWith({ knowledgeBaseEnabled: true });
   expect(await screen.findByRole("status")).toHaveTextContent("In use");
-  await userEvent.click(screen.getByRole("radio", { name: "8 passages" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Passages per search" }), "8");
   expect(api.updateSettings).toHaveBeenLastCalledWith({ knowledgeBaseResults: 8 });
 });
 

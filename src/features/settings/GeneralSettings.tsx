@@ -10,6 +10,7 @@ import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
+import { SettingsGroup } from "./SettingsGroup";
 import { Field } from "./Field";
 import {
   serializeSettingsMutation,
@@ -112,90 +113,95 @@ export function GeneralSettings() {
   }, []);
 
   return (
-    <div className="divide-y">
-      <ShortcutField />
+    <div className="space-y-6 pb-4">
+      <SettingsGroup title="Companion">
+        <ShortcutField />
 
-      <Field
-        id="always-on-top"
-        label="Keep the companion on top"
-        control={
-          <Switch
-            id="always-on-top"
-            checked={s.alwaysOnTop}
-            onCheckedChange={(v) => void safe(updateSettings({ alwaysOnTop: v }))}
-          />
-        }
-      />
-      <Field
-        id="hide-on-blur"
-        label="Hide the companion when I click elsewhere"
-        hint="The full workspace stays open. Menus and native dialogs keep the companion visible."
-        control={
-          <Switch
-            id="hide-on-blur"
-            checked={s.hideOnBlur}
-            onCheckedChange={(v) => void safe(updateSettings({ hideOnBlur: v }))}
-          />
-        }
-      />
-      <Field
-        id="notifications"
-        label="Notifications"
-        hint="Only when the window is not in front: a finished reply, an approval request, a failure. Never during games or presentations."
-        control={
-          <Switch
-            id="notifications"
-            checked={s.notifications}
-            onCheckedChange={(v) => void safe(updateSettings({ notifications: v }))}
-          />
-        }
-      />
-      <Field
-        id="autostart"
-        label="Start with Windows"
-        hint="Starts quietly in the tray."
-        control={
-          <Switch
-            id="autostart"
-            checked={autostart === true}
-            disabled={autostart === null}
-            onCheckedChange={(v) =>
-              void safe((v ? enable() : disable()).then(() => setAutostart(v)))
-            }
-          />
-        }
-      />
-      <Field
-        id="auto-update-check"
-        label="Check for updates on startup"
-        hint="Looks for signed updates from Helios's private feed each start."
-        control={
-          <Switch
-            id="auto-update-check"
-            checked={s.autoUpdateCheck}
-            onCheckedChange={(v) => void safe(updateSettings({ autoUpdateCheck: v }))}
-          />
-        }
-      />
-
-      <Field
-        id="instructions"
-        label="Custom instructions"
-        hint="Added to every conversation. Up to 4000 characters."
-      >
-        <Textarea
-          id="instructions"
-          value={instructions}
-          rows={4}
-          maxLength={4000}
-          placeholder="For example: answer concisely and prefer metric units."
-          onChange={(e) => setInstructions(e.target.value)}
-          onBlur={() => {
-            if (instructions !== s.customInstructions)
-              void safe(updateSettings({ customInstructions: instructions }));
-          }}
+        <Field
+          id="always-on-top"
+          label="Keep the companion on top"
+          control={
+            <Switch
+              id="always-on-top"
+              checked={s.alwaysOnTop}
+              onCheckedChange={(v) => void safe(updateSettings({ alwaysOnTop: v }))}
+            />
+          }
         />
-      </Field>
+        <Field
+          id="hide-on-blur"
+          label="Hide the companion when I click elsewhere"
+          hint="The full workspace stays open. Menus and native dialogs keep the companion visible."
+          control={
+            <Switch
+              id="hide-on-blur"
+              checked={s.hideOnBlur}
+              onCheckedChange={(v) => void safe(updateSettings({ hideOnBlur: v }))}
+            />
+          }
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Windows and startup">
+        <Field
+          id="notifications"
+          label="Notifications"
+          hint="Only when the window is not in front: a finished reply, an approval request, a failure. Never during games or presentations."
+          control={
+            <Switch
+              id="notifications"
+              checked={s.notifications}
+              onCheckedChange={(v) => void safe(updateSettings({ notifications: v }))}
+            />
+          }
+        />
+        <Field
+          id="autostart"
+          label="Start with Windows"
+          hint="Starts quietly in the tray."
+          control={
+            <Switch
+              id="autostart"
+              checked={autostart === true}
+              disabled={autostart === null}
+              onCheckedChange={(v) =>
+                void safe((v ? enable() : disable()).then(() => setAutostart(v)))
+              }
+            />
+          }
+        />
+        <Field
+          id="auto-update-check"
+          label="Check for updates on startup"
+          hint="Looks for signed updates from Helios's private feed each start."
+          control={
+            <Switch
+              id="auto-update-check"
+              checked={s.autoUpdateCheck}
+              onCheckedChange={(v) => void safe(updateSettings({ autoUpdateCheck: v }))}
+            />
+          }
+        />
+      </SettingsGroup>
+      <SettingsGroup title="Chat defaults">
+        <Field
+          id="instructions"
+          label="Custom instructions"
+          hint="Added to every conversation. Up to 4000 characters."
+        >
+          <Textarea
+            id="instructions"
+            value={instructions}
+            rows={4}
+            maxLength={4000}
+            placeholder="For example: answer concisely and prefer metric units."
+            onChange={(e) => setInstructions(e.target.value)}
+            onBlur={() => {
+              if (instructions !== s.customInstructions)
+                void safe(updateSettings({ customInstructions: instructions }));
+            }}
+          />
+        </Field>
+      </SettingsGroup>
     </div>
   );
 }

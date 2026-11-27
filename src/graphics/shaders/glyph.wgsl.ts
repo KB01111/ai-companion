@@ -154,7 +154,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   // 0: the crisp middle layer. 1: a larger, defocused near layer that falls faster and bends
   // further. 2: a small, dim far layer (only when the tuner allows three layers).
   var scales = array<f32, 3>(1.0, 1.6, 0.72);
-  var weights = array<f32, 3>(1.0, 0.42, 0.3);
+  var weights = array<f32, 3>(0.82, 0.26, 0.24);
   var seeds = array<f32, 3>(0.0, 19.7, 41.3);
   var depth = array<f32, 3>(1.0, 1.2, 0.7);
   var blur = array<f32, 3>(0.0, 1.5, 0.35);
@@ -240,7 +240,8 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let inside = 1.0 - smoothstep(-feather, feather, d);
   let calm = 1.0 - inside * u.fx.w;
 
-  let a = clamp(g * breath * (1.0 + boost), 0.0, 1.0) * u.color.w * calm;
+  let edge = smoothstep(0.12, 0.48, abs(xn - 0.5));
+  let a = clamp(g * breath * (1.0 + boost), 0.0, 1.0) * u.color.w * calm * mix(0.55, 1.0, edge);
   return vec4f(rain * a, a);
 }
 `;

@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   showMain: vi.fn(),
   settings: vi.fn(),
   pin: vi.fn(),
+  resize: vi.fn(),
   snap: vi.fn(),
   notify: vi.fn(),
 }));
@@ -23,6 +24,7 @@ vi.mock("@/features/window-controls/window-state", async (importOriginal) => {
     restoreMain: h.restore,
     hideCurrentWindow: h.hide,
     toggleAlwaysOnTop: h.pin,
+    togglePresentation: h.resize,
     openSettings: h.settings,
     snapMain: h.snap,
   };
@@ -47,6 +49,7 @@ beforeEach(() => {
     h.showMain,
     h.settings,
     h.pin,
+    h.resize,
     h.snap,
   ])
     fn.mockReset().mockResolvedValue(undefined);
@@ -78,6 +81,8 @@ it("keeps companion navigation, pin feedback, settings and tray hiding accessibl
   fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   expect(props.onToggleHistory).toHaveBeenCalledOnce();
   expect(props.onNewConversation).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Expand companion" }));
+  expect(h.resize).toHaveBeenCalledOnce();
   const pin = screen.getByRole("button", { name: "Keep on top" });
   expect(pin).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(pin);

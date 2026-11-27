@@ -24,7 +24,7 @@ const accents: readonly { value: Accent; label: string }[] = [
   { value: "graphite", label: "Graphite" },
 ];
 
-const TEXT_SIZES = [12, 14, 16, 18, 20] as const;
+const TEXT_SIZES = [12, 13, 14, 15, 16, 17, 18, 19, 20] as const;
 
 const save = (patch: Parameters<typeof updateSettings>[0]) =>
   void updateSettings(patch).catch((e: unknown) => notify("error", errorMessage(e)));

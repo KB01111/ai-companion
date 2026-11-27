@@ -210,7 +210,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
-        ["--thread-max-width" as string]: "var(--workspace-thread-width, 44rem)",
+        ["--thread-max-width" as string]: isEmpty ? "46rem" : "var(--workspace-thread-width, 44rem)",
         ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
         ["--composer-radius" as string]: "1rem",
         ["--composer-padding" as string]: "8px",
@@ -225,13 +225,11 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
         data-slot="aui_thread-viewport"
         className="relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
       >
-        {/* The rain calms behind the reading column once there is something to read; an empty
-            chat keeps the full current around its welcome. */}
         <div
-          data-rain-calm={isEmpty ? undefined : ""}
+          data-rain-calm=""
           className={cn(
-            "mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-4",
-            isEmpty && "justify-center",
+            "mx-auto flex w-full max-w-(--thread-max-width) flex-col px-4 pt-4",
+            isEmpty ? "mt-auto" : "flex-1",
           )}
         >
           <AuiIf condition={isNewChatView}>
@@ -258,7 +256,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
         <ThreadPrimitive.ViewportFooter
           className={cn(
             "aui-thread-viewport-footer relative mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible bg-transparent px-4 pt-4 pb-4 md:pb-6",
-            !isEmpty && "sticky bottom-0 mt-auto",
+            isEmpty ? "mb-auto" : "sticky bottom-0 mt-auto",
           )}
         >
           <ThreadScrollToBottom />
@@ -440,7 +438,7 @@ const ThreadSuggestionItem: FC = () => {
 
 /** How strongly the composer's rim glows: calm at rest, brighter when focused, full while the agent works. */
 function composerRimLevel(state: AgentVisualState, focused: boolean): number {
-  if (state === "idle" || state === "completed") return focused ? 0.7 : 0.25;
+  if (state === "idle" || state === "completed") return focused ? 0.36 : 0.12;
   return 1;
 }
 
@@ -507,7 +505,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
             }
           }}
           placeholder="Message Helios…"
-          className="aui-composer-input caret-primary placeholder:text-muted-foreground/60 max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
+          className="aui-composer-input caret-primary placeholder:text-muted-foreground max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={autoFocus}
           enterKeyHint="send"
