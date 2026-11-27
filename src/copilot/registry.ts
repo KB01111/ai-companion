@@ -1,3 +1,4 @@
+import { settingsSections } from "@/features/settings/settings-pages";
 import { z } from "zod";
 import type { FrontendToolOutcome, Presentation, Theme } from "@/bindings";
 import type { CopilotHandle, RunContext } from "./bridge";
@@ -86,19 +87,7 @@ export function createInterfaceRegistry(
       "app_open_settings",
       "Open Settings, optionally at a section.",
       z.strictObject({
-        section: z
-          .enum([
-            "general",
-            "agent",
-            "plugins",
-            "knowledge",
-            "providers",
-            "commands",
-            "graphics",
-            "data",
-            "about",
-          ])
-          .optional(),
+        section: z.enum(settingsSections).optional(),
       }),
       ({ section }) => {
         controls.openSettings(section);

@@ -14,15 +14,15 @@ interface FieldProps {
 /** A labelled settings row: label and hint on the left, a control on the right, content below. */
 export function Field({ id, label, hint, control, children }: FieldProps) {
   return (
-    <div className="space-y-2 py-3">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+    <div className="space-y-2 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-[min(12rem,100%)] flex-1">
           <Label htmlFor={id} className="text-sm font-medium">
             {label}
           </Label>
-          {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
+          {hint && <p className="mt-1 text-xs leading-5 text-muted-foreground">{hint}</p>}
         </div>
-        {control && <div className="shrink-0">{control}</div>}
+        {control && <div className="max-w-full [&>*]:max-w-full">{control}</div>}
       </div>
       {children}
     </div>

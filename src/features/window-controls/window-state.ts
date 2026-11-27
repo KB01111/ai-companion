@@ -9,7 +9,8 @@ import {
   settingsStore,
   updateSettings,
 } from "@/features/settings/settings-store";
-import type { Navigate, Presentation } from "@/bindings";
+export { isSettingsSection } from "@/features/settings/settings-pages";
+import type { Navigate, Presentation, SettingsSection } from "@/bindings";
 import { nativeEventWindow, windowRole } from "./window-role";
 
 /** Visibility belongs to this webview only; its renderer sleeps independently of the other window. */
@@ -18,24 +19,6 @@ export const visibilityStore = new Store<boolean>(false);
 export interface SettingsDialogState {
   open: boolean;
   section: SettingsSection;
-}
-const SETTINGS_SECTIONS = [
-  "general",
-  "agent",
-  "plugins",
-  "knowledge",
-  "providers",
-  "commands",
-  "tools",
-  "graphics",
-  "shortcuts",
-  "data",
-  "about",
-] as const;
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-
-export function isSettingsSection(value: unknown): value is SettingsSection {
-  return typeof value === "string" && (SETTINGS_SECTIONS as readonly string[]).includes(value);
 }
 export const settingsDialogStore = new Store<SettingsDialogState>({
   open: false,
@@ -107,7 +90,7 @@ async function persistPresentation(mode: Presentation): Promise<void> {
 }
 
 export function togglePresentation(): Promise<void> {
-  return setPresentation(settingsStore.get().presentation === "panel" ? "expanded" : "panel");
+  return setPresentation(settingsStore.get().presentation === "expanded" ? "panel" : "expanded");
 }
 
 export function toggleAlwaysOnTop(): Promise<unknown> {

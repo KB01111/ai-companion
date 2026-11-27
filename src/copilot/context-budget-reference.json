@@ -45,7 +45,9 @@
               "knowledge",
               "providers",
               "commands",
+              "tools",
               "graphics",
+              "shortcuts",
               "data",
               "about"
             ]

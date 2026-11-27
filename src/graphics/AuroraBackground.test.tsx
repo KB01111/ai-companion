@@ -93,6 +93,15 @@ describe("AuroraBackground", () => {
       target: { value: "0" },
     });
     await waitFor(() => expect(graphicsStatusStore.get().targetFps).toBe(60));
+    fireEvent.change(screen.getByRole("combobox", { name: "Max frame rate" }), {
+      target: { value: "custom" },
+    });
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Custom limit/ }), {
+      target: { value: "165" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(graphicsStatusStore.get().targetFps).toBe(165));
+    expect(screen.getByRole("spinbutton", { name: /Custom limit/ })).toHaveValue(165);
   });
 
   it("drops to a low frame rate after inactivity and recovers on input", async () => {
@@ -117,6 +126,8 @@ describe("AuroraBackground", () => {
     expect(container.querySelector("canvas")).toBeNull();
     expect(container.innerHTML).toContain("animate-[drift_");
     expect(graphicsStatusStore.get().failure).toBeTruthy();
+    act(() => settingsStore.update((s) => ({ ...s, auroraIntensity: 0.25 })));
+    expect(container.querySelector(".css-backdrop")).toHaveStyle({ opacity: "0.25" });
   });
 
   it("stops animating the fallback while the window is hidden", async () => {

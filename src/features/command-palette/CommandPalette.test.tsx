@@ -101,7 +101,7 @@ it("finds a settings page by what is on it and opens it", async () => {
   act(openPalette);
   await userEvent.type(screen.getByRole("combobox"), "backup");
   const options = screen.getAllByRole("option");
-  expect(options).toHaveLength(1);
+  expect(options.map((option) => option.textContent)).toEqual(["Settings · Data"]);
   await userEvent.click(options[0]!);
   expect(settingsDialogStore.get()).toEqual({ open: true, section: "data" });
 });

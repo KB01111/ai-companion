@@ -129,11 +129,19 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   // Curtains: bright ridges that fade toward the bottom, where the composer sits.
   let ridge = 0.5 + 0.5 * sin(w.x * 2.2 + fbm(w * 1.8 + vec2f(phase * 0.15, 0.0), oct) * 4.0 + phase * 0.2);
   let sway = (fbm(vec2f(w.x * 1.5, phase * 0.05), oct) - 0.5) * 0.5;
-  let height = smoothstep(0.95, -0.1, in.uv.y + sway);
+  let height = 1.0 - smoothstep(-0.1, 0.95, in.uv.y + sway);
   // A slower, wider curtain behind the first one gives the sky depth (parallax).
   let ridge2 = 0.5 + 0.5 * sin(w.x * 1.1 - phase * 0.11 + fbm(w * 0.9 + vec2f(3.3, phase * 0.07), oct) * 3.0);
   let height2 = 1.0 - smoothstep(0.05, 1.05, in.uv.y + sway * 0.6);
-  let curtain = pow(ridge, 2.2) * height + pow(ridge2, 2.6) * height2 * 0.4;
+  // A folded ribbon drifts across the upper margins. Reuse the flow field for its
+  // broad skirt and narrow crest so both travel together at every quality level.
+  let foldY = 0.18 + 0.14 * sin(w.x * 2.8 + phase * 0.17) + sway * 0.32;
+  let distance = in.uv.y - foldY;
+  let skirt = 1.0 - smoothstep(0.0, 0.23, abs(distance + 0.048));
+  let crest = 1.0 - smoothstep(0.0, 0.048, abs(distance));
+  let margin = smoothstep(0.08, 0.48, abs(in.uv.x - 0.5));
+  let ribbon = (skirt * 0.42 + crest * 0.32) * mix(0.2, 1.0, margin);
+  let curtain = pow(ridge, 2.2) * height * 0.6 + pow(ridge2, 2.6) * height2 * 0.28 + ribbon;
 
   // Colour: palette 1 into 2 across x, palette 3 at the high-noise crests; then lean toward the state tint.
   let m1 = smoothstep(-0.6, 0.6, w.x + (q.x - 0.5));
@@ -152,8 +160,8 @@ fn fs(in: VsOut) -> @location(0) vec4f {
   let washD = length((in.uv - vec2f(0.5, -0.12)) * vec2f(aspect * 0.55, 1.15));
   let rayDir = in.uv - vec2f(0.32, -0.25);
   let rayAngle = atan2(rayDir.x * aspect, rayDir.y);
-  let rays = pow(vnoise(vec2f(rayAngle * 7.0, time * 0.03)), 2.0) * smoothstep(1.3, 0.1, length(rayDir));
-  let washLum = (1.0 - curtainK) * (0.3 * smoothstep(1.15, 0.0, washD) + 0.16 * rays) * breath;
+  let rays = pow(vnoise(vec2f(rayAngle * 7.0, time * 0.03)), 2.0) * (1.0 - smoothstep(0.1, 1.3, length(rayDir)));
+  let washLum = (1.0 - curtainK) * (0.3 * (1.0 - smoothstep(0.0, 1.15, washD)) + 0.16 * rays + ribbon * 0.8) * breath;
   let washCol = mix(mix(C1, C3, smoothstep(0.1, 0.9, in.uv.x)), C2, rays * 0.35);
 
   // Tool effects. Only the active one runs, and none runs while the amount is zero.

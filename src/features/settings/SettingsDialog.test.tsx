@@ -6,6 +6,7 @@ vi.mock("@assistant-ui/react", () => ({ useAuiState: () => "conversation" }));
 vi.mock("@/lib/tauri", () => ({ api: { backupData: backup }, errorMessage: String }));
 vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => null }));
 import { settingsDialogStore } from "@/features/window-controls/window-state";
+import { settingsPages, settingsSections } from "./settings-pages";
 import { SettingsDialog } from "./SettingsDialog";
 beforeEach(() => {
   settingsDialogStore.set({ open: true, section: "general" });
@@ -37,4 +38,17 @@ it("returns keyboard focus to the composer after Back or Escape", async () => {
   act(() => settingsDialogStore.set({ open: true, section: "general" }));
   fireEvent.keyDown(window, { key: "Escape" });
   await waitFor(() => expect(input).toHaveFocus());
+});
+
+it("offers every settings destination in both navigation layouts", async () => {
+  render(<SettingsDialog />);
+  const select = screen.getByRole("combobox", { name: "Settings section" });
+  for (const id of settingsSections) {
+    const name = settingsPages[id].label;
+    expect(screen.getByRole("tab", { name })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name })).toHaveValue(id);
+  }
+  await userEvent.selectOptions(select, "data");
+  expect(screen.getByRole("heading", { level: 2, name: "Data" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back up data" })).toBeInTheDocument();
 });

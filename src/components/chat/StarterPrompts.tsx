@@ -20,12 +20,15 @@ const STARTERS: readonly { label: string; prompt: string; icon: ReactNode }[] = 
 export function StarterPrompts() {
   const aui = useAui();
   return (
-    <ul aria-label="Ways to start" className="flex flex-wrap justify-center gap-2">
+    <ul
+      aria-label="Ways to start"
+      className="grid w-full grid-cols-2 gap-2 @min-[45rem]:grid-cols-4"
+    >
       {STARTERS.map((starter) => (
         <li key={starter.label}>
           <button
             type="button"
-            className="starter-prompt focus-ring flex items-center gap-1.5 rounded-full border bg-card/70 px-3 py-1.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 outline-none hover:border-foreground/20 hover:bg-card hover:text-foreground active:scale-[0.97] motion-reduce:transition-none [&_svg]:size-3.5"
+            className="starter-prompt focus-ring flex h-full min-h-11 w-full items-center gap-2 rounded-xl border border-border bg-card/85 px-3 py-2 text-left text-ui leading-snug text-foreground outline-none hover:border-ring/50 hover:bg-accent [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-link"
             onClick={() => {
               aui.composer().setText(starter.prompt);
               requestAnimationFrame(() => {

@@ -3,7 +3,6 @@ import { useEffect, useMemo, type ReactNode } from "react";
 import { ArrowUpRightIcon } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
 import { DownloadSimpleIcon } from "@phosphor-icons/react/dist/csr/DownloadSimple";
-import { GearSixIcon } from "@phosphor-icons/react/dist/csr/GearSix";
 import { GhostIcon } from "@phosphor-icons/react/dist/csr/Ghost";
 import { KeyboardIcon } from "@phosphor-icons/react/dist/csr/Keyboard";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
@@ -27,12 +26,9 @@ import {
 import { conversationStore, putConversation } from "@/features/conversations/conversation-store";
 import { notify } from "@/features/notices/notice-store";
 import { updateSettings, useSettings } from "@/features/settings/settings-store";
+import { settingsPages, settingsSections } from "@/features/settings/settings-pages";
 import { PALETTE_SHORTCUT } from "@/features/shortcuts/shortcuts";
-import {
-  closeSettings,
-  openSettings,
-  type SettingsSection,
-} from "@/features/window-controls/window-state";
+import { closeSettings, openSettings } from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
 import { useStore } from "@/lib/store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -46,20 +42,6 @@ export interface PaletteActions {
   toggleSidebar: () => void;
   showShortcuts: () => void;
 }
-
-const SETTINGS_PAGES: readonly { section: SettingsSection; label: string; keywords: string }[] = [
-  { section: "general", label: "General", keywords: "activation shortcut startup notifications" },
-  { section: "agent", label: "Agent", keywords: "prime steps retries subagents limits" },
-  { section: "plugins", label: "Plugins", keywords: "marketplace skills connectors integrations" },
-  { section: "knowledge", label: "Knowledge", keywords: "notes documents files search" },
-  { section: "providers", label: "Providers", keywords: "api key models accounts endpoint" },
-  { section: "commands", label: "Commands", keywords: "sandbox automation schedules approvals" },
-  { section: "tools", label: "Tools", keywords: "permissions capabilities what can it do" },
-  { section: "graphics", label: "Appearance", keywords: "theme accent background text size" },
-  { section: "shortcuts", label: "Shortcuts", keywords: "keyboard keys hotkeys" },
-  { section: "data", label: "Data", keywords: "export backup restore reset diagnostics" },
-  { section: "about", label: "About", keywords: "version updates sign in" },
-];
 
 const THEMES: readonly { value: Theme; label: string; icon: ReactNode }[] = [
   { value: "dark", label: "Dark", icon: <MoonIcon /> },
@@ -193,20 +175,23 @@ export function CommandPalette({ actions }: { actions: PaletteActions }) {
           </CommandGroup>
         )}
         <CommandGroup heading="Settings">
-          {SETTINGS_PAGES.map((page) => (
-            <CommandItem
-              key={page.section}
-              value={`Settings ${page.label}`}
-              keywords={page.keywords.split(" ")}
-              onSelect={run(() => openSettings(page.section))}
-            >
-              <GearSixIcon />
-              <span>
-                <span className="text-muted-foreground">Settings · </span>
-                {page.label}
-              </span>
-            </CommandItem>
-          ))}
+          {settingsSections.map((id) => {
+            const page = settingsPages[id];
+            return (
+              <CommandItem
+                key={id}
+                value={`Settings ${page.label}`}
+                keywords={page.keywords.split(" ")}
+                onSelect={run(() => openSettings(id))}
+              >
+                <page.icon />
+                <span>
+                  <span className="text-muted-foreground">Settings · </span>
+                  {page.label}
+                </span>
+              </CommandItem>
+            );
+          })}
         </CommandGroup>
         <CommandGroup heading="Theme">
           {THEMES.filter((item) => item.value !== theme).map((item) => (

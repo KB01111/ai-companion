@@ -16,11 +16,13 @@ export function Welcome() {
   const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
   return (
-    <div className="stagger mx-auto flex w-full max-w-xl flex-col items-center gap-5 px-3 py-10 text-center">
-      <LogoTile intro interactive className="size-12 rounded-2xl" />
-      <h2 className="text-[1.75rem] leading-tight font-light tracking-tight">
-        {greeting(new Date().getHours())}{" "}
-        <span className="text-muted-foreground">How can I help?</span>
+    <div className="stagger flex w-full flex-col items-start gap-4">
+      <div className="flex items-center gap-2.5 text-sm font-medium text-muted-foreground">
+        <LogoTile intro interactive className="size-8" />
+        {greeting(new Date().getHours())}
+      </div>
+      <h2 className="text-[clamp(1.75rem,5cqw,2.75rem)] leading-[1.12] font-medium tracking-[-0.045em]">
+        How can I help?
       </h2>
       {load.error ? (
         <>
@@ -43,7 +45,7 @@ export function Welcome() {
         <StarterPrompts />
       ) : (
         <>
-          <p className="max-w-xs text-sm leading-6 text-muted-foreground">
+          <p className="max-w-md text-sm leading-6 text-muted-foreground">
             Connect an AI provider to begin. Choose your own model and keep your conversations on
             this device.
           </p>
