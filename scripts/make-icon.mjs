@@ -60,7 +60,10 @@ if (process.argv.includes("--finish")) {
   write("src-tauri/icons/tray.png", renderPng({ size: 32, variant: "small", plated: false }));
   write(
     "src-tauri/icons/tray-light.png",
-    encodePng(32, scaleRgb(renderIcon({ size: 32, variant: "small", plated: false }), LIGHT_TASKBAR_RGB)),
+    encodePng(
+      32,
+      scaleRgb(renderIcon({ size: 32, variant: "small", plated: false }), LIGHT_TASKBAR_RGB),
+    ),
   );
   // MSIX identity assets: unplated, so Windows can place them on any tile colour.
   for (const [name, size, variant] of [

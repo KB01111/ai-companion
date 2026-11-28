@@ -160,7 +160,9 @@ pub async fn authorize(
             if !matches!(tokio::time::timeout(Duration::from_secs(3), read).await, Ok(Ok(()))) {
                 continue;
             }
-            let text = String::from_utf8(bytes).map_err(|_| failure())?;
+            let Ok(text) = String::from_utf8(bytes) else {
+                continue;
+            };
             let target =
                 text.lines().next().and_then(|l| l.strip_prefix("GET ")).and_then(|l| l.strip_suffix(" HTTP/1.1"));
             let expected_host = format!("127.0.0.1:{port}");

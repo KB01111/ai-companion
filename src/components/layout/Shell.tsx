@@ -22,6 +22,8 @@ import { useAgentVisual } from "@/graphics/agent-state";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
+import { CapabilityJobs } from "@/runtime/CapabilityJobs";
+import { ScheduledWork } from "@/runtime/ScheduledWork";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -147,6 +149,10 @@ export function Shell() {
           onNewConversation={newConversation}
           navigationOpen={companion ? historyOpen : !sidebarCollapsed || historyOpen}
         />
+        <div className="shrink-0 max-h-[32vh] overflow-y-auto">
+          <CapabilityJobs />
+          <ScheduledWork />
+        </div>
         <div className="flex min-h-0 flex-1">
           {!companion && (
             <div

@@ -282,7 +282,7 @@ impl VectorStore {
             })
             .await?;
         let session = self.session().await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         drop(guard);
         self.knowledge_state().await
     }
@@ -324,7 +324,7 @@ impl VectorStore {
                 Ok(())
             })
             .await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         drop(guard);
         self.knowledge_state().await
     }
@@ -356,7 +356,7 @@ impl VectorStore {
         let nearest = {
             let _guard = self.writes.lock().await;
             let session = self.session().await?;
-            self.project(session).await?;
+            self.project(&session).await?;
             let mut nearest = Vec::new();
             for batch in members.chunks(1024) {
                 nearest.extend(session.local.search_scoped(&vector, limit, batch).await?);

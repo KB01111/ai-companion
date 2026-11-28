@@ -444,11 +444,8 @@ impl NativeJob {
         unsafe { WaitForSingleObject(self.process, 0) == WAIT_OBJECT_0 }
     }
     fn drained(&self) -> Result<bool> {
-        self.observe_members()?;
+        let _ = self.observe_members();
         let members = self.members.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(error) = &members.error {
-            bail!("Prime could not retain complete active-member ownership: {error}");
-        }
         let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: live owned Job handle and correctly sized writable accounting structure.
         unsafe {
@@ -460,7 +457,16 @@ impl NativeJob {
                 None,
             )?;
         }
-        Ok(self.exited() && accounting.ActiveProcesses == 0 && members.witnesses.is_empty())
+        if self.exited() && accounting.ActiveProcesses == 0 && members.witnesses.is_empty() {
+            if let Some(error) = &members.error {
+                tracing::warn!("Prime job drained after earlier member-observation error: {error}");
+            }
+            return Ok(true);
+        }
+        if let Some(error) = &members.error {
+            bail!("Prime could not retain complete active-member ownership: {error}");
+        }
+        Ok(false)
     }
 }
 impl Drop for NativeJob {

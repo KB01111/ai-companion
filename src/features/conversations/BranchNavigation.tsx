@@ -4,6 +4,7 @@ import { GitForkIcon } from "@phosphor-icons/react/dist/csr/GitFork";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { useStore } from "@/lib/store";
+import { conversationRuns } from "@/runtime/conversation-run";
 import { useDisplayedConversationRun } from "@/runtime/conversation-run-context";
 import { earlierHistory, historyPages, loadPagedHistory } from "@/runtime/paged-history";
 import { toRepository } from "@/runtime/thread-adapters";
@@ -18,17 +19,25 @@ export function BranchNavigation() {
   const pages = useStore(historyPages);
   const page = id ? pages[id] : undefined;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<{ convId: string | undefined; message: string }>({
+    convId: undefined,
+    message: "",
+  });
   const controls = useRef<HTMLDivElement>(null);
+  const error = errorState.convId === id ? errorState.message : "";
   const disabled = busy || running || !!observed?.isBusy;
   const current = () => aui.threadListItem().getState().remoteId === id;
+  const isThreadBusy = (convId: string) => {
+    const snap = conversationRuns.get()[convId];
+    return aui.thread().getState().isRunning || Boolean(snap && !snap.terminal);
+  };
   async function act(action: () => Promise<void>) {
     setBusy(true);
-    setError("");
+    setErrorState({ convId: id, message: "" });
     try {
       await action();
     } catch (e) {
-      if (current()) setError(errorMessage(e));
+      if (current()) setErrorState({ convId: id, message: errorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -53,7 +62,7 @@ export function BranchNavigation() {
               const top = viewport?.scrollTop ?? 0;
               const height = viewport?.scrollHeight ?? 0;
               const older = await earlierHistory(id);
-              if (current() && !aui.thread().getState().isRunning) {
+              if (current() && !isThreadBusy(id)) {
                 aui.thread().import(toRepository(older));
                 requestAnimationFrame(() => {
                   if (!current()) return;
@@ -83,8 +92,7 @@ export function BranchNavigation() {
               void act(async () => {
                 await api.selectBranch(id, head);
                 const selected = await loadPagedHistory(id, true);
-                if (current() && !aui.thread().getState().isRunning)
-                  aui.thread().import(toRepository(selected));
+                if (current() && !isThreadBusy(id)) aui.thread().import(toRepository(selected));
               });
             }}
           >

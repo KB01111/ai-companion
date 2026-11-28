@@ -101,9 +101,16 @@ export function AgentSettings() {
   const [draft, setDraft] = useState<Partial<Limits & { computerUseSteps: number }>>({});
   const computerUseSteps = draft.computerUseSteps ?? settings.computerUseSteps;
   const change = (patch: SettingsPatch) => {
+    const patchKeys = Object.keys(patch) as Array<keyof (Limits & { computerUseSteps: number })>;
     void updateSettings(patch)
       .catch((error: unknown) => notify("error", errorMessage(error)))
-      .finally(() => setDraft({}));
+      .finally(() =>
+        setDraft((prev) => {
+          const next = { ...prev };
+          for (const key of patchKeys) delete next[key];
+          return next;
+        }),
+      );
   };
   // While a slider is being dragged the meter and labels follow the thumb; the value is saved on
   // release, so a drag is one write instead of dozens.
@@ -114,6 +121,18 @@ export function AgentSettings() {
   };
   const pace = paceFor(limits);
   const about = PACES.find((item) => item.value === pace)?.about;
+  const engineTitle =
+    settings.agentEngine === "harness"
+      ? "Helios harness"
+      : settings.agentEngine === "pi"
+        ? "Pi"
+        : "Prime";
+  const engineSubtitle =
+    settings.agentEngine === "harness"
+      ? "The default durable agent loop for chat, using Helios tools, approvals and sandbox."
+      : settings.agentEngine === "pi"
+        ? "Your own Pi agent for text chats; voice and schedules continue to use Prime."
+        : "The Rust runtime behind chat, the companion, voice and your schedules.";
 
   return (
     <div className="stagger space-y-6 pb-4">
@@ -122,12 +141,10 @@ export function AgentSettings() {
           <LogoTile interactive className="size-12 rounded-xl shadow-soft" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h3 className="text-base font-semibold tracking-tight">Prime</h3>
+              <h3 className="text-base font-semibold tracking-tight">{engineTitle}</h3>
               <PrimeStatus />
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              The Rust runtime behind chat, the companion, voice and your schedules.
-            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">{engineSubtitle}</p>
           </div>
         </div>
         <div className="mt-4">
@@ -138,8 +155,8 @@ export function AgentSettings() {
           <StepMeter steps={limits.primeMaxSteps} />
         </div>
         <p className="mt-3 text-caption leading-5 text-muted-foreground">
-          Your history, keys, folder access and approvals stay in Helios. Code Prime writes runs in
-          a locked-down container with no network.
+          Your history, keys, folder access and approvals stay in Helios. Commands run in a
+          locked-down container with no network.
         </p>
       </section>
 
@@ -147,7 +164,7 @@ export function AgentSettings() {
 
       <SettingsGroup
         title="Pace"
-        description="How far Prime may go on one request. Changes apply from the next run. Pi follows its own limits."
+        description="How far the Helios harness or Prime may go on one request. Changes apply from the next run. Pi follows its own limits."
         aside={
           pace !== "balanced" && (
             <Button

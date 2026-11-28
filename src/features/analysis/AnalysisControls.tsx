@@ -31,8 +31,9 @@ function useOwnerAlive(owner: string | undefined) {
 }
 
 export function AnalysisControls() {
+  const threadKey = useAuiState((s) => s.threadListItem.id);
   const selected = useAuiState((s) => s.threadListItem.remoteId);
-  return <AnalysisWorkspace key={selected ?? "new"} selected={selected} />;
+  return <AnalysisWorkspace key={threadKey} selected={selected} />;
 }
 function AnalysisWorkspace({ selected }: { selected: string | undefined }) {
   const aui = useAui();

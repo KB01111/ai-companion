@@ -20,7 +20,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tokio::sync::Mutex as AsyncMutex;
 use tokio_util::sync::CancellationToken;
 use types::*;
 
@@ -34,7 +34,7 @@ pub struct VectorStore {
     root: PathBuf,
     secrets: Arc<dyn SecretStore>,
     embeddings: Arc<dyn EmbeddingProvider>,
-    session: OnceCell<Session>,
+    session: AsyncMutex<Option<Arc<Session>>>,
     /// Serialize canonical mutations and projection replay; never held during cloud I/O.
     writes: AsyncMutex<()>,
     cancel: CancellationToken,
@@ -48,7 +48,7 @@ impl VectorStore {
             db,
             root,
             secrets,
-            session: OnceCell::new(),
+            session: AsyncMutex::new(None),
             writes: AsyncMutex::new(()),
             cancel: CancellationToken::new(),
             worker: Mutex::new(None),
@@ -61,36 +61,69 @@ impl VectorStore {
         })
     }
 
-    /// Caller holds writes. Rebuild on every process open, including after SQLite restore.
-    async fn session(&self) -> AppResult<&Session> {
-        self.session
-            .get_or_try_init(|| async {
-                let config = self.config().await?;
-                config.validate()?;
-                let store_id = self
-                    .db
-                    .call(|c| {
-                        let tx = c.transaction()?;
-                        let id = match outbox::state(&tx, "store_id")? {
-                            Some(id) => canonical_id(&id)?,
-                            None => {
-                                let id = uuid::Uuid::new_v4().to_string();
-                                outbox::set_state(&tx, "store_id", &id)?;
-                                id
-                            }
-                        };
-                        tx.execute("UPDATE vector_records SET dirty=1", [])?;
-                        tx.commit()?;
-                        Ok(id)
-                    })
-                    .await?;
-                let local = local::LocalStore::open(&self.root.join(store_id), &config).await?;
-                local.clear_projection().await?;
-                let session = Session { config, local };
-                self.project(&session).await?;
-                Ok(session)
+    async fn ensure_unmanaged_vector(&self, id: &str) -> AppResult<()> {
+        let target = id.to_string();
+        let (is_memory, is_knowledge) = self
+            .db
+            .call(move |conn| {
+                let mem = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM memory_vector_bindings WHERE vector_id=?1)",
+                    [&target],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                let kb = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM knowledge_chunks WHERE vector_id=?1)",
+                    [&target],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                Ok((mem, kb))
             })
-            .await
+            .await?;
+        if is_memory {
+            return Err(AppError::Security("Use reviewed memory controls to change an approved memory vector.".into()));
+        }
+        if is_knowledge {
+            return Err(AppError::Security(
+                "Use knowledge base controls to change or delete an indexed knowledge passage.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Caller holds writes. Rebuild on every process open, including after SQLite restore,
+    /// and refresh if the persisted vector configuration changed.
+    async fn session(&self) -> AppResult<Arc<Session>> {
+        let config = self.config().await?;
+        config.validate()?;
+        let mut slot = self.session.lock().await;
+        if let Some(existing) = slot.as_ref() {
+            if existing.config == config {
+                return Ok(existing.clone());
+            }
+        }
+        let store_id = self
+            .db
+            .call(|c| {
+                let tx = c.transaction()?;
+                let id = match outbox::state(&tx, "store_id")? {
+                    Some(id) => canonical_id(&id)?,
+                    None => {
+                        let id = uuid::Uuid::new_v4().to_string();
+                        outbox::set_state(&tx, "store_id", &id)?;
+                        id
+                    }
+                };
+                tx.execute("UPDATE vector_records SET dirty=1", [])?;
+                tx.commit()?;
+                Ok(id)
+            })
+            .await?;
+        let local = local::LocalStore::open(&self.root.join(store_id), &config).await?;
+        local.clear_projection().await?;
+        let session = Arc::new(Session { config, local });
+        self.project(&session).await?;
+        *slot = Some(session.clone());
+        Ok(session)
     }
 
     async fn project(&self, session: &Session) -> AppResult<()> {
@@ -144,20 +177,7 @@ impl VectorStore {
         record.validate(&config)?;
         let _guard = self.writes.lock().await;
         let existing = self.db.call(|c| outbox::config(c)).await?;
-        let target = id.clone();
-        if self
-            .db
-            .call(move |conn| {
-                Ok(conn.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memory_vector_bindings WHERE vector_id=?1)",
-                    [target],
-                    |row| row.get::<_, bool>(0),
-                )?)
-            })
-            .await?
-        {
-            return Err(AppError::Security("Use reviewed memory controls to change an approved memory vector.".into()));
-        }
+        self.ensure_unmanaged_vector(&id).await?;
         if let Some(existing) = existing {
             if config_omitted {
                 // Cloud may have been attached while this request awaited an embedding.
@@ -197,13 +217,14 @@ impl VectorStore {
             })
             .await?;
         let session = self.session().await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         Ok(WriteResult { id, updated_at_ms: updated, applied })
     }
 
     pub async fn delete(&self, request: DeleteRequest) -> AppResult<WriteResult> {
         let id = canonical_id(&request.id)?;
         let _guard = self.writes.lock().await;
+        self.ensure_unmanaged_vector(&id).await?;
         let session = self.session().await?;
         let copy = id.clone();
         let dimension = session.config.dimension;
@@ -228,7 +249,7 @@ impl VectorStore {
                     source: String::new(),
                     updated_at_ms: updated,
                     deleted: true,
-                    memory: previous.as_ref().and_then(|record| record.memory.clone()),
+                    memory: None,
                 };
                 let applied = outbox::put(&tx, &record, true, now_ms())?;
                 let updated = outbox::get(&tx, &record.id)?.map(|r| r.updated_at_ms).unwrap_or(updated);
@@ -236,7 +257,7 @@ impl VectorStore {
                 Ok((applied, updated))
             })
             .await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         Ok(WriteResult { id, updated_at_ms: updated, applied })
     }
 
@@ -256,7 +277,7 @@ impl VectorStore {
         };
         let _guard = self.writes.lock().await;
         let session = self.session().await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         session.local.search(&vector, request.limit).await
     }
 
@@ -308,7 +329,7 @@ impl VectorStore {
         {
             let _guard = self.writes.lock().await;
             if let Ok(session) = self.session().await {
-                let _ = self.project(session).await;
+                let _ = self.project(&session).await;
             }
         }
         let Some(remote) = &config.remote else {

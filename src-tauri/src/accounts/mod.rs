@@ -313,10 +313,12 @@ struct Running {
     _ends_with_app: Option<crate::platform::job::EndsWithApp>,
 }
 
-/// The one managed server process. The lock also keeps installs, starts and sign-ins from overlapping.
+/// The one managed server process. `running` protects server lifecycle; `signing_in` serializes
+/// interactive browser sign-in without blocking status/stop/reset for up to ten minutes.
 #[derive(Default)]
 pub struct AccountProxy {
     running: tokio::sync::Mutex<Option<Running>>,
+    signing_in: tokio::sync::Mutex<()>,
 }
 
 impl AccountProxy {
@@ -422,10 +424,16 @@ impl AccountProxy {
     /// Open CLIProxyAPI's own sign-in for one service in a console window. It opens the user's
     /// browser; the app sees neither the password nor the resulting sign-in.
     pub async fn sign_in(&self, profile: &Path, client_key: &str, service: AccountService) -> AppResult<()> {
-        let mut running = self.running.lock().await;
-        let port = saved_port(profile).ok_or_else(not_set_up)?;
-        let executable = verified(profile).await?;
-        write_config(profile, port, client_key)?;
+        let _sign_in = self.signing_in.try_lock().map_err(|_| {
+            AppError::InvalidInput("A sign-in window is already open. Finish or close it first.".into())
+        })?;
+        let (port, executable) = {
+            let _running = self.running.lock().await;
+            let port = saved_port(profile).ok_or_else(not_set_up)?;
+            let executable = verified(profile).await?;
+            write_config(profile, port, client_key)?;
+            (port, executable)
+        };
         let mut command = tokio::process::Command::new(executable);
         command
             .arg("-config")
@@ -434,14 +442,17 @@ impl AccountProxy {
             .current_dir(root(profile))
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true);
+            .stderr(Stdio::inherit());
+        let mut command = CommandWrap::from(command);
+        command.wrap(KillOnDrop);
         #[cfg(windows)]
         {
             use ::windows::Win32::System::Threading::CREATE_NEW_CONSOLE;
-            command.creation_flags(CREATE_NEW_CONSOLE.0);
+            use process_wrap::tokio::CreationFlags;
+            command.wrap(CreationFlags(CREATE_NEW_CONSOLE));
         }
         let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not open the sign-in window: {e}")))?;
+        let _ends_with_app = crate::platform::job::end_with_app(&*child, "account sign-in");
         let finished = tokio::time::timeout(SIGN_IN_LIMIT, child.wait()).await;
         let outcome = match finished {
             Ok(Ok(status)) if status.success() => Ok(()),
@@ -449,14 +460,18 @@ impl AccountProxy {
                 "The sign-in window closed before the sign-in finished. Try again when you are ready.".into(),
             )),
             Err(_) => {
-                let _ = child.kill().await;
+                let _ = Box::into_pin(child.kill()).await;
+                let _ = child.wait().await;
                 Err(AppError::InvalidInput("The sign-in was not finished within ten minutes.".into()))
             }
         };
         // A restart makes the server read the new sign-in whether or not it watches the folder.
-        if outcome.is_ok() && running.is_some() {
-            stop_locked(&mut running).await;
-            start_locked(profile, port, client_key, &mut running).await?;
+        if outcome.is_ok() {
+            let mut running = self.running.lock().await;
+            if running.is_some() {
+                stop_locked(&mut running).await;
+                start_locked(profile, port, client_key, &mut running).await?;
+            }
         }
         outcome
     }

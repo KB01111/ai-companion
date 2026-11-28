@@ -1295,8 +1295,9 @@ impl AgentRuntime {
         };
         if result.is_err() {
             self.inner.stopping.store(false, Ordering::SeqCst);
-        } else {
-            self.close_temporary_chats(None).await?;
+        } else if let Err(error) = self.close_temporary_chats(None).await {
+            self.resume_after_failed_exit();
+            return Err(error);
         }
         result
     }
@@ -1668,6 +1669,9 @@ impl AgentRuntime {
             }
             _ => workspace,
         };
+        // Resolve fallible metadata before inserting into `inner.runs` so no early `?` can leak an ActiveRun.
+        let profile = store.profile_path()?;
+        let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         // Admission is held through registration and persistence; a second caller cannot supersede it.
         if inner.runs.lock().unwrap().contains_key(&req.run_id) {
             return Err(AppError::InvalidInput("run id is already in use".into()));
@@ -1702,7 +1706,6 @@ impl AgentRuntime {
                 (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
             let (user_input, provider_name, model_label) =
                 (req.user_message.clone(), provider_label.clone(), model_name.clone());
-            let profile = store.profile_path()?;
             let used_memories = assembly.memory_ids.clone();
             let memory_provenance = assembly.used_memories.clone();
             let citations = assembly.citations.clone();
@@ -1857,7 +1860,6 @@ impl AgentRuntime {
                 ..Default::default()
             }),
         });
-        let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         let task = RunTask {
             #[cfg(all(windows, feature = "prime-runtime"))]
             prime_provider_route,

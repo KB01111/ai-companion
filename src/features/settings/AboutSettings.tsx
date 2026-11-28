@@ -185,7 +185,17 @@ export function AboutSettings() {
             </Button>
           )}
           {confirming && (
-            <div role="alertdialog" aria-label="Install update" className="space-y-2">
+            <div
+              role="alertdialog"
+              aria-label="Install update"
+              className="space-y-2"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setConfirming(false);
+                }
+              }}
+            >
               <p className="text-sm">
                 Stop or finish active work and save or discard unsaved answers first. Installation
                 stops remaining work and restarts the app. A failed download can be retried.

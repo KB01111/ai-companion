@@ -26,6 +26,7 @@ fn failed() -> AppError {
 pub(crate) struct Connection {
     service: RunningService<RoleClient, ()>,
     child: Option<Box<dyn ChildWrapper>>,
+    _ends_with_app: Option<crate::platform::job::EndsWithApp>,
 }
 impl std::ops::Deref for Connection {
     type Target = RunningService<RoleClient, ()>;
@@ -40,6 +41,7 @@ impl Connection {
             let _ = Box::into_pin(child.kill()).await;
             let _ = child.wait().await;
         }
+        self._ends_with_app = None;
     }
 }
 /// Starts a local MCP server with exactly the given environment (nothing inherited), no console
@@ -63,6 +65,7 @@ pub(crate) async fn spawn_stdio(
         command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
     }
     let mut process = command.spawn().map_err(|_| failed())?;
+    let ends_with_app = crate::platform::job::end_with_app(&*process, "MCP server");
     let (Some(stdout), Some(stdin)) = (process.inner_mut().stdout().take(), process.inner_mut().stdin().take()) else {
         let _ = Box::into_pin(process.kill()).await;
         return Err(failed());
@@ -75,7 +78,7 @@ pub(crate) async fn spawn_stdio(
     let writer = FramedWrite::new(stdin, JsonRpcMessageCodec::<ClientJsonRpcMessage>::new_with_max_length(wire_limit));
     let served = tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve((writer,reader)))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))};
     match served {
-        Ok(service) => Ok(Connection { service, child: Some(process) }),
+        Ok(service) => Ok(Connection { service, child: Some(process), _ends_with_app: ends_with_app }),
         Err(e) => {
             let _ = Box::into_pin(process.kill()).await;
             let _ = process.wait().await;
@@ -128,7 +131,7 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve(transport))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))}
         }
     };
-    result.map(|service| Connection { service, child: None })
+    result.map(|service| Connection { service, child: None, _ends_with_app: None })
 }
 /// Whether the endpoint's host is an IP literal in a non-public range (names are checked by [`PublicOnly`]).
 pub(super) fn targets_private_literal(endpoint: &str) -> bool {

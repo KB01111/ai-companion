@@ -57,10 +57,13 @@ fn is_runtime_root(root: &Path) -> bool {
 fn candidate_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(root) = RESOURCE_ROOT.get() {
-        roots.push(root.clone());
+        roots.push(dunce::canonicalize(root).unwrap_or_else(|_| root.clone()));
     }
     #[cfg(debug_assertions)]
-    roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("services").join("harness"));
+    {
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("services").join("harness");
+        roots.push(dunce::canonicalize(&dev).unwrap_or(dev));
+    }
     roots
 }
 
@@ -74,10 +77,10 @@ pub(crate) fn parse_node_version(text: &str) -> Option<(u32, u32, u32)> {
 }
 
 fn probe_node(node: &Path) -> Option<String> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<String>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(known) = cache.lock().unwrap().get(node) {
-        return known.clone();
+        return Some(known.clone());
     }
     let mut command = std::process::Command::new(node);
     command.arg("--version").stdin(std::process::Stdio::null());
@@ -92,7 +95,10 @@ fn probe_node(node: &Path) -> Option<String> {
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
         .filter(|v| parse_node_version(v).is_some());
-    cache.lock().unwrap().insert(node.to_path_buf(), version.clone());
+    // Cache only positive probes so a transient spawn failure or installing Node while open recovers without restart.
+    if let Some(ref found) = version {
+        cache.lock().unwrap().insert(node.to_path_buf(), found.clone());
+    }
     version
 }
 

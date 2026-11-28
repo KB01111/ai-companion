@@ -188,6 +188,9 @@ struct Activity {
 impl Activity {
     fn begin(&self, phase: LocalAiPhase, model: Option<&str>, total: u64) {
         self.cancel.store(false, Ordering::Relaxed);
+        self.phase(phase, model, total);
+    }
+    fn phase(&self, phase: LocalAiPhase, model: Option<&str>, total: u64) {
         self.set(LocalAiProgress { phase, model: model.map(str::to_string), done_bytes: 0, total_bytes: total });
     }
     fn set(&self, progress: LocalAiProgress) {
@@ -300,15 +303,22 @@ impl LocalAi {
         let pin = m.model(model.unwrap_or(&m.default_model))?;
         let mut running = self.lock()?;
         self.stop_locked(&mut running).await;
+        self.activity.cancel.store(false, Ordering::Relaxed);
         let result = async {
             self.ensure_runtime(profile).await?;
+            if self.activity.cancel.load(Ordering::Relaxed) {
+                return Err(AppError::InvalidInput("Setup cancelled.".into()));
+            }
             let mut state = load_state(profile);
             self.ensure_model(profile, pin, &mut state).await?;
+            if self.activity.cancel.load(Ordering::Relaxed) {
+                return Err(AppError::InvalidInput("Setup cancelled.".into()));
+            }
             let port = choose_port()?;
             state.port = Some(port);
             state.model = Some(pin.id.clone());
             state.auto_start = true;
-            self.activity.begin(LocalAiPhase::Starting, Some(&pin.id), 0);
+            self.activity.phase(LocalAiPhase::Starting, Some(&pin.id), 0);
             self.start_locked(profile, &state, client_key, &mut running).await?;
             // Recorded only once the server answers, so a failed setup leaves nothing behind that
             // makes the panel look set up.
@@ -370,6 +380,7 @@ impl LocalAi {
         }
         let pin = manifest().model(model)?;
         let _running = self.lock()?;
+        self.activity.cancel.store(false, Ordering::Relaxed);
         let mut state = load_state(profile);
         let result = self.ensure_model(profile, pin, &mut state).await;
         self.activity.end();
@@ -446,6 +457,7 @@ impl LocalAi {
         }
         let mut running = self.lock()?;
         self.stop_locked(&mut running).await;
+        self.activity.cancel.store(false, Ordering::Relaxed);
         let result = async {
             let mut state = load_state(profile);
             state.port.ok_or_else(not_set_up)?;
@@ -455,7 +467,7 @@ impl LocalAi {
                 self.ensure_model(profile, pin, &mut state).await?;
             }
             state.auto_start = true;
-            self.activity.begin(LocalAiPhase::Starting, state.model.as_deref(), 0);
+            self.activity.phase(LocalAiPhase::Starting, state.model.as_deref(), 0);
             self.start_locked(profile, &state, client_key, &mut running).await?;
             save_state(profile, &state)
         }
@@ -510,7 +522,7 @@ impl LocalAi {
         if !start_url_allowed(&r.url) {
             return Err(integrity("pin"));
         }
-        self.activity.begin(LocalAiPhase::Server, None, r.size);
+        self.activity.phase(LocalAiPhase::Server, None, r.size);
         let activity = self.activity.clone();
         install_runtime(profile, r, &download_client()?, &self.activity.cancel, &move |done| activity.advance(done))
             .await?;
@@ -542,7 +554,7 @@ impl LocalAi {
                     return Err(integrity("pin"));
                 }
                 // A changed file is replaced; a partial download is continued.
-                self.activity.begin(LocalAiPhase::Model, Some(&pin.id), pin.size);
+                self.activity.phase(LocalAiPhase::Model, Some(&pin.id), pin.size);
                 let activity = self.activity.clone();
                 install_model(profile, pin, &download_client()?, &self.activity.cancel, &move |done| {
                     activity.advance(done)

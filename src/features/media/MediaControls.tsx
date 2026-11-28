@@ -22,14 +22,16 @@ import {
   type CapabilityJob,
 } from "@/bindings";
 import { copilotBridge } from "@/copilot/bridge";
+import { nativeEventWindow } from "@/features/window-controls/window-role";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 import { ContentData } from "@/components/chat/ContentData";
 import { AnalysisControls } from "@/features/analysis/AnalysisControls";
 import { ComposerTool } from "@/components/chat/ComposerMoreMenu";
 
 export function MediaControls() {
+  const threadKey = useAuiState((s) => s.threadListItem.id);
   const selected = useAuiState((s) => s.threadListItem.remoteId);
-  return <MediaEditor key={selected ?? "new"} selected={selected} />;
+  return <MediaEditor key={threadKey} selected={selected} />;
 }
 function MediaEditor({ selected }: { selected: string | undefined }) {
   const aui = useAui();
@@ -76,7 +78,8 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
         setError(undefined);
       }
     });
-    void events.voiceChanged
+    void events
+      .voiceChanged(nativeEventWindow())
       .listen(({ payload }) => accept(payload.session))
       .then(async (unlisten) => {
         if (!alive) {

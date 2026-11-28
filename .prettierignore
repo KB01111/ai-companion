@@ -13,4 +13,5 @@ src/components/assistant-ui
 services/harness
 .husky
 .superpowers
+.swarm
 .claude/worktrees

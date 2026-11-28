@@ -233,7 +233,7 @@ impl VectorStore {
         let _writes =
             tokio::select! { biased; _=cancel.cancelled()=>return Ok(vec![]), guard=self.writes.lock()=>guard };
         let session = self.session().await?;
-        self.project(session).await?;
+        self.project(&session).await?;
         let ids = scope.iter().map(|candidate| candidate.vector_id.clone()).collect::<Vec<_>>();
         let hits = session.local.search_scoped(&vector, 8, &ids).await?;
         let (owner, token) = (conversation.to_string(), cancel.clone());

@@ -20,12 +20,10 @@
     },
     "services/update-gateway": {
       "entry": ["test/**/*.test.js"],
-      "project": ["src/**/*.js", "test/**/*.js"],
-      "ignoreDependencies": ["wrangler"],
-      "ignoreBinaries": ["wrangler"]
+      "project": ["src/**/*.js", "test/**/*.js"]
     }
   },
-  "ignore": ["src/bindings.ts"],
+  "ignore": ["src/bindings.ts", "services/harness/**"],
   "ignoreFiles": [],
   "ignoreIssues": {
     "src/components/ui/**": ["exports", "types"],

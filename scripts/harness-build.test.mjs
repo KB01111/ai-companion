@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -16,10 +24,10 @@ function fakeRepository() {
   const harness = join(root, "services", "harness");
   mkdirSync(join(harness, "dist"), { recursive: true });
   mkdirSync(join(harness, "skills", "triage"), { recursive: true });
-  writeFileSync(join(harness, "dist", "sidecar.js"), "// sidecar");
   writeFileSync(join(harness, "skills", "triage", "SKILL.md"), "# skill");
   writeFileSync(join(harness, "package.json"), JSON.stringify({ name: "h", version: "1.2.3" }));
   writeFileSync(join(harness, "package-lock.json"), "{}");
+  writeFileSync(join(harness, "dist", "sidecar.js"), "// sidecar");
   writeFileSync(join(root, "fake-node"), "node binary");
   return { root, harness };
 }
@@ -69,10 +77,41 @@ test("staging copies the built sidecar, skills and node, then installs only prod
       harness: "1.2.3",
       node: "v24.0.0",
     });
-    // dist already existed, so there is no build; the only command is the locked production install.
+    // dist already existed and is newer than sources, so there is no build; the only command is the locked production install.
     assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0].args, ["ci", "--omit=dev", "--ignore-scripts"]);
+    assert.deepEqual(calls[0].args, ["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"]);
     assert.equal(calls[0].cwd, stage);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stale dist build is rebuilt when src is newer, and old Node versions are rejected", () => {
+  const { root, harness } = fakeRepository();
+  try {
+    mkdirSync(join(harness, "src"), { recursive: true });
+    writeFileSync(join(harness, "src", "sidecar.ts"), "// newer");
+    // Bump src mtime explicitly into the future relative to dist/sidecar.js.
+    const future = new Date(Date.now() + 5_000);
+    utimesSync(join(harness, "src", "sidecar.ts"), future, future);
+    const calls = [];
+    ensureHarnessBuilt({
+      root,
+      run: (_command, args) => calls.push(args.filter((arg) => !arg.endsWith("npm-cli.js"))),
+    });
+    assert.ok(calls.some((args) => args.join(" ") === "run build"));
+    assert.throws(
+      () =>
+        stageHarnessRuntime({
+          root,
+          stage: join(root, "stage-old"),
+          nodePath: join(root, "fake-node"),
+          nodeVersion: "v20.11.0",
+          run: () => {},
+        }),
+      /22\.19/,
+    );
+    assert.ok(future.getTime() > 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

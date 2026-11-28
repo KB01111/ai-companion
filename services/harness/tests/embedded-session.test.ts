@@ -424,6 +424,75 @@ describe("sidecar process", () => {
 			rmSync(dataDir, { recursive: true, force: true });
 		}
 	}, 60_000);
+
+	it("runs the compiled dist/sidecar.js under Node --permission confinement and stripped env", async () => {
+		const { existsSync } = await import("node:fs");
+		const { spawn } = await import("node:child_process");
+		const harnessRoot = path.resolve(import.meta.dirname, "..");
+		const entry = path.join(harnessRoot, "dist", "sidecar.js");
+		if (!existsSync(entry)) return;
+		const fake = new FakeOpenAi();
+		const baseUrl = await fake.start();
+		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-sidecar-perm-"));
+		try {
+			fake.reply(() => textChunks("confined sidecar ok"));
+			const env: Record<string, string> = {
+				NODE_ENV: "production",
+				NODE_NO_WARNINGS: "1",
+				NO_COLOR: "1",
+				TEMP: dataDir,
+				TMP: dataDir,
+				HELIOS_HARNESS_DATA_DIR: dataDir,
+				HELIOS_HARNESS_SKILLS_DIR: path.join(harnessRoot, "skills"),
+				HELIOS_HARNESS_API_KEY: "sk-confined-secret",
+			};
+			for (const name of ["SystemRoot", "SYSTEMROOT", "windir"]) {
+				if (process.env[name]) env[name] = process.env[name]!;
+			}
+			const child = spawn(
+				process.execPath,
+				[
+					"--permission",
+					`--allow-fs-read=${harnessRoot}`,
+					`--allow-fs-read=${dataDir}`,
+					`--allow-fs-write=${dataDir}`,
+					"--max-old-space-size=768",
+					entry,
+				],
+				{
+					cwd: dataDir,
+					env,
+					stdio: ["pipe", "pipe", "pipe"],
+				},
+			);
+			let stdout = "";
+			let stderr = "";
+			let readySeen = false;
+			child.stdout.on("data", (chunk: Buffer) => {
+				stdout += chunk.toString("utf8");
+				if (!readySeen && stdout.includes('"type":"ready"')) {
+					readySeen = true;
+					child.stdin.write(`${runLine(baseUrl, { tools: [] })}\n`);
+				}
+			});
+			child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
+			const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+
+			expect(code, `stderr: ${stderr}`).toBe(0);
+			expect(readySeen).toBe(true);
+			const messages = stdout
+				.split("\n")
+				.filter(Boolean)
+				.map((line) => JSON.parse(line) as SidecarMessage);
+			expect(messages[0]).toEqual({ type: "ready", protocol: 1 });
+			expect(messages.at(-1)).toMatchObject({ type: "done", status: "done", answer: "confined sidecar ok" });
+			expect(stdout).not.toContain("sk-confined-secret");
+			expect(stderr).not.toContain("sk-confined-secret");
+		} finally {
+			await fake.stop();
+			rmSync(dataDir, { recursive: true, force: true });
+		}
+	}, 60_000);
 });
 
 describe("custom provider endpoints", () => {
@@ -435,13 +504,72 @@ describe("custom provider endpoints", () => {
 		expect(normalizeBaseUrl("anthropic-messages", "https://proxy.example/anthropic")).toBe("https://proxy.example/anthropic");
 	});
 
-	it("rejects credentials in the endpoint and non-http schemes", async () => {
+	it("rejects credentials in the endpoint, non-http schemes, and non-loopback plain http", async () => {
 		const { validateCustomProvider } = await import("../src/runtime/custom-provider.js");
 		const ok = { id: "helios", api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1", modelId: "m" } as const;
 		expect(() => validateCustomProvider(ok)).not.toThrow();
+		expect(() => validateCustomProvider({ ...ok, baseUrl: "http://localhost:8321/v1" })).not.toThrow();
+		expect(() => validateCustomProvider({ ...ok, baseUrl: "https://api.openai.com/v1" })).not.toThrow();
+		expect(() => validateCustomProvider({ ...ok, baseUrl: "http://example.com/v1" })).toThrow(/https/);
 		expect(() => validateCustomProvider({ ...ok, baseUrl: "https://user:pw@example.com/v1" })).toThrow(/credentials/);
 		expect(() => validateCustomProvider({ ...ok, baseUrl: "file:///etc/passwd" })).toThrow(/http/);
 		expect(() => validateCustomProvider({ ...ok, id: "bad id" })).toThrow(/id/);
+		expect(() => validateCustomProvider({ ...ok, temperature: 2.5 })).toThrow(/temperature/);
+	});
+
+	it("forwards configured temperature and honors subagents:false in embedded runs", async () => {
+		const fake = new FakeOpenAi();
+		const baseUrl = await fake.start();
+		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-temp-"));
+		try {
+			fake.reply(() => textChunks("tuned reply"));
+			const session = startSession({ apiKey: "k", dataDir });
+			session.push(
+				runLine(baseUrl, {
+					tools: [],
+					subagents: false,
+					modelTimeoutMs: 90_000,
+					modelMaxRetries: 1,
+					provider: { id: "helios", api: "openai-completions", baseUrl, modelId: "fake-model", temperature: 0.3 },
+				}),
+			);
+			const done = await session.waitFor("done");
+			await session.exit;
+			expect(done).toMatchObject({ status: "done", answer: "tuned reply" });
+			expect(fake.requests[0]?.body.temperature).toBe(0.3);
+			const toolNames = ((fake.requests[0]?.body.tools as Array<{ function?: { name?: string } }>) ?? []).map(
+				(t) => t.function?.name,
+			);
+			expect(toolNames).not.toContain("subagent_delegate");
+			expect(toolNames).not.toContain("subagent_parallel");
+		} finally {
+			await fake.stop();
+			rmSync(dataDir, { recursive: true, force: true });
+		}
+	});
+
+	it("surfaces redacted provider error details instead of collapsing them to a generic error", async () => {
+		const { createServer } = await import("node:http");
+		const server = createServer((_req, res) => {
+			res.writeHead(401, { "content-type": "application/json" });
+			res.end(JSON.stringify({ error: { message: "Incorrect API key provided: sk-secret1234567890" } }));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-err-"));
+		try {
+			const session = startSession({ apiKey: "sk-secret1234567890", dataDir });
+			session.push(runLine(baseUrl, { tools: [], modelMaxRetries: 0 }));
+			const done = await session.waitFor("done");
+			await session.exit;
+			expect(done).toMatchObject({ status: "unanswered" });
+			expect(done.type === "done" && done.detail).toContain("Incorrect API key");
+			expect(done.type === "done" && done.detail).not.toContain("sk-secret1234567890");
+		} finally {
+			server.closeAllConnections();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+			rmSync(dataDir, { recursive: true, force: true });
+		}
 	});
 });
 

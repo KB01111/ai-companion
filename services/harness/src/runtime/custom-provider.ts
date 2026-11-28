@@ -25,6 +25,7 @@ export interface CustomProviderConfig {
 	readonly contextWindow?: number;
 	readonly maxTokens?: number;
 	readonly reasoning?: boolean;
+	readonly temperature?: number;
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -33,6 +34,11 @@ const DEFAULT_MAX_TOKENS = 16_384;
 
 function positiveInt(value: number | undefined, fallback: number): number {
 	return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+function isLoopbackHost(hostname: string): boolean {
+	const host = hostname.toLowerCase();
+	return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
 }
 
 /** Throws on a malformed config. Exported so hosts can reject bad input before any process work happens. */
@@ -48,7 +54,16 @@ export function validateCustomProvider(config: CustomProviderConfig): void {
 	if (url.protocol !== "https:" && url.protocol !== "http:") {
 		throw new Error("customProvider.baseUrl must be http(s)");
 	}
+	if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+		throw new Error("customProvider.baseUrl must use https unless targeting localhost");
+	}
 	if (url.username || url.password) throw new Error("customProvider.baseUrl must not contain credentials");
+	if (
+		config.temperature !== undefined &&
+		(typeof config.temperature !== "number" || !Number.isFinite(config.temperature) || config.temperature < 0 || config.temperature > 2)
+	) {
+		throw new Error("customProvider.temperature must be between 0 and 2");
+	}
 }
 
 /**
@@ -69,12 +84,29 @@ export function customProviderModelSpec(config: CustomProviderConfig): ModelSpec
 export function registerCustomProvider(models: MutableModels, config: CustomProviderConfig): void {
 	validateCustomProvider(config);
 	const baseUrl = normalizeBaseUrl(config.api, config.baseUrl);
-	const streams =
+	const baseStreams =
 		config.api === "anthropic-messages"
 			? anthropicMessagesApi()
 			: config.api === "openai-responses"
 				? openAIResponsesApi()
 				: openAICompletionsApi();
+	const defaultTemp = config.temperature;
+	const streams =
+		defaultTemp === undefined
+			? baseStreams
+			: {
+					...baseStreams,
+					stream: (model: never, context: never, options?: Record<string, unknown>) =>
+						(baseStreams.stream as (m: never, c: never, o?: Record<string, unknown>) => unknown)(model, context, {
+							temperature: defaultTemp,
+							...options,
+						}) as never,
+					streamSimple: (model: never, context: never, options?: Record<string, unknown>) =>
+						(baseStreams.streamSimple as (m: never, c: never, o?: Record<string, unknown>) => unknown)(model, context, {
+							temperature: defaultTemp,
+							...options,
+						}) as never,
+				};
 	const apiKey = config.apiKey?.trim() ? config.apiKey.trim() : undefined;
 	models.setProvider(
 		createProvider({

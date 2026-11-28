@@ -33,7 +33,10 @@ vi.mock("@/lib/tauri", () => ({
   },
   errorMessage: String,
 }));
-vi.mock("@/bindings", () => ({ events: { voiceChanged: { listen: mocks.listen } } }));
+vi.mock("@/bindings", () => ({
+  events: { voiceChanged: () => ({ listen: mocks.listen }) },
+}));
+vi.mock("@/features/window-controls/window-role", () => ({ nativeEventWindow: () => ({}) }));
 import { MediaControls } from "./MediaControls";
 beforeEach(() => {
   vi.clearAllMocks();

@@ -6,6 +6,19 @@ import type {
 	ArtifactStore,
 	EmbeddingProvider,
 	FastModelClient,
+	FileContentSearchOptions,
+	FileFindOptions,
+	FileIndexDatasetSummary,
+	FileIndexMapResult,
+	FileMatchHit,
+	FileSearchHealth,
+	FileSearchMode,
+	FileSearchResult,
+	FileSearchScope,
+	FileSearchService,
+	FileSymbolDefOptions,
+	FileSymbolInfo,
+	Reranker,
 	FrictionSignal,
 	FrictionSignalKind,
 	LongTermMemory,
@@ -83,6 +96,8 @@ import { FastModelProposer, StaticProposer } from "./learning/self-improve/llm-p
 import { ImprovementService } from "./learning/self-improve/service.js";
 import { SelfImprover, type CandidateProposer, type ImprovementRunReport } from "./learning/self-improve/self-improver.js";
 import { createVerifierExtension } from "./extensions/verifier.ext.js";
+import { createLogger, serializeError } from "./logger.js";
+import { RetentionService, type RetentionServiceOptions } from "./runtime/retention.js";
 import { createContextPrunerExtension, pruneMessagesForContext, type PruneContextResult } from "./extensions/context-pruner.ext.js";
 import {
 	createMcpAdapterExtension,
@@ -179,7 +194,7 @@ import {
 import { AppDatabase, type AppDatabaseOptions } from "./memory/db.js";
 import { detectFrictionSignals, type FrictionAnalysisInput, type FrictionAnalysisResult } from "./memory/friction-signals.js";
 import { SqliteArtifactStore, SqliteMemoryService, SqliteTelemetryStore } from "./memory/sqlite-memory.js";
-export type { EmbeddingProvider } from "./contracts/app-capabilities.js";
+export type { EmbeddingProvider, Reranker } from "./contracts/app-capabilities.js";
 export {
 	customProviderModelSpec,
 	validateCustomProvider,
@@ -187,6 +202,20 @@ export {
 } from "./runtime/custom-provider.js";
 export type { ToolPackDefinition } from "./harness/registry.js";
 export { createTenantScopedTool, defineToolPack } from "./tools/tool-pack.js";
+export {
+	HttpEmbeddingProvider,
+	HttpReranker,
+	RouterEmbeddingProvider,
+	type HttpEmbeddingProviderOptions,
+	type HttpRerankerOptions,
+} from "./embeddings/provider.js";
+export { HttpRerankBackend, OnnxRerankBackend, RerankService, runRerankSelfTest, type RerankSelfTestResult } from "./embeddings/rerank.js";
+export { EmbeddingRouter, type EmbeddingRouterOptions } from "./embeddings/router.js";
+export { createEmbedHttpServer, type EmbedHttpServerOptions } from "./embeddings/server.js";
+export { loadEmbedServerConfig, type EmbedServerConfig } from "./embeddings/config.js";
+export { buildEmbeddingService, type BuiltEmbeddingService } from "./embeddings/factory.js";
+export { runEmbeddingSelfTest, type SelfTestResult } from "./embeddings/self-test.js";
+export { EmbeddingError, type EmbeddingBackend, type EmbeddingInputType, type SimilarityCalibration } from "./embeddings/types.js";
 export {
 	DEFAULT_SEVERITY_WEIGHTS,
 	type FrictionOptions,
@@ -273,6 +302,34 @@ import {
 } from "./tools/example-domain.tools.js";
 import { createPlanToolPack, PLAN_LIMITS, renderPlan, unfinishedSteps } from "./tools/plan.tools.js";
 import { createMemoryToolPack } from "./tools/memory.tools.js";
+import {
+	createFileSearchToolPack,
+	formatFileFindOutput,
+	formatFileIndexMapOutput,
+	formatFileSearchOutput,
+	formatFileSymbolDefOutput,
+	type FileSearchToolPackOptions,
+} from "./tools/file-search.tools.js";
+import {
+	formatXerjScopePrefix,
+	MAX_NODE_TIMER_MS,
+	normalizePathPrefix,
+	sanitizeXerjIndexSlug,
+	validateXerjBaseUrl,
+	XerjFileSearchService,
+	XerjRequestError,
+	type XerjFileSearchOptions,
+	type XerjScopeMode,
+} from "./search/xerj-client.js";
+import {
+	LocalWorkspaceFileSearchService,
+	matchGlob,
+	type LocalWorkspaceFileSearchOptions,
+} from "./search/local-workspace.js";
+import {
+	FallbackFileSearchService,
+	type FallbackFileSearchOptions,
+} from "./search/resilient-search.js";
 import { createHttpServer } from "./transport/http-server.js";
 import { registerCustomProvider, type CustomProviderConfig } from "./runtime/custom-provider.js";
 
@@ -288,6 +345,13 @@ export interface BootstrapHarnessOptions {
 	 * built-in providers; point `config.mainModel` / `config.fastModel` at `customProviderModelSpec(...)` to use it.
 	 */
 	readonly customProvider?: CustomProviderConfig;
+	/**
+	 * When true (local single-user desktop sidecar only), return secret-redacted failure details instead of
+	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP servers.
+	 */
+	readonly exposeFailureDetail?: boolean;
+	/** When true, restrict delegated subagents to read-only profiles only (`researcher`/`reviewer`). */
+	readonly readOnlySubagents?: boolean;
 	/**
 	 * Gated self-improvement loop. `false` disables it (used by the isolated probe harnesses it spawns itself).
 	 * `proposer` overrides the default fast-model proposer; `gate` tunes the acceptance gate.
@@ -309,6 +373,10 @@ export interface BootstrapHarnessOptions {
 	 * Ignored when `capabilities.memory` is supplied (configure that service directly).
 	 */
 	readonly embeddingProvider?: EmbeddingProvider;
+	/** Optional cross-encoder reranker for memory search (positive evidence on the top fused candidates). */
+	readonly reranker?: Reranker;
+	/** Optional indexed file/code search engine (e.g. `XerjFileSearchService` or `LocalWorkspaceFileSearchService`). */
+	readonly fileSearch?: FileSearchService;
 	readonly domainStore?: DomainStore;
 	readonly wakeScheduler?: WakeScheduler;
 	readonly now?: () => number;
@@ -335,6 +403,8 @@ export interface BootstrapHarnessOptions {
 	readonly sleepCycleScheduler?:
 		| false
 		| Partial<Omit<SleepCycleSchedulerOptions, "harness" | "memory" | "appDb">>;
+	/** Data-retention sweeper overrides. `false` disables it. Defaults come from the `RETENTION_*` config. */
+	readonly retention?: false | Partial<Omit<RetentionServiceOptions, "appDb">>;
 	/** Three-tier tool permission policy (`allow` | `ask` | `deny`) merged ahead of env config. */
 	readonly permissionPolicy?: PermissionPolicyConfig;
 	/** Security extras: additional secret redaction patterns and extra read-only tools permitted in Plan Mode. */
@@ -367,6 +437,8 @@ export interface BootstrappedHarness {
 	readonly circuitBreakers: ProviderCircuitBreakers;
 	/** Periodic sleep-cycle scheduler (inactive when disabled via config or `sleepCycleScheduler: false`). */
 	readonly sleepCycleScheduler: SleepCycleScheduler;
+	/** Retention sweeper for append-only operational tables (undefined when disabled). */
+	readonly retention?: RetentionService;
 	/** Codemode sandbox handle; undefined when `CODEMODE_ENABLED=false`. */
 	readonly codemode?: CodemodeHandle;
 	/** Gated prompt self-improvement (propose/probe/compose, human approval). Undefined for isolated probe harnesses. */
@@ -436,6 +508,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 		new SqliteMemoryService(appDb, {
 			now,
 			...(options.embeddingProvider ? { embeddingProvider: options.embeddingProvider } : {}),
+			...(options.reranker ? { reranker: options.reranker, rerankCandidates: config.rerankCandidates } : {}),
 		});
 	const artifacts =
 		options.capabilities?.artifacts ??
@@ -444,12 +517,14 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 			now,
 		});
 	const telemetry = options.capabilities?.telemetry ?? new SqliteTelemetryStore(appDb, { now });
+	const fileSearch = options.capabilities?.fileSearch ?? options.fileSearch;
 
 	const capabilities: AppCapabilities = {
 		memory,
 		artifacts,
 		telemetry,
 		fastModel: options.capabilities?.fastModel ?? catalog.fastModelClient,
+		...(fileSearch ? { fileSearch } : {}),
 		skillsDir: options.capabilities?.skillsDir ?? config.skillsDir,
 		maxToolOutputBytes: options.capabilities?.maxToolOutputBytes ?? config.maxToolOutputBytes,
 		staleSkillDays: options.capabilities?.staleSkillDays ?? config.staleSkillDays,
@@ -581,6 +656,12 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 	for (const pack of options.extraToolPacks ?? []) {
 		registryManager.registerToolPack(pack, { enabled: true });
 	}
+	if (capabilities.fileSearch) {
+		registryManager.registerToolPack(createFileSearchToolPack(capabilities.fileSearch), {
+			enabled: true,
+			deferred: config.fileSearchDeferred,
+		});
+	}
 	if (config.subagentsEnabled) {
 		const advisorClient =
 			options.advisorClient ??
@@ -602,6 +683,8 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 				maxTurns: config.subagentMaxTurns,
 				maxParallel: config.subagentMaxParallel,
 				timeoutMs: config.subagentTimeoutMs,
+				...(options.readOnlySubagents ? { readOnlyOnly: true } : {}),
+				resolveExtensions: (enabledPacks) => registryManager.resolveConversationExtensionSelection(enabledPacks),
 			}),
 			{ enabled: true },
 		);
@@ -658,6 +741,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 		sleepCycleTask: sleepCycle.SleepCycleTask,
 		signals: [ApprovalDecisionSignal, ToolGateApprovalSignal],
 		now,
+		...(options.exposeFailureDetail ? { exposeFailureDetail: true } : {}),
 		onClose: () => {
 			appDb.close();
 		},
@@ -675,6 +759,37 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 	});
 	sleepCycleScheduler.start();
 
+	let retention: RetentionService | undefined;
+	if (config.retentionEnabled && options.retention !== false && config.appDbPath !== ":memory:") {
+		const retentionLogger = createLogger({ base: { component: "retention" } });
+		retention = new RetentionService({
+			appDb,
+			now,
+			intervalMs: config.retentionIntervalMs,
+			...options.retention,
+			policy: {
+				permissionAuditDays: config.retentionPermissionAuditDays,
+				toolInvocationDays: config.retentionToolInvocationDays,
+				runTelemetryDays: config.retentionRunTelemetryDays,
+				budgetEventDays: config.retentionBudgetEventDays,
+				budgetDailyDays: config.retentionBudgetDailyDays,
+				artifactDays: config.retentionArtifactDays,
+				// Field-by-field: a partial override must not reset the other configured windows to defaults.
+				...(options.retention ? options.retention.policy : undefined),
+			},
+			onReport:
+				options.retention?.onReport ??
+				((report) => {
+					if (report.totalDeleted > 0 || report.errors.length > 0) {
+						retentionLogger.info("retention_sweep", { deleted: report.deleted, errors: report.errors });
+					}
+				}),
+			onError:
+				options.retention?.onError ?? ((error) => retentionLogger.warn("retention_error", { error: serializeError(error) })),
+		});
+		retention.start();
+	}
+
 	let improvements: ImprovementService | undefined;
 	if (options.improvements !== false) {
 		const improvementOptions = options.improvements ?? {};
@@ -691,9 +806,14 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 				applyActiveImprovements: false,
 				staticSystemPrompt: systemPrompt,
 				sleepCycleScheduler: false,
+				retention: false,
 				autoResume: false,
 				wakeScheduler: undefined,
-				capabilities: { skillsDir: capabilities.skillsDir, maxToolOutputBytes: capabilities.maxToolOutputBytes },
+				capabilities: {
+					skillsDir: capabilities.skillsDir,
+					maxToolOutputBytes: capabilities.maxToolOutputBytes,
+					...(capabilities.fileSearch ? { fileSearch: capabilities.fileSearch } : {}),
+				},
 				config: {
 					...config,
 					piDbPath: ":memory:",
@@ -741,6 +861,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 		budgetLimits,
 		circuitBreakers: catalog.circuitBreakers,
 		sleepCycleScheduler,
+		...(retention ? { retention } : {}),
 		...(codemode ? { codemode } : {}),
 		...(improvements ? { improvements } : {}),
 		...(traceExporter ? { traceExporter } : {}),
@@ -748,6 +869,14 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 		mcpRegistry,
 		close: async () => {
 			sleepCycleScheduler.dispose();
+			// In-flight sleep cycles must settle before the app database closes underneath their marker writes.
+			await Promise.race([
+				sleepCycleScheduler.idle().catch(() => undefined),
+				new Promise<void>((resolve) => setTimeout(resolve, 5_000).unref()),
+			]);
+			retention?.dispose();
+			// An in-flight sweep must finish before the app database is closed underneath it.
+			await retention?.idle();
 			try {
 				await conversationSvc.close();
 			} finally {
@@ -769,6 +898,14 @@ export {
 	type LivenessReport,
 	type ReadinessReport,
 } from "./health.js";
+export {
+	DEFAULT_RETENTION_INTERVAL_MS,
+	DEFAULT_RETENTION_POLICY,
+	RetentionService,
+	type RetentionPolicy,
+	type RetentionReport,
+	type RetentionServiceOptions,
+} from "./runtime/retention.js";
 export { createLogger, resolveLogLevel, type LogLevel, type LogFields, type Logger, type LoggerOptions } from "./logger.js";
 
 // Budgets & model resilience
@@ -825,6 +962,18 @@ export {
 	type ArtifactReadResult,
 	type ArtifactStore,
 	type FastModelClient,
+	type FileContentSearchOptions,
+	type FileFindOptions,
+	type FileIndexDatasetSummary,
+	type FileIndexMapResult,
+	type FileMatchHit,
+	type FileSearchHealth,
+	type FileSearchMode,
+	type FileSearchResult,
+	type FileSearchScope,
+	type FileSearchService,
+	type FileSymbolDefOptions,
+	type FileSymbolInfo,
 	type FrictionSignal,
 	type FrictionSignalKind,
 	type LongTermMemory,
@@ -968,6 +1117,27 @@ export {
 	PLAN_LIMITS,
 	renderPlan,
 	unfinishedSteps,
+	// Indexed File Search (XERJ / local workspace)
+	XerjFileSearchService,
+	XerjRequestError,
+	formatXerjScopePrefix,
+	MAX_NODE_TIMER_MS,
+	sanitizeXerjIndexSlug,
+	validateXerjBaseUrl,
+	normalizePathPrefix,
+	LocalWorkspaceFileSearchService,
+	matchGlob,
+	FallbackFileSearchService,
+	createFileSearchToolPack,
+	formatFileFindOutput,
+	formatFileSearchOutput,
+	formatFileSymbolDefOutput,
+	formatFileIndexMapOutput,
+	type XerjFileSearchOptions,
+	type XerjScopeMode,
+	type LocalWorkspaceFileSearchOptions,
+	type FallbackFileSearchOptions,
+	type FileSearchToolPackOptions,
 	// Evals & gated self-improvement
 	ReplayEvalRunner,
 	loadEvalSet,

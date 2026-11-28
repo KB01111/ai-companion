@@ -544,7 +544,7 @@ impl PrimeProvider {
             return;
         }
         let mut attempt = 0;
-        let admission = self.guard.admit(self.provider, estimate).map_err(AppError::from);
+        let admission = self.guard.admit(self.provider, estimate);
         let terminal_error = loop {
             if let Err(error) = self.check_admission() {
                 break error;
@@ -553,7 +553,7 @@ impl PrimeProvider {
                 break cancelled();
             }
             if let Err(error) = &admission {
-                break ProviderError::protocol(error.to_string()).into();
+                break AppError::from(error.clone());
             }
             if let Err(error) = self.budget.reserve(estimate) {
                 break error;
@@ -649,6 +649,7 @@ impl PrimeProvider {
         billed_usage: &mut rig_core::completion::Usage,
     ) -> AppResult<()> {
         let mut stream = self.model.stream(request).map_err(|error| ProviderError::from_rig(&error))?;
+        let mut streamed_bytes: usize = 0;
         let outcome=async {
             loop {
                 let item=tokio::select! {biased;
@@ -662,18 +663,24 @@ impl PrimeProvider {
                 if let Item::Event(StreamEvent::Text{text,..})=item {
                     if text.is_empty() {continue;}
                     *produced=true;
+                    streamed_bytes = streamed_bytes.saturating_add(text.len());
+                    if streamed_bytes > 1_048_576 {
+                        return Err(bad("Prime provider output exceeds its host memory limit."));
+                    }
                     let index=if let Some(AssistantContent::Text(previous))=message.content.last_mut() { previous.text.push_str(&text);message.content.len()-1 }
                         else {message.content.push(AssistantContent::Text(TextContent{text:text.clone(),text_signature:None})); let index=message.content.len()-1;
                             send(tx,cancel,signal,Event::TextStart{content_index:index,partial:message.clone()}).await?;index};
-                    if serde_json::to_vec(&message).map_err(|_|bad("Invalid provider message."))?.len()>1_048_576 {return Err(bad("Prime provider output exceeds its host memory limit."));}
                     send(tx,cancel,signal,Event::TextDelta{content_index:index,delta:text,partial:message.clone()}).await?;
                 } else if let Item::Event(StreamEvent::Reasoning{text,..})=item {
                     if text.is_empty() { continue; }
                     *produced=true;
+                    streamed_bytes = streamed_bytes.saturating_add(text.len());
+                    if streamed_bytes > 1_048_576 {
+                        return Err(bad("Prime provider output exceeds its host memory limit."));
+                    }
                     let index=if let Some(AssistantContent::Thinking(previous))=message.content.last_mut() {previous.thinking.push_str(&text);message.content.len()-1}
                         else {message.content.push(AssistantContent::Thinking(pa_agent::types::ThinkingContent{thinking:text.clone(),thinking_signature:None,redacted:None}));let index=message.content.len()-1;
                             send(tx,cancel,signal,Event::ThinkingStart{content_index:index,partial:message.clone()}).await?;index};
-                    check_message(message)?;
                     send(tx,cancel,signal,Event::ThinkingDelta{content_index:index,delta:text,partial:message.clone()}).await?;
                 } else if let Item::Event(StreamEvent::End{content:rig::AssistantContent::ToolCall(call),..})=item {
                     *produced=true;
@@ -684,6 +691,7 @@ impl PrimeProvider {
                     send(tx,cancel,signal,Event::ToolCallEnd{content_index:index,tool_call,partial:message.clone()}).await?;
                 }
             }
+            check_message(message)?;
             Ok(())
         }.await;
         let partial = stream.partial();

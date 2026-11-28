@@ -180,6 +180,9 @@ impl Registry {
                     return Ok(());
                 }
             }
+            VoiceControl::Stop => {
+                c.turn.cancel();
+            }
             _ => {}
         }
         c.tx.try_send(action)
@@ -199,8 +202,8 @@ impl Registry {
             (c.observer)(c.snapshot.clone());
         }
     }
-    fn new_turn(&self, id: &str) -> CancellationToken {
-        let token = CancellationToken::new();
+    fn new_turn(&self, id: &str, parent: &CancellationToken) -> CancellationToken {
+        let token = parent.child_token();
         if let Some(c) = self.sessions.lock().unwrap().get_mut(id) {
             c.turn = token.clone();
         }
@@ -346,7 +349,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
             .collect::<Vec<_>>()
             .join("\n");
         registry.update(&id, "speaking", None);
-        let turn = registry.new_turn(&id);
+        let turn = registry.new_turn(&id, &ctx.token);
         let transcript = io.speak(&key, &text, pcm.clone(), &turn).await?;
         return Ok(CapabilityResult::Voice { transcript });
     }
@@ -358,7 +361,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
             VoiceControl::Finish => {
                 let wav = pcm.lock().unwrap().take_recording()?;
                 registry.update(&id, "transcribing", None);
-                let turn = registry.new_turn(&id);
+                let turn = registry.new_turn(&id, &ctx.token);
                 let text = tokio::select! {biased;_=turn.cancelled()=>{pcm.lock().unwrap().record();registry.update(&id,"recording",None);continue;},r=io.transcribe(&key,wav.clone(),&ctx.token)=>r?};
                 if mode == VoiceMode::Dictation {
                     let recording = if options.save_recording {
@@ -407,7 +410,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
                     None
                 };
                 registry.update(&id, "thinking", Some(text.clone()));
-                let turn = registry.new_turn(&id);
+                let turn = registry.new_turn(&id, &ctx.token);
                 let answer = run_agent(
                     &ctx,
                     &AgentTurn {
