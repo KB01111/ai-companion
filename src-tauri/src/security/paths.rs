@@ -118,6 +118,9 @@ impl Workspace {
                     if ancestor.exists() {
                         break;
                     }
+                    if std::fs::symlink_metadata(ancestor).is_ok() {
+                        return Err(deny("ancestor of target is a dangling link"));
+                    }
                 }
                 None => return Err(deny("path has no existing ancestor")),
             }

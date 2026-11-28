@@ -64,8 +64,7 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
 ## Not done yet
 
-- **Desktop acceptance.** The Rust engine compiles and its pure parts are unit tested, and the sidecar is tested end to end against a local OpenAI-compatible endpoint, but a full desktop run (installed build, real provider, approvals in the UI) has not been qualified. Treat the default as unverified until it passes the same gates as Prime in [release qualification](release-qualification.md).
+- **Desktop acceptance.** The Rust engine compiles and its pure parts are unit tested, and the sidecar is tested end to end (including compiled `dist/sidecar.js` under Node `--permission` confinement and stripped environment) against a local OpenAI-compatible endpoint, but a full desktop run (installed build, real provider, approvals in the UI) has not been qualified. Treat the default as unverified until it passes the same gates as Prime in [release qualification](release-qualification.md).
 - **Attachments and vision** go to Prime.
-- **Per-conversation model settings** (reasoning effort, temperature) are not passed to the harness yet; its model uses the provider's defaults plus the context window and output limit Helios knows.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
-- **Runtime size and pinning:** the staged runtime could be pruned or bundled, and its Node.js should be pinned by hash.
+- **Runtime size and pinning:** the staged runtime excludes optional dependencies (`--omit=optional`), and its Node.js should be pinned by hash.

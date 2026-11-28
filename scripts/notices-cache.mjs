@@ -33,10 +33,20 @@ function noticeInputFiles(root, directory) {
       const entryRelative = `${relative}/${entry.name}`;
       if (entry.isDirectory()) {
         if (SKIP_DIRECTORIES.has(entry.name)) continue;
-        walk(entryPath, entryRelative, false, insideTextDirectory || NOTICE_TEXT_DIRECTORIES.has(entry.name));
+        walk(
+          entryPath,
+          entryRelative,
+          false,
+          insideTextDirectory || NOTICE_TEXT_DIRECTORIES.has(entry.name),
+        );
         continue;
       }
-      if (topLevel || insideTextDirectory || entry.name === "Cargo.toml" || NOTICE_FILE_PATTERN.test(entry.name)) {
+      if (
+        topLevel ||
+        insideTextDirectory ||
+        entry.name === "Cargo.toml" ||
+        NOTICE_FILE_PATTERN.test(entry.name)
+      ) {
         files.push(entryRelative);
       }
     }

@@ -16,8 +16,12 @@ function useRemaining(expiresAt: number): number {
   const visible = useWindowVisible();
   useEffect(() => {
     if (!visible) return;
+    const immediate = window.setTimeout(() => setNow(Date.now()), 0);
     const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearTimeout(immediate);
+      window.clearInterval(id);
+    };
   }, [visible]);
   return Math.max(0, expiresAt - now);
 }
@@ -98,7 +102,6 @@ export function ApprovalCard({
           size="sm"
           disabled={deciding || expired}
           onClick={() => void decide(toolCallId, "approve", messageId)}
-          autoFocus
         >
           <Check /> Approve
         </Button>

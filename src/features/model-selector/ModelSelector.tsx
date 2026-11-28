@@ -6,7 +6,7 @@ import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { ArrowClockwiseIcon as RefreshCw } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { SlidersHorizontalIcon as SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,7 @@ interface LoadedModels {
 function useModels(provider: ProviderId, enabled: boolean) {
   const revision = useStore(providerMetadataRevision);
   const [loaded, setLoaded] = useState<LoadedModels | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshingProvider, setRefreshingProvider] = useState<ProviderId | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
@@ -69,21 +69,36 @@ function useModels(provider: ProviderId, enabled: boolean) {
     };
   }, [provider, enabled, revision]);
 
+  const refreshSeq = useRef(0);
+  const activeProvider = useRef(provider);
+  useEffect(() => {
+    activeProvider.current = provider;
+  }, [provider]);
+
   const refresh = useCallback(async () => {
-    setRefreshing(true);
+    const target = provider;
+    const seq = ++refreshSeq.current;
+    setRefreshingProvider(target);
     try {
-      setLoaded({ provider, models: await api.listModels(provider, true) });
+      const models = await api.listModels(target, true);
+      if (activeProvider.current === target && refreshSeq.current === seq) {
+        setLoaded({ provider: target, models });
+      }
     } catch (error) {
-      setLoaded({ provider, models: [], error: errorMessage(error) });
+      if (activeProvider.current === target && refreshSeq.current === seq) {
+        setLoaded({ provider: target, models: [], error: errorMessage(error) });
+      }
     } finally {
-      setRefreshing(false);
+      if (refreshSeq.current === seq) {
+        setRefreshingProvider((prev) => (prev === target ? null : prev));
+      }
     }
   }, [provider]);
 
   const current = loaded?.provider === provider ? loaded : null;
   return {
     models: current?.models ?? [],
-    loading: enabled && (refreshing || current === null),
+    loading: enabled && (refreshingProvider === provider || current === null),
     error: current?.error,
     refresh,
   };
@@ -164,8 +179,10 @@ function PickerBody({
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string>();
 
+  const choosing = useRef(false);
+
   useEffect(() => {
-    void refreshProviders();
+    void refreshProviders().catch(() => undefined);
   }, []);
 
   const status = providers.find((p) => p.id === browsing);
@@ -179,6 +196,8 @@ function PickerBody({
 
   const choose = useCallback(
     async (nextProvider: ProviderId, nextModel: string) => {
+      if (choosing.current) return;
+      choosing.current = true;
       setError(undefined);
       try {
         const owner = conversationId ?? (await aui.threadListItem().initialize()).remoteId;
@@ -200,6 +219,8 @@ function PickerBody({
         openStore.set(false);
       } catch (e) {
         setError(errorMessage(e));
+      } finally {
+        choosing.current = false;
       }
     },
     [aui, conversationId, conversation, modelSettings],
@@ -423,6 +444,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
           <div className="space-y-1.5">
             <label htmlFor="max-tokens">Max output tokens</label>
             <Input
+              key={`max-tokens:${conversationId}:${maxTokens ?? ""}`}
               id="max-tokens"
               type="number"
               min={1}
@@ -432,9 +454,18 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               defaultValue={maxTokens ?? ""}
               onBlur={(e) => {
                 const v = e.target.value.trim();
+                if (!v) {
+                  void save({ temperature, maxOutputTokens: null });
+                  return;
+                }
+                const parsed = Number(v);
+                if (!Number.isFinite(parsed) || parsed < 1) {
+                  setError("Max output tokens must be a positive number.");
+                  return;
+                }
                 void save({
                   temperature,
-                  maxOutputTokens: v ? Math.min(200000, Math.max(1, Number(v))) : null,
+                  maxOutputTokens: Math.min(200000, Math.max(1, Math.floor(parsed))),
                 });
               }}
             />
@@ -442,6 +473,7 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
           <div className="space-y-1.5">
             <label htmlFor="context-window">Context window tokens</label>
             <Input
+              key={`context-window:${conversationId}:${contextWindow ?? ""}`}
               id="context-window"
               type="number"
               min={256}
@@ -451,7 +483,16 @@ function ParameterEditor({ conversationId }: { conversationId: string }) {
               defaultValue={contextWindow ?? ""}
               onBlur={(e) => {
                 const value = e.target.value.trim();
-                void save({ contextWindow: value ? Number(value) : null });
+                if (!value) {
+                  void save({ contextWindow: null });
+                  return;
+                }
+                const parsed = Number(value);
+                if (!Number.isFinite(parsed) || parsed < 256) {
+                  setError("Context window must be at least 256 tokens.");
+                  return;
+                }
+                void save({ contextWindow: Math.min(10000000, Math.floor(parsed)) });
               }}
             />
             <p className="text-caption text-muted-foreground">

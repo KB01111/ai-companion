@@ -34,6 +34,8 @@ import {
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { notify } from "@/features/notices/notice-store";
+import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import {
   ActionBarMorePrimitive,
@@ -205,12 +207,17 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFoc
 const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
   const visible = useWindowVisible();
+  const observedRun = useDisplayedConversationRun();
+  const hasRemoteSnapshot = Boolean(observedRun?.snapshot);
+  const effectiveEmpty = isEmpty && !hasRemoteSnapshot;
 
   return (
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
-        ["--thread-max-width" as string]: isEmpty ? "46rem" : "var(--workspace-thread-width, 44rem)",
+        ["--thread-max-width" as string]: effectiveEmpty
+          ? "46rem"
+          : "var(--workspace-thread-width, 44rem)",
         ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
         ["--composer-radius" as string]: "1rem",
         ["--composer-padding" as string]: "8px",
@@ -229,12 +236,14 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           data-rain-calm=""
           className={cn(
             "mx-auto flex w-full max-w-(--thread-max-width) flex-col px-4 pt-4",
-            isEmpty ? "mt-auto" : "flex-1",
+            effectiveEmpty ? "mt-auto" : "flex-1",
           )}
         >
-          <AuiIf condition={isNewChatView}>
-            <Welcome />
-          </AuiIf>
+          {!hasRemoteSnapshot && (
+            <AuiIf condition={isNewChatView}>
+              <Welcome />
+            </AuiIf>
+          )}
           <AuiIf condition={isHistoryLoadingView}>
             <ThreadHistorySkeleton />
           </AuiIf>
@@ -256,15 +265,17 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
         <ThreadPrimitive.ViewportFooter
           className={cn(
             "aui-thread-viewport-footer relative mx-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible bg-transparent px-4 pt-4 pb-4 md:pb-6",
-            isEmpty ? "mb-auto" : "sticky bottom-0 mt-auto",
+            effectiveEmpty ? "mb-auto" : "sticky bottom-0 mt-auto",
           )}
         >
           <ThreadScrollToBottom />
           <ThreadFollowupSuggestions />
           <Composer autoFocus={autoFocus} />
-          <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
-            <ThreadSuggestions />
-          </AuiIf>
+          {!hasRemoteSnapshot && (
+            <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+              <ThreadSuggestions />
+            </AuiIf>
+          )}
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>
     </ThreadPrimitive.Root>
@@ -581,9 +592,9 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
+              disabled={blocked}
               className="aui-composer-send size-7 rounded-full"
               aria-label="Send message"
-              disabled={blocked}
             >
               <ArrowUpIcon className="aui-composer-send-icon size-4" />
             </TooltipIconButton>
@@ -595,7 +606,9 @@ const ComposerAction: FC = () => {
             size="icon"
             className="aui-composer-cancel size-7 rounded-full"
             aria-label="Stop responding"
-            onClick={() => void run.stop()}
+            onClick={() =>
+              void run.stop().catch((e: unknown) => notify("error", errorMessage(e)))
+            }
           >
             <SquareIcon className="size-3.5 fill-current" />
           </Button>

@@ -50,7 +50,9 @@ export function SandboxSettings() {
   const s = useSettings();
   const [status, setStatus] = useState<SandboxStatus | null>(null);
 
-  // Re-read after every change: availability and "active" depend on the saved settings.
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // Re-read after every committed settings change: availability and "active" depend on saved settings.
   useEffect(() => {
     let cancelled = false;
     void api
@@ -60,10 +62,12 @@ export function SandboxSettings() {
     return () => {
       cancelled = true;
     };
-  }, [s.sandboxEnabled, s.sandboxBackend]);
+  }, [s.sandboxEnabled, s.sandboxBackend, refreshTick]);
 
   const change = (patch: Parameters<typeof updateSettings>[0]) => {
-    void updateSettings(patch).catch((error) => notify("error", errorMessage(error)));
+    void updateSettings(patch)
+      .then(() => setRefreshTick((n) => n + 1))
+      .catch((error) => notify("error", errorMessage(error)));
   };
 
   return (

@@ -6,25 +6,19 @@ const mock = vi.hoisted(() => ({
   test: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
-  shared: [] as ((e: { payload: { kind: string } }) => void)[],
   listeners: [] as ((e: { payload: { job: CapabilityJob } }) => void)[],
 }));
 vi.mock("@/bindings", () => ({
   events: {
-    sharedStateChanged: {
-      listen: async (fn: (e: { payload: { kind: string } }) => void) => {
-        mock.shared.push(fn);
-        return () => {};
-      },
-    },
-    capabilityJobChanged: {
+    capabilityJobChanged: () => ({
       listen: async (fn: (e: { payload: { job: CapabilityJob } }) => void) => {
         mock.listeners.push(fn);
         return () => {};
       },
-    },
+    }),
   },
 }));
+vi.mock("@/features/window-controls/window-role", () => ({ nativeEventWindow: () => ({}) }));
 vi.mock("@/lib/tauri", () => ({
   api: {
     getCapabilityProfile: (...a: unknown[]) => mock.get(...a),
@@ -35,10 +29,10 @@ vi.mock("@/lib/tauri", () => ({
   },
   errorMessage: String,
 }));
+import { providerMetadataRevision } from "@/features/settings/providers-store";
 import { CapabilitySettings } from "./CapabilitySettings";
 beforeEach(() => {
   mock.listeners = [];
-  mock.shared = [];
   mock.get.mockReset().mockResolvedValue({
     openaiKeySet: false,
     tavilyKeySet: false,
@@ -57,10 +51,10 @@ it("reconciles clean vision selections across two shared profile revisions", asy
   const select = await screen.findByLabelText("Vision model");
   expect(select).toHaveValue("gpt-4.1");
   mock.get.mockResolvedValue({ ...base, openaiKeySet: true, visionModel: "gpt-4o" });
-  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  act(() => providerMetadataRevision.update((n) => n + 1));
   await waitFor(() => expect(select).toHaveValue("gpt-4o"));
   mock.get.mockResolvedValue({ ...base, openaiKeySet: true, visionModel: "gpt-5" });
-  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  act(() => providerMetadataRevision.update((n) => n + 1));
   await waitFor(() => expect(select).toHaveValue("gpt-5"));
 });
 it("surfaces a conflict when another window changes the base of a local vision edit", async () => {
@@ -70,7 +64,7 @@ it("surfaces a conflict when another window changes the base of a local vision e
   const select = await screen.findByLabelText("Vision model");
   fireEvent.change(select, { target: { value: "" } });
   mock.get.mockResolvedValue({ ...base, visionModel: "gpt-4o" });
-  act(() => mock.shared.forEach((fn) => fn({ payload: { kind: "providers" } })));
+  act(() => providerMetadataRevision.update((n) => n + 1));
   expect(await screen.findByRole("alert")).toHaveTextContent("saved vision model changed");
   expect(select).toHaveValue("");
   fireEvent.change(select, { target: { value: "gpt-4o" } });

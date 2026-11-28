@@ -1,12 +1,5 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-> **In Helios AI.** This directory is the Helios agent harness as vendored into
-> [`ai-companion`](https://github.com/KB01111/ai-companion) from `KB01111/helios-piharness` (`706d544`), where it is the
-> main agent engine. It still builds and runs standalone as described below. The embedded mode is `src/embedded/` and
-> `src/sidecar.ts` (a stdio protocol with a host that executes the tools); the integration contract is in
-> [`docs/harness-engine.md`](../../docs/harness-engine.md) at the repository root. Changes made here for embedding:
-> `extraToolPacks` and `customProvider` bootstrap options, and the `src/embedded/` files.
-
 # Helios-PIHarness
 
 Standalone TypeScript backend agent harness and durable runtime powered by **`@earendil-works/pi-durable`**.
@@ -44,8 +37,67 @@ By default, when no provider API keys are configured (or `USE_MOCK_MODELS=true`)
 - `npm run dev` — Start HTTP/SSE server in watch mode (`tsx`)
 - `npm run start` — Start HTTP/SSE server
 - `npm run build` — Compile ESM library and declarations to `dist/`
-- `npm run typecheck` — Strict TypeScript type-check (`src/` and `tests/`)
+- `npm run typecheck` — Strict TypeScript type-check (`src/`, `tests/`, `benchmarks/`)
 - `npm test` — Run all Vitest integration suites
+- `npm run embed:server` — OpenAI-compatible embedding server (EmbeddingGemma 2 by default; `embed:server:npu`, `embed:server:cloud`)
+- `npm run bench:memory` — Memory quality + scalability benchmark (uses the embedding server when it is running)
+- `npm run bench:memory:gate` / `bench:memory:gate:heldout` — Same, failing on regressions against `benchmarks/thresholds*.json` (CI runs both lexical-only)
+- `npm run bench:public -- --dataset locomo|longmemeval` — Public long-term-memory benchmarks (downloaded on first use, never committed)
+- `npm run bench:files` — File-finding & symbol-definition benchmark over `src/` (benchmarks live XERJ when `XERJ_URL` is set; details: [`docs/file-search.md`](docs/file-search.md))
+
+## Embeddings & Memory Benchmark
+
+Hybrid memory retrieval (lexical FTS5 + entity-graph PPR + temporal + **semantic vectors**) needs an embedding model. Helios ships its own embedding server with four backends behind one OpenAI-compatible API (details: [`docs/embeddings.md`](docs/embeddings.md)):
+
+| Profile | Backend | Model | Hardware |
+| --- | --- | --- | --- |
+| `gemma2` *(default)* | in-process ONNX (Transformers.js) | EmbeddingGemma 2 (`onnx-community/embeddinggemma-2-ONNX`, q4) | CPU, or `EMBED_ONNX_DEVICE=dml` for the Radeon iGPU |
+| `npu` | FastFlowLM (`flm serve … --embed 1`) | `embed-gemma:300m` | AMD Ryzen AI NPU (XDNA/XDNA2) |
+| `openai` | any OpenAI-compatible API | `text-embedding-3-small` (OpenAI, OpenRouter, Lemonade, Ollama, TEI, vLLM…) | cloud / remote |
+| `gemini` | Google Gemini `batchEmbedContents` | `gemini-embedding-001` | cloud |
+
+```bash
+npm run embed:server                       # EmbeddingGemma 2 on 127.0.0.1:18765
+EMBEDDINGS_URL=http://127.0.0.1:18765/v1 npm run dev
+```
+
+The server applies EmbeddingGemma's asymmetric query/document prompts, Matryoshka truncation (`EMBED_DIMENSIONS`), caching, circuit breaking and same-space fallback, and runs a **quality self-test at startup** that measures the model's cosine calibration (published to the harness) and quarantines any backend whose vectors cannot separate related from unrelated text.
+
+It also serves a **cross-encoder reranker** (`POST /v1/rerank`, bge-reranker-v2-m3 in-process, or Jina/Cohere/Voyage), which the harness discovers automatically. Memory search uses it as *positive evidence only*: confident "this answers the query" scores lift candidates, low scores never demote. Measured CPU cross-encoders score keyword-free paraphrases as low as non-answers, so gating on them would destroy recall ([details](docs/embeddings.md#reranker-post-v1rerank)).
+
+**Benchmarks** (deterministic; tuning happens only on the core set):
+
+*Core dev set* (`npm run bench:memory`, 78 queries / 8 categories):
+
+| Engine | R@1 | R@5 | MRR | Semantic R@5 | Multi-hop both@5 | Update fresh@1 | Historical R@5 | Abstain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| helios (lexical, no model) | 66.2% | 88.2% | 0.770 | 33.3% | 100% | 90% | 100% | 100% |
+| **helios (hybrid, EmbeddingGemma 2)** | **85.3%** | **100%** | **0.926** | **100%** | 100% | 100% | 100% | 60% |
+| helios (hybrid + rerank) | 85.3% | 100% | 0.926 | 100% | 100% | 100% | 100% | 60% |
+| graphiti-ref (same embeddings) | 69.1% | 94.1% | 0.806 | 100% | 100% | 90% | 100% | 0% |
+| hipporag-ref (same embeddings) | 47.1% | 86.8% | 0.657 | 100% | 100% | 50% | 0% | 0% |
+
+*Held-out set* (`-- --dataset heldout`, 48 new queries; report-only, abstention = topical near-misses):
+
+| Engine | R@1 | R@5 | MRR | Abstain |
+| --- | ---: | ---: | ---: | ---: |
+| helios (lexical) | 50.0% | 65.6% | 0.578 | 43.8% |
+| helios (hybrid) | 78.1% | 96.9% | 0.875 | 25.0% |
+| **helios (hybrid + rerank)** | **81.3%** | **96.9%** | **0.891** | 25.0% |
+| graphiti-ref | 71.9% | 93.8% | 0.818 | 0% |
+| hipporag-ref | 62.5% | 87.5% | 0.732 | 0% |
+
+*LoCoMo* (`npm run bench:public -- --dataset locomo`, 1,535 scored questions, turn-level evidence recall):
+
+| Engine | R@1 | R@5 | R@10 | MRR@10 | Multi-hop R@1 | Search p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| helios (lexical) | 37.6% | 62.7% | 70.6% | 0.482 | 21.6% | 3 ms |
+| helios (hybrid) | 34.7% | 70.9% | 80.8% | 0.499 | 22.3% | 36 ms |
+| **helios (hybrid + rerank)** | **48.2%** | **76.9%** | **83.5%** | **0.604** | **35.5%** | 750 ms |
+
+*LongMemEval_S* (`-- --dataset longmemeval --limit 20`, stratified subset): answerable session recall R@5 100% for lexical and hybrid (MRR 0.95 / 0.97); abstention 0/4.
+
+**Known limits:** abstention generalises poorly (60% dev vs 25% held-out vs 0/4 LongMemEval). Rejecting "on topic, but the asked detail isn't stored" needs a reader (an LLM answerability check), not a better retriever. The reranker adds ~0.7 s per search on CPU; lower `RERANK_CANDIDATES` or set `RERANK_ENABLED=false` for latency-critical paths.
 
 ## Configuration Reference
 
@@ -93,6 +145,89 @@ All settings are read from environment variables (see `.env.example`). Unknown o
 | `ALLOW_MOCK_MODELS` | `false` | Allow mock models when `NODE_ENV=production` (otherwise startup fails) |
 | `SLEEP_CYCLE_CRON_INTERVAL_MS` | `300000` | Periodic sleep-cycle sweep; `0` disables |
 | `SLEEP_CYCLE_SCHEDULER_ENABLED` | `true` | Toggle the sleep-cycle scheduler |
+
+### Permissions, Subagents, MCP & Context
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SECRET_REDACTION_ENABLED` | `true` | Redact credential-shaped values in tool output before artifacts and model context. Approval summaries and the audit log are always redacted |
+| `TOOL_APPROVAL_REQUIRED` | _(empty)_ | Comma-separated tool names or globs (`domain_mutate_record,mcp_prod__*`) that need durable human approval |
+| `TOOL_DENIED` | _(empty)_ | Comma-separated tool names or globs blocked unconditionally |
+| `TOOL_APPROVAL_TIMEOUT_MS` | `86400000` | How long an `ask`-tier call stays parked before it expires as blocked |
+| `SUBAGENTS_ENABLED` | `true` | Register `subagent_delegate`, `subagent_parallel` and `advisor_consult` |
+| `SUBAGENT_MAX_DEPTH` / `SUBAGENT_MAX_TURNS` / `SUBAGENT_MAX_PARALLEL` / `SUBAGENT_TIMEOUT_MS` | `2` / `8` / `4` / `120000` | Nesting depth, tool rounds per child, children per `subagent_parallel` call, deadline per delegation |
+| `SUBAGENT_READONLY_MODEL` / `ADVISOR_MODEL` | _(main / fast model)_ | Optional model overrides for read-only subagents and `advisor_consult` |
+| `TOOL_SEARCH_ENABLED` | `true` | BM25 `tool_search` over `deferred: true` tools |
+| `MCP_SERVERS` | _(empty)_ | JSON array `[{ "name", "url", "headers"?, "readOnly"?, "timeoutMs"? }]`. Servers connect lazily; responses are capped at 4 MiB and redirects are refused |
+| `CONTEXT_PRUNE_ENABLED` / `CONTEXT_PRUNE_THRESHOLD_CHARS` / `CONTEXT_PRUNE_KEEP_RECENT_TOOLS` | `true` / `32000` / `6` | KV-cache-safe pruning of stale tool output |
+| `STRUCTURED_COMPACTION_ENABLED` | `true` | Keep plan, mode, approvals and artifact handles through compaction |
+| `MODEL_PROVIDER_MAX_RETRIES` | _(SDK default)_ | In-request SDK retries inside one model call (separate from the durable `MODEL_MAX_RETRIES`) |
+| `EVAL_CASE_TIMEOUT_MS` / `EVAL_ONLY` | _(unset)_ | Bound a live eval run / run only the listed case ids |
+
+### Data retention
+
+Append-only operational tables would otherwise grow forever. A sweeper (`src/runtime/retention.ts`) runs at startup and then every `RETENTION_INTERVAL_MS`, deleting in bounded batches so write locks stay short. A window of `0` keeps that data forever. Long-term memory, episodes, skills and the Pi Durable transcript are never touched by it.
+
+| Variable | Default | Prunes |
+| --- | --- | --- |
+| `RETENTION_ENABLED` | `true` | Master switch (never runs against `:memory:` databases) |
+| `RETENTION_INTERVAL_MS` | `21600000` | Sweep interval; `0` sweeps once at startup only |
+| `RETENTION_PERMISSION_AUDIT_DAYS` | `365` | `permission_audit_log` |
+| `RETENTION_TOOL_INVOCATION_DAYS` | `90` | `tool_invocations` (Skill Dojo metrics; keep this above `STALE_SKILL_DAYS`) |
+| `RETENTION_RUN_TELEMETRY_DAYS` | `90` | `run_telemetry` (Skill Forge input) |
+| `RETENTION_BUDGET_EVENT_DAYS` | `30` | `budget_events` |
+| `RETENTION_BUDGET_DAILY_DAYS` | `400` | `budget_tenant_daily` history (the current day, which enforces limits, is always kept) |
+| `RETENTION_ARTIFACT_DAYS` | `0` | Offloaded tool-output artifacts and their files. Opt-in: transcripts hold `art_*` recall handles that would dangle |
+
+Forgetting a memory (`forgetMemory`) also scrubs the raw episodes that evidenced it (verbatim user message, summary and tool arguments), not just the memory row.
+
+### Embeddings (hybrid memory retrieval)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `EMBEDDINGS_URL` | _(unset: lexical-only)_ | Helios embedding server (`http://127.0.0.1:18765/v1`) or any OpenAI-compatible endpoint |
+| `EMBEDDINGS_API_KEY` | _(unset)_ | Bearer token (falls back to `OPENAI_API_KEY` for `api.openai.com`) |
+| `EMBEDDINGS_MODEL` | _(from server)_ | Upstream model; required for non-Helios endpoints |
+| `EMBEDDINGS_DIMENSIONS` | _(native)_ | Matryoshka output size requested from the endpoint |
+| `EMBEDDINGS_TIMEOUT_MS` / `EMBEDDINGS_REQUIRED` | `15000` / `false` | Request timeout; abort startup when unreachable instead of running lexical-only |
+| `RERANK_ENABLED` | `true` | Use a cross-encoder reranker for memory search when one is available (auto-discovered from a Helios `EMBEDDINGS_URL`) |
+| `RERANK_URL` / `RERANK_MODEL` / `RERANK_API_KEY` | _(unset)_ | Cloud rerank API (Jina, Cohere, Voyage) instead of the embedding server's reranker |
+| `RERANK_CANDIDATES` | `20` | Fused candidates reranked per search (latency ~20 ms per candidate on CPU) |
+
+Embedding-server variables (`EMBED_*`) are documented in [`docs/embeddings.md`](docs/embeddings.md) and `.env.example`.
+
+### Indexed File Search (XERJ / local workspace)
+
+Optional AST-aware file discovery, definition-first code/passage search, and symbol lookup behind `FileSearchService` (`file_find`, `file_search`, `file_symbol_def`, `file_index_map`; details: [`docs/file-search.md`](docs/file-search.md)):
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `XERJ_URL` | _(unset: disabled)_ | XERJ ES-compatible REST URL (`http://127.0.0.1:9200`). Never logs credentials; refuses redirects |
+| `XERJ_API_KEY` | _(unset)_ | Optional API key (`<xerj-data-dir>/admin.key`) sent as `Authorization: ApiKey <key>` |
+| `XERJ_INDEX_PREFIX` | `ax` | Autoindex prefix (matching `xerj autoindex`) |
+| `XERJ_SCOPE_MODE` | `tenant` | Index isolation: `tenant` (`<prefix>-<tenantId>-*`), `workspace`, or `shared` (`<prefix>-*`) |
+| `XERJ_TIMEOUT_MS` / `XERJ_REQUIRED` | `10000` / `false` | Per-request timeout; abort startup when unreachable instead of degrading/falling back |
+| `FILE_SEARCH_WORKSPACE_ROOT` | _(unset)_ | Optional local workspace root (standalone or automatic fallback when XERJ is unavailable) |
+| `FILE_SEARCH_DEFERRED` | `false` | Register `file-search` tools as `deferred: true` for on-demand `tool_search` discovery |
+
+### HTTP API
+
+Every route except `/health` and `/ready` needs a bearer token. Other tenants' resources answer 404. Responses carry `x-content-type-options: nosniff`, `cache-control: no-store` and `referrer-policy: no-referrer`.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /conversations` | Create (`model`, `instructions`, `enabledToolPacks`, `maxTurns`, `mode`) |
+| `GET /conversations/:id` | Conversation info and full transcript |
+| `POST /conversations/:id/messages` | Submit (`content`, `requestId`, `whenBusy`, `wait`) |
+| `GET /conversations/:id/stream` | SSE; resume with `Last-Event-ID` or `?afterEntryId=` |
+| `POST /conversations/:id/{fork,abort,reset,compact,sleep-cycle,mode,btw}` | Lifecycle, memory (`memory:write`), plan/execute mode, side question |
+| `GET /approvals` | Pending tool-gate approvals |
+| `POST /signals` | Deliver a decision to a parked task. The recorded `reviewer` is always the authenticated user |
+| `GET /tool-packs`, `POST /tool-packs/:name` | List; toggle (`admin:tool-packs`) |
+| `GET /mcp/servers` | MCP connection state. `lastError` is shown only with `admin:usage` |
+| `GET /usage` | Process-wide usage (`admin:usage`) |
+| `GET /audit/permissions` | Tenant permission audit (`admin:audit`) |
+| `/improvements/*` | Gated self-improvement (`admin:improvements`), see below |
 
 ### Codemode
 

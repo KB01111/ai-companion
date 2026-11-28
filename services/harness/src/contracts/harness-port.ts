@@ -26,6 +26,8 @@ export interface SideQuestionAnswer {
 	readonly usage?: UsageBucketView;
 }
 
+export type ThinkingLevelSetting = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface CreateConversationInput {
 	readonly tenant: TenantContext;
 	readonly model?: ModelSpec;
@@ -34,6 +36,8 @@ export interface CreateConversationInput {
 	readonly maxTurns?: number;
 	/** Initial conversation mode (default `"execute"`). */
 	readonly mode?: ConversationMode;
+	/** Optional reasoning/thinking effort level for reasoning-capable models. */
+	readonly thinkingLevel?: ThinkingLevelSetting;
 }
 
 export interface ConversationInfo {

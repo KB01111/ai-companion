@@ -11,12 +11,20 @@ use std::sync::Arc;
 /// Shortest the executor loop ever sleeps, so due work, catch-up marks and fresh edits stay responsive.
 const WAIT_FLOOR_MS: u64 = 15_000;
 
+#[derive(Clone, Copy)]
+enum TerminalOutcome {
+    Completed,
+    Cancelled,
+    Failed,
+}
+
 struct Sink {
     db: Db,
     app: Option<tauri::AppHandle>,
     run: String,
     owner: String,
     done: tokio::sync::Notify,
+    terminal: std::sync::Mutex<Option<TerminalOutcome>>,
 }
 impl EventSink for Sink {
     fn emit(&self, event: AgentEvent) {
@@ -45,6 +53,12 @@ impl EventSink for Sink {
                 }
             }
             if !["awaitingApproval", "running"].contains(&state) {
+                let outcome = match state {
+                    "completed" => TerminalOutcome::Completed,
+                    "cancelledInspect" => TerminalOutcome::Cancelled,
+                    _ => TerminalOutcome::Failed,
+                };
+                *self.terminal.lock().unwrap() = Some(outcome);
                 self.done.notify_one();
             }
         }
@@ -69,24 +83,24 @@ struct QueueSettle {
     db: Db,
     entry: Option<String>,
     token: tokio_util::sync::CancellationToken,
-    completed: bool,
+    outcome: Option<TerminalOutcome>,
 }
 impl QueueSettle {
-    /// A method call, not a field write: closures capture disjoint fields, so writing `completed`
-    /// directly would copy the bool and drop this guard as soon as the closure returned.
-    fn complete(&mut self) {
-        self.completed = true;
+    /// A method call, not a field write: closures capture disjoint fields, so writing `outcome`
+    /// directly would copy the field and drop this guard as soon as the closure returned.
+    fn finish_as(&mut self, outcome: TerminalOutcome) {
+        self.outcome = Some(outcome);
     }
 }
 impl Drop for QueueSettle {
     fn drop(&mut self) {
         let Some(entry) = self.entry.take() else { return };
-        let state = if self.completed {
-            "done"
-        } else if self.token.is_cancelled() {
-            "cancelled"
-        } else {
-            "failed"
+        let state = match self.outcome {
+            Some(TerminalOutcome::Completed) => "done",
+            Some(TerminalOutcome::Cancelled) => "cancelled",
+            Some(TerminalOutcome::Failed) => "failed",
+            None if self.token.is_cancelled() => "cancelled",
+            None => "failed",
         };
         if let Err(e) = self.db.with(|c| run_queue::finish(c, &entry, state, crate::storage::now_ms(), None)) {
             tracing::warn!(entry=%entry, error=%e, "could not settle run queue entry");
@@ -113,27 +127,84 @@ async fn start_queued(
     }
     let child_runtime = runtime.clone();
     let observer = app.clone().map(crate::commands::capabilities::observer);
-    runtime.start_capability_job("scheduled-work",Some(schedule.conversation_id.clone()),observer,move |ctx|{
-  // Created before the future first runs so a job cancelled at once still settles its queue entry.
-  let mut settle=QueueSettle{db:db.clone(),entry:queue_entry,token:ctx.token.clone(),completed:false};
-  async move {
-  let owned=ctx.clone();ctx.owned(async move {let ctx=owned;
-  if ctx.token.is_cancelled(){return Err(AppError::InvalidInput("Scheduled work cancelled before its claim.".into()))}
-  let claimed=ctx.blocking({let db=db.clone();let job=ctx.id().to_string();move||claim_for_job(&db,&id,crate::storage::now_ms(),catch_up,Some(&job))}).await?;
-  let Some((s,run))=claimed else{settle.complete();return Ok(CapabilityResult::Connection{models:vec![]})};
-  // Any failure after the claim must not leave the run 'claimed' (that blocks every future claim).
-  let outcome=async {
-  status(&db,&run.id,"running")?;
-  let sink=Arc::new(Sink{db:db.clone(),app,run:run.id.clone(),owner:s.owner_window.clone(),done:tokio::sync::Notify::new()});
-  let parent=db.with(|c|crate::storage::conversations::head(c,&s.conversation_id))?;
-  let request=StartRunRequest{run_id:run.id.clone(),conversation_id:s.conversation_id,user_message:UserMessageInput{id:uuid::Uuid::new_v4().to_string(),parent_id:parent,text:s.prompt,parts:None},assistant_message_id:uuid::Uuid::new_v4().to_string(),frontend_tools:vec![],context:vec![]};
-  ctx.agent_turn(request,sink.clone(),&s.owner_window).await?;
-  tokio::select!{_=ctx.token.cancelled()=>{child_runtime.cancel_run(&run.id);status(&db,&run.id,"cancelledInspect")?;},_=sink.done.notified()=>{}}
-  Ok::<(),AppError>(())}.await;
-  if let Err(e)=outcome{let _=status(&db,&run.id,"failedInspect");return Err(e)}
-  settle.complete();
-  Ok(CapabilityResult::Connection{models:vec![]})}).await
- }}).await
+    runtime
+        .start_capability_job("scheduled-work", Some(schedule.conversation_id.clone()), observer, move |ctx| {
+            // Created before the future first runs so a job cancelled at once still settles its queue entry.
+            let mut settle =
+                QueueSettle { db: db.clone(), entry: queue_entry, token: ctx.token.clone(), outcome: None };
+            async move {
+                let owned = ctx.clone();
+                ctx.owned(async move {
+                    let ctx = owned;
+                    if ctx.token.is_cancelled() {
+                        return Err(AppError::InvalidInput("Scheduled work cancelled before its claim.".into()));
+                    }
+                    let claimed = ctx
+                        .blocking({
+                            let db = db.clone();
+                            let job = ctx.id().to_string();
+                            move || claim_for_job(&db, &id, crate::storage::now_ms(), catch_up, Some(&job))
+                        })
+                        .await?;
+                    let Some((s, run)) = claimed else {
+                        settle.finish_as(TerminalOutcome::Completed);
+                        return Ok(CapabilityResult::Connection { models: vec![] });
+                    };
+                    // Any failure after the claim must not leave the run 'claimed' (that blocks every future claim).
+                    let outcome = async {
+                        status(&db, &run.id, "running")?;
+                        let sink = Arc::new(Sink {
+                            db: db.clone(),
+                            app,
+                            run: run.id.clone(),
+                            owner: s.owner_window.clone(),
+                            done: tokio::sync::Notify::new(),
+                            terminal: std::sync::Mutex::new(None),
+                        });
+                        let parent = db.with(|c| crate::storage::conversations::head(c, &s.conversation_id))?;
+                        let request = StartRunRequest {
+                            run_id: run.id.clone(),
+                            conversation_id: s.conversation_id,
+                            user_message: UserMessageInput {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                parent_id: parent,
+                                text: s.prompt,
+                                parts: None,
+                            },
+                            assistant_message_id: uuid::Uuid::new_v4().to_string(),
+                            frontend_tools: vec![],
+                            context: vec![],
+                        };
+                        ctx.agent_turn(request, sink.clone(), &s.owner_window).await?;
+                        let terminal = tokio::select! {
+                            _=ctx.token.cancelled()=>{
+                                child_runtime.cancel_run(&run.id);
+                                status(&db,&run.id,"cancelledInspect")?;
+                                TerminalOutcome::Cancelled
+                            },
+                            _=sink.done.notified()=>{
+                                sink.terminal.lock().unwrap().unwrap_or(TerminalOutcome::Failed)
+                            }
+                        };
+                        Ok::<TerminalOutcome, AppError>(terminal)
+                    }
+                    .await;
+                    match outcome {
+                        Err(e) => {
+                            let _ = status(&db, &run.id, "failedInspect");
+                            settle.finish_as(TerminalOutcome::Failed);
+                            return Err(e);
+                        }
+                        Ok(terminal) => {
+                            settle.finish_as(terminal);
+                        }
+                    }
+                    Ok(CapabilityResult::Connection { models: vec![] })
+                })
+                .await
+            }
+        })
+        .await
 }
 /// Wakes the executor loop early. The loop sleeps up to the ceiling, so a schedule created,
 /// resumed, edited or skipped meanwhile would otherwise fire up to 15 minutes late. `notify_one`
@@ -299,7 +370,18 @@ async fn drain(
             settle("failed", "Queued start was unreadable.");
             continue;
         };
-        let live = list(db).ok().and_then(|all| all.into_iter().find(|s| s.id == payload.schedule_id));
+        let live = match list(db) {
+            Ok(all) => all.into_iter().find(|s| s.id == payload.schedule_id),
+            Err(e) => {
+                tracing::warn!(entry=%id, schedule=%payload.schedule_id, error=%e, "could not read schedules while draining queue; will retry");
+                if let Retry::At(not_before) = lanes::retry(policy, attempts, now) {
+                    let _ = db.with(|c| run_queue::requeue(c, &id, not_before, now, &e.to_string()));
+                } else {
+                    settle("failed", "Could not read schedule configuration.");
+                }
+                continue;
+            }
+        };
         match live {
             None => {
                 settle("cancelled", "Schedule no longer exists.");
@@ -441,10 +523,10 @@ mod tests {
             db: db.clone(),
             entry: Some(entry.to_string()),
             token,
-            completed: false,
+            outcome: None,
         };
         let mut finished = guard(&ids[0], tokio_util::sync::CancellationToken::new());
-        finished.complete();
+        finished.finish_as(TerminalOutcome::Completed);
         drop(finished);
         let failed = guard(&ids[1], tokio_util::sync::CancellationToken::new());
         drop(failed);
@@ -474,9 +556,9 @@ mod tests {
                 db: db.clone(),
                 entry: Some(entry),
                 token: tokio_util::sync::CancellationToken::new(),
-                completed: false,
+                outcome: None,
             };
-            async move { settle.complete() }
+            async move { settle.finish_as(TerminalOutcome::Completed) }
         };
         let finishing = job(ids[0].clone());
         assert_eq!(states(&db), vec!["running", "running"], "the closure returning must not settle the entry");

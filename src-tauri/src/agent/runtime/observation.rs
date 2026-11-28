@@ -130,14 +130,16 @@ impl ObservationSink {
 
 impl EventSink for ObservationSink {
     fn emit(&self, event: AgentEvent) {
-        let mut all = self.snapshots.lock().unwrap();
-        if let Some(snapshot) = all.get_mut(&event.run_id) {
-            snapshot.apply(&event);
+        {
+            let mut all = self.snapshots.lock().unwrap();
+            if let Some(snapshot) = all.get_mut(&event.run_id) {
+                snapshot.apply(&event);
+            }
+            if event.payload.is_terminal() {
+                all.remove(&event.run_id);
+            }
         }
-        self.sink.emit(event.clone());
-        if event.payload.is_terminal() {
-            all.remove(&event.run_id);
-        }
+        self.sink.emit(event);
     }
 }
 

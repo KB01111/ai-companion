@@ -390,6 +390,17 @@ impl RunShared {
                     ));
                 }
                 Some(Ok(Ok(d))) => d,
+                Some(Ok(Err(_))) if token.is_cancelled() => {
+                    self.inner.approvals.cancel(&approval_id);
+                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await?;
+                    let msg = "The action was cancelled while waiting for approval.".to_string();
+                    return Err(self.fail_tool(
+                        &id,
+                        ToolFailureKind::Cancelled,
+                        msg.clone(),
+                        BrokerError::cancelled(msg),
+                    ));
+                }
                 Some(Ok(Err(_))) | Some(Err(_)) => {
                     self.inner.approvals.expire(&approval_id);
                     self.record_approval_state(&approval_id, ApprovalState::Expired).await?;

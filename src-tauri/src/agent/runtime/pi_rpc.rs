@@ -197,7 +197,7 @@ impl RunTask {
     /// as long as they need); cancellation asks Pi to stop and gives it a moment to say so.
     async fn next_pi_record(&self, pi: &mut process::PiProcess, open_tools: usize) -> AppResult<serde_json::Value> {
         let s = &self.shared;
-        let limit = (open_tools == 0).then_some(s.inner.config.idle_timeout);
+        let limit = (open_tools == 0).then_some(s.config.idle_timeout);
         loop {
             let next = tokio::select! {
                 biased;

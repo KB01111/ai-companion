@@ -10,7 +10,12 @@ import { settingsDialogStore } from "@/features/window-controls/window-state";
 import { api } from "@/lib/tauri";
 import { windowRole } from "@/features/window-controls/window-role";
 
-vi.mock("@/features/window-controls/window-role", () => ({ windowRole: vi.fn(() => "main") }));
+vi.mock("@/features/window-controls/window-role", () => ({
+  windowRole: vi.fn(() => "main"),
+  nativeEventWindow: () => ({}),
+}));
+vi.mock("@/runtime/CapabilityJobs", () => ({ CapabilityJobs: () => null }));
+vi.mock("@/features/schedules/ScheduledWork", () => ({ ScheduledWork: () => null }));
 
 vi.mock("@/components/chat/CompanionThread", () => ({
   CompanionThread: () => (

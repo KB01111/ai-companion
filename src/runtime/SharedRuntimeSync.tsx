@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useAui, useAuiState, type AssistantRuntime } from "@assistant-ui/react";
+import { useAui, type AssistantRuntime } from "@assistant-ui/react";
 import { events } from "@/bindings";
 import { hasNativeBackend } from "@/lib/tauri";
 import { nativeEventWindow } from "@/features/window-controls/window-role";
@@ -15,7 +15,6 @@ import { conversationRuns, releaseReconciledRun } from "./conversation-run";
 /** Refreshes caches in place; never remounts/replaces a runtime or imports into a live owner. */
 export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
   const aui = useAui();
-  const selectedId = useAuiState((s) => s.threadListItem.remoteId);
   useEffect(() => {
     if (!hasNativeBackend()) return;
     let disposed = false;
@@ -110,6 +109,6 @@ export function SharedRuntimeSync({ runtime }: { runtime: AssistantRuntime }) {
       unsubscribeVisibility();
       window.removeEventListener("online", refresh);
     };
-  }, [aui, runtime, selectedId]);
+  }, [aui, runtime]);
   return null;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { events, type CapabilityJob } from "@/bindings";
+import { nativeEventWindow } from "@/features/window-controls/window-role";
 import { api, errorMessage } from "@/lib/tauri";
 import { closedTemporaryChats } from "./temporary-lifecycle";
 
@@ -28,7 +29,8 @@ export function useCapabilityJobs() {
       setJobs((previous) => previous.filter(visible));
     });
     let loading = true;
-    void events.capabilityJobChanged
+    void events
+      .capabilityJobChanged(nativeEventWindow())
       .listen(({ payload }) => {
         if (!alive || !visible(payload.job)) return;
         if (loading) observed.set(payload.job.id, payload.job);

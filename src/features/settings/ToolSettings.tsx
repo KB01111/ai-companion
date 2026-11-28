@@ -10,7 +10,7 @@ import { openSettings } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { SettingsGroup } from "./SettingsGroup";
-import { updateSettings, useSettings } from "./settings-store";
+import { settingsStore, updateSettings, useSettings } from "./settings-store";
 
 const GROUPS: readonly { permission: PermissionLevel; title: string; description: string }[] = [
   {
@@ -33,7 +33,10 @@ export function ToolSettings() {
   const [attempt, setAttempt] = useState(0);
   const { disabledTools } = useSettings();
   const setEnabled = (name: string, enabled: boolean) => {
-    const next = enabled ? disabledTools.filter((item) => item !== name) : [...disabledTools, name];
+    const current = settingsStore.get().disabledTools;
+    const next = enabled
+      ? current.filter((item) => item !== name)
+      : Array.from(new Set([...current, name]));
     void updateSettings({ disabledTools: next }).catch((e: unknown) =>
       notify("error", errorMessage(e)),
     );

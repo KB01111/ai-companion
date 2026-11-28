@@ -13,6 +13,42 @@ pub const PROTOCOL_VERSION: u64 = 1;
 /// Provider id the sidecar registers its single model under.
 const SIDECAR_PROVIDER_ID: &str = "helios";
 
+/// Wire limits mirrored from `services/harness/src/embedded/protocol.ts` (measured in JS UTF-16 code units).
+pub const MAX_TOOLS: usize = 64;
+pub const MAX_TOOL_SCHEMA_BYTES: usize = 16 * 1024;
+pub const MAX_TOOL_DESCRIPTION_UTF16: usize = 2_000;
+pub const MAX_MESSAGE_UTF16: usize = 400_000;
+pub const MAX_RESULT_UTF16: usize = 200_000;
+
+/// Built-in harness tool names a host tool must never shadow (`services/harness/src/embedded/host-tools.ts`).
+const RESERVED_TOOL_NAMES: &[&str] = &[
+    "advisor_consult",
+    "artifact_read",
+    "codemode",
+    "domain_lookup_record",
+    "domain_mutate_record",
+    "domain_request_approval",
+    "file_find",
+    "file_index_map",
+    "file_search",
+    "file_symbol_def",
+    "mcp_discover",
+    "mcp_list_servers",
+    "memory_forget",
+    "memory_pin",
+    "memory_search",
+    "plan_set",
+    "plan_update",
+    "plan_view",
+    "skill_read",
+    "subagent_delegate",
+    "subagent_parallel",
+    "tool_search",
+];
+
+/// Parameter property keys rejected by `createTenantScopedTool` (`services/harness/src/tools/tool-pack.ts`).
+const FORBIDDEN_TENANT_KEYS: &[&str] = &["tenantId", "tenant_id", "userId", "user_id"];
+
 /// A tool the harness may call, executed here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireTool {
@@ -22,12 +58,52 @@ pub struct WireTool {
     pub read_only: bool,
 }
 
+/// Truncate `text` to at most `max_units` UTF-16 code units (matching JS `string.length`).
+pub fn truncate_utf16(text: &str, max_units: usize) -> String {
+    let mut units = 0usize;
+    let mut end = 0usize;
+    for (idx, ch) in text.char_indices() {
+        let next = units + ch.len_utf16();
+        if next > max_units {
+            break;
+        }
+        units = next;
+        end = idx + ch.len_utf8();
+    }
+    text[..end].to_string()
+}
+
 /// Same rule the sidecar enforces. A tool that fails it is not offered, rather than failing the run.
 pub fn is_valid_tool_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphabetic())
         && name.len() <= 64
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+pub fn is_reserved_tool_name(name: &str) -> bool {
+    RESERVED_TOOL_NAMES.contains(&name)
+}
+
+pub fn has_forbidden_tenant_param(schema: &Value) -> bool {
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|props| props.keys().any(|key| FORBIDDEN_TENANT_KEYS.contains(&key.as_str())))
+}
+
+/// Normalize a user reasoning setting to a thinking level the sidecar accepts.
+pub fn normalize_thinking_level(raw: Option<&str>) -> Option<&'static str> {
+    match raw?.trim().to_ascii_lowercase().as_str() {
+        "off" | "none" => Some("off"),
+        "minimal" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" => Some("xhigh"),
+        "max" => Some("max"),
+        _ => None,
+    }
 }
 
 /// Which API the sidecar speaks to a provider, and where.
@@ -60,6 +136,11 @@ pub struct RunInput<'a> {
     pub model: &'a str,
     pub context_window: Option<u32>,
     pub max_tokens: Option<u32>,
+    pub temperature: Option<f32>,
+    pub thinking_level: Option<&'a str>,
+    pub model_timeout_ms: Option<u64>,
+    pub model_max_retries: Option<u32>,
+    pub subagents: bool,
     pub tools: &'a [WireTool],
 }
 
@@ -69,15 +150,18 @@ pub fn run_command(input: &RunInput<'_>) -> String {
     let tools: Vec<Value> = input
         .tools
         .iter()
+        .take(MAX_TOOLS)
         .map(|tool| {
             json!({
                 "name": tool.name,
-                "description": tool.description,
+                "description": truncate_utf16(&tool.description, MAX_TOOL_DESCRIPTION_UTF16),
                 "parameters": tool.parameters,
                 "readOnly": tool.read_only,
             })
         })
         .collect();
+    let thinking_level = normalize_thinking_level(input.thinking_level);
+    let reasoning_enabled = thinking_level.is_some_and(|lvl| lvl != "off");
     let mut provider = json!({
         "id": SIDECAR_PROVIDER_ID,
         "displayName": input.provider.label(),
@@ -91,16 +175,33 @@ pub fn run_command(input: &RunInput<'_>) -> String {
     if let Some(max) = input.max_tokens.filter(|m| *m > 0) {
         provider["maxTokens"] = json!(max);
     }
+    if let Some(temp) = input.temperature.filter(|t| t.is_finite() && (0.0..=2.0).contains(t)) {
+        provider["temperature"] = json!(temp);
+    }
+    if reasoning_enabled {
+        provider["reasoning"] = json!(true);
+    }
+    let message = truncate_utf16(input.message, MAX_MESSAGE_UTF16);
     let mut command = json!({
         "type": "run",
         "runId": input.run_id,
-        "message": input.message,
+        "message": message,
         "maxTurns": input.max_turns.max(1),
+        "subagents": input.subagents,
         "provider": provider,
         "tools": tools,
     });
+    if let Some(level) = thinking_level {
+        command["thinkingLevel"] = json!(level);
+    }
+    if let Some(ms) = input.model_timeout_ms.filter(|ms| *ms > 0) {
+        command["modelTimeoutMs"] = json!(ms.min(3_600_000));
+    }
+    if let Some(retries) = input.model_max_retries {
+        command["modelMaxRetries"] = json!(retries.min(10));
+    }
     if !input.instructions.trim().is_empty() {
-        command["instructions"] = json!(input.instructions);
+        command["instructions"] = json!(truncate_utf16(input.instructions, MAX_MESSAGE_UTF16));
     }
     format!("{command}\n")
 }
@@ -232,6 +333,11 @@ mod tests {
             model: "gpt-x",
             context_window: Some(128_000),
             max_tokens: Some(4096),
+            temperature: Some(0.4),
+            thinking_level: Some("medium"),
+            model_timeout_ms: Some(120_000),
+            model_max_retries: Some(2),
+            subagents: true,
             tools,
         }
     }
