@@ -38,7 +38,8 @@
     "icons": "node scripts/make-icon.mjs && tauri icon src-tauri/app-icon.png && node scripts/make-icon.mjs --finish",
     "notices": "node scripts/generate-notices.mjs",
     "test:notices": "node --test scripts/notice-cache.test.mjs",
-    "notices:release": "node scripts/generate-notices.mjs --release"
+    "notices:release": "node scripts/generate-notices.mjs --release",
+    "e2e:harness": "node e2e/harness-acceptance.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",

@@ -87,7 +87,14 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
 ## Not done yet
 
-- **Desktop acceptance.** The Rust engine compiles and its pure parts are unit tested, and the sidecar is tested end to end (including compiled `dist/sidecar.js` under Node `--permission` confinement and stripped environment) against a local OpenAI-compatible endpoint, but a full desktop run (installed build, real provider, approvals in the UI) has not been qualified. Treat the default as unverified until it passes the same gates as Prime in [release qualification](release-qualification.md).
+- **Live-provider and installer acceptance.** `pnpm e2e:harness` runs the release build (`pnpm tauri build` first) in an owned profile and credential namespace, against a scripted local OpenAI-compatible model, and drives the real UI over the WebView2 DevTools protocol. It checks that:
+  - the harness is the default engine and the shipped runtime passes its integrity check;
+  - the model's request to read a sensitive workspace file waits at Helios's exact approval (also while the user takes time to decide);
+  - a rejection reaches the model, and the file never leaves the machine;
+  - a streamed answer renders, every model call comes from the sidecar, and every run is audited as `harness`.
+
+  It passed on 2026-11-29. It found that the first chat after a fresh build could exceed the old 15-second sidecar startup limit while Defender scanned the runtime (now 60 seconds, and startup failures include the sidecar's own error output). Still open: a real hosted provider, and an installed (not just built) app across install, upgrade and rollback. Those remain gates in [release qualification](release-qualification.md).
+
 - **Attachments and vision** go to Prime.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
 - **Runtime size:** the staged runtime excludes optional dependencies (`--omit=optional`). Its files are pinned to the build (see [integrity](#integrity-of-the-shipped-runtime)), but the Node.js version is whatever builds the installer rather than a fixed, separately downloaded release.
