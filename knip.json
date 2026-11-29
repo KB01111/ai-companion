@@ -34,5 +34,5 @@
     "src/components/image.tsx": ["exports", "types"]
   },
   "ignoreDependencies": ["@wdio/local-runner", "@wdio/spec-reporter", "@wdio/tauri-service"],
-  "ignoreBinaries": ["rustfmt", "pwsh.exe", "tasklist"]
+  "ignoreBinaries": ["rustfmt", "pwsh.exe"]
 }

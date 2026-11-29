@@ -39,7 +39,8 @@
     "notices": "node scripts/generate-notices.mjs",
     "test:notices": "node --test scripts/notice-cache.test.mjs",
     "notices:release": "node scripts/generate-notices.mjs --release",
-    "e2e:harness": "node e2e/harness-acceptance.mjs"
+    "e2e:harness": "node e2e/harness-acceptance.mjs",
+    "e2e:harness:live": "node e2e/harness-live.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",

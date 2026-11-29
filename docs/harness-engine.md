@@ -87,7 +87,7 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
 ## Not done yet
 
-- **Live-provider and installer acceptance.** `pnpm e2e:harness` runs the release build (`pnpm tauri build` first) in an owned profile and credential namespace, against a scripted local OpenAI-compatible model, and drives the real UI over the WebView2 DevTools protocol. It checks that:
+- **Desktop acceptance.** `pnpm e2e:harness` runs the release build (`pnpm tauri build` first) in an owned profile and credential namespace, against a scripted local OpenAI-compatible model, and drives the real UI over the WebView2 DevTools protocol. It checks that:
   - the harness is the default engine and the shipped runtime passes its integrity check;
   - the model's request to read a sensitive workspace file waits at Helios's exact approval (also while the user takes time to decide);
   - a rejection reaches the model, and the file never leaves the machine;
@@ -97,7 +97,11 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
   The test keeps its window minimized and records every input the window receives. It fails as inconclusive if any trusted (real) input arrives: during development, a person clicking the test window approved the pending read. That was correct behaviour (the read waited for, and honoured, an explicit Approve), but it was not the test's decision.
 
-  Still open: a real hosted provider, and an installed (not just built) app across install, upgrade and rollback. Those remain gates in [release qualification](release-qualification.md).
+  `pnpm e2e:harness:live` does the same with real hosted models. Keys come from `HELIOS_AI_E2E_LIVE_OPENAI_KEY` and/or `HELIOS_AI_E2E_LIVE_OPENROUTER_KEY`, and are saved only in the session's own credential namespace, which is deleted afterwards. It checks a streamed answer per provider, then asks the model to read the sensitive file and checks that the model's own request is held for approval and that the rejected read never runs. It passed on 2026-11-29 with OpenAI `gpt-5-mini` (Responses) and OpenRouter `openai/gpt-4.1-mini` (Chat Completions).
+
+  A conversation without a maximum output lets the harness ask for its default of 16,384 tokens. OpenRouter refuses that with `402` when the account's credit cannot cover it, and the error is shown in the chat. Set a maximum output in the model settings for such accounts.
+
+  Still open: an installed (not just built) app across install, upgrade and rollback, which remains a gate in [release qualification](release-qualification.md).
 
 - **Attachments and vision** go to Prime.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
