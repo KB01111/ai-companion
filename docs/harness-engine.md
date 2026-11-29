@@ -101,7 +101,13 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
   A conversation without a maximum output lets the harness ask for its default of 16,384 tokens. OpenRouter refuses that with `402` when the account's credit cannot cover it, and the error is shown in the chat. Set a maximum output in the model settings for such accounts.
 
-  Still open: an installed (not just built) app across install, upgrade and rollback, which remains a gate in [release qualification](release-qualification.md).
+  **Install, upgrade and rollback** passed on 2026-11-30 on a Windows 11 machine with an earlier 0.3.8 build installed:
+  - the NSIS installer installed silently over it (no app started by the installer);
+  - `pnpm e2e:harness` passed 12/12 against the _installed_ app (`HELIOS_AI_E2E_APPLICATION`), whose runtime check runs against the compiled-in digest;
+  - the new build opened a temporary copy of the existing profile, migrated it (schema 21 to 22) and listed every conversation;
+  - restoring the backed-up install folder and uninstall key returned all 1,871 original files byte for byte, and the old build started again.
+
+  The desktop suites `pnpm e2e` and `pnpm e2e:prime` pass too; they need PowerShell 7 and `tauri-driver`. The Prime suite's profile opts into Prime, because the harness is the default engine.
 
 - **Attachments and vision** go to Prime.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
