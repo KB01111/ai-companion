@@ -16,3 +16,9 @@ minimumReleaseAgeExclude:
 # against the patched renderer until their manifests accept it (GHSA-238p-pmpm-9mq7).
 overrides:
   katex: 0.18.2
+  # The MCP SDK inside @openuidev/react-lang still resolves vulnerable Hono releases
+  # (GHSA-qv5m-9pm6-hqp3, GHSA-jpvv-r467-5p4w, GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq,
+  # GHSA-3gg2-335m-rxc6, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v). Its server code never runs in
+  # the webview; pin the patched releases the harness sidecar already ships.
+  hono: 4.13.21
+  "@hono/node-server": 2.1.11

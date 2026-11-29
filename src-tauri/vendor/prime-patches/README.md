@@ -103,6 +103,10 @@ Integration patches live here. Helios adapters belong outside the vendor tree.
   no execution or provider authority. Helios independently validates every actual
   media payload, native-audio route and physical request cost. Standalone prompt
   admission and conservative estimates without annotations retain their defaults.
+- `0017-unpublished-crates.patch` marks the six embedded crates `publish = false`.
+  They are never published from here, and cargo-deny only accepts path
+  dependencies (`allow-wildcard-paths`) between unpublished crates. Metadata only;
+  no code, dependency or feature changes.
 
 The production MXC adapter, immutable assets/authority, trusted stdin release gate,
 and pinned CPython 3.13.17 Event/IOCP adapter live in

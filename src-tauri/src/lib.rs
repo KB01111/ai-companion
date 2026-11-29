@@ -617,6 +617,9 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let current = settings.get();
     // Where the installer put the bundled harness runtime (absent in development builds, which use the checkout).
     agent::harness::locate::set_resource_root(app.path().resource_dir()?.join("harness-runtime"));
+    // Scratch directories of harness runs that never ended (the app was killed mid-run).
+    let _ =
+        std::thread::Builder::new().name("harness-scratch-sweep".into()).spawn(agent::harness::scratch::sweep_stale);
     #[cfg(all(windows, feature = "prime-runtime"))]
     runtime.configure_prime_installation(app.path().resource_dir()?.join("prime-runtime"))?;
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));

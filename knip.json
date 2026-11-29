@@ -20,7 +20,9 @@
     },
     "services/update-gateway": {
       "entry": ["test/**/*.test.js"],
-      "project": ["src/**/*.js", "test/**/*.js"]
+      "project": ["src/**/*.js", "test/**/*.js"],
+      "ignoreDependencies": ["wrangler"],
+      "ignoreBinaries": ["wrangler"]
     }
   },
   "ignore": ["src/bindings.ts", "services/harness/**"],

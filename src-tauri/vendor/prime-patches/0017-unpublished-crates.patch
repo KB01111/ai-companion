@@ -1,0 +1,78 @@
+diff --git a/crates/pa-agent/Cargo.toml b/crates/pa-agent/Cargo.toml
+index d472ecd..7210786 100644
+--- a/crates/pa-agent/Cargo.toml
++++ b/crates/pa-agent/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-agent"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Agent loop for Prime Agent."
+ 
+ [dependencies]
+diff --git a/crates/pa-ai/Cargo.toml b/crates/pa-ai/Cargo.toml
+index b9c1ad4..4e24e17 100644
+--- a/crates/pa-ai/Cargo.toml
++++ b/crates/pa-ai/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-ai"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Provider APIs, model registry, and streaming for Prime Agent."
+ 
+ [dependencies]
+diff --git a/crates/pa-core/Cargo.toml b/crates/pa-core/Cargo.toml
+index 1ca1c65..c00b005 100644
+--- a/crates/pa-core/Cargo.toml
++++ b/crates/pa-core/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-core"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Session engine: tools, skills, prompts, kernel, subagents, settings."
+ 
+ [features]
+diff --git a/crates/pa-models/Cargo.toml b/crates/pa-models/Cargo.toml
+index 3f66495..55a532e 100644
+--- a/crates/pa-models/Cargo.toml
++++ b/crates/pa-models/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-models"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Live model catalog: fetch, no-cold-start chain, transport pinning, Prime Inference."
+ 
+ [dependencies]
+diff --git a/crates/pa-telemetry/Cargo.toml b/crates/pa-telemetry/Cargo.toml
+index d1ebea6..fd24ec6 100644
+--- a/crates/pa-telemetry/Cargo.toml
++++ b/crates/pa-telemetry/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-telemetry"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Modular telemetry: event schema, queueing, and sinks for Prime Agent."
+ 
+ [dependencies]
+diff --git a/crates/pa-types/Cargo.toml b/crates/pa-types/Cargo.toml
+index 5e70d17..d539973 100644
+--- a/crates/pa-types/Cargo.toml
++++ b/crates/pa-types/Cargo.toml
+@@ -3,6 +3,8 @@ name = "pa-types"
+ version.workspace = true
+ edition.workspace = true
+ license.workspace = true
++# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
++publish = false
+ description = "Shared domain and wire types for Prime Agent."
+ 
+ [dependencies]

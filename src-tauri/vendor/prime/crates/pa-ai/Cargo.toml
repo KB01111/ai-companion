@@ -3,6 +3,8 @@ name = "pa-ai"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
+publish = false
 description = "Provider APIs, model registry, and streaming for Prime Agent."
 
 [dependencies]

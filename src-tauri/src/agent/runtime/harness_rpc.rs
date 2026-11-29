@@ -168,7 +168,7 @@ impl RunTask {
                 })
                 .await;
         }
-        let scratch = std::env::temp_dir().join("helios-harness").join(&s.run_id);
+        let scratch = crate::agent::harness::scratch::for_run(&s.run_id);
         let result = self.drive_harness(&config, &scratch).await;
         let _ = tokio::fs::remove_dir_all(&scratch).await;
         let outcome = match result {

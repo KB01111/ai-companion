@@ -4,6 +4,16 @@ The **Helios harness** ([`services/harness`](../services/harness), built on Pi D
 
 This page is the integration contract. The harness's own features and configuration are documented in [`services/harness/README.md`](../services/harness/README.md).
 
+## Source
+
+`services/harness` is vendored from [KB01111/helios-piharness](https://github.com/KB01111/helios-piharness), currently at upstream `4faab6e` (XERJ file and code search). Apart from line endings, it matches upstream except for the embedding layer Helios adds:
+
+- `src/sidecar.ts`, `src/embedded/` (the stdin/stdout protocol, session and host-tool bridge) and `tests/embedded-session.test.ts`;
+- `src/runtime/custom-provider.ts` (one host-chosen, host-authenticated model endpoint);
+- small hooks in `src/index.ts`, `src/contracts/harness-port.ts`, `src/harness/conversation-svc.ts` and `src/tools/subagent.tools.ts`: extra host tool packs, the custom provider, a thinking level, read-only subagents that inherit the parent's tool packs, and secret-redacted failure detail for the local sidecar only.
+
+To sync, copy upstream over `services/harness` keeping those files and hooks, then run `pnpm test:harness`, `npm --prefix services/harness run typecheck` and `npm --prefix services/harness run eval`.
+
 ## What runs where
 
 ```
@@ -51,7 +61,20 @@ Choosing **Prime** or **Pi** in Settings changes the engine for new chats. An in
 
 `pnpm harness:build` builds the sidecar, `pnpm harness:stage` produces the staged runtime, and `pnpm test:harness` runs the harness's own test suite (CI runs it with the typecheck, the eval regression gate and the build).
 
-The staged runtime is about 225 MB (Node.js 87 MB, production dependencies 135 MB, harness code 2 MB). The shipped Node.js is the one that builds the installer; it is not yet pinned by hash the way the Prime runtime is.
+The staged runtime is about 216 MB in roughly 14,000 files (Node.js 87 MB, production dependencies about 125 MB, harness code 2 MB). The shipped Node.js is the one that builds the installer.
+
+### Integrity of the shipped runtime
+
+The installed runtime is pinned to the build that shipped it, the same way the other bundled runtimes are pinned by their lock files:
+
+- **Staging** drops dot-named npm metadata (not needed at run time), refuses symbolic links, and writes `runtime-manifest.json`, which lists every file with its size and SHA-256. `pnpm tauri build` passes the manifest's own SHA-256 to the compiler as `HELIOS_HARNESS_RUNTIME_SHA256`, so it is part of the app binary.
+- **Before the runtime first starts** (and before even `node --version` runs from it), Helios checks that the manifest is exactly that file, that the folder holds exactly the listed files (nothing missing, nothing added, such as a library placed next to `node.exe`, no links), that every size matches, and that Node.js, the sidecar, the skills and the package files hash correctly. This takes well under a second, starts in the background at launch, and runs once per process.
+- **The dependencies' contents** are hashed in the background after launch. On a fresh install, Windows Defender scans each file the first time it is read, which takes about 45 seconds for the whole folder, too long to wait for before the first chat. A mismatch found there stops every later harness run.
+- Any failure is logged and shown in **Settings → Agent** ("damaged or was changed … reinstall Helios AI"), and chats go to Prime. A release build without the compiled-in identity never starts an installed runtime. Development builds run the checkout's runtime unchecked.
+
+This guards against a damaged, partial or modified install. It does not defend against software that can already write to the app's install folder as the user, which could change the app binary just as easily.
+
+Each run's scratch directory (`%TEMP%\helios-harness\<run id>`) is removed when the run ends. Directories left by runs that never ended (the app was killed mid-run) are removed at a later start once they are three days old. Other profiles of the app may share the temporary folder, so newer ones are kept.
 
 ## Protocol
 
@@ -67,4 +90,4 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 - **Desktop acceptance.** The Rust engine compiles and its pure parts are unit tested, and the sidecar is tested end to end (including compiled `dist/sidecar.js` under Node `--permission` confinement and stripped environment) against a local OpenAI-compatible endpoint, but a full desktop run (installed build, real provider, approvals in the UI) has not been qualified. Treat the default as unverified until it passes the same gates as Prime in [release qualification](release-qualification.md).
 - **Attachments and vision** go to Prime.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
-- **Runtime size and pinning:** the staged runtime excludes optional dependencies (`--omit=optional`), and its Node.js should be pinned by hash.
+- **Runtime size:** the staged runtime excludes optional dependencies (`--omit=optional`). Its files are pinned to the build (see [integrity](#integrity-of-the-shipped-runtime)), but the Node.js version is whatever builds the installer rather than a fixed, separately downloaded release.

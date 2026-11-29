@@ -13,7 +13,18 @@ yanked = "deny"
 # never compile, and are Tauri's to fix. Real vulnerabilities are denied everywhere. Nothing is
 # ignored by ID; if one must be, add it here with the reason.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # rmcp's *built-in* Streamable HTTP clients buffer response bodies without a limit (fixed only in
+  # rmcp 3.9, two major versions up). Helios never constructs them: every HTTP connector goes
+  # through its own `BoundedHttp` client (src/integrations/transport.rs), which caps JSON bodies and
+  # SSE events at 1 MiB. Remove when rmcp is upgraded.
+  { id = "RUSTSEC-2026-0462", reason = "unreachable: Helios uses its own bounded StreamableHttpClient" },
+  # Marvin timing side channel in rsa 0.9 private-key operations; there is no fixed 0.9 release. The
+  # only private-key use is in vendored Prime's own hosted-account login and trace upload
+  # (pa-core/src/auth/prime_inference_login.rs, prime_traces.rs), which Helios never calls; the
+  # vendor tree is pinned to upstream. Remove when Prime moves to rsa 0.10.
+  { id = "RUSTSEC-2023-0071", reason = "unreachable: only vendored Prime account flows Helios never calls" },
+]
 
 [licenses]
 version = 2

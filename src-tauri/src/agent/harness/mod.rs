@@ -15,3 +15,4 @@
 
 pub mod locate;
 pub mod protocol;
+pub mod scratch;
