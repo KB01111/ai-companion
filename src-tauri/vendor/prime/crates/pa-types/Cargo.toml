@@ -3,6 +3,8 @@ name = "pa-types"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# Embedded in Helios, never published: lets cargo-deny treat its path dependencies as private.
+publish = false
 description = "Shared domain and wire types for Prime Agent."
 
 [dependencies]

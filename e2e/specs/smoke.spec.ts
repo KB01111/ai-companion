@@ -46,7 +46,8 @@ async function assistantContains(text: string) {
   );
 }
 async function openSettings() {
-  for (const button of await $$("button=Settings")) {
+  // Sidebar actions are icon-only: their names are aria-labels (tooltips), not visible text.
+  for (const button of await $$("button[aria-label='Settings']")) {
     if (await button.isDisplayed()) {
       await button.click();
       break;
@@ -59,14 +60,15 @@ async function configure(endpoint: string, key = false) {
   await openSettings();
   await settings().$("[role='tab']=Providers").click();
   let card = settings().$("section[aria-label='OpenAI']");
-  await card.$("summary").click();
+  // The card has several <details> and two Save buttons (endpoint and key); name each exactly.
+  await card.$("summary=Advanced: endpoint").click();
   await card.$("input[aria-label='OpenAI endpoint']").setValue(endpoint);
-  await card.$("details").$("button=Save").click();
+  await card.$("input[aria-label='OpenAI endpoint'] + button").click();
   await expect($("span=Endpoint saved.")).toExist();
   if (key) {
     card = settings().$("section[aria-label='OpenAI']");
     await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
-    await card.$("button=Save").click();
+    await card.$("div:has(> div > input[aria-label='OpenAI API key'])").$("button=Save").click();
     await expect(card).toHaveText(expect.stringContaining("Key saved"));
   }
   await $("button=Back to chat").click();
@@ -146,7 +148,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await visible(false);
     await activate();
     await visible(true);
-    await $("button*=Open companion").click();
+    await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
     await select("main");
@@ -206,7 +208,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await $("button=Back to chat").click();
     await expect(input()).toBeFocused();
     await viewport("main");
-    await $("button*=Open companion").click();
+    await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
     await input().setValue("COMPANION_DRAFT stays independent");
@@ -272,7 +274,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await input().setValue("main concurrent stream");
     await $("button[aria-label='Send message']").click();
     await assistantContains("STREAM_ALPHA");
-    await $("button*=Open companion").click();
+    await $("button[aria-label='Open companion']").click();
     await select("companion");
     await $("button=New conversation").click();
     await chooseModel();
@@ -340,7 +342,7 @@ describe("Helios AI (two persistent native windows)", () => {
       await input().setValue("request the owned sensitive read approval");
       await $("button[aria-label='Send message']").click();
       await expect($("section[aria-label='Approval required']")).toBeDisplayed();
-      await $("button*=Open companion").click();
+      await $("button[aria-label='Open companion']").click();
       await select("companion");
       await $("button=Conversations").click();
       await $("[role='dialog']")

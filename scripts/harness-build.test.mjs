@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -16,6 +18,10 @@ import {
   harnessBuildConfig,
   harnessResourceConfig,
   needsHarnessRuntime,
+  RUNTIME_DIGEST_ENV,
+  RUNTIME_MANIFEST,
+  runtimeDigest,
+  runtimeManifest,
   stageHarnessRuntime,
 } from "./harness-build.mjs";
 
@@ -141,12 +147,75 @@ test("restaging replaces an earlier stage and dev needs no resource mapping", ()
     const stage = join(root, "stage");
     mkdirSync(stage, { recursive: true });
     writeFileSync(join(stage, "stale.txt"), "old");
-    const options = { root, stage, nodePath: join(root, "fake-node"), run: () => {} };
+    const env = {};
+    const options = { root, stage, nodePath: join(root, "fake-node"), run: () => {}, env };
     const config = harnessBuildConfig("build", options);
     assert.ok(!existsSync(join(stage, "stale.txt")));
     assert.equal(Object.values(config.bundle.resources)[0], "harness-runtime/");
-    assert.equal(harnessBuildConfig("dev", options), undefined);
+    // The build compiles in the digest of exactly this stage's manifest.
+    assert.equal(env[RUNTIME_DIGEST_ENV], runtimeDigest(stage));
+    assert.match(env[RUNTIME_DIGEST_ENV], /^[0-9a-f]{64}$/);
+    const devEnv = {};
+    assert.equal(harnessBuildConfig("dev", { ...options, env: devEnv }), undefined);
+    assert.deepEqual(devEnv, {});
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the stage lists every shipped file with its size and hash and leaves no dot files", () => {
+  const { root, harness } = fakeRepository();
+  try {
+    writeFileSync(join(harness, ".npmrc"), "ignore-scripts=true");
+    const stage = join(root, "stage");
+    stageHarnessRuntime({
+      root,
+      stage,
+      nodePath: join(root, "fake-node"),
+      nodeVersion: "v24.0.0",
+      // Stand-in for `npm ci`: a dependency plus npm's own hidden metadata.
+      run: (_command, _args, options) => {
+        mkdirSync(join(options.cwd, "node_modules", "dep"), { recursive: true });
+        writeFileSync(join(options.cwd, "node_modules", "dep", "index.js"), "module.exports = 1;");
+        writeFileSync(join(options.cwd, "node_modules", ".package-lock.json"), "{}");
+      },
+    });
+    assert.ok(!existsSync(join(stage, ".npmrc")));
+    assert.ok(!existsSync(join(stage, "node_modules", ".package-lock.json")));
+    const manifest = JSON.parse(readFileSync(join(stage, RUNTIME_MANIFEST), "utf8"));
+    assert.equal(manifest.version, 1);
+    const node = process.platform === "win32" ? "node.exe" : "node";
+    assert.deepEqual(Object.keys(manifest.files).sort(), [
+      "dist/sidecar.js",
+      node,
+      "node_modules/dep/index.js",
+      "package-lock.json",
+      "package.json",
+      "runtime.json",
+      "skills/triage/SKILL.md",
+    ]);
+    const sidecar = manifest.files["dist/sidecar.js"];
+    assert.equal(sidecar.size, "// sidecar".length);
+    assert.equal(sidecar.sha256, createHash("sha256").update("// sidecar").digest("hex"));
+    // The manifest describes the tree exactly as it is on disk.
+    assert.deepEqual(runtimeManifest(stage), manifest);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stage containing a link is refused", (t) => {
+  const stage = mkdtempSync(join(tmpdir(), "helios-harness-link-test-"));
+  try {
+    writeFileSync(join(stage, "real.js"), "x");
+    try {
+      symlinkSync(join(stage, "real.js"), join(stage, "link.js"));
+    } catch {
+      t.skip("creating symbolic links needs Developer Mode or elevation here");
+      return;
+    }
+    assert.throws(() => runtimeManifest(stage), /link/);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
 });

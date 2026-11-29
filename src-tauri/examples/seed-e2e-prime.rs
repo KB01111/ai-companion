@@ -98,6 +98,18 @@ fn main() {
                 Ok(())
             })
             .unwrap();
+            // The Helios harness is the default engine; this suite qualifies Prime, so the profile
+            // opts into Prime the way a person does in Settings > Agent > Engine.
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                helios_ai_lib::settings::SettingsStore::load(db.clone())
+                    .unwrap()
+                    .patch(helios_ai_lib::settings::SettingsPatch {
+                        agent_engine: Some(helios_ai_lib::settings::AgentEngine::Prime),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap();
+            });
         }
         Some("fail-save") => db
             .with(|conn| {

@@ -16,3 +16,28 @@ minimumReleaseAgeExclude:
 # against the patched renderer until their manifests accept it (GHSA-238p-pmpm-9mq7).
 overrides:
   katex: 0.18.2
+  # The MCP SDK inside @openuidev/react-lang still resolves vulnerable Hono releases
+  # (GHSA-qv5m-9pm6-hqp3, GHSA-jpvv-r467-5p4w, GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq,
+  # GHSA-3gg2-335m-rxc6, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v). Its server code never runs in
+  # the webview; pin the patched releases the harness sidecar already ships.
+  hono: 4.13.21
+  "@hono/node-server": 2.1.11
+  # Dev tooling only (@hypothesi/tauri-mcp-server, WebdriverIO): ws 8.x before 8.21 is affected by
+  # GHSA-96hv-2xvq-fx4p and GHSA-58qx-3vcg-4xpx. Same major, so a drop-in update.
+  "ws@>=8.0.0 <8.21.0": 8.22.0
+  # Dev tooling only (WebdriverIO): glob before 14.0.2 (GHSA-3g3m-2fjr-6pw4) and minimatch before
+  # 11.0.1 (GHSA-g3hv-75wg-m249) have no fixed release in the majors WebdriverIO requests. Both
+  # desktop suites pass on the fixed majors.
+  "glob@>=13.0.0 <14.0.2": 14.0.6
+  "minimatch@>=10.0.0 <11.0.1": 11.0.9
+auditConfig:
+  ignoreGhsas:
+    # All three reach only @hypothesi/tauri-mcp-server 0.13.2 (its latest release), a dev-only MCP
+    # tool that coding agents start over stdio (.mcp.json). It pins MCP SDK 0.6.1 and zod 3.
+    # Not reachable: GHSA-w48q-cv73-mx4w is DNS rebinding against MCP *HTTP* servers;
+    # GHSA-6prh-2h8m-c8cw is the SDK's HTTP *client* following redirects; GHSA-mrhx-c7xc-m3w5
+    # needs oversized input, which only the local agent that started the tool can send.
+    # Remove when the tool updates its dependencies.
+    - GHSA-w48q-cv73-mx4w
+    - GHSA-6prh-2h8m-c8cw
+    - GHSA-mrhx-c7xc-m3w5

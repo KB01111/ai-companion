@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -14,6 +16,64 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MIN_NODE = [22, 19, 0];
+
+/** Lists every file of a staged runtime with its size and SHA-256 (read by `src-tauri/src/agent/harness/locate.rs`). */
+export const RUNTIME_MANIFEST = "runtime-manifest.json";
+/** The SHA-256 of the manifest, compiled into the app so an installed runtime can be checked against this build. */
+export const RUNTIME_DIGEST_ENV = "HELIOS_HARNESS_RUNTIME_SHA256";
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/**
+ * Remove dot-named files and folders (npm metadata such as `.npmrc` and `node_modules/.package-lock.json`).
+ * None is needed at run time, and leaving them out keeps the shipped tree independent of whether the
+ * installer bundler copies hidden files.
+ */
+function removeDotEntries(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.name.startsWith(".")) rmSync(full, { recursive: true, force: true });
+    else if (entry.isDirectory()) removeDotEntries(full);
+  }
+}
+
+/** Every regular file under `stage` (except the manifest), keyed by `/`-separated relative path. Links are refused. */
+export function runtimeManifest(stage) {
+  const files = {};
+  const walk = (dir, prefix) => {
+    const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const stat = lstatSync(full);
+      if (stat.isSymbolicLink())
+        throw new Error(`The staged harness runtime contains a link: ${rel}`);
+      if (stat.isDirectory()) walk(full, rel);
+      else if (stat.isFile()) {
+        if (rel !== RUNTIME_MANIFEST)
+          files[rel] = { size: stat.size, sha256: sha256(readFileSync(full)) };
+      } else throw new Error(`The staged harness runtime contains an unsupported entry: ${rel}`);
+    }
+  };
+  walk(stage, "");
+  return { version: 1, files };
+}
+
+/** Write the manifest into `stage` and return its SHA-256. */
+export function writeRuntimeManifest(stage) {
+  const bytes = Buffer.from(JSON.stringify(runtimeManifest(stage), null, 1) + "\n", "utf8");
+  writeFileSync(join(stage, RUNTIME_MANIFEST), bytes);
+  return sha256(bytes);
+}
+
+/** The SHA-256 of a staged runtime's manifest. */
+export function runtimeDigest(stage) {
+  return sha256(readFileSync(join(stage, RUNTIME_MANIFEST)));
+}
 
 function parseNodeVersion(version) {
   const parts = String(version ?? "")
@@ -144,19 +204,26 @@ export function stageHarnessRuntime({
     join(stage, "runtime.json"),
     JSON.stringify({ harness: manifest.version, node: nodeVersion }, null, 2) + "\n",
   );
+  removeDotEntries(stage);
+  writeRuntimeManifest(stage);
   return stage;
 }
 
 /**
  * The extra Tauri configuration for a desktop build, or `undefined` when none is needed.
- * `dev` runs the sidecar from the checkout; `build` and `bundle` ship a staged runtime.
+ * `dev` runs the sidecar from the checkout; `build` and `bundle` ship a staged runtime and put
+ * its manifest digest in `env` (the environment the Tauri CLI, and so cargo, inherits) so the
+ * app only starts the exact runtime it was built with.
  */
 export function harnessBuildConfig(command, options = {}) {
+  const { env = process.env, ...stageOptions } = options;
   if (command === "dev") {
-    ensureHarnessBuilt(options);
+    ensureHarnessBuilt(stageOptions);
     return undefined;
   }
-  return harnessResourceConfig(stageHarnessRuntime(options));
+  const stage = stageHarnessRuntime(stageOptions);
+  env[RUNTIME_DIGEST_ENV] = runtimeDigest(stage);
+  return harnessResourceConfig(stage);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

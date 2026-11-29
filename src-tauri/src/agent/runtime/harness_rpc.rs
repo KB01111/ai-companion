@@ -27,8 +27,21 @@ use crate::{
 
 /// Earlier conversation replayed to the harness, in characters.
 const HISTORY_BUDGET_CHARS: usize = 48_000;
-/// Time the sidecar gets to announce `ready` after spawn.
-const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Time the sidecar gets to announce `ready` after spawn. A warm start takes well under a second,
+/// but the first start after an install or update is much slower: Windows Defender scans Node.js
+/// and each module the first time it is read, while the background integrity check reads the same
+/// files. Desktop acceptance saw 15 seconds run out on exactly that first chat. The user can stop
+/// the run at any time meanwhile.
+const STARTUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What a startup failure says, with the sidecar's own last words when it left any.
+fn startup_failure(what: &str, stderr: &str) -> String {
+    if stderr.trim().is_empty() {
+        what.to_string()
+    } else {
+        format!("{what} {}", redact(stderr.trim()))
+    }
+}
 /// Time the sidecar gets to report an aborted run before its process tree is ended.
 const ABORT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -168,7 +181,7 @@ impl RunTask {
                 })
                 .await;
         }
-        let scratch = std::env::temp_dir().join("helios-harness").join(&s.run_id);
+        let scratch = crate::agent::harness::scratch::for_run(&s.run_id);
         let result = self.drive_harness(&config, &scratch).await;
         let _ = tokio::fs::remove_dir_all(&scratch).await;
         let outcome = match result {
@@ -325,13 +338,14 @@ impl RunTask {
             };
             match next {
                 Err(_) => {
-                    return Err(ProviderError::new(
-                        ProviderErrorKind::Timeout,
-                        "The Helios harness took too long to start.",
-                    )
-                    .into());
+                    let message = startup_failure(
+                        &format!("The Helios harness took too long to start ({} s).", STARTUP_TIMEOUT.as_secs()),
+                        &sidecar.stderr_summary(),
+                    );
+                    return Err(ProviderError::new(ProviderErrorKind::Timeout, message).into());
                 }
                 Ok(None | Some(PiLine::Closed)) => {
+                    // `drive_harness` appends the sidecar's stderr to I/O errors.
                     return Err(AppError::Io("The Helios harness exited during startup.".into()));
                 }
                 Ok(Some(PiLine::Skipped)) => {}
@@ -679,6 +693,16 @@ mod tests {
         assert!(get("PATH").is_none() && get("USERPROFILE").is_none() && get("HELIOS_AI_DATA_DIR").is_none());
         // The key never appears in the launch arguments.
         assert!(!node_args(&install(), &scratch).join(" ").contains("sk-secret"));
+    }
+
+    #[test]
+    fn a_cold_first_start_has_time_and_a_failed_one_says_why() {
+        // Desktop acceptance: the first chat after a fresh build ran out of 15 seconds while Defender
+        // scanned the runtime; warm starts take well under a second.
+        assert!(STARTUP_TIMEOUT >= std::time::Duration::from_secs(60));
+        assert_eq!(startup_failure("It took too long.", "  \n"), "It took too long.");
+        let message = startup_failure("It took too long.", "Error: Cannot find module 'x'");
+        assert_eq!(message, "It took too long. Error: Cannot find module 'x'");
     }
 
     #[test]
