@@ -113,6 +113,13 @@ const server = createServer((request, response) => {
         : "stream";
     requests.push({
       at: Date.now(),
+      // Each assistant tool call and tool result in the history, to spot repeated or replayed calls.
+      transcript: messages.map((m) => ({
+        role: m.role,
+        toolCalls: (m.tool_calls ?? []).map((c) => `${c.id}:${c.function?.name}`),
+        toolCallId: m.tool_call_id,
+        text: textOf(m.content).slice(0, 160),
+      })),
       userAgent: request.headers["user-agent"] ?? "",
       model: payload.model,
       stream: payload.stream,
@@ -257,12 +264,27 @@ try {
   // The same commands the Providers settings card uses.
   await main.invoke("set_provider_endpoint", { provider: "openai", endpoint });
   await main.invoke("save_api_key", { provider: "openai", key: KEY });
-  await main.invoke("show_main", { navigation: null });
+  // Keep the test window off the desktop: a person clicking a window that pops up mid-test once
+  // approved the pending read (recorded as a trusted click on Approve), which is correct product
+  // behaviour but not this test's decision. Outside input is also checked below.
+  await main.invoke("control_main", { action: "minimize" });
   await main.eval("location.reload()");
   await sleep(1_500);
   await until("the composer", () =>
     main.eval(`!!document.querySelector("textarea[aria-label='Message input']")`),
   );
+  // Record every input the window receives. This script clicks only from JavaScript (untrusted
+  // events), so a trusted pointer or key event on an approval button came from outside the test:
+  // a person or another program using the desktop.
+  await main.eval(`(() => {
+    window.__acceptanceInput = [];
+    for (const type of ["pointerdown", "keydown", "click"])
+      document.addEventListener(type, (event) => {
+        const target = event.target instanceof Element ? event.target.closest("button") ?? event.target : null;
+        window.__acceptanceInput.push({ at: Date.now(), type, trusted: event.isTrusted, key: event.key ?? null,
+          target: target ? (target.getAttribute("aria-label") || target.textContent || target.tagName).trim().slice(0, 40) : null });
+      }, true);
+  })()`);
 
   const assistantHas = (text) =>
     main.eval(
@@ -299,8 +321,12 @@ try {
     120_000,
   );
   await main.screenshot("1-approval-required");
-  // Waiting is part of the check: an approval must not lapse while the user reads it.
-  await sleep(20_000);
+  // Waiting is part of the check: an approval must not lapse while the user reads it. The hold is
+  // configurable for soak runs (HELIOS_AI_E2E_APPROVAL_HOLD_MS); approvals last five minutes.
+  const hold = Number(process.env.HELIOS_AI_E2E_APPROVAL_HOLD_MS ?? 20_000);
+  if (!(hold >= 0 && hold < 280_000))
+    throw new Error("The approval hold must stay below five minutes");
+  await sleep(hold);
   check(
     "the harness's tool request is held at Helios's approval gate",
     requests.length === 1 && requests[0].mode === "approval",
@@ -340,6 +366,12 @@ try {
     "the streamed answer rendered",
     requests.some((r) => r.mode === "stream"),
   );
+  const outside = await main.eval("(window.__acceptanceInput ?? []).filter((e) => e.trusted)");
+  check(
+    "no outside input reached the test window (otherwise the run is inconclusive)",
+    outside.length === 0,
+    outside.map((e) => `${e.type} on ${e.target}`).join(", "),
+  );
   check(
     "every model call came from the harness sidecar",
     requests.every((r) => r.userAgent.startsWith("pi/")),
@@ -369,6 +401,13 @@ try {
   try {
     const db = new DatabaseSync(join(profile, "companion.db"), { readOnly: true });
     const runs = db.prepare("SELECT detail_json FROM audit_log WHERE kind = 'run.engine'").all();
+    if (keepEvidence) {
+      const audit = db
+        .prepare("SELECT at, kind, run_id, subject, detail_json FROM audit_log ORDER BY at")
+        .all();
+      const approvals = db.prepare("SELECT * FROM approvals ORDER BY requested_at").all();
+      writeFileSync(join(evidence, "audit.json"), JSON.stringify({ audit, approvals }, null, 2));
+    }
     db.close();
     check(
       "every run was audited as a harness run",
@@ -377,6 +416,14 @@ try {
     );
   } catch (error) {
     check("the engine audit trail is readable", false, String(error));
+  }
+  if (keepEvidence) {
+    try {
+      const input = (await main?.eval("window.__acceptanceInput ?? []")) ?? [];
+      writeFileSync(join(evidence, "input.json"), JSON.stringify(input, null, 2));
+    } catch {
+      // The window may already be gone.
+    }
   }
   // End only the process tree this script started.
   try {
