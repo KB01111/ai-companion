@@ -93,6 +93,11 @@ jobs:
       - name: Unused files, exports and dependencies (Knip)
         run: pnpm knip
       - run: pnpm test
+      # scripts/generate-notices.mjs runs `cargo metadata` from the build. Hosted images have cargo on
+      # PATH already; a self-hosted runner can start without it, so add rustup's bin folder explicitly.
+      - name: Cargo on PATH for the notices generator
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
       - run: pnpm build
       - run: pnpm audit --prod
       - run: pnpm test:release
