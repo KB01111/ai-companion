@@ -18,9 +18,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # Lance/DataFusion code generation is memory-intensive on hosted Windows runners. A machine with
-  # more memory sets the repository variable CARGO_BUILD_JOBS.
-  CARGO_BUILD_JOBS: ${{ vars.CARGO_BUILD_JOBS || '2' }}
+  # Lance/DataFusion code generation is memory-intensive on hosted Windows runners, so they always
+  # use 2. CARGO_BUILD_JOBS applies only while CI_RUNNER selects a self-hosted machine; deleting
+  # CI_RUNNER alone therefore restores the hosted limit.
+  CARGO_BUILD_JOBS: ${{ vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
 
 # Every job runs on GitHub-hosted runners unless the repository variable CI_RUNNER names other
 # runner labels as a JSON array, for example ["self-hosted","helios-local"] (a Windows machine

@@ -6,10 +6,10 @@
 
 When hosted runners are not available (for example while the account's Actions billing is blocked), the same workflow can run on a self-hosted runner. Two repository variables (Settings > Secrets and variables > Actions > Variables) switch it:
 
-| Variable           | Example                          | Effect                                                                                  |
-| ------------------ | -------------------------------- | --------------------------------------------------------------------------------------- |
-| `CI_RUNNER`        | `["self-hosted","helios-local"]` | Runner labels for every CI job, as a JSON array. Delete it to use hosted runners again. |
-| `CARGO_BUILD_JOBS` | `8`                              | Parallel Rust compile jobs (hosted runners use 2 for memory).                           |
+| Variable           | Example                          | Effect                                                                                                                            |
+| ------------------ | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `CI_RUNNER`        | `["self-hosted","helios-local"]` | Runner labels for every CI job, as a JSON array. Delete it to use hosted runners again.                                           |
+| `CARGO_BUILD_JOBS` | `8`                              | Parallel Rust compile jobs on the self-hosted machine. Ignored unless `CI_RUNNER` is set: hosted runners always use 2 for memory. |
 
 The machine needs what the hosted images provide for this repository:
 
