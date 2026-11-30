@@ -24,6 +24,11 @@ export default tseslint.config(
     ],
   },
   js.configs.recommended,
+  {
+    // The pre-paint boot script is copied verbatim from public/ and runs in the webview.
+    files: ["public/**/*.js"],
+    languageOptions: { globals: { ...globals.browser } },
+  },
   ...tseslint.configs.recommendedTypeChecked,
   {
     files: ["**/*.{ts,tsx,d.mts}"],
