@@ -184,6 +184,8 @@ jobs:
         with:
           workspaces: src-tauri
           cache-bin: "false"
+          # A cold run takes hours to build the desktop test helpers; keep what a failed run built.
+          cache-on-failure: "true"
       - run: pnpm install --frozen-lockfile
       # No signing key is configured here, so these installers are unsigned and Windows SmartScreen
       # will warn about them. The updater is off in this build (see README, "Signed updates").
@@ -200,6 +202,13 @@ jobs:
           foreach ($marker in 'tauri-plugin-mcp-bridge-', 'tauri-plugin-devtools-', 'devtools.crabnebula.dev') {
             if ($text.Contains($marker)) { throw "the release build contains '$marker'" }
           }
+      # The E2E launcher compiles three helper examples in the debug profile, with one job
+      # (`-j 1`, which takes hours on a cold cache). Build them first with this job's parallelism,
+      # using the launcher's exact command; the launcher then finds them up to date.
+      - name: Desktop test helpers (parallel build)
+        shell: pwsh
+        run: |
+          cargo +1.95.0 build --manifest-path src-tauri/Cargo.toml --example cleanup-profile --example seed-e2e-approval --example seed-e2e-prime --locked --offline
       - name: End-to-end tests (WebdriverIO against the release binary)
         shell: pwsh
         run: |
