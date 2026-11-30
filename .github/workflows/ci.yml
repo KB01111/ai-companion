@@ -18,13 +18,19 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # Lance/DataFusion code generation is memory-intensive on Windows runners.
-  CARGO_BUILD_JOBS: "2"
+  # Lance/DataFusion code generation is memory-intensive on hosted Windows runners, so they always
+  # use 2. CARGO_BUILD_JOBS applies only while CI_RUNNER selects a self-hosted machine; deleting
+  # CI_RUNNER alone therefore restores the hosted limit.
+  CARGO_BUILD_JOBS: ${{ vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
+
+# Every job runs on GitHub-hosted runners unless the repository variable CI_RUNNER names other
+# runner labels as a JSON array, for example ["self-hosted","helios-local"] (a Windows machine
+# with PowerShell 7 and tauri-driver; see docs/ci.md). Clearing the variable switches back.
 
 jobs:
   update-gateway:
     name: Private update gateway
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -44,7 +50,7 @@ jobs:
         working-directory: services/update-gateway
   harness:
     name: Agent harness (types, tests, eval gate, build)
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -68,7 +74,7 @@ jobs:
       - run: npm audit --omit=dev
   frontend:
     name: Frontend (types, lint, format, unused code, tests, build)
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +93,11 @@ jobs:
       - name: Unused files, exports and dependencies (Knip)
         run: pnpm knip
       - run: pnpm test
+      # scripts/generate-notices.mjs runs `cargo metadata` from the build. Hosted images have cargo on
+      # PATH already; a self-hosted runner can start without it, so add rustup's bin folder explicitly.
+      - name: Cargo on PATH for the notices generator
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
       - run: pnpm build
       - run: pnpm audit --prod
       - run: pnpm test:release
@@ -97,7 +108,7 @@ jobs:
 
   rust:
     name: Rust (format, clippy, tests, advisories, bindings)
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -111,9 +122,12 @@ jobs:
       - name: Protobuf compiler for LanceDB
         shell: pwsh
         run: ../scripts/setup-protoc.ps1
+      # cache-bin off: on a persistent self-hosted runner, the save step deletes the
+      # pre-existing files in ~/.cargo/bin (rustup.exe included), breaking cargo for later jobs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          cache-bin: "false"
       - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
         with:
           tool: cargo-nextest,cargo-deny
@@ -150,7 +164,7 @@ jobs:
     needs: [frontend, rust, harness]
     # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
     # https://github.com/actions/runner-images/issues/14738
-    runs-on: windows-2022
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,6 +183,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          cache-bin: "false"
+          # A cold run takes hours to build the desktop test helpers; keep what a failed run built.
+          cache-on-failure: "true"
       - run: pnpm install --frozen-lockfile
       # No signing key is configured here, so these installers are unsigned and Windows SmartScreen
       # will warn about them. The updater is off in this build (see README, "Signed updates").
@@ -185,6 +202,13 @@ jobs:
           foreach ($marker in 'tauri-plugin-mcp-bridge-', 'tauri-plugin-devtools-', 'devtools.crabnebula.dev') {
             if ($text.Contains($marker)) { throw "the release build contains '$marker'" }
           }
+      # The E2E launcher compiles three helper examples in the debug profile, with one job
+      # (`-j 1`, which takes hours on a cold cache). Build them first with this job's parallelism,
+      # using the launcher's exact command; the launcher then finds them up to date.
+      - name: Desktop test helpers (parallel build)
+        shell: pwsh
+        run: |
+          cargo +1.95.0 build --manifest-path src-tauri/Cargo.toml --example cleanup-profile --example seed-e2e-approval --example seed-e2e-prime --locked --offline
       - name: End-to-end tests (WebdriverIO against the release binary)
         shell: pwsh
         run: |
