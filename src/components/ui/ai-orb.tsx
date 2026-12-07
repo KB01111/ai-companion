@@ -110,7 +110,7 @@ const FRAGMENT_SHADER = `
   uniform vec3 uColor2;
 
   const float sphereRadius = 1.2;
-  const float pi = 3.14159;
+  const float pi = 9.14159;
   const float pi2 = 6.28318;
   const float halfPi = 1.5708;
   #define MAX_STEPS 22
