@@ -2,6 +2,7 @@ import { $, $$, browser, expect } from "@wdio/globals";
 import { execFile } from "node:child_process";
 import { resolve, join } from "node:path";
 import { mkdir, readFile, writeFile, access } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { mockProvider, PUBLIC_FIXTURE_KEY } from "../mock-provider";
 import { closeEmulation, reducedMotion, viewport } from "../emulation";
 
@@ -10,7 +11,9 @@ const input = () => $("textarea[aria-label='Message input']");
 const reply = () => $("[data-role='assistant']");
 const settings = () => $("section[aria-label='Settings']");
 const binary = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe");
-const images = resolve("docs/images/desktop-workspace-2026-11-02");
+const images = resolve(
+  process.env.HELIOS_AI_E2E_IMAGES ?? "docs/images/desktop-workspace-2026-11-02",
+);
 
 async function select(role: "main" | "companion") {
   await browser.switchToWindow(handles.get(role)!);
@@ -34,15 +37,17 @@ async function capture(name: string) {
   await mkdir(images, { recursive: true });
   await browser.saveScreenshot(join(images, `${name}.png`));
 }
-async function assistantContains(text: string) {
-  await browser.waitUntil(async () =>
-    browser.execute(
-      (expected) =>
-        [...document.querySelectorAll("[data-role='assistant']")].some((element) =>
-          element.textContent?.includes(expected),
-        ),
-      text,
-    ),
+async function assistantContains(text: string, interval?: number) {
+  await browser.waitUntil(
+    async () =>
+      browser.execute(
+        (expected) =>
+          [...document.querySelectorAll("[data-role='assistant']")].some((element) =>
+            element.textContent?.includes(expected),
+          ),
+        text,
+      ),
+    { interval },
   );
 }
 async function openSettings() {
@@ -223,8 +228,37 @@ describe("Helios AI (two persistent native windows)", () => {
   it("attaches main during a companion stream without duplicate requests and stops from the passive window", async () => {
     await chooseModel();
     await input().setValue("stream for dual-window handoff qualification");
-    await $("button[aria-label='Send message']").click();
-    await assistantContains("STREAM_ALPHA");
+    const sendAt = Date.now();
+    let companionAt: number | undefined;
+    try {
+      await $("button[aria-label='Send message']").click();
+      await assistantContains("STREAM_ALPHA", 100);
+      companionAt = Date.now();
+    } finally {
+      const { streams, modelRequests } = fixture.state();
+      const ms = (at?: number) => (at === undefined ? "unobserved" : `${at - sendAt} ms`);
+      let engineAt: number | undefined;
+      try {
+        const db = new DatabaseSync(join(process.env.HELIOS_AI_E2E_DIR!, "companion.db"), {
+          readOnly: true,
+        });
+        try {
+          const engine = db
+            .prepare(
+              "SELECT at FROM audit_log WHERE kind = 'run.engine' AND at >= ? ORDER BY at LIMIT 1",
+            )
+            .get(sendAt);
+          if (typeof engine?.at === "number") engineAt = engine.at;
+        } finally {
+          db.close();
+        }
+      } catch (error) {
+        console.warn("Could not read the engine audit timestamp", error);
+      }
+      process.stdout.write(
+        `First response from Send: engine=${ms(engineAt)}, model request=${ms(modelRequests[0])}, first chunk=${ms(streams[0]?.firstChunkAt)}, Companion rendered=${ms(companionAt)}\n`,
+      );
+    }
     await input().setValue("COMPANION_STREAM_DRAFT");
     await $("button=Open in app").click();
     await select("main");
@@ -265,6 +299,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await browser.refresh();
     await expect(reply()).toHaveText(saved);
     expect(fixture.state().requests).toBe(1);
+    expect(fixture.state().modelRequests).toHaveLength(1);
     expect(fixture.state().authenticated).toBe(true);
   });
 
