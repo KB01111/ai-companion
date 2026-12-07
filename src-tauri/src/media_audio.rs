@@ -181,13 +181,13 @@ pub fn run_device(
         }
     };
     while !cancel.is_cancelled() {
-        if pcm.lock().unwrap().error.is_some() {
+        if pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).error.is_some() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     drop(streams);
-    let mut b = pcm.lock().unwrap();
+    let mut b = pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     b.recording = false;
     b.captured.clear();
     b.output.clear();
@@ -207,10 +207,11 @@ where
             config,
             move |samples: &[T], _| {
                 let converted: Vec<f32> = samples.iter().map(|s| f32::from_sample(*s)).collect();
-                pcm.lock().unwrap().capture(&converted, channels, rate);
+                pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).capture(&converted, channels, rate);
             },
             move |_| {
-                errors.lock().unwrap().error = Some(device_error().to_string());
+                errors.lock().unwrap_or_else(std::sync::PoisonError::into_inner).error =
+                    Some(device_error().to_string());
             },
             None,
         )
@@ -259,7 +260,7 @@ where
         .build_output_stream(
             config,
             move |samples: &mut [T], info| {
-                let mut b = pcm.lock().unwrap();
+                let mut b = pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let before = b.played;
                 let frames = samples.len() / channels;
                 resampler.render(&mut b, samples, channels);
@@ -274,7 +275,8 @@ where
                 }
             },
             move |_| {
-                errors.lock().unwrap().error = Some(device_error().to_string());
+                errors.lock().unwrap_or_else(std::sync::PoisonError::into_inner).error =
+                    Some(device_error().to_string());
             },
             None,
         )

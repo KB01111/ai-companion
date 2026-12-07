@@ -177,7 +177,7 @@ impl AgentRuntime {
         self.inner
             .external
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(run_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound("This run is no longer active.".into()))
@@ -257,7 +257,7 @@ impl RunTask {
                 })
                 .await;
         }
-        s.state.lock().unwrap().parts.extend(seed);
+        s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).parts.extend(seed);
         let prepared = self.prepare_context().await;
         let task = Arc::new(self);
         run.ready.send_replace(Some(task.clone()));
@@ -464,7 +464,11 @@ impl RunTask {
                     if let Some(summary) =
                         reasoning::provider_summary(block.native.as_ref().map(|n| &n.item), block.redacted)
                     {
-                        s.state.lock().unwrap().parts.push(MessagePart::ReasoningSummary { text: summary });
+                        s.state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .parts
+                            .push(MessagePart::ReasoningSummary { text: summary });
                     }
                 }
                 _ => {}
@@ -474,7 +478,7 @@ impl RunTask {
         let finish = finish_label(response.finish_reason().as_ref());
         let (input_tokens, output_tokens) = (response.usage.input_tokens, response.usage.output_tokens);
         let usage = {
-            let mut st = s.state.lock().unwrap();
+            let mut st = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(i) = input_tokens {
                 st.usage.input_tokens = Some(i as u32);
             }

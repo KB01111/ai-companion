@@ -106,7 +106,7 @@ impl ApprovalManager {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         let expires_at_ms = now_ms() + self.ttl.as_millis() as i64;
-        self.entries.lock().unwrap().insert(
+        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             id.clone(),
             Entry {
                 run_id: run_id.into(),
@@ -141,7 +141,7 @@ impl ApprovalManager {
         decision: Decision,
         persist: impl FnOnce(ApprovalState) -> Result<(), E>,
     ) -> Result<ApprovalState, E> {
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = map.get_mut(approval_id).ok_or(ApprovalError::NotFound)?;
         if entry.state != ApprovalState::Pending {
             return Err(ApprovalError::NotPending(entry.state.as_str()).into());
@@ -175,7 +175,7 @@ impl ApprovalManager {
         tool_call_id: &str,
         params_hash: &str,
     ) -> Result<(), ApprovalError> {
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = map.get_mut(approval_id).ok_or(ApprovalError::NotFound)?;
         if entry.run_id != run_id || entry.tool_call_id != tool_call_id || entry.params_hash != params_hash {
             return Err(ApprovalError::BindingMismatch);
@@ -191,7 +191,7 @@ impl ApprovalManager {
 
     /// Mark a still-pending approval as expired (the run stopped waiting).
     pub fn expire(&self, approval_id: &str) {
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(e) = map.get_mut(approval_id) {
             if e.state == ApprovalState::Pending {
                 e.state = ApprovalState::Expired;
@@ -202,7 +202,8 @@ impl ApprovalManager {
 
     /// Cancel one originating action without revoking its siblings.
     pub fn cancel(&self, approval_id: &str) {
-        if let Some(entry) = self.entries.lock().unwrap().get_mut(approval_id) {
+        if let Some(entry) = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(approval_id)
+        {
             if entry.state == ApprovalState::Pending {
                 entry.state = ApprovalState::Cancelled;
                 entry.tx = None;
@@ -213,7 +214,7 @@ impl ApprovalManager {
     /// Cancel every pending approval of a run (run cancelled or finished).
     pub fn cancel_run(&self, run_id: &str) -> Vec<String> {
         let mut cancelled = Vec::new();
-        let mut map = self.entries.lock().unwrap();
+        let mut map = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (id, e) in map.iter_mut().filter(|(_, e)| e.run_id == run_id) {
             if e.state == ApprovalState::Pending {
                 e.state = ApprovalState::Cancelled;
@@ -226,15 +227,19 @@ impl ApprovalManager {
 
     /// Drop finished entries of a run so the map does not grow without bound.
     pub fn forget_run(&self, run_id: &str) {
-        self.entries.lock().unwrap().retain(|_, e| e.run_id != run_id);
+        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|_, e| e.run_id != run_id);
     }
 
     pub fn run_id(&self, approval_id: &str) -> Option<String> {
-        self.entries.lock().unwrap().get(approval_id).map(|e| e.run_id.clone())
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(approval_id)
+            .map(|e| e.run_id.clone())
     }
 
     pub fn state(&self, approval_id: &str) -> Option<ApprovalState> {
-        self.entries.lock().unwrap().get(approval_id).map(|e| e.state)
+        self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(approval_id).map(|e| e.state)
     }
 }
 

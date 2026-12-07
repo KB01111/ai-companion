@@ -71,6 +71,10 @@ jobs:
       - run: npm test
       - name: Eval regression gate
         run: npm run eval
+      - name: Memory benchmark regression gates (lexical)
+        run: |
+          npm run bench:memory:gate
+          npm run bench:memory:gate:heldout
       - run: npm audit --omit=dev
   frontend:
     name: Frontend (types, lint, format, unused code, tests, build)
@@ -208,12 +212,15 @@ jobs:
       - name: Desktop test helpers (parallel build)
         shell: pwsh
         run: |
-          cargo +1.95.0 build --manifest-path src-tauri/Cargo.toml --example cleanup-profile --example seed-e2e-approval --example seed-e2e-prime --locked --offline
+          cargo +1.95.0 build --manifest-path src-tauri/Cargo.toml --example cleanup-profile --example seed-e2e-approval --example seed-e2e-prime --example seed-e2e-harness --locked --offline
       - name: End-to-end tests (WebdriverIO against the release binary)
         shell: pwsh
         run: |
           cargo install tauri-driver --locked
           pnpm e2e
+      - name: Default-engine harness desktop acceptance (against the release binary)
+        shell: pwsh
+        run: pnpm e2e:harness
       - name: Desktop test diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

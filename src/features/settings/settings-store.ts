@@ -185,31 +185,76 @@ export function loadSettings(): Promise<Settings> {
 }
 
 /** Apply a change optimistically, then reconcile with what the backend actually stored. */
+const SETTINGS_MUTATION_TIMEOUT_MS = 15_000;
 const mutations: (() => void)[] = [];
 let mutating = false;
 
-export function serializeSettingsMutation<T>(action: () => Promise<T>): Promise<T> {
+export function serializeSettingsMutation<T>(
+  action: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number = SETTINGS_MUTATION_TIMEOUT_MS,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const run = () => {
       mutating = true;
-      void action()
-        .then(resolve, reject)
-        .finally(() => {
-          const next = mutations.shift();
-          if (next) next();
-          else mutating = false;
-        });
+      let settled = false;
+      const controller = new AbortController();
+      const finish = () => {
+        const next = mutations.shift();
+        if (next) next();
+        else mutating = false;
+      };
+      const timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              if (settled) return;
+              settled = true;
+              controller.abort();
+              reject(new Error("Settings update timed out."));
+              finish();
+            }, timeoutMs)
+          : undefined;
+      let pending: Promise<T>;
+      try {
+        pending = action(controller.signal);
+      } catch (error: unknown) {
+        if (!settled) {
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+          finish();
+        }
+        return;
+      }
+      void pending.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          resolve(value);
+          finish();
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+          finish();
+        },
+      );
     };
     if (mutating) mutations.push(run);
     else run();
   });
 }
 
-export function updateSettings(patch: SettingsPatch): Promise<Settings> {
-  return serializeSettingsMutation(() => persistSettings(patch));
+export function updateSettings(
+  patch: SettingsPatch,
+  timeoutMs: number = SETTINGS_MUTATION_TIMEOUT_MS,
+): Promise<Settings> {
+  return serializeSettingsMutation((signal) => persistSettings(patch, signal), timeoutMs);
 }
 
-async function persistSettings(patch: SettingsPatch): Promise<Settings> {
+async function persistSettings(patch: SettingsPatch, signal: AbortSignal): Promise<Settings> {
   const revision = committedRevision;
   const before = settingsStore.get();
   const optimistic: Record<string, unknown> = { ...before };
@@ -217,13 +262,19 @@ async function persistSettings(patch: SettingsPatch): Promise<Settings> {
     if (value !== undefined && value !== null && key in optimistic) optimistic[key] = value;
   }
   settingsStore.set(optimistic as Settings);
+  const onAbort = () => {
+    if (revision === committedRevision) settingsStore.set(before);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
     const saved = normalizeSettings(await api.updateSettings(patch));
-    if (revision === committedRevision) settingsStore.set(saved);
+    if (!signal.aborted && revision === committedRevision) settingsStore.set(saved);
     return settingsStore.get();
   } catch (error) {
-    if (revision === committedRevision) settingsStore.set(before);
+    if (!signal.aborted && revision === committedRevision) settingsStore.set(before);
     throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }
 

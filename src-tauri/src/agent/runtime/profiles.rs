@@ -8,7 +8,7 @@ struct ProfileChange {
 }
 impl Drop for ProfileChange {
     fn drop(&mut self) {
-        self.inner.changing_profiles.lock().unwrap().remove(&self.profile);
+        self.inner.changing_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.profile);
     }
 }
 
@@ -46,7 +46,7 @@ impl AgentRuntime {
         .await
     }
     pub(crate) fn set_vector_store(&self, vectors: Arc<crate::vector::VectorStore>) -> AppResult<()> {
-        let mut current = self.inner.vectors.lock().unwrap();
+        let mut current = self.inner.vectors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if current.is_some() {
             return Err(AppError::Internal("The native memory service is already attached.".into()));
         }
@@ -69,7 +69,7 @@ impl AgentRuntime {
             .db
             .for_conversation(conversation)?
             .with(|conn| agent_profiles::conversation_profile(conn, conversation))?;
-        if self.inner.changing_profiles.lock().unwrap().contains(&profile) {
+        if self.inner.changing_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&profile) {
             return Err(AppError::InvalidInput(
                 "This profile is stopping its previous operations. Try again shortly.".into(),
             ));
@@ -141,14 +141,26 @@ impl AgentRuntime {
             }
             validate(conn)
         })?;
-        if !self.inner.changing_profiles.lock().unwrap().insert(profile) {
+        if !self.inner.changing_profiles.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile) {
             return Err(AppError::InvalidInput("This profile is already being updated.".into()));
         }
         let _change = ProfileChange { inner: self.inner.clone(), profile };
-        let mut candidates: HashSet<String> =
-            self.inner.runs.lock().unwrap().values().map(|run| run.conversation_id.clone()).collect();
-        candidates
-            .extend(self.inner.jobs.lock().unwrap().values().filter_map(|job| job.snapshot.conversation_id.clone()));
+        let mut candidates: HashSet<String> = self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|run| run.conversation_id.clone())
+            .collect();
+        candidates.extend(
+            self.inner
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .filter_map(|job| job.snapshot.conversation_id.clone()),
+        );
         let mut affected = HashSet::new();
         for id in candidates {
             if self.inner.db.for_conversation(&id)?.with(|conn| agent_profiles::conversation_profile(conn, &id))?
@@ -164,7 +176,7 @@ impl AgentRuntime {
             .inner
             .jobs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|job| job.snapshot.conversation_id.as_ref().is_some_and(|id| affected.contains(id)))
             .map(|job| job.snapshot.id.clone())
@@ -175,10 +187,17 @@ impl AgentRuntime {
         drop(admission); // Finalization needs this same lock; admission stays sealed by _change.
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
-            let running = self.inner.runs.lock().unwrap().values().any(|run| affected.contains(&run.conversation_id));
-            let working = self.inner.jobs.lock().unwrap().values().any(|job| {
-                !job.finished && job.snapshot.conversation_id.as_ref().is_some_and(|id| affected.contains(id))
-            });
+            let running = self
+                .inner
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .any(|run| affected.contains(&run.conversation_id));
+            let working =
+                self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|job| {
+                    !job.finished && job.snapshot.conversation_id.as_ref().is_some_and(|id| affected.contains(id))
+                });
             if !running && !working {
                 break;
             }
@@ -201,10 +220,10 @@ impl AgentRuntime {
             .inner
             .pending
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .any(|pending| affected.contains(&pending.result.message.conversation_id))
-            || self.inner.jobs.lock().unwrap().values().any(|job| {
+            || self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|job| {
                 job.finished && job.snapshot.conversation_id.as_ref().is_some_and(|id| affected.contains(id))
             })
         {

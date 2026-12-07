@@ -133,7 +133,7 @@ impl AgentRuntime {
         if !root.is_absolute() {
             return Err(AppError::Security("Prime requires its installed resource directory.".into()));
         }
-        let mut installation = self.inner.prime_installation.lock().unwrap();
+        let mut installation = self.inner.prime_installation.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if installation.is_some() {
             return Err(AppError::Internal("Prime installation is already configured.".into()));
         }
@@ -141,13 +141,13 @@ impl AgentRuntime {
         Ok(())
     }
     pub(crate) fn native_prime_available(&self) -> bool {
-        self.inner.prime_installation.lock().unwrap().is_some()
+        self.inner.prime_installation.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some()
     }
     pub(super) fn prime_installation(&self) -> AppResult<Arc<PrimeInstallation>> {
         self.inner
             .prime_installation
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
             .ok_or_else(|| AppError::NotConfigured("Install a Helios build with the native Coding runtime.".into()))
     }

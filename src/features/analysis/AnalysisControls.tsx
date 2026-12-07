@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { api, errorMessage } from "@/lib/tauri";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 import { ComposerTool } from "@/components/chat/ComposerMoreMenu";
 
 const field = "mt-1 w-full rounded border bg-background p-2 text-sm";
@@ -53,10 +54,7 @@ function AnalysisWorkspace({ selected }: { selected: string | undefined }) {
   const [busy, setBusy] = useState(false);
   const [notices, setNotices] = useState<string>();
   const active = () => alive.current && (!selected || !closedTemporaryChats.get().has(selected));
-  async function owner() {
-    const item = aui.threadListItem();
-    return item.getState().remoteId ?? (await item.initialize()).remoteId;
-  }
+  const owner = () => resolveThreadOwner(aui);
   async function page(after: string | null = null) {
     const id = await owner();
     const result = await api.artifactPage(id, after, false);

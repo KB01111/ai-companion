@@ -23,6 +23,18 @@ import { ErrorBoundary } from "./ErrorBoundary";
 /** Overlays that handle Escape themselves; the window must not hide underneath them. */
 const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [role="alertdialog"]';
 
+const hasOverlayNode = (node: Node): boolean =>
+  node instanceof Element &&
+  (node.matches(OVERLAY_SELECTOR) || node.querySelector(OVERLAY_SELECTOR) !== null);
+
+const mutationsMayAffectOverlay = (records: MutationRecord[]): boolean =>
+  records.some(
+    (record) =>
+      record.type === "attributes" ||
+      Array.from(record.addedNodes).some(hasOverlayNode) ||
+      Array.from(record.removedNodes).some(hasOverlayNode),
+  );
+
 /**
  * Everything that needs the chat runtime to exist: the window-level behaviour (Escape hides, focus
  * follows visibility, tray navigation) and the interface actions the assistant may use.
@@ -71,7 +83,9 @@ export function Companion() {
         void api.setOverlayOpen(open).catch(() => undefined);
       }
     };
-    const observer = new MutationObserver(syncOverlay);
+    const observer = new MutationObserver((records) => {
+      if (mutationsMayAffectOverlay(records)) syncOverlay();
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,

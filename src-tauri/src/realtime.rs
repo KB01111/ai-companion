@@ -10,7 +10,7 @@ pub async fn speak(key: &str, text: &str, pcm: SharedPcm, cancel: &CancellationT
 struct PlaybackGuard(SharedPcm);
 impl Drop for PlaybackGuard {
     fn drop(&mut self) {
-        self.0.lock().unwrap().interrupt();
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).interrupt();
     }
 }
 pub(crate) async fn speak_at(
@@ -53,10 +53,10 @@ pub(crate) async fn speak_at(
     let mut item_id = None::<String>;
     let started = std::time::Instant::now();
     let mut last_event = std::time::Instant::now();
-    pcm.lock().unwrap().interrupt();
+    pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).interrupt();
     loop {
         if cancel.is_cancelled() {
-            let played = pcm.lock().unwrap().interrupt();
+            let played = pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).interrupt();
             let cancel_event = json!({"type":"response.cancel"}).to_string();
             let _=tokio::time::timeout(std::time::Duration::from_secs(1),async {
                 ws.send(Message::Text(cancel_event.into())).await.ok();
@@ -65,10 +65,13 @@ pub(crate) async fn speak_at(
             }).await;
             return Err(AppError::InvalidInput("Speech interrupted.".into()));
         }
-        if let Some(error) = pcm.lock().unwrap().error.clone() {
+        if let Some(error) = pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).error.clone() {
             return Err(AppError::InvalidInput(error));
         }
-        if generation_done && response_done && !pcm.lock().unwrap().playback_pending() {
+        if generation_done
+            && response_done
+            && !pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).playback_pending()
+        {
             if !has_audio {
                 return Err(AppError::InvalidInput("Realtime returned no spoken audio. Retry explicitly.".into()));
             }
@@ -128,7 +131,7 @@ pub(crate) async fn speak_at(
                     .map_err(|_| AppError::InvalidInput("Voice audio is not valid PCM.".into()))?;
                 has_audio |= !bytes.is_empty();
                 item_id = event["item_id"].as_str().map(str::to_owned);
-                pcm.lock().unwrap().queue(&bytes)?;
+                pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).queue(&bytes)?;
             }
             "response.output_audio.done" => generation_done = true,
             "response.output_audio_transcript.delta" => {

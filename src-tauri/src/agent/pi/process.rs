@@ -118,7 +118,7 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
                 if n == 0 {
                     break;
                 }
-                let mut tail = tail.lock().unwrap();
+                let mut tail = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 tail.push_str(&String::from_utf8_lossy(&chunk[..n]));
                 if tail.len() > STDERR_KEEP {
                     let mut cut = tail.len() - STDERR_KEEP;
@@ -222,7 +222,7 @@ impl PiProcess {
 
     /// What Pi wrote to stderr, redacted, for an error message.
     pub fn stderr_summary(&self) -> String {
-        let tail = self.stderr_tail.lock().unwrap();
+        let tail = self.stderr_tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let text = redact(tail.trim());
         let last: Vec<&str> = text.lines().rev().take(6).collect();
         last.into_iter().rev().collect::<Vec<_>>().join("\n")

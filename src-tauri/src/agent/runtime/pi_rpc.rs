@@ -250,7 +250,7 @@ impl RunTask {
             PiAction::Usage { input, output } => {
                 run.output_tokens = run.output_tokens.saturating_add(output.unwrap_or(0));
                 let usage = {
-                    let mut st = s.state.lock().unwrap();
+                    let mut st = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if input.is_some() {
                         st.usage.input_tokens = input;
                     }

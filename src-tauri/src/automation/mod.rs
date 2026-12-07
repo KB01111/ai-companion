@@ -236,13 +236,13 @@ impl Default for Registry {
 }
 impl Registry {
     pub fn remember_targets(&self, targets: Vec<NativeTarget>) {
-        *self.targets.lock().unwrap() = Some((Instant::now(), targets));
+        *self.targets.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), targets));
     }
     pub fn validate_target(&self, target: &NativeTarget) -> AppResult<()> {
         if self
             .targets
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .is_some_and(|(time, targets)| time.elapsed() < Duration::from_secs(60) && targets.contains(target))
         {
@@ -254,7 +254,7 @@ impl Registry {
     fn slot(&self, owner: &str) -> AppResult<Arc<Slot>> {
         self.slots
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(owner)
             .filter(|s| !s.token.is_cancelled() && s.created.elapsed() < Duration::from_secs(900))
             .cloned()
@@ -264,51 +264,54 @@ impl Registry {
         self.slot(owner).is_ok()
     }
     pub fn view(&self, owner: &str) -> Option<AutomationView> {
-        let slot = self.slots.lock().unwrap().get(owner).cloned();
+        let slot = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(owner).cloned();
         slot.map(|s| AutomationView {
             target: s.identity.clone(),
             grant: s.id.clone(),
             observation: if !s.token.is_cancelled() && s.created.elapsed() < Duration::from_secs(900) {
-                s.last.lock().unwrap().clone()
+                s.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
             } else {
                 None
             },
-            history: s.history.lock().unwrap().clone(),
+            history: s.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(),
             expires_in_seconds: if s.token.is_cancelled() {
                 0
             } else {
                 900u32.saturating_sub(s.created.elapsed().as_secs() as u32)
             },
         })
-        .or_else(|| self.retired.lock().unwrap().get(owner).cloned())
+        .or_else(|| self.retired.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(owner).cloned())
     }
     fn begin_retire(&self, owner: &str, slot: Arc<Slot>, retain_history: bool, reason: &'static str) {
         if !retain_history {
             slot.retain_history.store(false, Ordering::SeqCst);
         }
         slot.token.cancel();
-        self.pending.lock().unwrap().retain(|_, p| !(p.owner == owner && p.prepared.binding.grant == slot.id));
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, p| !(p.owner == owner && p.prepared.binding.grant == slot.id));
         self.approvals.cancel_run(&slot.id);
         self.approvals.forget_run(&slot.id);
         if slot.retiring.swap(true, Ordering::SeqCst) {
             return;
         }
-        *slot.last.lock().unwrap() = None;
+        *slot.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         let registry = self.clone();
         let owner = owner.to_string();
         tokio::spawn(async move {
             // Keep the exact entry reserved until the real process/transport has drained.
             slot.driver.lock().await.close().await;
-            let mut slots = registry.slots.lock().unwrap();
+            let mut slots = registry.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slots.get(&owner).is_some_and(|current| Arc::ptr_eq(current, &slot)) {
                 slots.remove(&owner);
                 if slot.retain_history.load(Ordering::SeqCst) {
-                    let mut history = slot.history.lock().unwrap().clone();
+                    let mut history = slot.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                     history.push(reason.into());
                     if history.len() > 40 {
                         history.remove(0);
                     }
-                    let mut retired = registry.retired.lock().unwrap();
+                    let mut retired = registry.retired.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if retired.len() >= 16 && !retired.contains_key(&owner) {
                         if let Some(key) = retired.keys().next().cloned() {
                             retired.remove(&key);
@@ -350,7 +353,7 @@ impl Registry {
             closed: CancellationToken::new(),
         });
         let accepted = {
-            let mut slots = self.slots.lock().unwrap();
+            let mut slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slots.len() < 8 {
                 slots.insert(owner.into(), slot.clone());
                 true
@@ -375,10 +378,10 @@ impl Registry {
     }
     pub async fn drain(&self, owner: Option<&str>) {
         if owner.is_none() {
-            *self.targets.lock().unwrap() = None;
+            *self.targets.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
         let removed = {
-            let slots = self.slots.lock().unwrap();
+            let slots = self.slots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             slots
                 .iter()
                 .filter(|(k, _)| owner.is_none_or(|o| o == k.as_str()))
@@ -388,8 +391,14 @@ impl Registry {
                 })
                 .collect::<Vec<_>>()
         };
-        self.retired.lock().unwrap().retain(|id, _| owner.is_some_and(|o| id != o));
-        self.pending.lock().unwrap().retain(|_, p| owner.is_some_and(|o| p.owner != o));
+        self.retired
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|id, _| owner.is_some_and(|o| id != o));
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, p| owner.is_some_and(|o| p.owner != o));
         for (id, slot) in &removed {
             self.begin_retire(id, slot.clone(), false, "Target stopped");
         }
@@ -410,7 +419,7 @@ impl Registry {
             if !self.slot(owner).is_ok_and(|current| Arc::ptr_eq(&current, &slot)) {
                 return Err(denied());
             }
-            *slot.last.lock().unwrap() = Some(o.clone());
+            *slot.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(o.clone());
             Ok(o)
         });
         drop(driver);
@@ -421,7 +430,7 @@ impl Registry {
     }
     pub fn prepare(&self, owner: &str, action: Action) -> AppResult<(PreparedAction, ApprovalPreview)> {
         let slot = self.slot(owner)?;
-        let o = slot.last.lock().unwrap().clone().ok_or_else(denied)?;
+        let o = slot.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().ok_or_else(denied)?;
         if slot.browser != matches!(action, Action::Navigate { .. } | Action::Click { .. } | Action::Fill { .. }) {
             return Err(denied());
         }
@@ -469,7 +478,7 @@ impl Registry {
     pub fn preview(&self, owner: &str, action: Action) -> AppResult<ActionPreview> {
         let (prepared, preview) = self.prepare(owner, action)?;
         let hash = hash_params(&serde_json::to_value(&prepared)?);
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.slot(owner)?.id != prepared.binding.grant {
             return Err(denied());
         }
@@ -501,7 +510,13 @@ impl Registry {
                 crate::agent::permissions::Decision::Reject
             },
         )?;
-        let pending = self.pending.lock().unwrap().remove(id).filter(|p| p.owner == owner).ok_or_else(denied)?;
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id)
+            .filter(|p| p.owner == owner)
+            .ok_or_else(denied)?;
         if !approve {
             return Ok(());
         }
@@ -523,10 +538,10 @@ impl Registry {
                 cancel.is_cancelled() || slot.token.is_cancelled(),
             )?;
             driver.act(&prepared.action, &fresh, &op).await?;
-            *slot.last.lock().unwrap() = None;
+            *slot.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             let fresh = driver.observe(&op).await?;
-            *slot.last.lock().unwrap() = Some(fresh);
-            let mut h = slot.history.lock().unwrap();
+            *slot.last.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fresh);
+            let mut h = slot.history.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             h.push(format!("{} completed; target reobserved", prepared.action.name()));
             if h.len() > 40 {
                 h.remove(0);

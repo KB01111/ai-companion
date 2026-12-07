@@ -43,6 +43,7 @@ mod native {
     /// `HKCU\...\Themes\Personalize`. Unreadable or missing values keep the dark variant,
     /// which is also what the app shows before the first successful read.
     pub fn apps_use_light_theme() -> bool {
+        // SAFETY: opens `HKEY_CURRENT_USER` read-only with static UTF-16 literals, reads into a 4-byte buffer, and closes `key` before returning.
         unsafe {
             let mut key = HKEY::default();
             if RegOpenKeyExW(

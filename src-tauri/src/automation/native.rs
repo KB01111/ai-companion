@@ -121,6 +121,7 @@ fn platform(request: Request) -> AppResult<Value> {
             UI::{Accessibility::*, WindowsAndMessaging::*},
         },
     };
+    // SAFETY: caller must invoke inside an initialized COM apartment with a valid `IUIAutomationElement`.
     unsafe fn runtime_id(e: &IUIAutomationElement) -> AppResult<String> {
         let a = e.GetRuntimeId().map_err(|_| denied())?;
         if a.is_null() {
@@ -146,6 +147,7 @@ fn platform(request: Request) -> AppResult<Value> {
         let _ = SafeArrayDestroy(a);
         result
     }
+    // SAFETY: caller must invoke inside an initialized COM apartment with a live `IUIAutomation` reference.
     unsafe fn identity(hwnd: HWND, parent: u32, automation: &IUIAutomation) -> AppResult<NativeTarget> {
         if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             return Err(denied());
@@ -226,6 +228,7 @@ fn platform(request: Request) -> AppResult<Value> {
         let _ = CloseHandle(handle);
         result
     }
+    // SAFETY: caller must invoke inside an initialized COM apartment with a live `IUIAutomation` reference.
     unsafe fn observation(
         target: &NativeTarget,
         parent: u32,
@@ -300,6 +303,7 @@ fn platform(request: Request) -> AppResult<Value> {
             handles,
         ))
     }
+    // SAFETY: caller supplies a verified `NativeTarget`; all GDI resources are checked and released on every path.
     unsafe fn capture(target: &NativeTarget) -> Option<String> {
         use windows::Win32::{Graphics::Gdi::*, Storage::Xps::*};
         let hwnd = HWND(target.window.parse::<usize>().ok()? as *mut _);
@@ -359,11 +363,14 @@ fn platform(request: Request) -> AppResult<Value> {
         use base64::Engine;
         Some(base64::engine::general_purpose::STANDARD.encode(png))
     }
+    // SAFETY: dedicated helper process thread initializes COM MTA, releases all COM objects before
+    // `Com::drop` calls `CoUninitialize`, and passes a stack `Context` only for the synchronous `EnumWindows` call.
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(|_| failed())?;
         struct Com;
         impl Drop for Com {
             fn drop(&mut self) {
+                // SAFETY: pairs with the successful `CoInitializeEx` on this thread.
                 unsafe { CoUninitialize() }
             }
         }
@@ -376,6 +383,7 @@ fn platform(request: Request) -> AppResult<Value> {
                     a: &'a IUIAutomation,
                     targets: Vec<NativeTarget>,
                 }
+                // SAFETY: invoked synchronously by `EnumWindows` with `p` pointing to the stack `Context`.
                 unsafe extern "system" fn each(hwnd: HWND, p: LPARAM) -> BOOL {
                     let ctx = &mut *(p.0 as *mut Context);
                     if ctx.targets.len() < 64 {

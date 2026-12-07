@@ -80,7 +80,7 @@ impl HostCommandRunner for ContainedCommandRunner {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             let actual = result
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("Contained command produced no authoritative result"));
             actual
@@ -195,7 +195,7 @@ impl Tool for CommandCall {
         }
         let output = run_fresh(self, cancel).await.map_err(|error| ToolError::Failed(error.to_string()))?;
         let value = json!({"stdout":String::from_utf8_lossy(&output.stdout),"stderr":String::from_utf8_lossy(&output.stderr),"exitCode":output.status,"timedOut":output.timed_out,"outputTruncated":output.output_truncated,"error":output.error});
-        *self.result.lock().unwrap() = Some(output);
+        *self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(output);
         Ok(value)
     }
     fn outcome_error(&self, result: &Value) -> Option<String> {

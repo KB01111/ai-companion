@@ -166,7 +166,7 @@ impl RunTask {
                 Ok(())
             });
             if verified.is_err() {
-                *guard_notice.lock().unwrap()=Some("Memory context changed or could not be verified. This run stopped; send a new message to use the current approved context.".into());
+                *guard_notice.lock().unwrap_or_else(std::sync::PoisonError::into_inner)=Some("Memory context changed or could not be verified. This run stopped; send a new message to use the current approved context.".into());
                 shared.token.cancel();
             }
             verified
@@ -395,7 +395,7 @@ impl RunTask {
         &mut self,
         provider: &PrimeProvider,
     ) -> AppResult<(Option<String>, Vec<(String, i64)>)> {
-        let service = self.shared.inner.vectors.lock().unwrap().clone();
+        let service = self.shared.inner.vectors.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let (retrieved, notice) = match service {
             Some(service) => match service
                 .relevant_memories_owned(
@@ -620,13 +620,16 @@ impl RunShared {
         // Prime's placeholder usage never contributes to billing. Every physical host
         // attempt, including cancelled/unknown attempts, has its own durable audit row.
         let visible = {
-            let mut state = self.state.lock().unwrap();
-            state.usage = totals.lock().unwrap().add(usage.input_tokens, usage.output_tokens);
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.usage = totals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .add(usage.input_tokens, usage.output_tokens);
             state.usage.clone()
         };
         self.emit(AgentEventPayload::UsageUpdated { usage: visible });
         let shared = self.clone();
-        let mut work = self.native_work.lock().unwrap();
+        let mut work = self.native_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         work.push(tokio::spawn(async move {
             let run=shared.run_id.clone();
             let payload=json!({"budgetId":usage.budget_id,"primeSessionId":usage.prime_session_id,"purpose":format!("{:?}",usage.purpose),"attempt":usage.attempt,
@@ -662,7 +665,7 @@ impl PrimeEvents {
                 if result.terminate == Some(true) {
                     self.ended_turn.store(true, Ordering::SeqCst);
                 }
-                let unresolved = self.shared.state.lock().unwrap().parts.iter().any(
+                let unresolved = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).parts.iter().any(
                     |part| matches!(part,MessagePart::ToolCall {tool_call_id:id,result:None,..} if id==&tool_call_id),
                 );
                 if unresolved {
@@ -711,15 +714,15 @@ impl PrimeEvents {
                 }
             }
             E::MessageStart { message: AgentMessage::Standard(M::Assistant(_)) } => {
-                let mut state = self.state.lock().unwrap();
-                let mut stored = self.shared.state.lock().unwrap();
+                let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut stored = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 state.start = stored.parts.len();
                 // Reserve this response's text boundary even after another text-only turn.
                 stored.parts.push(MessagePart::Text { text: String::new() });
             }
             E::MessageUpdate { assistant_message_event, .. } => {
                 if let Delta::TextDelta { delta, .. } = assistant_message_event.as_ref() {
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     anyhow::ensure!(
                         state.visible_bytes.saturating_add(delta.len()) <= 1024 * 1024,
                         "Prime visible output exceeds the host limit"
@@ -737,8 +740,8 @@ impl PrimeEvents {
                     .filter_map(|c| if let AssistantContent::Text(text) = c { Some(text.text.as_str()) } else { None })
                     .collect::<String>();
                 {
-                    let mut state = self.state.lock().unwrap();
-                    let mut stored = self.shared.state.lock().unwrap();
+                    let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut stored = self.shared.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     // The authoritative terminal response replaces its streamed projection.
                     // Tool calls are proposed only after this response has settled.
                     stored.parts.truncate(state.start);
@@ -768,7 +771,7 @@ impl PrimeEvents {
     }
     fn finish(&self, limit: bool) -> AppResult<String> {
         use pa_agent::types::StopReason;
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some((reason, error)) = &state.terminal else {
             return Err(AppError::Internal("Prime ended without an authoritative answer.".into()));
         };
@@ -917,12 +920,12 @@ impl Tool for PythonCall {
         let body = self
             .body
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
             .ok_or_else(|| ToolError::Denied("Python call was already executed.".into()))?;
         let result = self.state.execute(plan, &self.authority, &self.id, code, body, &self.original_cancel).await?;
         let json = json!({"content":result.content,"details":result.details,"isError":result.is_error,"terminate":result.terminate});
-        *self.result.lock().unwrap() = Some(result);
+        *self.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(result);
         Ok(json)
     }
     fn outcome_error(&self, value: &Value) -> Option<String> {
@@ -976,7 +979,7 @@ impl PythonToolHost for PythonBroker {
                 .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             let actual = result
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
                 .ok_or_else(|| anyhow::anyhow!("Python broker did not produce a result."))?;
             Ok(actual)

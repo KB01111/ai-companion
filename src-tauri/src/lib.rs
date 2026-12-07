@@ -432,15 +432,15 @@ struct LaunchActivation {
 impl LaunchActivation {
     fn request(&self, args: &[String]) -> Option<LaunchRoute> {
         let route = launch_route(args)?;
-        *self.pending.lock().unwrap() = Some(route);
+        *self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(route);
         Some(route)
     }
     #[cfg(test)]
     fn pending(&self) -> Option<LaunchRoute> {
-        *self.pending.lock().unwrap()
+        *self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     fn take_pending(&self) -> Option<LaunchRoute> {
-        self.pending.lock().unwrap().take()
+        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
     }
     /// A cold start from a jump list behaves like a warm activation, so an explicit route is
     /// seeded before setup can observe it. Ordinary launches keep their existing reveal path,
@@ -450,7 +450,7 @@ impl LaunchActivation {
         if let Some(route @ (LaunchRoute::NewConversation | LaunchRoute::Settings | LaunchRoute::Companion)) =
             launch_route(args)
         {
-            *activation.pending.lock().unwrap() = Some(route);
+            *activation.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(route);
         }
         activation
     }
@@ -474,6 +474,12 @@ pub fn resolve_data_dir(
             }
         }
     }
+}
+
+fn resolve_startup_window_state(
+    env_result: Result<Option<std::ffi::OsString>, String>,
+) -> Result<Option<String>, String> {
+    env_result.and_then(window_state_filename)
 }
 
 fn window_state_filename(override_dir: Option<std::ffi::OsString>) -> Result<Option<String>, String> {
@@ -872,11 +878,16 @@ pub fn run() {
     let launch_args: Vec<String> = std::env::args().collect();
     let autostart_launch = launch_args.iter().any(|a| a == "--autostart");
     let mut window_state = tauri_plugin_window_state::Builder::default().with_state_flags(STATE_FLAGS);
-    if let Some(filename) =
-        window_state_filename(environment::read("DATA_DIR").expect("conflicting data profile aliases"))
-            .expect("invalid explicit data profile")
-    {
-        window_state = window_state.with_filename(filename);
+    match resolve_startup_window_state(environment::read("DATA_DIR")) {
+        Ok(Some(filename)) => {
+            window_state = window_state.with_filename(filename);
+        }
+        Ok(None) => {}
+        Err(message) => {
+            tracing::error!("cannot start with invalid data profile configuration: {message}");
+            eprintln!("Helios AI could not start: {message}");
+            std::process::exit(1);
+        }
     }
 
     // The single-instance plugin must be registered first.
@@ -1131,6 +1142,20 @@ mod data_dir_tests {
             let err = resolve_data_dir(PathBuf::from("ignored"), Some(bad.into())).unwrap_err();
             assert!(err.contains(DATA_DIR_ENV) && err.contains("absolute"), "{err}");
         }
+    }
+
+    #[test]
+    fn startup_window_state_surfaces_alias_conflicts_and_relative_paths_without_panicking() {
+        assert_eq!(resolve_startup_window_state(Ok(None)).unwrap(), None);
+        let profile = std::env::temp_dir().join("companion-startup-window-profile");
+        assert_eq!(
+            resolve_startup_window_state(Ok(Some(profile.clone().into_os_string()))).unwrap(),
+            Some(profile.join("window-state.json").to_string_lossy().into_owned())
+        );
+        let conflict = resolve_startup_window_state(Err("conflicting DATA_DIR aliases".into())).unwrap_err();
+        assert!(conflict.contains("conflicting"), "{conflict}");
+        let relative = resolve_startup_window_state(Ok(Some("relative/profile".into()))).unwrap_err();
+        assert!(relative.contains("absolute"), "{relative}");
     }
 }
 pub mod integrations;

@@ -23,6 +23,7 @@ import {
 } from "@/bindings";
 import { copilotBridge } from "@/copilot/bridge";
 import { nativeEventWindow } from "@/features/window-controls/window-role";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
 import { ContentData } from "@/components/chat/ContentData";
 import { AnalysisControls } from "@/features/analysis/AnalysisControls";
@@ -98,10 +99,7 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
       forget();
     };
   }, [selected]);
-  async function owner() {
-    const item = aui.threadListItem();
-    return item.getState().remoteId ?? (await item.initialize()).remoteId;
-  }
+  const owner = () => resolveThreadOwner(aui);
   function action(work: () => Promise<unknown>) {
     setError(undefined);
     setBusy(true);

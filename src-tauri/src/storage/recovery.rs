@@ -103,6 +103,7 @@ pub fn replace_file(source: &Path, target: &Path) -> AppResult<()> {
         use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
         let from: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
         let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: both `from` and `to` are NUL-terminated UTF-16 buffers alive for the duration of `MoveFileExW`.
         unsafe {
             MoveFileExW(
                 windows::core::PCWSTR(from.as_ptr()),

@@ -119,6 +119,7 @@ jobs:
         run: ./scripts/test-prime-runtime.ps1 -RuntimeRoot $env:HELIOS_PRIME_MXC_TEST_ROOT
       - run: cargo install tauri-driver --locked
       - run: pnpm e2e
+      - run: pnpm e2e:harness
       - run: pnpm e2e:prime
       - name: Verify Authenticode and updater signatures, prepare checksums and latest.json
         shell: pwsh

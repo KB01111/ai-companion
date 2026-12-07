@@ -81,22 +81,35 @@ impl Family {
             engine: "prime".into(),
             profile_id: self.policy.provider.profile_id().into(),
             phase,
-            subagents: self.rows.lock().unwrap().values().filter(|row| !row.deleted).map(Row::progress).collect(),
+            subagents: self
+                .rows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .filter(|row| !row.deleted)
+                .map(Row::progress)
+                .collect(),
         }
     }
     pub fn publish(&self, phase: RuntimePhase) {
-        let mut current = self.phase.lock().unwrap();
+        let mut current = self.phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *current = phase;
         self.policy.shared.emit(AgentEventPayload::RuntimeUpdated { runtime: self.progress(phase) });
     }
     fn publish_current(&self) {
-        let current = self.phase.lock().unwrap();
+        let current = self.phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.policy.shared.emit(AgentEventPayload::RuntimeUpdated { runtime: self.progress(*current) });
     }
     pub async fn drain(&self) -> AppResult<()> {
         self.closing.store(true, Ordering::SeqCst);
-        let work = std::mem::take(&mut *self.work.lock().unwrap());
-        let contexts = self.rows.lock().unwrap().values().map(|row| row.context.clone()).collect::<Vec<_>>();
+        let work = std::mem::take(&mut *self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let contexts = self
+            .rows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|row| row.context.clone())
+            .collect::<Vec<_>>();
         for context in &contexts {
             context.revoke();
         }
@@ -179,7 +192,7 @@ impl Host {
                         "rlm.progress.note"=>{
                             let message=string(data,"message",2048)?;
                             anyhow::ensure!(message.encode_utf16().count()<=512,"Child progress note exceeds 512 characters");
-                            let mut rows=host.family.rows.lock().unwrap();
+                            let mut rows=host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                             scoped.origin.check()?;
                             if let Some(row)=host.child_id.as_ref().and_then(|id|rows.get_mut(id)) {
                                 if row.note_at.is_some_and(|last|last.elapsed()<Duration::from_secs(10)) {json!({"accepted":false,"retry_after_ms":10_000})}
@@ -279,7 +292,7 @@ impl Row {
 impl RequestHost {
     fn selected(&self, targets: &[String]) -> anyhow::Result<Vec<String>> {
         self.origin.check()?;
-        let rows = self.host.family.rows.lock().unwrap();
+        let rows = self.host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let direct = rows.values().filter(|row| !row.deleted && row.parent == self.host.child_id).collect::<Vec<_>>();
         if targets.is_empty() {
             return Ok(direct.iter().map(|row| row.id.clone()).collect());
@@ -357,13 +370,13 @@ impl RlmSubagentHost for RequestHost {
                 .await
                 .map_err(prime_error)?;
             origin.check()?;
-            let mut work = host.family.work.lock().unwrap();
+            let mut work = host.family.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             origin.check()?;
             anyhow::ensure!(
                 !host.family.closing.load(Ordering::SeqCst) && !host.context.cancel().is_cancelled(),
                 "The originating task ended"
             );
-            let mut rows = host.family.rows.lock().unwrap();
+            let mut rows = host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             origin.check()?;
             anyhow::ensure!(rows.len() < MAX_RETAINED, "The retained child roster is full for this task");
             anyhow::ensure!(
@@ -409,7 +422,7 @@ impl RlmSubagentHost for RequestHost {
             work.push(tokio::spawn(async move {
                 let _permit = permit;
                 let (outcome, cancelled) = run_child(policy, context, session, &request.prompt).await;
-                let mut rows = child.family.rows.lock().unwrap();
+                let mut rows = child.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let row = rows.get_mut(&worker_id).expect("admitted child remains in its family roster");
                 row.duration = Some(row.started.elapsed().as_millis().min(u64::MAX as u128) as u64);
                 match outcome {
@@ -443,7 +456,7 @@ impl RlmSubagentHost for RequestHost {
                 .family
                 .rows
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .values()
                 .filter(|row| !row.deleted && row.parent == host.child_id)
                 .map(Row::roster)
@@ -464,7 +477,7 @@ impl RlmSubagentHost for RequestHost {
                 tokio::pin!(notified);
                 notified.as_mut().enable();
                 let results = {
-                    let rows = host.family.rows.lock().unwrap();
+                    let rows = host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     selected.iter().filter_map(|id| rows.get(id)).map(Row::result).collect::<Vec<_>>()
                 };
                 if results.iter().all(|result| result.settled) || tokio::time::Instant::now() >= deadline {
@@ -482,7 +495,7 @@ impl RlmSubagentHost for RequestHost {
             let id = selected?.remove(0);
             origin.check()?;
             {
-                let rows = host.family.rows.lock().unwrap();
+                let rows = host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 origin.check()?;
                 rows[&id].context.revoke();
             }
@@ -490,7 +503,7 @@ impl RlmSubagentHost for RequestHost {
             let result = scoped.collect(vec![id.clone()], 4000).await?;
             anyhow::ensure!(result[0].settled, "Child teardown is still draining; its ownership is retained");
             origin.check()?;
-            let mut rows = host.family.rows.lock().unwrap();
+            let mut rows = host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             origin.check()?;
             let row = rows.get_mut(&id).unwrap();
             row.deleted = true;
@@ -513,7 +526,7 @@ impl RlmSubagentHost for RequestHost {
                     host.child_id.clone().ok_or_else(|| anyhow::anyhow!("Rename the conversation through the app"))?
                 }
             };
-            let mut rows = host.family.rows.lock().unwrap();
+            let mut rows = host.family.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             origin.check()?;
             let parent = rows[&id].parent.clone();
             anyhow::ensure!(

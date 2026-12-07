@@ -94,6 +94,7 @@ mod native {
     }
 
     fn install_tasks(exe: &std::path::Path, app_id: &str) -> windows::core::Result<()> {
+        // SAFETY: runs on a dedicated STA thread with COM initialized via `CoInitializeEx` and paired with `Com::drop`.
         unsafe {
             // SAFETY: this dedicated thread has no prior COM apartment to conflict with;
             // every COM pointer below is released before CoUninitialize.
@@ -139,7 +140,9 @@ mod native {
         }
     }
 
+    // SAFETY: caller must invoke inside an initialized COM apartment.
     unsafe fn shell_link(exe: &std::path::Path, title: &str, args: &str) -> windows::core::Result<IShellLinkW> {
+        // SAFETY: all COM pointers and NUL-terminated UTF-16 buffers stay live for each call inside the caller's COM apartment.
         unsafe {
             // SAFETY: CoCreateInstance in this thread's initialized apartment.
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;

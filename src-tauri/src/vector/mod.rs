@@ -318,7 +318,7 @@ impl VectorStore {
                 }
             }
         });
-        *self.worker.lock().expect("worker lock") = Some(task);
+        *self.worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task);
     }
 
     async fn tick(&self) {

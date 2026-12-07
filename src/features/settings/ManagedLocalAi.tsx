@@ -6,6 +6,7 @@ import type { LocalAiAction, LocalAiProgress, LocalAiStatus, LocalModelStatus } 
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api, errorMessage } from "@/lib/tauri";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 
 import { refreshProviders } from "./providers-store";
 
@@ -91,12 +92,15 @@ export function ManagedLocalAi() {
   }, [attempt]);
 
   // While something downloads or loads, ask how far it is. A task that was started before this
-  // panel was opened shows up the same way.
+  // panel was opened shows up the same way. Pause polling once the native window reports hidden.
+  const visible = useWindowVisible();
   const working = busy !== null || progress !== null;
+  const pollActive =
+    working && (visible || document.documentElement.dataset.windowVisible === undefined);
   useEffect(() => {
-    if (!working) return;
+    if (!pollActive) return;
     let live = true;
-    const timer = window.setInterval(() => {
+    const poll = () => {
       void api
         .localAiStatus()
         .then((s) => {
@@ -106,12 +110,13 @@ export function ManagedLocalAi() {
           if (busy === null && s.progress === null) setStatus(s);
         })
         .catch(() => undefined);
-    }, 600);
+    };
+    const timer = window.setInterval(poll, 600);
     return () => {
       live = false;
       window.clearInterval(timer);
     };
-  }, [working, busy]);
+  }, [pollActive, busy]);
 
   if (!status && loadError)
     return (

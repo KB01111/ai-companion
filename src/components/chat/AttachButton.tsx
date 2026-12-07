@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { assetAttachment } from "@/runtime/asset-attachments";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 
 export function AttachButton() {
   const aui = useAui();
@@ -20,8 +21,7 @@ export function AttachButton() {
       onClick={() => {
         setBusy(true);
         void (async () => {
-          const item = aui.threadListItem();
-          const owner = item.getState().remoteId ?? (await item.initialize()).remoteId;
+          const owner = await resolveThreadOwner(aui);
           const asset = await api.pickAsset(owner);
           if (asset && aui.threadListItem().getState().remoteId !== owner)
             throw new Error(

@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { putConversation } from "./conversation-store";
 import { PROVIDER_ORDER } from "@/features/settings/providers-store";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 import { historyRevision } from "@/runtime/shared-state";
 import { useStoreSelector } from "@/lib/store";
 import { closedTemporaryChats } from "@/runtime/temporary-lifecycle";
@@ -88,9 +89,7 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
       }),
     [selected],
   );
-  async function owner() {
-    return selected ?? (await aui.threadListItem().initialize()).remoteId;
-  }
+  const owner = () => resolveThreadOwner(aui, selected);
   useEffect(() => {
     if (!open || !selected) return;
     let alive = true;
