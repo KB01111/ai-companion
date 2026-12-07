@@ -1,6 +1,8 @@
 import { AiOrb } from "@/components/ui/ai-orb";
 import { useSettings } from "@/features/settings/settings-store";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 import { useAgentVisual } from "@/graphics/agent-state";
+import { useForcedColors } from "@/graphics/hooks";
 import { useAuroraPalette } from "@/graphics/palette";
 import type { Rgb } from "@/lib/color";
 import { cn } from "@/lib/utils";
@@ -11,17 +13,18 @@ const css = ([r, g, b]: Rgb) =>
 /**
  * Helios' plasma orb (skecher-ui AI Orb) drawn in the live accent: aurora-1 and aurora-3 wind
  * around each other, at rest a slow drift and quicker and brighter while the assistant works.
- * With UI effects or graphics off it is a still gradient sphere, so no WebGL context is created;
- * under reduced motion the orb itself holds one frame.
+ * A hidden window or disabled graphics use a static gradient without creating a WebGL context.
  */
 export function HeliosOrb({ className }: { className?: string }) {
   const { graphicsEnabled, uiEffects } = useSettings();
   const [glow, , depth] = useAuroraPalette();
   const agent = useAgentVisual();
+  const visible = useWindowVisible();
+  const forcedColors = useForcedColors();
   const working = agent === "thinking" || agent === "streaming" || agent === "tool";
   const size = cn("helios-orb aspect-square shrink-0 rounded-full", className);
 
-  if (!graphicsEnabled || !uiEffects) {
+  if (!visible || !graphicsEnabled || !uiEffects || forcedColors) {
     return (
       <div
         aria-hidden

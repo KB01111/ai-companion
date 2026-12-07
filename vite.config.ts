@@ -33,11 +33,14 @@ export default defineConfig({
     chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
-        // Conservative vendor islands. Everything is still loaded at startup in the same
-        // order — only cache granularity and per-chunk compile units change — because the app
-        // statically imports all three groups.
+        // Separate the lazy welcome orb from the libraries the app loads at startup.
         codeSplitting: {
           groups: [
+            {
+              name: "three",
+              test: /[\\/]node_modules[\\/]three[\\/]/,
+              priority: 40,
+            },
             {
               // The React island: react, react-dom and their scheduler.
               name: "react",

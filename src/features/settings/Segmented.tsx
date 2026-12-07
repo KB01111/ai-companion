@@ -1,6 +1,7 @@
 import { motion, useReducedMotion, useSpring, useTransform, useVelocity } from "motion/react";
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 
+import { useForcedColors } from "@/graphics/hooks";
 import { cn } from "@/lib/utils";
 
 interface SegmentedOption<T extends string | number> {
@@ -45,6 +46,8 @@ export function Segmented<T extends string | number>({
   const index = options.findIndex((option) => option.value === value);
   const target = Math.max(index, 0);
   const reduceMotion = useReducedMotion();
+  const forcedColors = useForcedColors();
+  const still = reduceMotion || forcedColors;
   const position = useSpring(target, SPRING);
   const velocity = useVelocity(position);
   const x = useTransform(position, (i) => `${i * 100}%`);
@@ -57,9 +60,9 @@ export function Segmented<T extends string | number>({
     "blur(1px)",
   ]);
   useEffect(() => {
-    if (reduceMotion) position.jump(target);
+    if (still) position.jump(target);
     else position.set(target);
-  }, [position, reduceMotion, target]);
+  }, [position, still, target]);
   return (
     <div
       role="radiogroup"
@@ -71,7 +74,7 @@ export function Segmented<T extends string | number>({
         aria-hidden
         className="segmented-thumb"
         data-hidden={index < 0 ? "" : undefined}
-        style={reduceMotion ? { x } : { x, scaleX, filter }}
+        style={still ? { x } : { x, scaleX, filter }}
       />
       {options.map((option) => (
         <button

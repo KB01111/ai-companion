@@ -50,6 +50,7 @@ type PlasmaUniforms = {
 
 type OrbRuntime = {
   render: () => void;
+  syncAnimation: () => void;
   renderer: import("three").WebGLRenderer;
   uniforms: PlasmaUniforms;
 };
@@ -109,7 +110,7 @@ const FRAGMENT_SHADER = `
   uniform vec3 uColor2;
 
   const float sphereRadius = 1.2;
-  const float pi = 9.14159;
+  const float pi = 3.14159;
   const float pi2 = 6.28318;
   const float halfPi = 1.5708;
   #define MAX_STEPS 22
@@ -241,13 +242,17 @@ export function AiOrb({
     const runtime = runtimeRef.current;
     if (!runtime) return;
 
-    runtime.uniforms.uIntensity.value = Math.max(0.25, Math.min(2.5, intensity));
+    runtime.uniforms.uIntensity.value = settingsRef.current.intensity;
     runtime.uniforms.uColor1.value.set(primaryColor);
     runtime.uniforms.uColor2.value.set(secondaryColor);
     runtime.uniforms.uLineThickness.value = Math.max(0.2, Math.min(1, strandWidth));
     runtime.uniforms.uTwist.value = Math.max(1, Math.min(10, twist));
     runtime.render();
   }, [intensity, primaryColor, secondaryColor, strandWidth, twist]);
+
+  React.useEffect(() => {
+    runtimeRef.current?.syncAnimation();
+  }, [speed, interactive]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -352,6 +357,7 @@ export function AiOrb({
           pointerCurrent.set(0, 0);
           applyPointerDepth();
           render();
+          syncAnimation();
         };
         const handlePointerMove = (event: PointerEvent) => {
           if (!settingsRef.current.interactive || !finePointer.matches || reducedMotion.matches) {
@@ -367,10 +373,12 @@ export function AiOrb({
         const handlePointerLeave = () => pointerTarget.set(0, 0);
 
         reducedMotion.addEventListener("change", resetPointerDepth);
+        document.addEventListener("visibilitychange", syncAnimation);
         container.addEventListener("pointermove", handlePointerMove, { passive: true });
         container.addEventListener("pointerleave", handlePointerLeave);
         removePointerListeners = () => {
           reducedMotion.removeEventListener("change", resetPointerDepth);
+          document.removeEventListener("visibilitychange", syncAnimation);
           container.removeEventListener("pointermove", handlePointerMove);
           container.removeEventListener("pointerleave", handlePointerLeave);
         };
@@ -379,38 +387,55 @@ export function AiOrb({
         resizeObserver.observe(container);
         intersectionObserver = new IntersectionObserver(([entry]) => {
           isVisible = entry?.isIntersecting ?? true;
+          syncAnimation();
         });
         intersectionObserver.observe(container);
 
+        // Visibility can suspend callbacks, so the state change must cancel the pending frame.
+        const shouldAnimate = () => {
+          const current = settingsRef.current;
+          return (
+            !cancelled &&
+            isVisible &&
+            !document.hidden &&
+            !reducedMotion.matches &&
+            (current.speed > 0 || current.interactive)
+          );
+        };
+
         const animate = (now: number) => {
-          if (cancelled) return;
+          frameId = 0;
+          if (!shouldAnimate()) return;
 
           const delta = Math.min((now - lastTime) / 1000, 0.05);
           lastTime = now;
           const currentSettings = settingsRef.current;
           if (!currentSettings.interactive) pointerTarget.set(0, 0);
 
-          const shouldAnimate =
-            isVisible &&
-            !document.hidden &&
-            !reducedMotion.matches &&
-            (currentSettings.speed > 0 || currentSettings.interactive);
-
-          if (shouldAnimate) {
-            uniforms.uTime.value += delta * currentSettings.speed;
-            pointerCurrent.lerp(pointerTarget, 1 - Math.exp(-delta * 7.5));
-            applyPointerDepth();
-            render();
-          }
+          uniforms.uTime.value += delta * currentSettings.speed;
+          pointerCurrent.lerp(pointerTarget, 1 - Math.exp(-delta * 7.5));
+          applyPointerDepth();
+          render();
 
           frameId = window.requestAnimationFrame(animate);
         };
 
-        runtimeRef.current = { render, renderer, uniforms };
+        function syncAnimation() {
+          if (!shouldAnimate()) {
+            if (frameId !== 0) window.cancelAnimationFrame(frameId);
+            frameId = 0;
+            return;
+          }
+          if (frameId !== 0) return;
+          lastTime = performance.now();
+          frameId = window.requestAnimationFrame(animate);
+        }
+
+        runtimeRef.current = { render, renderer, uniforms, syncAnimation };
         resize();
         render();
         setRenderState("ready");
-        frameId = window.requestAnimationFrame(animate);
+        syncAnimation();
 
         disposeRuntime = () => {
           window.cancelAnimationFrame(frameId);
