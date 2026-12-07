@@ -67,7 +67,7 @@ impl Workspace {
         let file = std::fs::File::open(self.resolve_existing(requested)?)?;
         let handle = HANDLE(file.as_raw_handle());
         let mut buffer = vec![0u16; 32768];
-        // The borrowed handle remains valid until the returned File is dropped.
+        // SAFETY: `handle` is borrowed from the live `file` and `buffer` is a valid writable UTF-16 slice.
         let length = unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, FILE_NAME_NORMALIZED) } as usize;
         if length == 0 || length >= buffer.len() {
             return Err(deny("cannot verify the opened file's final path"));
@@ -75,6 +75,7 @@ impl Workspace {
         let final_path = dunce::simplified(Path::new(&OsString::from_wide(&buffer[..length]))).to_path_buf();
         self.ensure_inside(&final_path)?;
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: `handle` is borrowed from the live `file` and `info` is a valid output struct.
         unsafe { GetFileInformationByHandle(handle, &mut info) }
             .map_err(|_| deny("cannot verify the opened file's identity"))?;
         if !file.metadata()?.is_file() {

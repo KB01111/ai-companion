@@ -33,6 +33,7 @@ import {
   useProviders,
 } from "@/features/settings/providers-store";
 import { useStore } from "@/lib/store";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 import { api, errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -200,7 +201,7 @@ function PickerBody({
       choosing.current = true;
       setError(undefined);
       try {
-        const owner = conversationId ?? (await aui.threadListItem().initialize()).remoteId;
+        const owner = await resolveThreadOwner(aui, conversationId);
         const updated = await api.setConversationModel(owner, nextProvider, nextModel, {
           temperature: modelSettings?.temperature ?? null,
           maxOutputTokens: modelSettings?.maxOutputTokens ?? null,

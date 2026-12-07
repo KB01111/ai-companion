@@ -100,18 +100,18 @@ impl PythonStateSession {
         let _transaction = self.transaction.lock().await;
         if let Ok(provisioner) = self.provisioner() {
             let running = provisioner.manager().is_some_and(|manager| manager.is_running());
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !running && state.pending.is_none() {
                 anyhow::ensure!(!state.dirty, "Python state was interrupted; start a fresh run for reconciliation");
                 state.pending = state.latest.clone();
             }
         }
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let files = StateFiles::prepare(&self.context, state.pending.as_deref())?;
         Ok(Arc::new(StateCall { files, restore_hash: state.pending.as_ref().map(|state| state.sha256().into()) }))
     }
     pub fn checkpoint(&self) -> anyhow::Result<Option<NamespaceState>> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         anyhow::ensure!(
             !state.dirty && state.failure.is_none(),
             "{}",
@@ -132,7 +132,7 @@ impl PythonStateSession {
             "Python checkpoint unavailable: {}. The answer can still be saved; runtime state requires reconciliation.",
             redact(reason)
         );
-        self.state.lock().unwrap().failure = Some(notice.clone());
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).failure = Some(notice.clone());
         self.notice(&notice);
     }
     pub async fn execute(
@@ -153,7 +153,7 @@ impl PythonStateSession {
                 return Err(ToolError::Cancelled);
             }
             {
-                let state = self.state.lock().unwrap();
+                let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let selected = state.pending.as_ref().map(|state| state.sha256());
                 if selected != plan.restore_hash.as_deref() {
                     return Err(ToolError::Denied(
@@ -165,7 +165,7 @@ impl PythonStateSession {
             let admitted = authority
                 .approved_python_operation(call, code, plan.files.plan.clone(), signal.clone())
                 .map_err(|error| ToolError::Denied(error.to_string()))?;
-            self.state.lock().unwrap().last_activity = Instant::now();
+            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_activity = Instant::now();
             self.activity.notify_one();
             if let Some(request) = plan.files.plan.restore() {
                 let restore = HostStateOperation::new(
@@ -181,9 +181,9 @@ impl PythonStateSession {
                     .await
                     .map_err(state_error)?;
                 admitted.restoration_succeeded().map_err(state_error)?;
-                self.state.lock().unwrap().pending = None;
+                self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pending = None;
             }
-            self.state.lock().unwrap().dirty = true;
+            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).dirty = true;
             let receipt = admitted.execute_receipt().map_err(state_error)?;
             let mut result = body(receipt, signal.clone()).await.map_err(state_error)?;
             let capture = async {
@@ -197,7 +197,7 @@ impl PythonStateSession {
                 )?;
                 let snapshot = manager.snapshot_state_authorized(request).await?;
                 let state = plan.files.capture()?;
-                let mut current = self.state.lock().unwrap();
+                let mut current = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 current.latest = Some(state);
                 current.pending = None;
                 current.dirty = false;
@@ -237,7 +237,7 @@ impl PythonStateSession {
                         manager.kill();
                     }
                 }
-                self.state.lock().unwrap().dirty = true;
+                self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).dirty = true;
                 self.failed("the approved Python operation exceeded its 60 second envelope");
                 Err(ToolError::Failed("The approved Python operation exceeded its 60 second envelope.".into()))
             }
@@ -245,7 +245,8 @@ impl PythonStateSession {
     }
     async fn idle_loop(&self, cancel: CancellationToken, interval: Duration) {
         loop {
-            let deadline = self.state.lock().unwrap().last_activity + interval;
+            let deadline =
+                self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_activity + interval;
             tokio::select! { biased;
                 _=cancel.cancelled()=>return,
                 _=self.activity.notified()=>continue,
@@ -256,14 +257,16 @@ impl PythonStateSession {
             if cancel.is_cancelled() {
                 return;
             }
-            if self.state.lock().unwrap().last_activity + interval > Instant::now() {
+            if self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_activity + interval
+                > Instant::now()
+            {
                 continue;
             }
             let Ok(provisioner) = self.provisioner() else {
                 return;
             };
             let Some(manager) = provisioner.manager().filter(|manager| manager.is_running()) else {
-                self.state.lock().unwrap().last_activity = Instant::now();
+                self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_activity = Instant::now();
                 continue;
             };
             let drained = manager.terminate_and_drain().await;
@@ -273,7 +276,7 @@ impl PythonStateSession {
                 self.context.revoke();
                 return;
             }
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.last_activity = Instant::now();
             if !state.dirty {
                 state.pending = state.latest.clone().or(state.pending.take());

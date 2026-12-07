@@ -416,3 +416,65 @@ test("upstream failures, excessive metadata, unsafe redirects and truncated stre
   assert.equal(response.status, 200);
   await assert.rejects(response.text(), /Incomplete installer/);
 });
+
+test("RELEASE_CHANNEL=stable ignores prereleases and selects the newest stable release", async () => {
+  const stableEnv = { ...env, RELEASE_CHANNEL: "stable" };
+  // Only a prerelease exists -> stable channel returns private 204.
+  const prereleaseOnly = fixtures();
+  const empty = await request("/updates/latest.json", { ...prereleaseOnly, env: stableEnv });
+  assert.equal(empty.status, 204);
+  assert.equal(empty.headers.get("cache-control"), "private, no-store");
+
+  // Newer prerelease ahead of an older stable release -> stable channel selects the stable one.
+  const stableVersion = "0.2.1";
+  const stableName = `Helios.AI_${stableVersion}_x64-setup.exe`;
+  const stableSig = Buffer.from(
+    "untrusted comment: fixture\nRW" +
+      "c".repeat(100) +
+      "\ntrusted comment: version " +
+      stableVersion +
+      "\n" +
+      "d".repeat(88) +
+      "\n",
+  ).toString("base64");
+  const stableRelease = {
+    id: 9,
+    tag_name: `v${stableVersion}`,
+    draft: false,
+    prerelease: false,
+    assets: [
+      { id: 300, name: "latest.json", size: 1024 },
+      { id: 301, name: stableName, size: 5 },
+      { id: 302, name: stableName + ".sig", size: stableSig.length },
+    ],
+  };
+  const stableManifest = {
+    version: stableVersion,
+    pub_date: "2026-11-04T00:00:00Z",
+    notes: "Stable release",
+    platforms: {
+      "windows-x86_64": {
+        signature: stableSig,
+        url: `https://github.com/KB01111/ai-companion/releases/download/v${stableVersion}/${encodeURIComponent(stableName)}`,
+      },
+    },
+  };
+  const mixed = fixtures();
+  const base = mixed.fetch;
+  mixed.fetch = async (url, init) => {
+    if (String(url).endsWith("/releases?per_page=10")) {
+      const releases = await (await base(url, init)).json();
+      return Response.json([...releases, stableRelease]);
+    }
+    if (String(url).endsWith("/assets/300")) return Response.json(stableManifest);
+    if (String(url).endsWith("/assets/302")) return new Response(stableSig);
+    return base(url, init);
+  };
+  const selected = await request("/updates/latest.json", { ...mixed, env: stableEnv });
+  assert.equal(selected.status, 200);
+  const manifest = await selected.json();
+  assert.equal(manifest.version, stableVersion);
+  assert.equal(manifest.platforms["windows-x86_64"].url, "https://updates.example/downloads/301");
+  // The prerelease's manifest asset was never fetched on the stable channel.
+  assert.ok(mixed.calls.every((c) => !c.url.endsWith("/assets/100")));
+});

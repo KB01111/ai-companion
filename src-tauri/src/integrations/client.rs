@@ -35,7 +35,7 @@ struct Active {
 }
 impl Drop for Active {
     fn drop(&mut self) {
-        self.registry.active.lock().unwrap().remove(&self.id);
+        self.registry.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.id);
     }
 }
 impl Registry {
@@ -52,7 +52,8 @@ impl Registry {
             if let Some(s) = sessions.get(&id) {
                 if !s.token.is_cancelled()
                     && s.revision == c.revision
-                    && s.used.lock().unwrap().elapsed() < Duration::from_secs(300)
+                    && s.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+                        < Duration::from_secs(300)
                 {
                     return Ok(s.clone());
                 }
@@ -128,7 +129,9 @@ impl Registry {
             let ids: Vec<_> = sessions
                 .iter()
                 .filter(|(_, s)| {
-                    (s.token.is_cancelled() || s.used.lock().unwrap().elapsed() > Duration::from_secs(300))
+                    (s.token.is_cancelled()
+                        || s.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+                            > Duration::from_secs(300))
                         && s.service.try_lock().is_ok()
                 })
                 .map(|(id, _)| id.clone())
@@ -142,14 +145,14 @@ impl Registry {
     }
     pub fn remember(&self, key: &str) {
         if !key.is_empty() {
-            let mut k = self.known.lock().unwrap();
+            let mut k = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !k.iter().any(|v| v == key) {
                 k.push(key.into());
             }
         }
     }
     pub fn scrub(&self, text: &str) -> String {
-        let k = self.known.lock().unwrap();
+        let k = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = redact_with(text, &k.iter().map(String::as_str).collect::<Vec<_>>());
         for key in k.iter().filter(|s| !s.is_empty()) {
             let mut representations = vec![key.clone()];
@@ -200,7 +203,7 @@ impl Registry {
         mut c: Connector,
         key: Option<String>,
     ) -> AppResult<()> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         validate(&c)?;
         if let Some(k) = &key {
             if k.len() < 6 || k.len() > 8192 || k.contains(['\r', '\n']) {
@@ -245,7 +248,7 @@ impl Registry {
         result
     }
     pub fn permission(&self, db: &Db, id: &str, name: &str, enabled: bool) -> AppResult<()> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut c = get(db, id)?;
         if enabled && !owner_enabled(db, id)? {
             return Err(AppError::Security("Enable the owning plugin before enabling its connector tools.".into()));
@@ -257,7 +260,7 @@ impl Registry {
         store(db, &c)
     }
     pub fn cancel(&self, id: &str) {
-        for (_, (owner, t)) in self.active.lock().unwrap().iter() {
+        for (_, (owner, t)) in self.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
             if owner == id {
                 t.cancel();
             }
@@ -265,7 +268,7 @@ impl Registry {
     }
     pub async fn revoke(&self, db: &Db, secrets: &dyn SecretStore, id: &str, remove: bool) -> AppResult<()> {
         {
-            let _guard = self.control.lock().unwrap();
+            let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut c = get(db, id)?;
             c.enabled = false;
             c.revision = c.revision.saturating_add(1);
@@ -273,7 +276,13 @@ impl Registry {
             self.cancel(id);
             secrets.delete(&account(id))?;
         }
-        while self.active.lock().unwrap().values().any(|(owner, _)| owner == id) {
+        while self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|(owner, _)| owner == id)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.drain(None, Some(id)).await?;
@@ -299,7 +308,7 @@ impl Registry {
         let Transport::Https { endpoint, .. } = &c.transport else { return Err(invalid()) };
         let key = oauth::authorize(config, endpoint, &token, open).await?;
         self.remember(&key);
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if token.is_cancelled() || get(db, id)?.revision != revision {
             return Err(failed());
         }
@@ -358,7 +367,7 @@ impl Registry {
         revision: u32,
         cancel: &CancellationToken,
     ) -> AppResult<(Connector, CancellationToken, Active)> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let c = get(db, id)?;
         if !c.enabled || c.revision != revision || !owner_enabled(db, id)? {
             return Err(AppError::Security(
@@ -368,7 +377,10 @@ impl Registry {
         validate(&c)?;
         let token = cancel.child_token();
         let call = uuid::Uuid::new_v4().to_string();
-        self.active.lock().unwrap().insert(call.clone(), (id.into(), token.clone()));
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(call.clone(), (id.into(), token.clone()));
         Ok((c, token, Active { registry: self.clone(), id: call }))
     }
     pub async fn discover(
@@ -412,7 +424,7 @@ impl Registry {
             })
             .collect::<AppResult<Vec<_>>>()?;
         validate(&c)?;
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if token.is_cancelled() || get(db, id)?.revision != revision {
             return Err(failed());
         }
@@ -505,7 +517,7 @@ impl Tool for McpTool {
             drop(session);
             self.registry.remove_session(&format!("{}:{}", c.id, self.owner), &shared).await;
         } else {
-            *shared.used.lock().unwrap() = std::time::Instant::now();
+            *shared.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
             drop(session);
         }
         let result = result?;

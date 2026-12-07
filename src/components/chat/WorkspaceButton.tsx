@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 
 function folderName(path: string): string {
   const parts = path.split(/[\\/]+/).filter(Boolean);
@@ -30,7 +31,7 @@ export function WorkspaceButton() {
     setBusy(true);
     try {
       // A workspace belongs to a conversation, so create it first if this is a new chat.
-      const id = conversationId ?? (await aui.threadListItem().initialize()).remoteId;
+      const id = await resolveThreadOwner(aui, conversationId);
       const updated = await api.pickWorkspace(id);
       if (updated) putConversation(updated);
     } catch (error) {

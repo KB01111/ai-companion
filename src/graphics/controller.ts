@@ -48,6 +48,7 @@ export class GraphicsController {
   private stopCalm: (() => void) | null = null;
   private calmFrame = 0;
   private lastCalm = "";
+  private pendingCalmSync: (() => void) | undefined;
 
   constructor(
     private readonly container: HTMLElement,
@@ -372,14 +373,29 @@ export class GraphicsController {
   private watchCalm(): void {
     let observed: Element | null = null;
     const observer = new ResizeObserver(() => this.scheduleCalm());
-    const onLayout = () => {
+    const syncColumn = () => {
       const column = document.querySelector("[data-rain-calm]");
       if (column !== observed) {
         if (observed) observer.unobserve(observed);
         if (column) observer.observe(column);
         observed = column;
       }
-      this.scheduleCalm();
+    };
+    const onLayout = () => {
+      if (this.destroyed || this.suspended) return;
+      this.scheduleCalm(syncColumn);
+    };
+    const onMutation = (records: MutationRecord[]) => {
+      if (this.destroyed || this.suspended) return;
+      // Ignore pure text-node streaming mutations; only element additions/removals or
+      // observed attribute changes can move or replace the calm column.
+      const relevant = records.some(
+        (record) =>
+          record.type === "attributes" ||
+          Array.from(record.addedNodes).some((node) => node.nodeType === Node.ELEMENT_NODE) ||
+          Array.from(record.removedNodes).some((node) => node.nodeType === Node.ELEMENT_NODE),
+      );
+      if (relevant) this.scheduleCalm(syncColumn);
     };
     // Scrolling the thread moves the column's visible edge (its bottom meets the composer only
     // at the end of the conversation). scheduleCalm coalesces to one measure per frame and only
@@ -389,13 +405,14 @@ export class GraphicsController {
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("transitionend", onLayout, true);
     document.addEventListener("animationend", onLayout, true);
-    const mutations = new MutationObserver(onLayout);
+    const mutations = new MutationObserver(onMutation);
     mutations.observe(document.body, {
       childList: true,
       subtree: true,
       attributeFilter: ["hidden", "class", "data-rain-calm"],
     });
-    onLayout();
+    syncColumn();
+    this.scheduleCalm();
     this.stopCalm = () => {
       observer.disconnect();
       mutations.disconnect();
@@ -406,10 +423,15 @@ export class GraphicsController {
     };
   }
 
-  private scheduleCalm(): void {
-    if (this.destroyed || this.suspended || this.calmFrame) return;
+  private scheduleCalm(beforeMeasure?: () => void): void {
+    if (this.destroyed || this.suspended) return;
+    if (beforeMeasure) this.pendingCalmSync = beforeMeasure;
+    if (this.calmFrame) return;
     this.calmFrame = requestAnimationFrame(() => {
       this.calmFrame = 0;
+      const sync = this.pendingCalmSync;
+      this.pendingCalmSync = undefined;
+      sync?.();
       const rect = measureCalm(this.container, this.dpr());
       const key = rect ? rect.map((v) => Math.round(v)).join(",") : "";
       // Mutations fire constantly while text streams; only a real move is worth a message.

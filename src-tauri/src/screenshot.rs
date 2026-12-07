@@ -49,7 +49,7 @@ fn select_monitor(monitors: &[MonitorRect], requested: Option<usize>) -> Option<
 }
 
 #[cfg(windows)]
-unsafe fn enumerate_monitors() -> Vec<MonitorRect> {
+fn enumerate_monitors() -> Vec<MonitorRect> {
     use windows::{
         core::BOOL,
         Win32::{
@@ -62,6 +62,7 @@ unsafe fn enumerate_monitors() -> Vec<MonitorRect> {
     struct Collector {
         handles: Vec<HMONITOR>,
     }
+    // SAFETY: invoked synchronously by `EnumDisplayMonitors` with `data` pointing to the stack `Collector`.
     unsafe extern "system" fn each(monitor: HMONITOR, _dc: HDC, _rect: *mut RECT, data: LPARAM) -> BOOL {
         // SAFETY: the LPARAM carries the collector reference, alive for the whole call.
         let collector = unsafe { &mut *(data.0 as *mut Collector) };
@@ -113,6 +114,8 @@ fn blit_monitor_to_png(area: MonitorRect) -> AppResult<Vec<u8>> {
     {
         return Err(display_unavailable());
     }
+    // SAFETY: GDI handles (`screen`, `memory`, `bitmap`, `original`) are checked for validity and
+    // released in reverse order on every path; `pixels` is sized for `width * height * 4` BGRA bytes.
     unsafe {
         let screen = GetDC(None);
         if screen.is_invalid() {
@@ -170,7 +173,7 @@ fn blit_monitor_to_png(area: MonitorRect) -> AppResult<Vec<u8>> {
 /// at `index` in enumeration order.
 #[cfg(windows)]
 pub fn capture_monitor(index: Option<usize>) -> AppResult<Vec<u8>> {
-    let monitors = unsafe { enumerate_monitors() };
+    let monitors = enumerate_monitors();
     let Some(area) = select_monitor(&monitors, index) else {
         return Err(display_unavailable());
     };

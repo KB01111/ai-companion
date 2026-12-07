@@ -58,7 +58,7 @@ impl EventSink for Sink {
                     "cancelledInspect" => TerminalOutcome::Cancelled,
                     _ => TerminalOutcome::Failed,
                 };
-                *self.terminal.lock().unwrap() = Some(outcome);
+                *self.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
                 self.done.notify_one();
             }
         }
@@ -183,7 +183,7 @@ async fn start_queued(
                                 TerminalOutcome::Cancelled
                             },
                             _=sink.done.notified()=>{
-                                sink.terminal.lock().unwrap().unwrap_or(TerminalOutcome::Failed)
+                                sink.terminal.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or(TerminalOutcome::Failed)
                             }
                         };
                         Ok::<TerminalOutcome, AppError>(terminal)

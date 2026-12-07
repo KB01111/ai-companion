@@ -1,4 +1,4 @@
-# Helios AI 0.2.0 upgrade compatibility
+# Helios AI 0.3.8 upgrade compatibility
 
 The visible application, windows, tray, notifications and shortcuts use **Helios AI**. The
 JavaScript and Rust package and Windows executable are `helios-ai`; the Rust library is
@@ -25,8 +25,13 @@ and checked against the existing generated `main.wxs`. Existing generated NSIS o
 the old publisher, uninstall key, install-location key and `ai-companion.exe` binary name.
 The [pinned installer templates](../src-tauri/installers/README.md) document the migration code.
 
-The updater endpoint is unchanged:
-`https://github.com/KB01111/ai-companion/releases/latest/download/latest.json`.
+The updater checks the configured private update gateway endpoint from
+`src-tauri/update-service.json`:
+`<gatewayUrl>/updates/latest.json` (deployed at
+`https://helios-private-updates.kevinjbridgelal.workers.dev/updates/latest.json`). The gateway
+validates and proxies signed release assets from `KB01111/ai-companion` while keeping the pinned
+updater public key and `requireSignedVersion` verification unchanged. See
+[private Google updates](private-google-updates.md).
 
 `HELIOS_AI_*` environment variables are preferred. Existing `AI_COMPANION_*` variables remain
 aliases, including profile isolation, credential namespaces, E2E settings and explicit release

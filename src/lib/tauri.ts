@@ -94,7 +94,6 @@ export const api = {
   ) => unwrap(commands.reviseArtifact(conversationId, id, baseVersion, revision)),
   imageAction: (conversationId: string, request: Parameters<typeof commands.imageAction>[1]) =>
     unwrap(commands.imageAction(conversationId, request)),
-  imageGallery: (conversationId: string) => unwrap(commands.imageGallery(conversationId)),
   listAudioDevices: () => unwrap(commands.listAudioDevices()),
   listVoiceSessions: () => commands.listVoiceSessions(),
   voiceControl: (id: string, action: Parameters<typeof commands.voiceControl>[1]) =>
@@ -243,7 +242,6 @@ export const api = {
     currentConversation: string | null = null,
   ) => unwrap(commands.selectProfileConversation(profile, currentConversation)),
   deleteConversation: (id: string) => unwrap(commands.deleteConversation(id)),
-  loadThread: (id: string) => unwrap(commands.loadThread(id)),
   setConversationModel: (
     id: string,
     provider: Parameters<typeof commands.setConversationModel>[1],

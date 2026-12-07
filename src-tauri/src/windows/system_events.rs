@@ -49,6 +49,7 @@ mod native {
     /// One cleanup per session end.
     static EXIT_DISPATCHED: AtomicBool = AtomicBool::new(false);
 
+    // SAFETY: registered as a Win32 window subclass procedure; `data` is the leaked `Box<AppHandle>` freed on `WM_NCDESTROY`.
     unsafe extern "system" fn on_message(
         hwnd: HWND,
         message: u32,

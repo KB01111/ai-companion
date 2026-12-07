@@ -101,7 +101,7 @@ impl ObservationSink {
         snapshots: Arc<Mutex<HashMap<String, ActiveRunSnapshot>>>,
     ) -> Self {
         {
-            let mut all = snapshots.lock().unwrap();
+            let mut all = snapshots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // Only active projections are retained. Terminal events carry the authoritative answer;
             // a later attachment loads the committed history (or retained unsaved answer).
             all.insert(
@@ -131,7 +131,7 @@ impl ObservationSink {
 impl EventSink for ObservationSink {
     fn emit(&self, event: AgentEvent) {
         {
-            let mut all = self.snapshots.lock().unwrap();
+            let mut all = self.snapshots.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(snapshot) = all.get_mut(&event.run_id) {
                 snapshot.apply(&event);
             }

@@ -514,7 +514,7 @@ impl RunTask {
             HarnessAction::Usage { input, output } => {
                 state.output_tokens = state.output_tokens.max(output);
                 let usage = {
-                    let mut st = s.state.lock().unwrap();
+                    let mut st = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     st.usage.input_tokens = Some(input);
                     st.usage.output_tokens = Some(state.output_tokens);
                     st.usage.clone()

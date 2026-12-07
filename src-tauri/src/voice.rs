@@ -95,7 +95,7 @@ pub(crate) struct VoiceStart {
 }
 impl VoiceStart {
     fn activate(&self, parent: &CancellationToken) -> AppResult<()> {
-        let mut starts = self.registry.starts.lock().unwrap();
+        let mut starts = self.registry.starts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let allowed = starts.pending.get(&self.id).is_some_and(|p| {
             !p.token.is_cancelled() && (!p.stop_on_hide || starts.visible.get(&p.owner) != Some(&false))
         });
@@ -109,7 +109,7 @@ impl VoiceStart {
 }
 impl Drop for VoiceStart {
     fn drop(&mut self) {
-        self.registry.starts.lock().unwrap().pending.remove(&self.id);
+        self.registry.starts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).pending.remove(&self.id);
     }
 }
 impl Default for Registry {
@@ -129,7 +129,7 @@ impl Registry {
         stop_on_hide: bool,
         initially_visible: bool,
     ) -> AppResult<VoiceStart> {
-        let mut starts = self.starts.lock().unwrap();
+        let mut starts = self.starts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let visible = *starts.visible.entry(owner.into()).or_insert(initially_visible);
         if stop_on_hide && !visible {
             return Err(AppError::InvalidInput("Show the window before starting voice.".into()));
@@ -142,7 +142,7 @@ impl Registry {
         Ok(VoiceStart { registry: self.clone(), id })
     }
     pub(crate) fn visibility(&self, owner: &str, visible: bool) {
-        let mut starts = self.starts.lock().unwrap();
+        let mut starts = self.starts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         starts.visible.insert(owner.into(), visible);
         if !visible {
             for pending in starts.pending.values().filter(|p| p.owner == owner && p.stop_on_hide) {
@@ -154,13 +154,18 @@ impl Registry {
         }
     }
     pub fn list(&self) -> Vec<VoiceSnapshot> {
-        self.sessions.lock().unwrap().values().map(|c| c.snapshot.clone()).collect()
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|c| c.snapshot.clone())
+            .collect()
     }
     pub fn hidden(&self, owner: &str) -> Vec<String> {
         self.list().into_iter().filter(|c| c.owner_window == owner && c.stop_on_hide).map(|c| c.id).collect()
     }
     pub fn control(&self, id: &str, action: VoiceControl) -> AppResult<()> {
-        let mut all = self.sessions.lock().unwrap();
+        let mut all = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let c = all.get_mut(id).ok_or_else(|| AppError::NotFound("Voice session has stopped.".into()))?;
         if matches!(action, VoiceControl::Finish) && c.snapshot.phase != "recording" {
             return Err(AppError::InvalidInput("Finish is available only while recording.".into()));
@@ -168,7 +173,7 @@ impl Registry {
         match action {
             VoiceControl::Mute | VoiceControl::Unmute => {
                 let muted = matches!(action, VoiceControl::Mute);
-                c.pcm.lock().unwrap().muted = muted;
+                c.pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).muted = muted;
                 c.snapshot.muted = muted;
                 c.snapshot.revision += 1;
                 (c.observer)(c.snapshot.clone());
@@ -195,7 +200,7 @@ impl Registry {
         Ok(())
     }
     fn update(&self, id: &str, phase: &str, transcript: Option<String>) {
-        if let Some(c) = self.sessions.lock().unwrap().get_mut(id) {
+        if let Some(c) = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(id) {
             c.snapshot.phase = phase.into();
             c.snapshot.transcript = transcript;
             c.snapshot.revision += 1;
@@ -204,7 +209,7 @@ impl Registry {
     }
     fn new_turn(&self, id: &str, parent: &CancellationToken) -> CancellationToken {
         let token = parent.child_token();
-        if let Some(c) = self.sessions.lock().unwrap().get_mut(id) {
+        if let Some(c) = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_mut(id) {
             c.turn = token.clone();
         }
         token
@@ -218,7 +223,7 @@ struct SessionGuard {
 impl Drop for SessionGuard {
     fn drop(&mut self) {
         self.device.cancel();
-        let mut sessions = self.registry.sessions.lock().unwrap();
+        let mut sessions = self.registry.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let last = sessions.len() == 1 && sessions.contains_key(&self.id);
         if let Some(mut c) = sessions.remove(&self.id) {
             c.turn.cancel();
@@ -305,7 +310,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
         transcript: None,
         stop_on_hide: options.stop_on_hide,
     };
-    registry.sessions.lock().unwrap().insert(
+    registry.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
         id.clone(),
         Control {
             snapshot: snapshot.clone(),
@@ -353,16 +358,16 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
         let transcript = io.speak(&key, &text, pcm.clone(), &turn).await?;
         return Ok(CapabilityResult::Voice { transcript });
     }
-    pcm.lock().unwrap().record();
+    pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record();
     registry.update(&id, "recording", None);
     loop {
-        let action = tokio::select! {biased;_=ctx.token.cancelled()=>return Err(AppError::InvalidInput("Voice stopped.".into())),v=rx.recv()=>v.ok_or_else(||AppError::InvalidInput("Voice controls disconnected.".into()))?,_=tokio::time::sleep(std::time::Duration::from_millis(100))=>{if let Some(e)=pcm.lock().unwrap().error.clone(){return Err(AppError::InvalidInput(e));}continue;}};
+        let action = tokio::select! {biased;_=ctx.token.cancelled()=>return Err(AppError::InvalidInput("Voice stopped.".into())),v=rx.recv()=>v.ok_or_else(||AppError::InvalidInput("Voice controls disconnected.".into()))?,_=tokio::time::sleep(std::time::Duration::from_millis(100))=>{if let Some(e)=pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).error.clone(){return Err(AppError::InvalidInput(e));}continue;}};
         match action {
             VoiceControl::Finish => {
-                let wav = pcm.lock().unwrap().take_recording()?;
+                let wav = pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take_recording()?;
                 registry.update(&id, "transcribing", None);
                 let turn = registry.new_turn(&id, &ctx.token);
-                let text = tokio::select! {biased;_=turn.cancelled()=>{pcm.lock().unwrap().record();registry.update(&id,"recording",None);continue;},r=io.transcribe(&key,wav.clone(),&ctx.token)=>r?};
+                let text = tokio::select! {biased;_=turn.cancelled()=>{pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record();registry.update(&id,"recording",None);continue;},r=io.transcribe(&key,wav.clone(),&ctx.token)=>r?};
                 if mode == VoiceMode::Dictation {
                     let recording = if options.save_recording {
                         let token = ctx.token.clone();
@@ -427,7 +432,7 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
                 )
                 .await;
                 if turn.is_cancelled() {
-                    pcm.lock().unwrap().record();
+                    pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record();
                     registry.update(&id, "recording", None);
                     continue;
                 }
@@ -437,12 +442,12 @@ async fn session_with(ctx: JobContext, input: SessionInput, io: Arc<dyn VoiceIo>
                 if !turn.is_cancelled() {
                     spoken?;
                 }
-                pcm.lock().unwrap().record();
+                pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record();
                 registry.update(&id, "recording", None);
             }
             VoiceControl::Interrupt => {
-                pcm.lock().unwrap().interrupt();
-                pcm.lock().unwrap().record();
+                pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).interrupt();
+                pcm.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record();
                 registry.update(&id, "recording", None);
             }
             VoiceControl::Stop => return Ok(CapabilityResult::Voice { transcript: String::new() }),
@@ -520,7 +525,7 @@ impl EventSink for TurnSink {
         };
         self.inner.emit(event);
         if let Some(result) = outcome {
-            if let Some(tx) = self.tx.lock().unwrap().take() {
+            if let Some(tx) = self.tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                 let _ = tx.send(result);
             }
         }

@@ -272,7 +272,7 @@ pub(crate) fn parse_node_version(text: &str) -> Option<(u32, u32, u32)> {
 fn probe_node(node: &Path) -> Option<String> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(known) = cache.lock().unwrap().get(node) {
+    if let Some(known) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(node) {
         return Some(known.clone());
     }
     let mut command = std::process::Command::new(node);
@@ -290,7 +290,7 @@ fn probe_node(node: &Path) -> Option<String> {
         .filter(|v| parse_node_version(v).is_some());
     // Cache only positive probes so a transient spawn failure or installing Node while open recovers without restart.
     if let Some(ref found) = version {
-        cache.lock().unwrap().insert(node.to_path_buf(), found.clone());
+        cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(node.to_path_buf(), found.clone());
     }
     version
 }

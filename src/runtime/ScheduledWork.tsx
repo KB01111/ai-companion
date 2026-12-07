@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DiffView } from "@/features/approvals/DiffView";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
 import { unchanged } from "@/lib/unchanged";
 import type { ConversationSummary, Schedule, ScheduleAction, ScheduleState } from "@/bindings";
@@ -15,6 +16,7 @@ export function ScheduledWork({ manage = false }: { manage?: boolean }) {
     [title, setTitle] = useState(""),
     [prompt, setPrompt] = useState(""),
     [interval, setIntervalMinutes] = useState(60);
+  const visible = useWindowVisible();
   const refresh = useCallback(async () => {
     if (typeof api.scheduleState !== "function") return;
     try {
@@ -30,7 +32,7 @@ export function ScheduledWork({ manage = false }: { manage?: boolean }) {
       await refresh();
     };
     void load();
-    const timer = setInterval(() => void load(), 2000);
+    const timer = visible ? setInterval(() => void load(), 2000) : undefined;
     if (manage && typeof api.listConversations === "function")
       void api
         .listConversations()
@@ -42,7 +44,7 @@ export function ScheduledWork({ manage = false }: { manage?: boolean }) {
       disposed = true;
       clearInterval(timer);
     };
-  }, [manage, refresh]);
+  }, [manage, refresh, visible]);
   async function action(value: ScheduleAction) {
     setBusy(true);
     setError("");

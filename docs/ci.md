@@ -1,6 +1,6 @@
 # Continuous integration
 
-`.github/workflows/ci.yml` runs the update gateway, harness, frontend and Rust gates, then the release desktop tests. By default every job runs on GitHub-hosted runners.
+`.github/workflows/ci.yml` runs the update gateway, harness (including eval and lexical memory benchmark gates), frontend and Rust gates, then the release desktop tests (`pnpm e2e` and default-engine `pnpm e2e:harness`). By default every job runs on GitHub-hosted runners.
 
 ## Running CI on your own Windows machine
 

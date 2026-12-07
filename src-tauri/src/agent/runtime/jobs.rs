@@ -90,14 +90,14 @@ impl JobContext {
         let handle = tokio::spawn(async move {
             let _ = tx.send(task.await);
         });
-        self.work.lock().unwrap().push(handle);
+        self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
         rx.await.map_err(|_| AppError::Internal("Native connector work stopped unexpectedly.".into()))?
     }
     /// Stop and gate release linearize on the same private registry lock.
     pub(crate) fn analysis_gate(&self) -> crate::agent::tools::sandbox::GateRelease {
         let ctx = self.clone();
         Arc::new(move |path| {
-            let jobs = ctx.runtime.inner.jobs.lock().unwrap();
+            let jobs = ctx.runtime.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if ctx.token.is_cancelled() || !jobs.get(&ctx.id).is_some_and(|j| !j.finished && !j.token.is_cancelled()) {
                 return Err(crate::agent::tools::ToolError::Cancelled);
             }
@@ -108,7 +108,7 @@ impl JobContext {
         })
     }
     pub(crate) fn track_device(&self, work: impl FnOnce() + Send + 'static) {
-        self.work.lock().unwrap().push(tokio::task::spawn_blocking(work));
+        self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(tokio::task::spawn_blocking(work));
     }
     pub(crate) fn id(&self) -> &str {
         &self.id
@@ -116,9 +116,9 @@ impl JobContext {
     pub(super) fn owns(&self, runtime: &AgentRuntime, owner: &str) -> bool {
         Arc::ptr_eq(&self.runtime.inner, &runtime.inner)
             && !self.token.is_cancelled()
-            && runtime.inner.jobs.lock().unwrap().get(&self.id).is_some_and(|j| {
-                !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner)
-            })
+            && runtime.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&self.id).is_some_and(
+                |j| !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner),
+            )
     }
     /// Registration and Stop share this lock; the token stays linked even if Stop races the
     /// subsequent run insertion. A caller cannot manufacture this backend-owned proof.
@@ -126,7 +126,7 @@ impl JobContext {
         if !Arc::ptr_eq(&self.runtime.inner, &runtime.inner) {
             return Err(AppError::Security("Voice session no longer owns this conversation.".into()));
         }
-        let mut jobs = runtime.inner.jobs.lock().unwrap();
+        let mut jobs = runtime.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let job = jobs
             .get_mut(&self.id)
             .filter(|j| !j.finished && !j.token.is_cancelled() && j.snapshot.conversation_id.as_deref() == Some(owner))
@@ -148,7 +148,7 @@ impl JobContext {
             let result = ctx.runtime.start_run_admitted(request, sink, &owner, Some(&ctx)).await;
             let _ = tx.send(result);
         });
-        self.work.lock().unwrap().push(handle);
+        self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
         rx.await.map_err(|_| AppError::Internal("Voice turn admission stopped unexpectedly.".into()))?
     }
     /// Capability executors must use this seam for blocking imports/processing. Cancelling the
@@ -162,7 +162,7 @@ impl JobContext {
             .inner
             .jobs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&self.id)
             .filter(|job| job.snapshot.capability == "python-analysis")
             .and_then(|job| job.snapshot.conversation_id.clone());
@@ -176,7 +176,7 @@ impl JobContext {
             let _workspace_access = workspace_access;
             let _ = tx.send(work());
         });
-        self.work.lock().unwrap().push(handle);
+        self.work.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(handle);
         rx.await.map_err(|_| AppError::Internal("Capability processing stopped unexpectedly.".into()))?
     }
     pub async fn progress(&self, value: u8) -> AppResult<()> {
@@ -185,7 +185,7 @@ impl JobContext {
             return Ok(());
         }
         let (job, observer) = {
-            let mut jobs = self.runtime.inner.jobs.lock().unwrap();
+            let mut jobs = self.runtime.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(control) = jobs.get_mut(&self.id) else {
                 return Ok(());
             };
@@ -310,15 +310,22 @@ impl AgentRuntime {
         if self.inner.stopping.load(Ordering::SeqCst) {
             return Err(AppError::InvalidInput("The app is preparing to restart.".into()));
         }
-        if self.inner.jobs.lock().unwrap().len() >= 16 {
+        if self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len() >= 16 {
             return Err(AppError::InvalidInput("Wait for existing operations or save their results first.".into()));
         }
         if let Some(owner) = &conversation {
             self.check_profile_admission(owner)?;
-            if capability.starts_with("automation") && self.inner.automation_stopping.lock().unwrap().contains(owner) {
+            if capability.starts_with("automation")
+                && self
+                    .inner
+                    .automation_stopping
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .contains(owner)
+            {
                 return Err(AppError::InvalidInput("Wait for automation to finish stopping.".into()));
             }
-            if self.inner.closing_temporary.lock().unwrap().contains(owner) {
+            if self.inner.closing_temporary.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(owner) {
                 return Err(AppError::NotFound("Temporary chat has closed.".into()));
             }
             if self.is_running(owner) || self.unsaved_runs().iter().any(|r| r.message.conversation_id == *owner) {
@@ -344,7 +351,7 @@ impl AgentRuntime {
         };
         self.job_db(snapshot.conversation_id.as_deref())?.with(|c| save(c, &snapshot))?;
         let token = CancellationToken::new();
-        self.inner.jobs.lock().unwrap().insert(
+        self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             id.clone(),
             JobControl {
                 token: token.clone(),
@@ -365,21 +372,39 @@ impl AgentRuntime {
             let outcome = tokio::select! { biased; _=token.cancelled()=>None, value=task(ctx)=>Some(value) };
             // Dropping the voice future cannot detach its selected-agent turn. Keep the parent
             // reservation until canonical final-save/approval cleanup and actual device work end.
-            let blocking = std::mem::take(&mut *work.lock().unwrap());
+            let blocking = std::mem::take(&mut *work.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
             for handle in blocking {
                 let _ = handle.await;
             }
-            let children = rt.inner.jobs.lock().unwrap().get(&job_id).map(|j| j.children.clone()).unwrap_or_default();
+            let children = rt
+                .inner
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&job_id)
+                .map(|j| j.children.clone())
+                .unwrap_or_default();
             for child in &children {
-                if rt.inner.runs.lock().unwrap().contains_key(child) {
+                if rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(child) {
                     rt.cancel_run(child);
                 }
             }
-            while children.iter().any(|id| rt.inner.runs.lock().unwrap().contains_key(id)) {
+            while children
+                .iter()
+                .any(|id| rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(id))
+            {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let _guard = rt.inner.lifecycle.lock().await;
-            let mut job = rt.inner.jobs.lock().unwrap().get(&job_id).unwrap().snapshot.clone();
+            let mut job = rt
+                .inner
+                .jobs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&job_id)
+                .unwrap()
+                .snapshot
+                .clone();
             job.updated_at = crate::storage::now_ms();
             if token.is_cancelled() || rt.inner.stopping.load(Ordering::SeqCst) {
                 job.status = JobStatus::Cancelled;
@@ -407,10 +432,10 @@ impl AgentRuntime {
             }
             let saved = rt.job_db(job.conversation_id.as_deref()).and_then(|db| db.with(|c| persist_result(c, &job)));
             if saved.is_ok() {
-                rt.inner.jobs.lock().unwrap().remove(&job_id);
+                rt.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&job_id);
             } else {
                 job.error = Some("Result not saved. Retry saving or explicitly discard it before closing.".into());
-                let mut jobs = rt.inner.jobs.lock().unwrap();
+                let mut jobs = rt.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let control = jobs.get_mut(&job_id).unwrap();
                 control.snapshot = job.clone();
                 control.finished = true;
@@ -422,12 +447,13 @@ impl AgentRuntime {
         Ok(id)
     }
     pub fn cancel_capability_job(&self, id: &str) {
-        let children = if let Some(job) = self.inner.jobs.lock().unwrap().get(id) {
-            job.token.cancel();
-            job.children.clone()
-        } else {
-            Vec::new()
-        };
+        let children =
+            if let Some(job) = self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id) {
+                job.token.cancel();
+                job.children.clone()
+            } else {
+                Vec::new()
+            };
         for child in children {
             self.cancel_run(&child);
         }
@@ -437,7 +463,7 @@ impl AgentRuntime {
         for db in self.inner.db.temporary_databases() {
             jobs.extend(db.call(|c| list(c)).await?);
         }
-        for control in self.inner.jobs.lock().unwrap().values() {
+        for control in self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values() {
             jobs.retain(|j| j.id != control.snapshot.id);
             jobs.push(control.snapshot.clone());
         }
@@ -445,18 +471,23 @@ impl AgentRuntime {
         Ok(jobs)
     }
     pub(super) fn has_capability(&self, owner: &str) -> bool {
-        self.inner.jobs.lock().unwrap().values().any(|c| c.snapshot.conversation_id.as_deref() == Some(owner))
+        self.inner
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|c| c.snapshot.conversation_id.as_deref() == Some(owner))
     }
     pub(super) fn unsaved_capabilities(&self) -> bool {
-        self.inner.jobs.lock().unwrap().values().any(|c| c.finished)
+        self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().any(|c| c.finished)
     }
     pub(super) async fn quiesce_capabilities(&self) -> AppResult<()> {
-        for control in self.inner.jobs.lock().unwrap().values() {
+        for control in self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values() {
             control.token.cancel();
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            if self.inner.jobs.lock().unwrap().values().all(|c| c.finished) {
+            if self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).values().all(|c| c.finished) {
                 break;
             }
             if Instant::now() >= deadline {
@@ -474,7 +505,7 @@ impl AgentRuntime {
     pub async fn resolve_capability_save(&self, id: &str, discard: bool) -> AppResult<()> {
         let _guard = self.inner.lifecycle.lock().await;
         let mut job = {
-            let jobs = self.inner.jobs.lock().unwrap();
+            let jobs = self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let control = jobs
                 .get(id)
                 .filter(|c| c.finished)
@@ -487,7 +518,7 @@ impl AgentRuntime {
             job.status = JobStatus::Cancelled;
         }
         self.job_db(job.conversation_id.as_deref())?.with(|c| persist_result(c, &job))?;
-        let control = self.inner.jobs.lock().unwrap().remove(id).unwrap();
+        let control = self.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id).unwrap();
         if let Some(observer) = control.observer {
             observer(job);
         }

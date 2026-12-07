@@ -15,6 +15,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { loadPagedHistory } from "./paged-history";
 import { createAssetAdapter } from "./asset-attachments";
+import { resolveThreadOwner } from "./thread-owner";
 
 import { tauriChatModel } from "./tauri-adapter";
 import {
@@ -32,11 +33,7 @@ function useThreadAdapters() {
   return useMemo(
     () => ({
       history: createHistoryAdapter(() => aui.threadListItem().getState().remoteId),
-      attachments: createAssetAdapter(
-        async () =>
-          aui.threadListItem().getState().remoteId ??
-          (await aui.threadListItem().initialize()).remoteId,
-      ),
+      attachments: createAssetAdapter(() => resolveThreadOwner(aui)),
     }),
     [aui],
   );

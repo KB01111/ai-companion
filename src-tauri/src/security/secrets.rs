@@ -103,14 +103,14 @@ pub struct MemoryStore(Mutex<HashMap<String, String>>);
 
 impl SecretStore for MemoryStore {
     fn set(&self, account: &str, secret: &str) -> AppResult<()> {
-        self.0.lock().unwrap().insert(account.into(), secret.into());
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.into(), secret.into());
         Ok(())
     }
     fn get(&self, account: &str) -> AppResult<Option<String>> {
-        Ok(self.0.lock().unwrap().get(account).cloned())
+        Ok(self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(account).cloned())
     }
     fn delete(&self, account: &str) -> AppResult<()> {
-        self.0.lock().unwrap().remove(account);
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(account);
         Ok(())
     }
 }
