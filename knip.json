@@ -25,7 +25,7 @@
       "ignoreBinaries": ["wrangler"]
     }
   },
-  "ignore": ["src/bindings.ts"],
+  "ignore": ["src/bindings.ts", "services/harness/**"],
   "ignoreFiles": [],
   "ignoreIssues": {
     "src/components/ui/**": ["exports", "types"],

@@ -197,7 +197,7 @@ impl RunTask {
     /// as long as they need); cancellation asks Pi to stop and gives it a moment to say so.
     async fn next_pi_record(&self, pi: &mut process::PiProcess, open_tools: usize) -> AppResult<serde_json::Value> {
         let s = &self.shared;
-        let limit = (open_tools == 0).then_some(s.inner.config.idle_timeout);
+        let limit = (open_tools == 0).then_some(s.config.idle_timeout);
         loop {
             let next = tokio::select! {
                 biased;
@@ -250,7 +250,7 @@ impl RunTask {
             PiAction::Usage { input, output } => {
                 run.output_tokens = run.output_tokens.saturating_add(output.unwrap_or(0));
                 let usage = {
-                    let mut st = s.state.lock().unwrap();
+                    let mut st = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     if input.is_some() {
                         st.usage.input_tokens = input;
                     }

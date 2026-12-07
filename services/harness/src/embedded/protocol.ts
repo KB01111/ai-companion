@@ -8,9 +8,12 @@
  * Secrets never travel on the wire. The model API key reaches the sidecar through its environment at spawn.
  */
 
+import type { ThinkingLevelSetting } from "../contracts/harness-port.js";
 import type { CustomProviderConfig } from "../runtime/custom-provider.js";
 
 export const EMBEDDED_PROTOCOL_VERSION = 1;
+
+const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /** Upper bounds that keep a hostile or buggy peer from exhausting memory. */
 export const EMBEDDED_LIMITS = {
@@ -41,6 +44,10 @@ export interface RunRequest {
 	/** App-authored instructions appended to the harness's static system prompt. */
 	readonly instructions?: string;
 	readonly maxTurns?: number;
+	readonly thinkingLevel?: ThinkingLevelSetting;
+	readonly modelTimeoutMs?: number;
+	readonly modelMaxRetries?: number;
+	readonly subagents?: boolean;
 	readonly provider: Omit<CustomProviderConfig, "apiKey">;
 	readonly tools: readonly HostToolSpec[];
 }
@@ -142,6 +149,39 @@ function parseRun(raw: Record<string, unknown>): RunRequest {
 	};
 	const contextWindow = numberOrUndefined(provider.contextWindow, "provider.contextWindow");
 	const maxTokens = numberOrUndefined(provider.maxTokens, "provider.maxTokens");
+	let temperature: number | undefined;
+	if (provider.temperature !== undefined && provider.temperature !== null) {
+		if (
+			typeof provider.temperature !== "number" ||
+			!Number.isFinite(provider.temperature) ||
+			provider.temperature < 0 ||
+			provider.temperature > 2
+		) {
+			throw new Error("provider.temperature must be between 0 and 2");
+		}
+		temperature = provider.temperature;
+	}
+	let thinkingLevel: ThinkingLevelSetting | undefined;
+	if (raw.thinkingLevel !== undefined && raw.thinkingLevel !== null) {
+		if (typeof raw.thinkingLevel !== "string" || !VALID_THINKING_LEVELS.has(raw.thinkingLevel)) {
+			throw new Error("thinkingLevel is not supported");
+		}
+		thinkingLevel = raw.thinkingLevel as ThinkingLevelSetting;
+	}
+	const modelTimeoutMs = numberOrUndefined(raw.modelTimeoutMs, "modelTimeoutMs");
+	let modelMaxRetries: number | undefined;
+	if (raw.modelMaxRetries !== undefined && raw.modelMaxRetries !== null) {
+		if (
+			typeof raw.modelMaxRetries !== "number" ||
+			!Number.isInteger(raw.modelMaxRetries) ||
+			raw.modelMaxRetries < 0 ||
+			raw.modelMaxRetries > 10
+		) {
+			throw new Error("modelMaxRetries must be an integer between 0 and 10");
+		}
+		modelMaxRetries = raw.modelMaxRetries;
+	}
+	const subagents = raw.subagents === undefined ? undefined : raw.subagents === true;
 	const tools = raw.tools === undefined ? [] : raw.tools;
 	if (!Array.isArray(tools)) throw new Error("tools must be an array");
 	if (tools.length > EMBEDDED_LIMITS.maxTools) throw new Error("too many tools");
@@ -155,6 +195,10 @@ function parseRun(raw: Record<string, unknown>): RunRequest {
 		message,
 		...(instructions !== undefined ? { instructions } : {}),
 		...(maxTurns !== undefined ? { maxTurns } : {}),
+		...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+		...(modelTimeoutMs !== undefined ? { modelTimeoutMs: Math.min(Math.floor(modelTimeoutMs), 3_600_000) } : {}),
+		...(modelMaxRetries !== undefined ? { modelMaxRetries } : {}),
+		...(subagents !== undefined ? { subagents } : {}),
 		provider: {
 			id: str(provider.id, "provider.id", 64),
 			api,
@@ -165,6 +209,7 @@ function parseRun(raw: Record<string, unknown>): RunRequest {
 			...(contextWindow !== undefined ? { contextWindow } : {}),
 			...(maxTokens !== undefined ? { maxTokens } : {}),
 			...(provider.reasoning === true ? { reasoning: true } : {}),
+			...(temperature !== undefined ? { temperature } : {}),
 		},
 		tools: parsedTools,
 	};

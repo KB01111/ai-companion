@@ -78,7 +78,7 @@ impl RunShared {
         if id.is_empty() || id.len() > 200 || id.chars().any(char::is_control) {
             return Err(BrokerError::invalid_args("Invalid originating tool call ID"));
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((recorded_name, recorded_args, completed)) = state.parts.iter().find_map(|part| match part {
             MessagePart::ToolCall { tool_call_id, tool_name, args, result, .. } if tool_call_id == id => {
                 Some((tool_name, args, result.is_some()))
@@ -168,7 +168,7 @@ impl RunShared {
             let _ = tx.send(Err(BrokerError::invalid_args("Tool target does not match its registration")));
             return rx;
         }
-        let mut work = self.native_work.lock().unwrap();
+        let mut work = self.native_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Finalization cancels before taking this same work lock. A dispatch
         // admitted after its first check must not slip behind the drain.
         if self.token.is_cancelled() {
@@ -190,7 +190,7 @@ impl RunShared {
     }
 
     pub(super) async fn drain_native_work(&self) {
-        let work = std::mem::take(&mut *self.native_work.lock().unwrap());
+        let work = std::mem::take(&mut *self.native_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for task in work {
             if let Err(e) = task.await {
                 self.persistence_failed(AppError::Internal(format!("Native tool task failed: {e}")), true);
@@ -390,6 +390,17 @@ impl RunShared {
                     ));
                 }
                 Some(Ok(Ok(d))) => d,
+                Some(Ok(Err(_))) if token.is_cancelled() => {
+                    self.inner.approvals.cancel(&approval_id);
+                    self.record_approval_state(&approval_id, ApprovalState::Cancelled).await?;
+                    let msg = "The action was cancelled while waiting for approval.".to_string();
+                    return Err(self.fail_tool(
+                        &id,
+                        ToolFailureKind::Cancelled,
+                        msg.clone(),
+                        BrokerError::cancelled(msg),
+                    ));
+                }
                 Some(Ok(Err(_))) | Some(Err(_)) => {
                     self.inner.approvals.expire(&approval_id);
                     self.record_approval_state(&approval_id, ApprovalState::Expired).await?;
@@ -496,7 +507,7 @@ impl RunShared {
                     if let Some(parts) =
                         value.get("parts").cloned().and_then(|v| serde_json::from_value::<Vec<MessagePart>>(v).ok())
                     {
-                        self.state.lock().unwrap().parts.extend(parts);
+                        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).parts.extend(parts);
                     }
                 }
                 if matches!(name, "generate_image" | "edit_image") {
@@ -505,7 +516,11 @@ impl RunShared {
                         .cloned()
                         .and_then(|v| serde_json::from_value::<crate::storage::models::ArtifactVersion>(v).ok())
                     {
-                        self.state.lock().unwrap().parts.push(MessagePart::Artifact { artifact });
+                        self.state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .parts
+                            .push(MessagePart::Artifact { artifact });
                     }
                 }
                 self.set_tool_result(&id, value.clone(), reported_error.is_some());
@@ -548,7 +563,7 @@ impl RunShared {
         cancel: Option<tokio_util::sync::CancellationToken>,
     ) -> oneshot::Receiver<Result<Value, BrokerError>> {
         let (tx, rx) = oneshot::channel();
-        let mut work = self.native_work.lock().unwrap();
+        let mut work = self.native_work.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.token.is_cancelled() || cancel.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
             let _ = tx.send(Err(BrokerError::cancelled("Run stopped")));
             return rx;
@@ -589,7 +604,7 @@ impl RunShared {
         }
         let key: FrontendKey = (self.run_id.clone(), id.clone());
         let (tx, rx) = oneshot::channel();
-        self.inner.frontend_waiters.lock().unwrap().insert(key.clone(), tx);
+        self.inner.frontend_waiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.clone(), tx);
         let mut action_guard = FrontendActionGuard(Some(self));
         self.emit(AgentEventPayload::ToolFrontendCall {
             tool_call_id: id.clone(),
@@ -602,7 +617,7 @@ impl RunShared {
             _ = token.cancelled() => None,
             r = tokio::time::timeout(Duration::from_secs(frontend::FRONTEND_TOOL_TIMEOUT_SECS), rx) => Some(r),
         };
-        self.inner.frontend_waiters.lock().unwrap().remove(&key);
+        self.inner.frontend_waiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
 
         let outcome = match waited {
             None => {

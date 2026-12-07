@@ -545,6 +545,14 @@ fn a_model_is_trusted_by_its_stamp_and_checked_in_full_when_the_file_changed() {
     let mut changed = body.clone();
     changed[100] ^= 1;
     std::fs::write(&file, &changed).unwrap();
+    // A rewrite inside the filesystem's timestamp granularity can keep the old modification time
+    // (this happened under parallel test load); a real rewrite moves it, so make that explicit.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
     let error = verify_model(profile.path(), &pin, Some(stamp)).unwrap_err();
     assert!(matches!(error, AppError::Security(_)), "a rewritten file is read in full: {error}");
     std::fs::write(&file, &body[..body.len() - 1]).unwrap();

@@ -108,6 +108,11 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
   const [busy, setBusy] = useState<"test" | "save" | "remove" | "setup" | "model" | null>(null);
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [endpoint, setEndpoint] = useState(provider.customEndpoint ? provider.endpoint : "");
+  const [seenEndpoint, setSeenEndpoint] = useState(provider.endpoint);
+  if (seenEndpoint !== provider.endpoint) {
+    setSeenEndpoint(provider.endpoint);
+    setEndpoint(provider.customEndpoint ? provider.endpoint : "");
+  }
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [model, setModel] = useState("");
   const accounts = provider.id === "accounts";
@@ -263,34 +268,35 @@ function ProviderCard({ provider }: { provider: ProviderStatus }) {
       </Button>
       {models && (
         <div className="flex flex-wrap items-center gap-2">
-          <label className="text-xs text-muted-foreground">
-            Chat model
-            <select
-              className="ml-2 max-w-72 rounded-lg border bg-background p-2 text-foreground"
-              aria-label={`${provider.label} chat model`}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            >
-              <option value="">Choose a model</option>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name || m.id}
-                </option>
-              ))}
-            </select>
-          </label>
-          {models.length === 0 && (
-            <p className="text-xs text-muted-foreground">
-              This server did not list models. Enter its model identifier.
-            </p>
-          )}
-          {models.length === 0 && (
-            <Input
-              aria-label={`${provider.label} model identifier`}
-              value={model}
-              maxLength={200}
-              onChange={(e) => setModel(e.target.value)}
-            />
+          {models.length > 0 ? (
+            <label className="text-xs text-muted-foreground">
+              Chat model
+              <select
+                className="ml-2 max-w-72 rounded-lg border bg-background p-2 text-foreground"
+                aria-label={`${provider.label} chat model`}
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              >
+                <option value="">Choose a model</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name || m.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                This server did not list models. Enter its model identifier.
+              </p>
+              <Input
+                aria-label={`${provider.label} model identifier`}
+                value={model}
+                maxLength={200}
+                onChange={(e) => setModel(e.target.value)}
+              />
+            </>
           )}
           <Button
             size="sm"
@@ -410,7 +416,7 @@ export function ProviderSettings() {
         </div>
       )}
       {providers.map((p) => (
-        <ProviderCard key={`${p.id}:${p.endpoint}`} provider={p} />
+        <ProviderCard key={p.id} provider={p} />
       ))}
     </div>
   );

@@ -9,16 +9,17 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("@/bindings", () => ({
   events: {
-    capabilityJobChanged: {
+    capabilityJobChanged: () => ({
       listen: vi.fn(async (cb: (e: { payload: { job: CapabilityJob } }) => void) => {
         state.listeners.push(cb);
         return () => {
           state.listeners = state.listeners.filter((v) => v !== cb);
         };
       }),
-    },
+    }),
   },
 }));
+vi.mock("@/features/window-controls/window-role", () => ({ nativeEventWindow: () => ({}) }));
 vi.mock("@/lib/tauri", () => ({
   api: {
     listCapabilityJobs: (...a: unknown[]) => state.list(...a),

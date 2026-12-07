@@ -147,7 +147,8 @@ async function send(text: string) {
   await $("button[aria-label='Send message']").click();
 }
 async function openSettings() {
-  for (const button of await $$("button=Settings")) {
+  // Sidebar actions are icon-only: their names are aria-labels (tooltips), not visible text.
+  for (const button of await $$("button[aria-label='Settings']")) {
     if (await button.isDisplayed()) {
       await button.click();
       await $("section[aria-label='Settings']").waitForDisplayed();
@@ -231,14 +232,15 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     const settings = $("section[aria-label='Settings']");
     await settings.$("[role='tab']=Providers").click();
     let card = settings.$("section[aria-label='OpenAI']");
-    await card.$("summary").click();
+    // The card has several <details> and two Save buttons (endpoint and key); name each exactly.
+    await card.$("summary=Advanced: endpoint").click();
     await card.$("input[aria-label='OpenAI endpoint']").setValue(fixture.endpoint);
-    await card.$("details").$("button=Save").click();
+    await card.$("input[aria-label='OpenAI endpoint'] + button").click();
     await expect($("span=Endpoint saved.")).toExist();
     card = settings.$("section[aria-label='OpenAI']");
     if (phase === "prepare") {
       await card.$("input[aria-label='OpenAI API key']").setValue(PUBLIC_FIXTURE_KEY);
-      await card.$("button=Save").click();
+      await card.$("div:has(> div > input[aria-label='OpenAI API key'])").$("button=Save").click();
       await expect(card).toHaveText(expect.stringContaining("Key saved"));
     }
     await $("button=Back to chat").click();
@@ -363,7 +365,7 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
         .filter((row) => row.prompt.includes("RECALL_CODING"))
         .every((row) => !row.body.includes(PRIVATE_PREFERENCE)),
     ).toBe(true);
-    await $("button*=Open companion").click();
+    await $("button[aria-label='Open companion']").click();
     await browser.switchToWindow(handles.get("companion")!);
     const companionProfile = () => $("select[aria-label='Profile']");
     await expect(companionProfile()).toHaveValue("personal");

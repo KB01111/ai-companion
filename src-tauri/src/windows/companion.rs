@@ -135,7 +135,7 @@ impl WindowState {
     }
 
     pub fn presentation(&self) -> Presentation {
-        *self.presentation.lock().unwrap()
+        *self.presentation.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn is_visible(&self) -> bool {
@@ -157,7 +157,7 @@ impl WindowState {
     }
 
     fn request_show(&self, navigation: Option<Navigate>) -> (bool, Option<Navigate>) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let display_ready = self.ready.load(Ordering::SeqCst);
         if !display_ready {
             pending.0 = true;
@@ -171,7 +171,7 @@ impl WindowState {
     }
 
     fn ready_action(&self) -> (bool, Vec<Navigate>) {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let first = self.mark_ready();
         let show = pending.0 || (first && !self.start_hidden);
         // Displaying a startup failure is safe; consuming its requested destination is not.
@@ -182,7 +182,7 @@ impl WindowState {
     }
 
     fn navigation_ready_action(&self, ready: bool) -> Vec<Navigate> {
-        let mut pending = self.pending.lock().unwrap();
+        let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.navigation_ready.store(ready, Ordering::SeqCst);
         if ready && self.ready.load(Ordering::SeqCst) {
             std::mem::take(&mut pending.1)
@@ -263,7 +263,8 @@ pub fn show_for(app: &AppHandle, label: &str) {
     }
     let Some(w) = app.get_webview_window(label) else { return };
     if !w.is_focused().unwrap_or(false) {
-        *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
+        *ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            crate::platform::windows::foreground_window();
     }
     let _ = w.unminimize();
     place_on_screen(app, &w, label == COMPANION && !ctl.is_visible());
@@ -301,7 +302,8 @@ pub fn hide_for(app: &AppHandle, label: &str) {
     if w.hide().is_ok() {
         set_visible(app, label, false, false);
         if restore {
-            if let Some(previous) = ctl.previous_focus.lock().unwrap().take() {
+            if let Some(previous) = ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+            {
                 crate::platform::windows::restore_foreground(previous);
             }
         }
@@ -309,9 +311,9 @@ pub fn hide_for(app: &AppHandle, label: &str) {
     // Blur- and close-hides arrive dozens of times per session; geometry only changes
     // while a window is visible, so the last persisted state is stale by at most one
     // interval and the quit path saves regardless.
-    let elapsed = ctl.state_saved.lock().unwrap().map(|at| at.elapsed());
+    let elapsed = ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map(|at| at.elapsed());
     if state_save_due(elapsed) && app.save_window_state(STATE_FLAGS).is_ok() {
-        *ctl.state_saved.lock().unwrap() = Some(Instant::now());
+        *ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
     }
 }
 
@@ -329,7 +331,8 @@ pub fn toggle(app: &AppHandle) {
         hide(app);
     } else {
         if let Some(ctl) = controller(app) {
-            *ctl.previous_focus.lock().unwrap() = crate::platform::windows::foreground_window();
+            *ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                crate::platform::windows::foreground_window();
         }
         focus(app, &w);
         set_visible(app, COMPANION, true, true);
@@ -357,8 +360,8 @@ fn to_logical(w: &WebviewWindow) -> Option<(f64, f64)> {
 pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64)) {
     let Some(w) = window(app) else { return };
     let Some(ctl) = controller(app) else { return };
-    *ctl.presentation.lock().unwrap() = mode;
-    *ctl.bounds.lock().unwrap() = None;
+    *ctl.presentation.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
+    *ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let _ = w.set_max_size(None::<LogicalSize<f64>>);
     let _ = w.unmaximize();
     match mode {
@@ -388,7 +391,7 @@ pub fn remember_expanded_size(app: &AppHandle) {
             return false;
         }
         if let Ok(size) = w.inner_size() {
-            let mut constrained = ctl.constrained_size.lock().unwrap();
+            let mut constrained = ctl.constrained_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if *constrained == Some((size.width, size.height)) {
                 return false;
             }
@@ -411,7 +414,9 @@ pub fn remember_expanded_size(app: &AppHandle) {
             return;
         }
         if let Ok(size) = w.inner_size() {
-            if *ctl.constrained_size.lock().unwrap() == Some((size.width, size.height)) {
+            if *ctl.constrained_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+                == Some((size.width, size.height))
+            {
                 return;
             }
         } else {
@@ -495,7 +500,7 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
     if let Some(ctl) = controller_for(app, w.label()) {
         let next = (area, scale.to_bits(), ctl.presentation());
         let changed = {
-            let mut bounds = ctl.bounds.lock().unwrap();
+            let mut bounds = ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let changed = bounds.as_ref() != Some(&next);
             *bounds = Some(next);
             changed
@@ -510,7 +515,8 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
     }
     if !maximized && (win_w, win_h) != (size.width as i32, size.height as i32) {
         if let Some(ctl) = controller_for(app, w.label()) {
-            *ctl.constrained_size.lock().unwrap() = Some((win_w as u32, win_h as u32));
+            *ctl.constrained_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some((win_w as u32, win_h as u32));
             ctl.resize_generation.fetch_add(1, Ordering::SeqCst);
         }
         let _ = w.set_size(tauri::PhysicalSize::new(win_w as u32, win_h as u32));

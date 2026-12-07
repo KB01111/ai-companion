@@ -4,6 +4,7 @@ import {
 	configure,
 	SubmissionSettled,
 	type ConversationId,
+	type Extension,
 	type JsonObject,
 	type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
@@ -52,12 +53,17 @@ export interface SubagentToolPackOptions {
 	readonly timeoutMs?: number;
 	/** Max characters returned per child answer to prevent parent context bloat (default 4000). */
 	readonly maxResultChars?: number;
+	/** When true, disallow the write-capable `worker` profile and keep all subagents strictly read-only. */
+	readonly readOnlyOnly?: boolean;
+	/** Resolves the parent conversation's enabled tool packs to Pi Durable extensions so children inherit the same pack set. */
+	readonly resolveExtensions?: (enabledPacks: readonly string[]) => readonly Extension[] | undefined;
 }
 
 const READ_ONLY_SUBAGENT_PERMISSIONS: readonly string[] = [
 	"memory:read",
 	"artifacts:read",
 	"skills:read",
+	"files:read",
 	"domain:read",
 	"mcp:read",
 ];
@@ -192,6 +198,8 @@ async function spawnChildConversation(
 		readonly maxTurns: number;
 		readonly maxDepth: number;
 		readonly requestId: string;
+		readonly readOnlyOnly?: boolean;
+		readonly extensions?: readonly Extension[];
 	},
 	context: import("@earendil-works/chord/context").Context,
 ): Promise<SpawnedChildRef> {
@@ -213,9 +221,11 @@ async function spawnChildConversation(
 		return existing;
 	}
 
+	const effectiveProfile: SubagentProfile =
+		spec.readOnlyOnly && spec.profile === "worker" ? "researcher" : spec.profile;
 	const nextDepth = (parentMeta.subagentDepth ?? 0) + 1;
 	const allowNestedSpawn = nextDepth < spec.maxDepth;
-	const narrowedPermissions = narrowSubagentPermissions(parentTenant, spec.profile, allowNestedSpawn);
+	const narrowedPermissions = narrowSubagentPermissions(parentTenant, effectiveProfile, allowNestedSpawn);
 	const childTenant: TenantContext = {
 		...parentTenant,
 		permissions: narrowedPermissions,
@@ -223,13 +233,23 @@ async function spawnChildConversation(
 	const createdAt = api.now();
 	const signalKey = `sub_${api.callId}_${spec.memoKey.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
+	const instructions =
+		spec.readOnlyOnly && effectiveProfile === "researcher"
+			? [
+					"You are a focused, read-only RESEARCHER subagent.",
+					"Gather facts accurately using only the read-only tools available in this session.",
+					"Do NOT attempt mutations. Return a concise, factual brief citing exact observations.",
+				].join("\n")
+			: PROFILE_INSTRUCTIONS[effectiveProfile];
+
 	const childId = await api.commit(async (tx) => {
 		const child = await tx.createConversation({
 			ownership: { kind: "task", taskId: api.taskId },
 		});
 		await configure(tx, child.id, {
 			model: { provider: spec.model.provider, modelId: spec.model.modelId },
-			instructions: PROFILE_INSTRUCTIONS[spec.profile],
+			instructions,
+			...(spec.extensions !== undefined ? { extensions: spec.extensions } : {}),
 			maxTurns: spec.maxTurns,
 		});
 		const metaDoc = await tx.doc(ConversationMetaDoc, child.id);
@@ -243,7 +263,7 @@ async function spawnChildConversation(
 		metaDoc.parentConversationId = String(api.conversationId);
 
 		const modeDoc = await tx.doc(ConversationModeDoc, child.id);
-		modeDoc.mode = spec.profile === "worker" ? "execute" : "plan";
+		modeDoc.mode = effectiveProfile === "worker" ? "execute" : "plan";
 		modeDoc.updatedAt = createdAt;
 
 		return child.id;
@@ -252,7 +272,7 @@ async function spawnChildConversation(
 	const ref: SpawnedChildRef = {
 		childId: Number(childId),
 		signalKey,
-		profile: spec.profile,
+		profile: effectiveProfile,
 		label: spec.label,
 	};
 	const winner = await api.memo(spec.memoKey, ref, context);
@@ -426,6 +446,7 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
 
 			const profile = args.profile as SubagentProfile;
 			const childTurns = Math.min(args.maxTurns ?? defaultMaxTurns, defaultMaxTurns);
+			const childExtensions = options.resolveExtensions?.(parentMeta.enabledToolPacks);
 			const childRef = await spawnChildConversation(
 				api,
 				tenant,
@@ -440,6 +461,8 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
 					maxTurns: childTurns,
 					maxDepth,
 					requestId: `sub:${api.callId}:0`,
+					...(options.readOnlyOnly ? { readOnlyOnly: true } : {}),
+					...(childExtensions !== undefined ? { extensions: childExtensions } : {}),
 				},
 				context,
 			);
@@ -544,6 +567,7 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
 			}
 
 			const childTurns = Math.min(args.maxTurns ?? defaultMaxTurns, defaultMaxTurns);
+			const childExtensions = options.resolveExtensions?.(parentMeta.enabledToolPacks);
 			const children: SpawnedChildRef[] = [];
 			for (let i = 0; i < args.tasks.length; i++) {
 				const item = args.tasks[i]!;
@@ -562,6 +586,8 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
 						maxTurns: childTurns,
 						maxDepth,
 						requestId: `sub:${api.callId}:${i}`,
+						...(options.readOnlyOnly ? { readOnlyOnly: true } : {}),
+						...(childExtensions !== undefined ? { extensions: childExtensions } : {}),
 					},
 					context,
 				);

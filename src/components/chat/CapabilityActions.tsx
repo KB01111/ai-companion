@@ -13,6 +13,7 @@ import {
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { assetAttachment } from "@/runtime/asset-attachments";
+import { resolveThreadOwner } from "@/runtime/thread-owner";
 import { ComposerTool } from "./ComposerMoreMenu";
 
 export function CapabilityActions() {
@@ -21,10 +22,7 @@ export function CapabilityActions() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  async function owner() {
-    const item = aui.threadListItem();
-    return item.getState().remoteId ?? (await item.initialize()).remoteId;
-  }
+  const owner = () => resolveThreadOwner(aui);
   async function research(extract: boolean) {
     setBusy(true);
     setError(undefined);

@@ -42,7 +42,7 @@ impl DriverSession {
         }
         let token = parent.child_token();
         {
-            let mut starting = self.starting.lock().unwrap();
+            let mut starting = self.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.stopped.is_cancelled() {
                 token.cancel();
                 return Err(failed());
@@ -50,7 +50,7 @@ impl DriverSession {
             *starting = Some(token.clone());
         }
         let result = self.start_with_token(&token).await;
-        self.starting.lock().unwrap().take();
+        self.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         match result {
             Ok(mut connection) if self.stopped.is_cancelled() => {
                 connection.close_with_timeout(Duration::from_secs(2)).await;
@@ -85,7 +85,7 @@ impl DriverSession {
 
     pub async fn force_exit(&self) {
         self.stopped.cancel();
-        if let Some(starting) = self.starting.lock().unwrap().as_ref() {
+        if let Some(starting) = self.starting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
             starting.cancel();
         }
         let mut connection = self.connection.lock().await;
@@ -148,14 +148,14 @@ pub struct Registry {
 impl Registry {
     pub async fn lock_driver(&self, id: DriverId) -> tokio::sync::OwnedMutexGuard<()> {
         let operation = {
-            let mut operations = self.operations.lock().unwrap();
+            let mut operations = self.operations.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             operations.entry(id).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
         };
         operation.lock_owned().await
     }
 
     pub fn register(&self, session: &Arc<DriverSession>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.blocked.contains(&session.id) {
             session.stopped.cancel();
             return;
@@ -166,7 +166,7 @@ impl Registry {
     }
 
     pub fn is_blocked(&self, id: DriverId) -> bool {
-        self.state.lock().unwrap().blocked.contains(&id)
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).blocked.contains(&id)
     }
 
     pub async fn force_exit(&self, id: DriverId) {
@@ -176,7 +176,7 @@ impl Registry {
     /// Prevents new sessions from starting, then closes every existing process before deletion.
     pub async fn begin_removal(&self, id: DriverId) -> RemovalGuard {
         let sessions = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.blocked.insert(id);
             state.sessions.remove(&id).unwrap_or_default().iter().filter_map(Weak::upgrade).collect::<Vec<_>>()
         };
@@ -189,7 +189,7 @@ impl Registry {
 
     /// A successfully installed driver can be offered to newly started chats again.
     pub fn allow(&self, id: DriverId) {
-        self.state.lock().unwrap().blocked.remove(&id);
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).blocked.remove(&id);
     }
 }
 
@@ -209,7 +209,7 @@ impl RemovalGuard {
 impl Drop for RemovalGuard {
     fn drop(&mut self) {
         if !self.keep_blocked {
-            self.state.lock().unwrap().blocked.remove(&self.id);
+            self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).blocked.remove(&self.id);
         }
     }
 }

@@ -157,4 +157,28 @@ describe("settings persistence", () => {
     expect(settingsStore.get().notifications).toBe(false);
     await pending;
   });
+
+  it("times out a hung settings write, rolls back optimistic state, and lets queued writes proceed", async () => {
+    vi.useFakeTimers();
+    try {
+      settingsStore.set({ ...DEFAULT_SETTINGS, theme: "dark" });
+      updateSettingsCommand
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValueOnce({ theme: "dark", hideOnBlur: true });
+
+      const hung = updateSettings({ theme: "light" }, 50);
+      const hungExpectation = expect(hung).rejects.toThrow("Settings update timed out.");
+      expect(settingsStore.get().theme).toBe("light");
+
+      const followUp = updateSettings({ hideOnBlur: true }, 50);
+      await vi.advanceTimersByTimeAsync(60);
+
+      await hungExpectation;
+      await followUp;
+      expect(settingsStore.get()).toMatchObject({ theme: "dark", hideOnBlur: true });
+      expect(updateSettingsCommand).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -205,8 +205,11 @@ pub async fn fetch(
     progress: &(dyn Fn(u64) + Sync),
 ) -> AppResult<()> {
     use reqwest::header::{CONTENT_RANGE, RANGE};
-    let mut resume_from = match std::fs::metadata(part) {
-        Ok(meta) if meta.is_file() && meta.len() <= size => meta.len(),
+    let mut resume_from = match std::fs::symlink_metadata(part) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() && meta.len() <= size => {
+            plain(part)?;
+            meta.len()
+        }
         Ok(_) => {
             plain(part).and_then(|_| std::fs::remove_file(part).map_err(Into::into))?;
             0

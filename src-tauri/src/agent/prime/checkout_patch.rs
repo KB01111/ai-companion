@@ -273,6 +273,7 @@ pub(crate) fn review(prepared: &PreparedCheckout, cancel: &CancellationToken) ->
     assets::check(cancel)?;
     let original_leases = assets::lock_private_ancestors(&prepared.original)?;
     let mut original_info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `original_leases` holds an open directory handle alive for the call and `original_info` is a valid output struct.
     unsafe {
         GetFileInformationByHandle(
             HANDLE(original_leases.last().expect("pinned original root").as_raw_handle()),
@@ -354,7 +355,7 @@ struct LockedTarget {
 }
 fn disposition(file: &File, delete: bool) -> Result<()> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: delete };
-    // The exclusive owned handle has DELETE access. No path is reopened for deletion.
+    // SAFETY: the exclusive owned handle has DELETE access and `info` is a correctly sized `FILE_DISPOSITION_INFO`; no path is reopened.
     unsafe {
         SetFileInformationByHandle(
             HANDLE(file.as_raw_handle()),
@@ -408,6 +409,7 @@ fn lock_target(root: &Path, entry: &PatchFile, leases: &mut Vec<File>) -> Result
         retained: false,
     };
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: `target.file` is an open owned file handle alive for the call and `info` is a valid output struct.
     unsafe {
         GetFileInformationByHandle(HANDLE(target.file.as_raw_handle()), &mut info)?;
     }

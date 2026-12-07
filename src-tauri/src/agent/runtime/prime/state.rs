@@ -65,7 +65,11 @@ impl PrimeFinalization {
         Ok(())
     }
     pub(crate) async fn after_save(mut self, saved: bool, eligible: bool) -> Option<String> {
-        if let Some(notice) = self.guard_notice.as_ref().and_then(|notice| notice.lock().unwrap().clone()) {
+        if let Some(notice) = self
+            .guard_notice
+            .as_ref()
+            .and_then(|notice| notice.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+        {
             self.notice = Some(match self.notice {
                 Some(previous) => format!("{previous} {notice}"),
                 None => notice,

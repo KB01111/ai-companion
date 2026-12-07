@@ -38,7 +38,9 @@
     "icons": "node scripts/make-icon.mjs && tauri icon src-tauri/app-icon.png && node scripts/make-icon.mjs --finish",
     "notices": "node scripts/generate-notices.mjs",
     "test:notices": "node --test scripts/notice-cache.test.mjs",
-    "notices:release": "node scripts/generate-notices.mjs --release"
+    "notices:release": "node scripts/generate-notices.mjs --release",
+    "e2e:harness": "node e2e/harness-acceptance.mjs",
+    "e2e:harness:live": "node e2e/harness-live.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.32",
@@ -83,14 +85,14 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.1.2",
-    "@wdio/cli": "^9.32.0",
-    "@wdio/globals": "^9.31.3",
-    "@wdio/local-runner": "^9.32.0",
-    "@wdio/mocha-framework": "^9.32.0",
-    "@wdio/spec-reporter": "^9.32.0",
+    "@wdio/cli": "^10.2.0",
+    "@wdio/globals": "^10.2.0",
+    "@wdio/local-runner": "^10.2.0",
+    "@wdio/mocha-framework": "^10.2.0",
+    "@wdio/spec-reporter": "^10.2.0",
     "@wdio/tauri-service": "^1.5.1",
     "@webgpu/types": "^0.1.74",
-    "eslint": "^10.14.0",
+    "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.7",
     "globals": "^17.13.0",
@@ -104,7 +106,7 @@
     "typescript-eslint": "^8.72.1",
     "vite": "^8.3.5",
     "vitest": "^5.0.5",
-    "webdriverio": "^9.32.0"
+    "webdriverio": "^10.2.0"
   },
   "lint-staged": {
     "*.{ts,tsx}": [

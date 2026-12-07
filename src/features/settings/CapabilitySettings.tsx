@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { events, type CapabilityProfile, type CapabilityService } from "@/bindings";
+import type { CapabilityProfile, CapabilityService } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
+import { useStore } from "@/lib/store";
+import { providerMetadataRevision } from "@/features/settings/providers-store";
 import { useCapabilityJobs } from "@/runtime/capability-jobs";
 
 function ServiceSetup({
@@ -143,10 +145,14 @@ function ServiceSetup({
             size="sm"
             variant="ghost"
             onClick={() => {
+              setBusy(true);
+              setJobId(undefined);
+              setMessage("");
               void api
                 .removeCapabilityKey(service)
                 .then(refresh)
-                .catch((e) => setMessage(errorMessage(e)));
+                .catch((e) => setMessage(errorMessage(e)))
+                .finally(() => setBusy(false));
             }}
           >
             Remove service key
@@ -170,37 +176,27 @@ function ServiceSetup({
 export function CapabilitySettings() {
   const [profile, setProfile] = useState<CapabilityProfile>();
   const [error, setError] = useState<string>();
-  const refresh = async () => setProfile(await api.getCapabilityProfile());
+  const providerRevision = useStore(providerMetadataRevision);
+  const refresh = async () => {
+    setProfile(await api.getCapabilityProfile());
+    setError(undefined);
+  };
   useEffect(() => {
     let alive = true;
-    let stop: (() => void) | undefined;
-    const update = () => {
-      void api
-        .getCapabilityProfile()
-        .then((p) => {
-          if (alive) setProfile(p);
-        })
-        .catch((e) => {
-          if (alive) setError(errorMessage(e));
-        });
-    };
-    update();
-    void events.sharedStateChanged
-      .listen(({ payload }) => {
-        if (payload.kind === "providers") update();
-      })
-      .then((fn) => {
-        if (alive) stop = fn;
-        else fn();
+    void api
+      .getCapabilityProfile()
+      .then((p) => {
+        if (!alive) return;
+        setProfile(p);
+        setError(undefined);
       })
       .catch((e) => {
         if (alive) setError(errorMessage(e));
       });
     return () => {
       alive = false;
-      stop?.();
     };
-  }, []);
+  }, [providerRevision]);
   return (
     <section aria-label="Capability services" className="mt-6 space-y-4 border-t pt-5">
       <h3 className="font-medium">Capability services</h3>

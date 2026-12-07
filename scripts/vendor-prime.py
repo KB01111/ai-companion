@@ -70,7 +70,8 @@ def main():
         if any(key(p) not in pinned or p.get("checksum") != pinned[key(p)].get("checksum") for p in lock["package"]):
             raise SystemExit("Embedded lockfile changed an upstream dependency version or checksum")
         provenance = {"repository": "https://github.com/PrimeIntellect-ai/prime-agent", "commit": COMMIT, "crates": CRATES, "upstreamFiles": upstream}
-        (tree / "UPSTREAM.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+        # LF on every platform, like the rest of the export (write_text would emit CRLF on Windows).
+        (tree / "UPSTREAM.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8", newline="\n")
         if args.check or args.refresh_line_endings:
             expected = {p.relative_to(tree): p.read_bytes() for p in tree.rglob("*") if p.is_file() and ".git" not in p.relative_to(tree).parts}
             actual = {p.relative_to(DESTINATION): p.read_bytes() for p in DESTINATION.rglob("*") if p.is_file()}

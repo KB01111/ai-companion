@@ -47,7 +47,7 @@ impl ShortcutManager {
     }
 
     pub fn status(&self) -> ShortcutStatus {
-        self.status.lock().unwrap().clone()
+        self.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 }
 
@@ -76,7 +76,7 @@ fn try_register(app: &AppHandle, accelerator: &str) -> AppResult<()> {
 }
 
 fn publish(app: &AppHandle, manager: &ShortcutManager, status: ShortcutStatus) -> ShortcutStatus {
-    *manager.status.lock().unwrap() = status.clone();
+    *manager.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = status.clone();
     if let Some(tray) = app.tray_by_id("main") {
         let label = status
             .active

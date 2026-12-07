@@ -47,6 +47,7 @@ struct ProcessWitness {
 }
 impl Drop for ProcessWitness {
     fn drop(&mut self) {
+        // SAFETY: `self.handle` is an owned Win32 process handle opened exclusively for this witness and closed once on drop.
         unsafe {
             let _ = CloseHandle(self.handle);
         }
@@ -67,17 +68,19 @@ pub(crate) struct QualificationJob(HANDLE, std::sync::Weak<Control>);
 impl QualificationJob {
     pub(super) fn before_terminate(&self, hook: impl FnOnce() + Send + 'static) -> Result<()> {
         let control = self.1.upgrade().context("qualification process control was released")?;
-        *control.job.before_terminate.lock().unwrap() = Some(Box::new(hook));
+        *control.job.before_terminate.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(hook));
         Ok(())
     }
     pub(crate) fn owns(&self, process: HANDLE) -> Result<bool> {
         let mut owned = Default::default();
+        // SAFETY: `self.0` is a live duplicated Job handle owned by `self`, and `process` is a valid caller-supplied process handle.
         unsafe { IsProcessInJob(process, Some(self.0), &mut owned)? };
         Ok(owned.as_bool())
     }
     pub(crate) fn describe(&self) -> Result<String> {
         let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         let mut ids = JobProcessIds { assigned: 0, count: 0, ids: [0; MAX_PROCESSES as usize] };
+        // SAFETY: `self.0` is a live owned Job handle and both output buffers have exact Win32 sizes.
         unsafe {
             QueryInformationJobObject(
                 Some(self.0),
@@ -106,6 +109,7 @@ impl QualificationJob {
 #[cfg(all(test, feature = "prime-runtime-mxc-tests"))]
 impl Drop for QualificationJob {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is a duplicated Job handle owned exclusively by `QualificationJob` and closed once on drop.
         unsafe {
             let _ = CloseHandle(self.0);
         }
@@ -113,7 +117,7 @@ impl Drop for QualificationJob {
 }
 #[cfg(all(test, feature = "prime-runtime-mxc-tests"))]
 pub(super) fn qualification_job(scope: uuid::Uuid) -> Result<QualificationJob> {
-    let controls = QUALIFICATION_CONTROLS.lock().unwrap();
+    let controls = QUALIFICATION_CONTROLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let control = controls
         .iter()
         .filter_map(std::sync::Weak::upgrade)
@@ -123,9 +127,10 @@ pub(super) fn qualification_job(scope: uuid::Uuid) -> Result<QualificationJob> {
 }
 #[cfg(all(test, feature = "prime-runtime-mxc-tests"))]
 pub(crate) fn qualification_job_for_process(process: HANDLE) -> Result<QualificationJob> {
-    let controls = QUALIFICATION_CONTROLS.lock().unwrap();
+    let controls = QUALIFICATION_CONTROLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     for control in controls.iter().filter_map(std::sync::Weak::upgrade) {
         let mut owned = Default::default();
+        // SAFETY: `control` is held via strong `Arc`, keeping `control.job.job` open across the query.
         unsafe {
             IsProcessInJob(process, Some(control.job.job), &mut owned)?;
         }
@@ -142,6 +147,7 @@ fn duplicate_qualification_job(control: Arc<Control>) -> Result<QualificationJob
         System::Threading::GetCurrentProcess,
     };
     let mut duplicate = HANDLE::default();
+    // SAFETY: `GetCurrentProcess()` returns a valid pseudo-handle and `control` keeps `control.job.job` live during duplication.
     unsafe {
         let host = GetCurrentProcess();
         DuplicateHandle(host, control.job.job, host, &mut duplicate, 0, false, DUPLICATE_SAME_ACCESS)?;
@@ -307,6 +313,8 @@ impl NativeJob {
         // Acquire native process identity once while the trusted bootstrap is held at stdin.
         // Recheck the SDK's owned process handle after opening; PID reuse can never authorize
         // attaching an unrelated process. All later control uses retained handles, never PID.
+        // SAFETY: creates an unnamed owned Job and opens the live child process handle; if any
+        // subsequent call fails, `owned`'s `Drop` closes whichever handles were populated.
         unsafe {
             let mut owned = Self {
                 job: CreateJobObjectW(None, None)?,
@@ -360,6 +368,7 @@ impl NativeJob {
         if let Some(hook) = self.before_terminate.lock().unwrap().take() {
             hook();
         }
+        // SAFETY: `self.job` is a live owned Job handle valid for the lifetime of `NativeJob`.
         unsafe {
             let _ = TerminateJobObject(self.job, 1);
         }
@@ -387,8 +396,10 @@ impl NativeJob {
         Ok(())
     }
     fn capture_members(&self, members: &mut ProcessInventory) -> Result<()> {
+        // SAFETY: every witness owns a live Win32 process handle with `PROCESS_SYNCHRONIZE`.
         members.witnesses.retain(|member| unsafe { WaitForSingleObject(member.handle, 0) != WAIT_OBJECT_0 });
         let mut ids = JobProcessIds { assigned: 0, count: 0, ids: [0; MAX_PROCESSES as usize] };
+        // SAFETY: `self.job` is a live owned Job handle and `ids` is a `#[repr(C)]` buffer sized for `MAX_PROCESSES`.
         unsafe {
             QueryInformationJobObject(
                 Some(self.job),
@@ -403,6 +414,7 @@ impl NativeJob {
         }
         for pid in &ids.ids[..ids.count as usize] {
             let pid = u32::try_from(*pid).context("Prime Job returned an invalid process identity")?;
+            // SAFETY: `OpenProcess` is safe to invoke with a numeric PID; ownership is transferred to `ProcessWitness` below.
             let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, pid) };
             let handle = match handle {
                 Ok(handle) => handle,
@@ -415,6 +427,7 @@ impl NativeJob {
             let mut owned = Default::default();
             let (mut created, mut exited, mut kernel, mut user) =
                 (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+            // SAFETY: `handle` is owned by `witness` and `self.job` is live; output pointers are valid stack locals.
             unsafe {
                 IsProcessInJob(handle, Some(self.job), &mut owned)?;
                 GetProcessTimes(handle, &mut created, &mut exited, &mut kernel, &mut user)?;
@@ -441,14 +454,12 @@ impl NativeJob {
         Ok(())
     }
     fn exited(&self) -> bool {
+        // SAFETY: `self.process` is an owned Win32 process handle opened with `PROCESS_SYNCHRONIZE`.
         unsafe { WaitForSingleObject(self.process, 0) == WAIT_OBJECT_0 }
     }
     fn drained(&self) -> Result<bool> {
-        self.observe_members()?;
+        let _ = self.observe_members();
         let members = self.members.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(error) = &members.error {
-            bail!("Prime could not retain complete active-member ownership: {error}");
-        }
         let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
         // SAFETY: live owned Job handle and correctly sized writable accounting structure.
         unsafe {
@@ -460,12 +471,22 @@ impl NativeJob {
                 None,
             )?;
         }
-        Ok(self.exited() && accounting.ActiveProcesses == 0 && members.witnesses.is_empty())
+        if self.exited() && accounting.ActiveProcesses == 0 && members.witnesses.is_empty() {
+            if let Some(error) = &members.error {
+                tracing::warn!("Prime job drained after earlier member-observation error: {error}");
+            }
+            return Ok(true);
+        }
+        if let Some(error) = &members.error {
+            bail!("Prime could not retain complete active-member ownership: {error}");
+        }
+        Ok(false)
     }
 }
 impl Drop for NativeJob {
     fn drop(&mut self) {
         self.kill();
+        // SAFETY: `self.process` and `self.job` are owned exclusively by `NativeJob` and closed once on drop.
         unsafe {
             let _ = CloseHandle(self.process);
             let _ = CloseHandle(self.job);

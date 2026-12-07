@@ -27,6 +27,16 @@ const LABELS: Record<string, string> = {
   grep: "Search files",
   find: "Find files",
   ls: "List folder",
+  // Helios harness built-in tools.
+  plan_set: "Set plan",
+  plan_update: "Update plan",
+  plan_view: "Review plan",
+  artifact_read: "Read artifact",
+  skill_read: "Read skill",
+  subagent_delegate: "Delegate to helper",
+  subagent_parallel: "Run helpers in parallel",
+  advisor_consult: "Consult advisor",
+  tool_search: "Find tools",
 };
 
 /** What a tool call is doing, in broad strokes: picks its icon, animation and wording. */

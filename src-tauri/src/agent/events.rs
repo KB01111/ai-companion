@@ -184,16 +184,16 @@ pub struct VecSink(pub Mutex<Vec<AgentEvent>>);
 
 impl EventSink for VecSink {
     fn emit(&self, event: AgentEvent) {
-        self.0.lock().unwrap().push(event);
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(event);
     }
 }
 
 impl VecSink {
     pub fn events(&self) -> Vec<AgentEvent> {
-        self.0.lock().unwrap().clone()
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
     pub fn types(&self) -> Vec<&'static str> {
-        self.0.lock().unwrap().iter().map(|e| e.payload.type_name()).collect()
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().map(|e| e.payload.type_name()).collect()
     }
 }
 

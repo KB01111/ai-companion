@@ -15,6 +15,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { loadPagedHistory } from "./paged-history";
 import { createAssetAdapter } from "./asset-attachments";
+import { resolveThreadOwner } from "./thread-owner";
 
 import { tauriChatModel } from "./tauri-adapter";
 import {
@@ -25,8 +26,6 @@ import {
 } from "./thread-adapters";
 import { UnsavedAnswers } from "./UnsavedAnswers";
 import { SharedRuntimeSync } from "./SharedRuntimeSync";
-import { CapabilityJobs } from "./CapabilityJobs";
-import { ScheduledWork } from "./ScheduledWork";
 
 /** Per-thread adapters. The thread id is resolved lazily so it follows thread switches. */
 function useThreadAdapters() {
@@ -34,11 +33,7 @@ function useThreadAdapters() {
   return useMemo(
     () => ({
       history: createHistoryAdapter(() => aui.threadListItem().getState().remoteId),
-      attachments: createAssetAdapter(
-        async () =>
-          aui.threadListItem().getState().remoteId ??
-          (await aui.threadListItem().initialize()).remoteId,
-      ),
+      attachments: createAssetAdapter(() => resolveThreadOwner(aui)),
     }),
     [aui],
   );
@@ -75,8 +70,6 @@ export function AssistantRuntime({ children, threadId, onThreadIdChange }: Assis
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <SharedRuntimeSync runtime={runtime} />
-      <CapabilityJobs />
-      <ScheduledWork />
       {children}
       <UnsavedAnswers
         onResolved={async (answer) => {

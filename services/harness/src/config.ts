@@ -1,6 +1,8 @@
 import path from "node:path";
 import type { ModelSpec } from "./contracts/harness-port.js";
+import { DEFAULT_RETENTION_INTERVAL_MS, DEFAULT_RETENTION_POLICY } from "./runtime/retention.js";
 import { parseMcpServersEnv, type McpServerConfig } from "./mcp/mcp-client.js";
+import { MAX_NODE_TIMER_MS, type XerjScopeMode } from "./search/xerj-client.js";
 
 export interface AppConfig {
 	readonly port: number;
@@ -125,6 +127,69 @@ export interface AppConfig {
 	readonly contextPruneKeepRecentTools: number;
 	/** STRUCTURED_COMPACTION_ENABLED: preserve active PlanDoc, mode, approvals & artifact IDs during compaction (default true). */
 	readonly structuredCompactionEnabled: boolean;
+	// ── Data retention (0 = keep forever) ──
+	/** RETENTION_ENABLED: periodically prune append-only operational tables (default true). */
+	readonly retentionEnabled: boolean;
+	/** RETENTION_INTERVAL_MS: sweep interval (default 6h; 0 = sweep once at startup only). */
+	readonly retentionIntervalMs: number;
+	/** RETENTION_PERMISSION_AUDIT_DAYS (default 365). */
+	readonly retentionPermissionAuditDays: number;
+	/** RETENTION_TOOL_INVOCATION_DAYS (default 90). */
+	readonly retentionToolInvocationDays: number;
+	/** RETENTION_RUN_TELEMETRY_DAYS (default 90). */
+	readonly retentionRunTelemetryDays: number;
+	/** RETENTION_BUDGET_EVENT_DAYS (default 30). */
+	readonly retentionBudgetEventDays: number;
+	/** RETENTION_BUDGET_DAILY_DAYS: per-tenant daily spend ledger history (default 400). */
+	readonly retentionBudgetDailyDays: number;
+	/** RETENTION_ARTIFACT_DAYS: offloaded tool-output artifacts incl. files; opt-in because transcripts hold recall handles (default 0). */
+	readonly retentionArtifactDays: number;
+	// ── Embeddings (hybrid memory retrieval) ──
+	/**
+	 * EMBEDDINGS_URL: OpenAI-compatible embeddings base URL incl. `/v1` — the Helios embedding server
+	 * (`npm run embed:server`, default `http://127.0.0.1:18765/v1`) or a cloud endpoint. Unset = lexical-only memory.
+	 */
+	readonly embeddingsUrl: string | undefined;
+	/** EMBEDDINGS_API_KEY: bearer token for the endpoint (falls back to OPENAI_API_KEY for api.openai.com). */
+	readonly embeddingsApiKey: string | undefined;
+	/** EMBEDDINGS_MODEL: upstream model; required for non-Helios endpoints (e.g. `text-embedding-3-small`). */
+	readonly embeddingsModel: string | undefined;
+	/** EMBEDDINGS_DIMENSIONS: Matryoshka output size requested from the endpoint (native when unset). */
+	readonly embeddingsDimensions: number | undefined;
+	/** EMBEDDINGS_TIMEOUT_MS: per-request timeout (default 15000). */
+	readonly embeddingsTimeoutMs: number;
+	/** EMBEDDINGS_REQUIRED: abort startup when the endpoint is unreachable instead of running lexical-only (default false). */
+	readonly embeddingsRequired: boolean;
+	/** RERANK_ENABLED: use a cross-encoder reranker for memory search when one is available (default true). */
+	readonly rerankEnabled: boolean;
+	/** RERANK_URL: rerank endpoint (default: EMBEDDINGS_URL when it is a Helios server serving a reranker). */
+	readonly rerankUrl: string | undefined;
+	/** RERANK_API_KEY (falls back to EMBEDDINGS_API_KEY when RERANK_URL is unset). */
+	readonly rerankApiKey: string | undefined;
+	/** RERANK_MODEL: upstream model for cloud rerank APIs (Jina, Cohere, Voyage). */
+	readonly rerankModel: string | undefined;
+	/** RERANK_CANDIDATES: fused candidates reranked per memory search (default 20). */
+	readonly rerankCandidates: number;
+	// ── Indexed File Search (XERJ / local workspace) ──
+	/** XERJ_URL: XERJ Elasticsearch-compatible REST URL (e.g. `http://127.0.0.1:9200`). Unset = disabled. */
+	readonly xerjUrl: string | undefined;
+	/** XERJ_API_KEY: optional API key (`<data_dir>/admin.key`) sent as `Authorization: ApiKey <key>`. Never logged. */
+	readonly xerjApiKey: string | undefined;
+	/** XERJ_INDEX_PREFIX: autoindex prefix (default `"ax"`, matching `xerj autoindex`). */
+	readonly xerjIndexPrefix: string;
+	/** XERJ_SCOPE_MODE: `"tenant"` (default, multi-tenant isolated), `"workspace"`, or `"shared"`. */
+	readonly xerjScopeMode: XerjScopeMode;
+	/** XERJ_TIMEOUT_MS: per-request HTTP timeout in milliseconds (default 10000). */
+	readonly xerjTimeoutMs: number;
+	/** XERJ_REQUIRED: abort startup when `XERJ_URL` is unreachable instead of degrading/falling back (default false). */
+	readonly xerjRequired: boolean;
+	/**
+	 * FILE_SEARCH_WORKSPACE_ROOT: optional local workspace root for `LocalWorkspaceFileSearchService`
+	 * (used standalone when `XERJ_URL` is unset, or as an automatic fallback when XERJ is unavailable).
+	 */
+	readonly fileSearchWorkspaceRoot: string | undefined;
+	/** FILE_SEARCH_DEFERRED: register `file-search` tools as `deferred: true` for BM25 `tool_search` discovery (default false). */
+	readonly fileSearchDeferred: boolean;
 }
 
 export function parseModelSpec(raw: string, fallback: ModelSpec): ModelSpec {
@@ -153,6 +218,15 @@ function parseNonNegativeInt(raw: string | undefined, fallback: number): number 
 	if (raw === undefined || raw.trim() === "") return fallback;
 	const parsed = Number.parseInt(raw, 10);
 	return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+/** Parsed hostname of a URL ("" when absent or invalid); credentials are only ever matched against exact hosts. */
+function hostnameOf(url: string | undefined): string {
+	try {
+		return url ? new URL(url).hostname.toLowerCase() : "";
+	} catch {
+		return "";
+	}
 }
 
 function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
@@ -256,7 +330,54 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>> = p
 		contextPruneThresholdChars: parsePositiveInt(env.CONTEXT_PRUNE_THRESHOLD_CHARS, 32_000),
 		contextPruneKeepRecentTools: parsePositiveInt(env.CONTEXT_PRUNE_KEEP_RECENT_TOOLS, 6),
 		structuredCompactionEnabled: parseBoolean(env.STRUCTURED_COMPACTION_ENABLED, true),
+		retentionEnabled: parseBoolean(env.RETENTION_ENABLED, true),
+		retentionIntervalMs: parseNonNegativeInt(env.RETENTION_INTERVAL_MS, DEFAULT_RETENTION_INTERVAL_MS),
+		retentionPermissionAuditDays: parseNonNegativeInt(env.RETENTION_PERMISSION_AUDIT_DAYS, DEFAULT_RETENTION_POLICY.permissionAuditDays),
+		retentionToolInvocationDays: parseNonNegativeInt(env.RETENTION_TOOL_INVOCATION_DAYS, DEFAULT_RETENTION_POLICY.toolInvocationDays),
+		retentionRunTelemetryDays: parseNonNegativeInt(env.RETENTION_RUN_TELEMETRY_DAYS, DEFAULT_RETENTION_POLICY.runTelemetryDays),
+		retentionBudgetEventDays: parseNonNegativeInt(env.RETENTION_BUDGET_EVENT_DAYS, DEFAULT_RETENTION_POLICY.budgetEventDays),
+		retentionBudgetDailyDays: parseNonNegativeInt(env.RETENTION_BUDGET_DAILY_DAYS, DEFAULT_RETENTION_POLICY.budgetDailyDays),
+		retentionArtifactDays: parseNonNegativeInt(env.RETENTION_ARTIFACT_DAYS, DEFAULT_RETENTION_POLICY.artifactDays),
+		embeddingsUrl: env.EMBEDDINGS_URL?.trim() || undefined,
+		embeddingsApiKey:
+			env.EMBEDDINGS_API_KEY?.trim() ||
+			(hostnameOf(env.EMBEDDINGS_URL) === "api.openai.com" ? env.OPENAI_API_KEY?.trim() || undefined : undefined),
+		embeddingsModel: env.EMBEDDINGS_MODEL?.trim() || undefined,
+		embeddingsDimensions:
+			env.EMBEDDINGS_DIMENSIONS?.trim() ? parsePositiveInt(env.EMBEDDINGS_DIMENSIONS, 0) || undefined : undefined,
+		embeddingsTimeoutMs: parsePositiveInt(env.EMBEDDINGS_TIMEOUT_MS, 15_000),
+		embeddingsRequired: parseBoolean(env.EMBEDDINGS_REQUIRED, false),
+		rerankEnabled: parseBoolean(env.RERANK_ENABLED, true),
+		rerankUrl: env.RERANK_URL?.trim() || undefined,
+		rerankApiKey: env.RERANK_API_KEY?.trim() || undefined,
+		rerankModel: env.RERANK_MODEL?.trim() || undefined,
+		rerankCandidates: Math.min(128, parsePositiveInt(env.RERANK_CANDIDATES, 20)),
+		xerjUrl: env.XERJ_URL?.trim() || undefined,
+		xerjApiKey: env.XERJ_API_KEY?.trim() || undefined,
+		xerjIndexPrefix: env.XERJ_INDEX_PREFIX?.trim() || "ax",
+		xerjScopeMode: parseXerjScopeMode(env.XERJ_SCOPE_MODE),
+		xerjTimeoutMs: parseTimerInt(env.XERJ_TIMEOUT_MS, 10_000),
+		xerjRequired: parseBoolean(env.XERJ_REQUIRED, false),
+		fileSearchWorkspaceRoot: env.FILE_SEARCH_WORKSPACE_ROOT?.trim()
+			? path.resolve(env.FILE_SEARCH_WORKSPACE_ROOT.trim())
+			: undefined,
+		fileSearchDeferred: parseBoolean(env.FILE_SEARCH_DEFERRED, false),
 	};
+}
+
+function parseXerjScopeMode(raw: string | undefined): XerjScopeMode {
+	const normalized = raw?.trim().toLowerCase();
+	if (normalized === "tenant" || normalized === "workspace" || normalized === "shared") {
+		return normalized;
+	}
+	return "tenant";
+}
+
+/** Positive integer within Node.js's 32-bit signed `setTimeout` ceiling (out-of-range values fall back to default). */
+function parseTimerInt(raw: string | undefined, fallback: number): number {
+	if (raw === undefined || raw.trim() === "") return fallback;
+	const parsed = Number.parseInt(raw, 10);
+	return Number.isFinite(parsed) && parsed > 0 && parsed <= MAX_NODE_TIMER_MS ? parsed : fallback;
 }
 
 function parseStringList(raw: string | undefined): string[] {

@@ -172,7 +172,7 @@ mod cancellation_tests {
             RuntimeConfig::default(),
         );
         let token = CancellationToken::new();
-        rt.inner.runs.lock().unwrap().insert(
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             "owner".into(),
             ActiveRun {
                 conversation_id: "busy".into(),
@@ -210,7 +210,7 @@ mod cancellation_tests {
             None,
             RuntimeConfig::default(),
         );
-        rt.inner.runs.lock().unwrap().insert(
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             "r1".into(),
             ActiveRun {
                 conversation_id: "c1".into(),
@@ -219,7 +219,7 @@ mod cancellation_tests {
             },
         );
         let inner = rt.inner.clone();
-        *rt.inner.exit_observed.lock().unwrap() = Some(Box::new(move || {
+        *rt.inner.exit_observed.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(move || {
             assert!(inner.stopping.load(Ordering::SeqCst));
             let pending = PendingSave {
                 result: UnsavedRun {
@@ -260,7 +260,7 @@ mod cancellation_tests {
             std::thread::spawn(move || {
                 let executor = tokio::runtime::Runtime::new().unwrap();
                 assert!(executor.block_on(retain_final(&inner, pending)).is_err());
-                inner.runs.lock().unwrap().remove("r1");
+                inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove("r1");
             })
             .join()
             .unwrap();
@@ -321,9 +321,9 @@ mod cancellation_tests {
                 assert!(
                     polled.is_pending(),
                     "unexpected action completion: {polled:?}; {:?}",
-                    shared.persistence_error.lock().unwrap()
+                    shared.persistence_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
                 );
-                if rt.inner.frontend_waiters.lock().unwrap().is_empty() {
+                if rt.inner.frontend_waiters.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty() {
                     std::task::Poll::Pending
                 } else {
                     std::task::Poll::Ready(())
@@ -353,7 +353,7 @@ mod cancellation_tests {
         assert!(futures_util::poll!(action.as_mut()).is_pending());
         shared.token.cancel();
         drop(action);
-        let warning = shared.persistence_error.lock().unwrap().clone();
+        let warning = shared.persistence_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         release_tx.send(()).unwrap();
         blocker.join().unwrap().unwrap();
         assert!(
@@ -372,7 +372,7 @@ mod cancellation_tests {
             None,
             RuntimeConfig::default(),
         );
-        rt.inner.runs.lock().unwrap().insert(
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             "run".into(),
             ActiveRun {
                 conversation_id: "c".into(),
@@ -382,7 +382,7 @@ mod cancellation_tests {
         );
         assert!(rt.prepare_data_change().await.is_err());
         assert!(!rt.inner.stopping.load(Ordering::SeqCst));
-        rt.inner.runs.lock().unwrap().clear();
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         rt.prepare_data_change().await.unwrap();
         assert!(rt.inner.stopping.load(Ordering::SeqCst));
         assert!(rt.prepare_data_change().await.is_err());
@@ -407,7 +407,7 @@ mod cancellation_tests {
             None,
             RuntimeConfig::default(),
         );
-        rt.inner.runs.lock().unwrap().insert(
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             "run".into(),
             ActiveRun {
                 conversation_id: "c".into(),
@@ -417,7 +417,7 @@ mod cancellation_tests {
         );
         assert!(rt.select_branch("c".into(), "head".into()).await.is_err());
         assert!(rt.fork_conversation("c".into(), "head".into()).await.is_err());
-        rt.inner.runs.lock().unwrap().clear();
+        rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
         rt.select_branch("c".into(), "head".into()).await.unwrap();
         assert!(rt.fork_conversation("c".into(), "head".into()).await.is_ok());
     }
@@ -524,13 +524,21 @@ mod cancellation_tests {
             None,
             RuntimeConfig::default(),
         );
-        rt.inner.early_cancels.lock().unwrap().push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
+        rt.inner
+            .early_cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
         assert!(!rt.take_early_cancel("new"));
         rt.cancel_run("other");
         assert!(!rt.take_early_cancel("new"));
         assert!(rt.take_early_cancel("other"));
         assert!(!rt.take_early_cancel("other"));
-        rt.inner.early_cancels.lock().unwrap().push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
+        rt.inner
+            .early_cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(("expired".into(), Instant::now() - Duration::from_secs(61)));
         assert!(!rt.take_early_cancel("expired"));
     }
 }
@@ -690,7 +698,11 @@ async fn retain_final(inner: &Inner, mut pending: PendingSave) -> AppResult<Opti
         Ok(title) => Ok(title),
         Err(error) => {
             pending.result.error = redact(&error.to_string());
-            inner.pending.lock().unwrap().insert(pending.result.run_id.clone(), pending);
+            inner
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(pending.result.run_id.clone(), pending);
             Err(error)
         }
     }
@@ -803,14 +815,18 @@ impl AgentRuntime {
     async fn close_temporary_ids(&self, ids: Vec<String>) -> AppResult<Vec<String>> {
         {
             let _guard = self.inner.lifecycle.lock().await;
-            self.inner.closing_temporary.lock().unwrap().extend(ids.iter().cloned());
+            self.inner
+                .closing_temporary
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(ids.iter().cloned());
             for id in &ids {
                 self.cancel_conversation(id);
                 let jobs: Vec<_> = self
                     .inner
                     .jobs
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .values()
                     .filter(|j| j.snapshot.conversation_id.as_deref() == Some(id))
                     .map(|j| j.snapshot.id.clone())
@@ -821,37 +837,50 @@ impl AgentRuntime {
             }
         }
         while ids.iter().any(|id| {
-            self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == *id)
+            self.inner
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .any(|r| r.conversation_id == *id)
                 || self
                     .inner
                     .jobs
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .values()
                     .any(|j| j.snapshot.conversation_id.as_deref() == Some(id) && !j.finished)
         }) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let _guard = self.inner.lifecycle.lock().await;
-        self.inner.pending.lock().unwrap().retain(|_, p| !ids.contains(&p.result.message.conversation_id));
-        self.inner.observations.lock().unwrap().retain(|_, o| !ids.contains(&o.conversation_id));
+        self.inner
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, p| !ids.contains(&p.result.message.conversation_id));
+        self.inner
+            .observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, o| !ids.contains(&o.conversation_id));
         self.inner
             .jobs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|_, j| !j.snapshot.conversation_id.as_ref().is_some_and(|id| ids.contains(id)));
         for id in &ids {
             self.inner.mcp.drain(Some(id), None).await?;
             self.inner.automation.drain(Some(id)).await;
             self.inner.db.discard_temporary(id)?;
-            self.inner.workspace_access.lock().unwrap().remove(id);
+            self.inner.workspace_access.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
         }
         Ok(ids)
     }
     /// Lets settings adjust the limits of runs that start afterwards. A run keeps the limits it
     /// started with, so its approvals and budgets never change underneath it.
     pub fn set_run_tuning(&self, tuning: RunTuning) {
-        *self.inner.tuning.lock().unwrap() = Some(tuning);
+        *self.inner.tuning.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tuning);
     }
 
     pub fn driver_sessions(&self) -> crate::automation::drivers::session::Registry {
@@ -916,8 +945,12 @@ impl AgentRuntime {
         tool_call_id: &str,
         outcome: FrontendToolOutcome,
     ) -> AppResult<()> {
-        let waiter =
-            self.inner.frontend_waiters.lock().unwrap().remove(&(run_id.to_string(), tool_call_id.to_string()));
+        let waiter = self
+            .inner
+            .frontend_waiters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(run_id.to_string(), tool_call_id.to_string()));
         match waiter {
             Some(tx) => {
                 let _ = tx.send(outcome);
@@ -941,7 +974,7 @@ impl AgentRuntime {
             .inner
             .jobs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|j| {
                 j.snapshot.conversation_id.as_deref() == Some(owner) && j.snapshot.capability.starts_with("automation")
@@ -959,7 +992,13 @@ impl AgentRuntime {
         tokio::spawn(async move {
             let (jobs, runs) = {
                 let _guard = rt.inner.lifecycle.lock().await;
-                if !rt.inner.automation_stopping.lock().unwrap().insert(owner.clone()) {
+                if !rt
+                    .inner
+                    .automation_stopping
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(owner.clone())
+                {
                     return Err(AppError::InvalidInput("Automation is already stopping.".into()));
                 }
                 let jobs = rt.cancel_automation_jobs(&owner);
@@ -967,7 +1006,7 @@ impl AgentRuntime {
                     .inner
                     .runs
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .iter()
                     .filter(|(_, r)| r.conversation_id == owner)
                     .map(|(id, _)| id.clone())
@@ -978,15 +1017,23 @@ impl AgentRuntime {
                 (jobs, runs)
             };
             rt.inner.automation.drain(Some(&owner)).await;
-            while jobs.iter().any(|id| rt.inner.jobs.lock().unwrap().get(id).is_some_and(|j| !j.finished))
-                || runs.iter().any(|id| rt.inner.runs.lock().unwrap().contains_key(id))
+            while jobs.iter().any(|id| {
+                rt.inner
+                    .jobs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(id)
+                    .is_some_and(|j| !j.finished)
+            }) || runs
+                .iter()
+                .any(|id| rt.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(id))
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             // A cancelled pending start may have installed a now-cancelled slot while draining.
             rt.inner.automation.drain(Some(&owner)).await;
             let _guard = rt.inner.lifecycle.lock().await;
-            rt.inner.automation_stopping.lock().unwrap().remove(&owner);
+            rt.inner.automation_stopping.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&owner);
             Ok(())
         })
         .await
@@ -1000,13 +1047,14 @@ impl AgentRuntime {
     }
     #[cfg(test)]
     pub(crate) fn media_fixture(&self, endpoint: String) {
-        *self.inner.media_endpoint.lock().unwrap() = Some(endpoint);
+        *self.inner.media_endpoint.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(endpoint);
     }
     #[cfg(test)]
     pub(crate) fn pause_parent_admission(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (entered, observe) = oneshot::channel();
         let (resume, wait) = oneshot::channel();
-        *self.inner.parent_admission_pause.lock().unwrap() = Some((entered, wait));
+        *self.inner.parent_admission_pause.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((entered, wait));
         (observe, resume)
     }
     #[cfg(test)]
@@ -1026,7 +1074,7 @@ impl AgentRuntime {
         }
     }
     pub(crate) async fn wait_run_finished(&self, id: &str) {
-        while self.inner.runs.lock().unwrap().contains_key(id) {
+        while self.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(id) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
@@ -1056,20 +1104,33 @@ impl AgentRuntime {
     }
 
     pub fn is_running(&self, conversation_id: &str) -> bool {
-        self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == conversation_id)
+        self.inner
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|r| r.conversation_id == conversation_id)
             || self.has_capability(conversation_id)
     }
 
     pub fn active_run_count(&self) -> usize {
-        self.inner.runs.lock().unwrap().len()
+        self.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 
     pub fn unsaved_runs(&self) -> Vec<UnsavedRun> {
-        self.inner.pending.lock().unwrap().values().map(|p| p.result.clone()).collect()
+        self.inner
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|p| p.result.clone())
+            .collect()
     }
 
     pub fn ensure_saved(&self) -> AppResult<()> {
-        if self.inner.pending.lock().unwrap().is_empty() && !self.unsaved_capabilities() {
+        if self.inner.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
+            && !self.unsaved_capabilities()
+        {
             Ok(())
         } else {
             Err(AppError::InvalidInput(
@@ -1088,12 +1149,12 @@ impl AgentRuntime {
             .inner
             .pending
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(run_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
         persist_final(&self.inner.db.for_conversation(&pending.result.message.conversation_id)?, pending).await?;
-        self.inner.pending.lock().unwrap().remove(run_id);
+        self.inner.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(run_id);
         Ok(())
     }
 
@@ -1103,7 +1164,7 @@ impl AgentRuntime {
             .inner
             .pending
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(run_id)
             .cloned()
             .ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
@@ -1113,7 +1174,7 @@ impl AgentRuntime {
             .for_conversation(&pending.result.message.conversation_id)?
             .call(move |conn| crate::storage::coding_workspaces::finalize_run(conn, &run, false))
             .await?;
-        let mut pending = self.inner.pending.lock().unwrap();
+        let mut pending = self.inner.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.remove(run_id).ok_or_else(|| AppError::NotFound("No unsaved answer for this run.".into()))?;
         Ok(())
     }
@@ -1196,7 +1257,7 @@ impl AgentRuntime {
             .inner
             .jobs
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|job| {
                 matches!(job.snapshot.capability.as_str(), "python-analysis" | "coding-checkout" | "coding-apply")
@@ -1250,7 +1311,13 @@ impl AgentRuntime {
     }
 
     fn workspace_access(&self, id: &str) -> Arc<tokio::sync::RwLock<u64>> {
-        self.inner.workspace_access.lock().unwrap().entry(id.to_owned()).or_default().clone()
+        self.inner
+            .workspace_access
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
     }
 
     /// Data replacement requires an idle, saved runtime and seals admission under the same lock.
@@ -1285,7 +1352,9 @@ impl AgentRuntime {
         // Finalization publishes pending answers before removing the active run.
         let active = self.active_run_count();
         #[cfg(test)]
-        if let Some(after_observation) = self.inner.exit_observed.lock().unwrap().take() {
+        if let Some(after_observation) =
+            self.inner.exit_observed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        {
             after_observation();
         }
         let result = if active == 0 {
@@ -1295,21 +1364,28 @@ impl AgentRuntime {
         };
         if result.is_err() {
             self.inner.stopping.store(false, Ordering::SeqCst);
-        } else {
-            self.close_temporary_chats(None).await?;
+        } else if let Err(error) = self.close_temporary_chats(None).await {
+            self.resume_after_failed_exit();
+            return Err(error);
         }
         result
     }
 
     /// Request cancellation. Safe to call before `start_run` has returned or after the run ended.
     pub fn cancel_run(&self, run_id: &str) {
-        let token = self.inner.runs.lock().unwrap().get(run_id).map(|r| r.token.cancel());
+        let token = self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(run_id)
+            .map(|r| r.token.cancel());
         match token {
             Some(()) => {
                 self.inner.approvals.cancel_run(run_id);
             }
             None => {
-                let mut q = self.inner.early_cancels.lock().unwrap();
+                let mut q = self.inner.early_cancels.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 q.retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
                 if q.len() >= 64 {
                     if let Some((evicted, _)) = q.pop_front() {
@@ -1328,7 +1404,7 @@ impl AgentRuntime {
     /// Cancel every active run of a conversation (e.g. because it is being deleted).
     pub fn cancel_conversation(&self, conversation_id: &str) {
         let ids: Vec<String> = {
-            let runs = self.inner.runs.lock().unwrap();
+            let runs = self.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             runs.iter().filter(|(_, r)| r.conversation_id == conversation_id).map(|(id, _)| id.clone()).collect()
         };
         for id in ids {
@@ -1337,7 +1413,7 @@ impl AgentRuntime {
     }
 
     fn take_early_cancel(&self, run_id: &str) -> bool {
-        let mut q = self.inner.early_cancels.lock().unwrap();
+        let mut q = self.inner.early_cancels.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let found = q.iter().any(|(id, at)| id == run_id && at.elapsed() < Duration::from_secs(60));
         q.retain(|(id, at)| id != run_id && at.elapsed() < Duration::from_secs(60));
         found
@@ -1345,8 +1421,14 @@ impl AgentRuntime {
 
     /// Cancel everything and wait (bounded) for runs to wind down. Called on quit.
     pub async fn shutdown(&self, timeout: Duration) {
-        let tokens: Vec<_> =
-            self.inner.runs.lock().unwrap().iter().map(|(id, r)| (id.clone(), r.token.clone())).collect();
+        let tokens: Vec<_> = self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(id, r)| (id.clone(), r.token.clone()))
+            .collect();
         for (id, t) in tokens {
             t.cancel();
             self.inner.approvals.cancel_run(&id);
@@ -1370,8 +1452,14 @@ impl AgentRuntime {
         let tool_call = tool_call_id.to_string();
         let hash = params_hash.to_string();
         let approvals = self.inner.approvals.clone();
-        let conversation =
-            run_id.as_ref().and_then(|id| self.inner.runs.lock().unwrap().get(id).map(|r| r.conversation_id.clone()));
+        let conversation = run_id.as_ref().and_then(|id| {
+            self.inner
+                .runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(id)
+                .map(|r| r.conversation_id.clone())
+        });
         let db = match conversation {
             Some(id) => self.inner.db.for_conversation(&id)?,
             None => self.inner.db.clone(),
@@ -1396,8 +1484,10 @@ impl AgentRuntime {
             .await;
         if matches!(&result, Err(AppError::Database(_) | AppError::Internal(_))) {
             if let Some(run) = run_id {
-                if let Some(active) = self.inner.runs.lock().unwrap().get(&run) {
-                    *active.persistence_error.lock().unwrap() =
+                if let Some(active) =
+                    self.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&run)
+                {
+                    *active.persistence_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some("Saving the approval decision failed. The action was not performed.".into());
                 }
                 self.cancel_run(&run);
@@ -1411,7 +1501,13 @@ impl AgentRuntime {
     }
 
     pub fn active_run_snapshot(&self, conversation_id: &str) -> Option<observation::ActiveRunSnapshot> {
-        self.inner.observations.lock().unwrap().values().find(|s| s.conversation_id == conversation_id).cloned()
+        self.inner
+            .observations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .find(|s| s.conversation_id == conversation_id)
+            .cloned()
     }
 
     pub fn check_frontend_owner(&self, run_id: &str, caller: &str) -> AppResult<()> {
@@ -1419,7 +1515,7 @@ impl AgentRuntime {
             .inner
             .observations
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(run_id)
             .is_some_and(|s| s.owner_window == caller && s.terminal.is_none())
         {
@@ -1475,7 +1571,12 @@ impl AgentRuntime {
         let mut driver = driver;
         let inner = &self.inner;
         let _guard = inner.lifecycle.lock().await;
-        if inner.closing_temporary.lock().unwrap().contains(&req.conversation_id) {
+        if inner
+            .closing_temporary
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&req.conversation_id)
+        {
             return Err(AppError::NotFound("Temporary chat has closed.".into()));
         }
         let owns = parent.is_some_and(|p| p.owns(self, &req.conversation_id));
@@ -1484,13 +1585,19 @@ impl AgentRuntime {
         }
         #[cfg(test)]
         if parent.is_some() {
-            let pause = inner.parent_admission_pause.lock().unwrap().take();
+            let pause = inner.parent_admission_pause.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
             if let Some((entered, resume)) = pause {
                 let _ = entered.send(());
                 let _ = resume.await;
             }
         }
-        if self.inner.runs.lock().unwrap().values().any(|r| r.conversation_id == req.conversation_id)
+        if self
+            .inner
+            .runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|r| r.conversation_id == req.conversation_id)
             || (self.has_capability(&req.conversation_id) && !owns)
         {
             return Err(AppError::InvalidInput("The assistant is already responding in this conversation. Stop it or wait before sending another message.".into()));
@@ -1499,7 +1606,7 @@ impl AgentRuntime {
             return Err(AppError::InvalidInput("The app is preparing to exit.".into()));
         }
         {
-            let pending = inner.pending.lock().unwrap();
+            let pending = inner.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if pending.values().any(|p| p.result.message.conversation_id == req.conversation_id) {
                 return Err(AppError::InvalidInput(
                     "Answer not saved. Retry save or discard it before sending another message.".into(),
@@ -1507,7 +1614,9 @@ impl AgentRuntime {
             }
             // Retained unsaved answers deliberately share the cap: they hold their bytes in memory and are
             // never evicted, so a full set refuses new work until the user saves or discards one.
-            if pending.len() + inner.runs.lock().unwrap().len() >= MAX_ACTIVE_RUNS {
+            if pending.len() + inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
+                >= MAX_ACTIVE_RUNS
+            {
                 return Err(AppError::InvalidInput(
                     "Save or discard pending answers before starting another run.".into(),
                 ));
@@ -1668,8 +1777,11 @@ impl AgentRuntime {
             }
             _ => workspace,
         };
+        // Resolve fallible metadata before inserting into `inner.runs` so no early `?` can leak an ActiveRun.
+        let profile = store.profile_path()?;
+        let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         // Admission is held through registration and persistence; a second caller cannot supersede it.
-        if inner.runs.lock().unwrap().contains_key(&req.run_id) {
+        if inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(&req.run_id) {
             return Err(AppError::InvalidInput("run id is already in use".into()));
         }
         let token = match parent {
@@ -1678,7 +1790,7 @@ impl AgentRuntime {
         };
         let persistence_error = Arc::new(Mutex::new(None));
         {
-            let mut runs = inner.runs.lock().unwrap();
+            let mut runs = inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if runs.contains_key(&req.run_id) {
                 return Err(AppError::InvalidInput("run id is already in use".into()));
             }
@@ -1702,7 +1814,6 @@ impl AgentRuntime {
                 (req.user_message.id.clone(), req.user_message.parent_id.clone(), req.assistant_message_id.clone());
             let (user_input, provider_name, model_label) =
                 (req.user_message.clone(), provider_label.clone(), model_name.clone());
-            let profile = store.profile_path()?;
             let used_memories = assembly.memory_ids.clone();
             let memory_provenance = assembly.used_memories.clone();
             let citations = assembly.citations.clone();
@@ -1761,7 +1872,7 @@ impl AgentRuntime {
         let branch = match persist {
             Ok(b) => b,
             Err(e) => {
-                inner.runs.lock().unwrap().remove(&req.run_id);
+                inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&req.run_id);
                 return Err(e);
             }
         };
@@ -1811,7 +1922,7 @@ impl AgentRuntime {
         let workspace_generation = *workspace_access.read().await;
         let approval_policy = approval_policy::RunApprovalPolicy::review_each_action();
         let mut run_config = inner.config.clone();
-        let tuning = inner.tuning.lock().unwrap().clone();
+        let tuning = inner.tuning.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         if let Some(tune) = tuning {
             tune(&mut run_config);
         }
@@ -1857,7 +1968,6 @@ impl AgentRuntime {
                 ..Default::default()
             }),
         });
-        let reasoning = store.with(|c| Ok(crate::storage::context::config(c, &conversation.id)?.reasoning))?;
         let task = RunTask {
             #[cfg(all(windows, feature = "prime-runtime"))]
             prime_provider_route,
@@ -1899,7 +2009,11 @@ impl AgentRuntime {
             #[cfg(test)]
             RunDriver::Pi(seed) => {
                 let run = external::ExternalRun::new();
-                inner.external.lock().unwrap().insert(task.shared.run_id.clone(), run.clone());
+                inner
+                    .external
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(task.shared.run_id.clone(), run.clone());
                 tokio::spawn(task.execute_external(run, seed, "piDurable"));
             }
             #[cfg(all(windows, feature = "prime-runtime"))]
@@ -2044,7 +2158,7 @@ impl RigCallMap {
             return Err("Invalid originating tool call ID".into());
         }
         let args: Value = serde_json::from_str(args).map_err(|_| "Invalid tool arguments".to_string())?;
-        let mut calls = self.0.lock().unwrap();
+        let mut calls = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if calls.len() >= 256 || calls.contains_key(&effect) {
             return Err("Tool dispatch identity is duplicated or exceeds its pending limit".into());
         }
@@ -2063,7 +2177,7 @@ impl RigCallMap {
         let call = self
             .0
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&effect)
             .ok_or_else(|| BrokerError::permission_denied("Missing originating dispatch identity"))?;
         if call.name != name || call.args_hash != super::tools::hash_params(args) {
@@ -2089,7 +2203,7 @@ impl RigCallMap {
 impl RunShared {
     fn emit(&self, payload: AgentEventPayload) {
         let event = {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let event = AgentEvent {
                 v: PROTOCOL_VERSION,
                 seq: st.seq,
@@ -2109,7 +2223,7 @@ impl RunShared {
     }
 
     fn push_text(&self, delta: &str) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.produced_output = true;
         match st.parts.last_mut() {
             Some(MessagePart::Text { text }) => text.push_str(delta),
@@ -2119,7 +2233,7 @@ impl RunShared {
 
     /// Record a tool call as proposed (once) and tell the UI.
     fn ensure_proposed(&self, id: &str, name: &str, args: &Value) {
-        let proposed = self.state.lock().unwrap().propose(id, name, args);
+        let proposed = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).propose(id, name, args);
         if proposed {
             self.emit_proposed(id, name, args);
         }
@@ -2135,7 +2249,7 @@ impl RunShared {
     }
 
     fn set_tool_result(&self, id: &str, result: Value, is_error: bool) {
-        let mut st = self.state.lock().unwrap();
+        let mut st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for part in st.parts.iter_mut() {
             if let MessagePart::ToolCall { tool_call_id, result: r, is_error: e, .. } = part {
                 if tool_call_id == id {
@@ -2148,12 +2262,12 @@ impl RunShared {
     }
 
     fn parts(&self) -> Vec<MessagePart> {
-        self.state.lock().unwrap().parts.clone()
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).parts.clone()
     }
 
     #[cfg(test)]
     fn produced_output(&self) -> bool {
-        self.state.lock().unwrap().produced_output
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).produced_output
     }
 
     fn assistant_message(
@@ -2162,7 +2276,7 @@ impl RunShared {
         stop_reason: Option<String>,
         error: Option<String>,
     ) -> StoredMessage {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         StoredMessage {
             id: self.assistant_id.clone(),
             conversation_id: self.conversation_id.clone(),
@@ -2183,7 +2297,7 @@ impl RunShared {
     async fn checkpoint(&self) -> Result<(), BrokerError> {
         let msg = self.assistant_message(MessageStatus::Running, None, None);
         self.db.call(move |c| messages::upsert(c, &msg)).await.map_err(|e| self.persistence_failed(e, false))?;
-        self.state.lock().unwrap().last_checkpoint = Some(Instant::now());
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last_checkpoint = Some(Instant::now());
         Ok(())
     }
 
@@ -2196,7 +2310,7 @@ impl RunShared {
         } else {
             format!("Saving progress failed. Further actions were stopped. {}", redact(&error.to_string()))
         };
-        *self.persistence_error.lock().unwrap() = Some(message.clone());
+        *self.persistence_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.clone());
         self.token.cancel();
         BrokerError::other(message)
     }
@@ -2238,7 +2352,7 @@ impl AgentHook for RunHook {
                 CompletionCallAction::patch(RequestPatch::new().history(history).max_tokens(self.output))
             }
             Err(error) => {
-                *self.context_error.lock().unwrap() = Some(error.clone());
+                *self.context_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error.clone());
                 CompletionCallAction::stop(error)
             }
         }
@@ -2692,9 +2806,9 @@ impl RunTask {
                 if crate::analysis::usable(&runtime_profile) {
                     let shared = self.shared.clone();
                     let gate: crate::agent::tools::sandbox::GateRelease = Arc::new(move |path| {
-                        let runs = shared.inner.runs.lock().unwrap();
+                        let runs = shared.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         // Voice-parent Stop cancels the linked token under the jobs registry.
-                        let _parent_jobs = shared.inner.jobs.lock().unwrap();
+                        let _parent_jobs = shared.inner.jobs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if shared.token.is_cancelled()
                             || runs.get(&shared.run_id).is_none_or(|r| r.token.is_cancelled())
                         {
@@ -2727,7 +2841,13 @@ impl RunTask {
                 #[cfg(test)]
                 let tool = {
                     let mut tool = tool;
-                    tool.endpoint = self.shared.inner.media_endpoint.lock().unwrap().clone();
+                    tool.endpoint = self
+                        .shared
+                        .inner
+                        .media_endpoint
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
                     tool
                 };
                 tools.push(Arc::new(tool));
@@ -2858,7 +2978,7 @@ impl RunTask {
                 _ = token.cancelled() => return Attempt::Done(Outcome::Cancelled),
                 r = tokio::time::timeout(cfg.idle_timeout, stream.next()) => r,
             };
-            if let Some(error) = context_error.lock().unwrap().take() {
+            if let Some(error) = context_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
                 return Attempt::Failed(AppError::InvalidInput(error));
             }
             let item = match next {
@@ -2887,7 +3007,7 @@ impl RunTask {
                         let due = s
                             .state
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .last_checkpoint
                             .is_none_or(|at| at.elapsed() >= Duration::from_secs(2));
                         if due && s.checkpoint().await.is_err() {
@@ -2905,7 +3025,11 @@ impl RunTask {
                         if let Some(text) =
                             reasoning::provider_summary(block.native.as_ref().map(|n| &n.item), block.redacted)
                         {
-                            s.state.lock().unwrap().parts.push(MessagePart::ReasoningSummary { text });
+                            s.state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .parts
+                                .push(MessagePart::ReasoningSummary { text });
                         }
                     }
                     _ => {}
@@ -2920,7 +3044,7 @@ impl RunTask {
                 Ok(MultiTurnStreamItem::CompletionCall(call)) => {
                     finish = finish_label(call.finish_reason.as_ref());
                     let usage = {
-                        let mut st = s.state.lock().unwrap();
+                        let mut st = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         if let Some(i) = call.usage.input_tokens {
                             st.usage.input_tokens = Some(i as u32);
                         }
@@ -2965,7 +3089,7 @@ impl RunTask {
         if let Some(prime) = prime.as_mut().filter(|prime| prime.execution_drained) {
             prime.capture_coding(&s.db, &s.run_id).await;
         }
-        let persistence_error = s.persistence_error.lock().unwrap().clone();
+        let persistence_error = s.persistence_error.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let outcome = persistence_error.map_or(outcome, |e| Outcome::Failed(AppError::Database(e)));
 
         // Tool calls that never produced a result must not be left dangling.
@@ -3078,9 +3202,13 @@ impl RunTask {
         }
 
         s.inner.approvals.forget_run(&s.run_id);
-        s.inner.frontend_waiters.lock().unwrap().retain(|(run, _), _| run != &s.run_id);
-        s.inner.runs.lock().unwrap().remove(&s.run_id);
+        s.inner
+            .frontend_waiters
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(run, _), _| run != &s.run_id);
+        s.inner.runs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&s.run_id);
         #[cfg(test)]
-        s.inner.external.lock().unwrap().remove(&s.run_id);
+        s.inner.external.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&s.run_id);
     }
 }

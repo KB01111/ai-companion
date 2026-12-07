@@ -53,6 +53,7 @@ import { usageCostUsd, usageTokens, type BudgetStore } from "../runtime/budget.j
 import { clientSafeDetail, clientSafeReason } from "../runtime/client-safe.js";
 import type { HostRuntime } from "../runtime/host-runtime.js";
 import { entryToView, usageToView, watchConversationEvents } from "../runtime/stream-adapter.js";
+import { redactSecrets } from "../security/secret-redactor.js";
 import type { PermissionAuditEntry, PermissionAuditStore } from "../security/permission-policy.js";
 import {
 	ConversationMetaDoc,
@@ -93,6 +94,11 @@ export interface ConversationServiceOptions {
 	readonly signals?: ReadonlyArray<SignalToken<unknown>>;
 	readonly now?: () => number;
 	readonly onClose?: () => Promise<void> | void;
+	/**
+	 * When true (local single-user desktop sidecar only), return redacted provider/run error details instead of
+	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP transports.
+	 */
+	readonly exposeFailureDetail?: boolean;
 }
 
 /**
@@ -116,6 +122,7 @@ export class ConversationService implements HarnessPort {
 	private readonly signalMap = new Map<string, SignalToken<unknown>>();
 	private readonly now: () => number;
 	private readonly onClose?: () => Promise<void> | void;
+	private readonly exposeFailureDetail: boolean;
 	private readonly logger: Logger;
 	/** Conversation id -> owning tenant, built incrementally for tenant-scoped approval listings. */
 	private readonly tenantIndex = new Map<number, ConversationMetaState["tenant"]>();
@@ -136,6 +143,7 @@ export class ConversationService implements HarnessPort {
 		this.sleepCycleTask = options.sleepCycleTask;
 		this.now = options.now ?? (() => Date.now());
 		this.onClose = options.onClose;
+		this.exposeFailureDetail = options.exposeFailureDetail === true;
 
 		if (options.signals) {
 			for (const token of options.signals) {
@@ -173,6 +181,7 @@ export class ConversationService implements HarnessPort {
 				ownership: { kind: "ownerless" },
 				agent: {
 					model: { provider: model.provider, modelId: model.modelId },
+					...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
 					...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
 					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
 					...(input.maxTurns !== undefined ? { maxTurns: input.maxTurns } : {}),
@@ -350,14 +359,19 @@ export class ConversationService implements HarnessPort {
 		}
 
 		if (settled.status === "unanswered") {
-			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only.
+			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only
+			// unless running in local trusted embedded mode (where details are still secret-redacted).
 			this.logger.warn("submission_unanswered", {
 				submissionId: String(settled.id),
 				conversationId,
 				reason: settled.reason,
 				detail: settled.detail,
 			});
-			const detail = clientSafeDetail(settled.detail);
+			const detail = this.exposeFailureDetail
+				? typeof settled.detail === "string" && settled.detail.trim().length > 0
+					? redactSecrets(settled.detail.trim()).text.slice(0, 1_500)
+					: undefined
+				: clientSafeDetail(settled.detail);
 			return {
 				submissionId: String(settled.id),
 				conversationId,

@@ -8,9 +8,10 @@ const MASK: &str = "[redacted]";
 
 static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
-        // Provider key shapes: sk-..., sk-ant-..., sk-or-v1-...
+        // Provider key shapes: sk-..., sk-ant-..., sk-or-v1-..., managed helios-... keys.
         r"sk-[A-Za-z0-9_\-]{8,}",
         r"tvly-[A-Za-z0-9_\-]{8,}",
+        r"\bhelios-[A-Za-z0-9]{20,}\b",
         // Authorization headers / bearer tokens.
         r"(?i)bearer\s+[A-Za-z0-9._~+/\-]{8,}=*",
         // x-api-key / api-key style assignments.

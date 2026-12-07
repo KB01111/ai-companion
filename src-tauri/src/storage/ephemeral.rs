@@ -23,7 +23,7 @@ impl Db {
         }
         self.ephemeral
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
             .map(|t| t.db.clone())
             .ok_or_else(|| AppError::NotFound("Temporary chat has closed. Start a new temporary chat.".into()))
@@ -78,7 +78,7 @@ impl Db {
         provider: Option<&str>,
         model: Option<&str>,
     ) -> AppResult<ConversationSummary> {
-        let mut entries = self.ephemeral.lock().unwrap();
+        let mut entries = self.ephemeral.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if entries.len() >= 8 {
             return Err(AppError::InvalidInput("Close a temporary chat before opening another.".into()));
         }
@@ -147,7 +147,7 @@ impl Db {
     pub fn temporary_ids(&self, owner: Option<&str>) -> Vec<String> {
         self.ephemeral
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .filter(|(_, t)| owner.is_none_or(|o| t.owner == o))
             .map(|(id, _)| id.clone())
@@ -155,11 +155,17 @@ impl Db {
     }
 
     pub fn temporary_databases(&self) -> Vec<Db> {
-        self.ephemeral.lock().unwrap().values().map(|t| t.db.clone()).collect()
+        self.ephemeral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .map(|t| t.db.clone())
+            .collect()
     }
 
     pub fn discard_temporary(&self, id: &str) -> AppResult<()> {
-        let Some(temporary) = self.ephemeral.lock().unwrap().remove(id) else {
+        let Some(temporary) = self.ephemeral.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id)
+        else {
             return Ok(());
         };
         if let Some(root) = &temporary.db.ephemeral_root {

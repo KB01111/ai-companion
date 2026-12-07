@@ -19,11 +19,13 @@ pub fn pages(bytes: &[u8], cancel: &CancellationToken) -> AppResult<Vec<Page>> {
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
+            // SAFETY: pairs with the successful `RoInitialize(RO_INIT_MULTITHREADED)` on this thread.
             unsafe {
                 RoUninitialize();
             }
         }
     }
+    // SAFETY: initializes WinRT MTA on this worker thread; `RPC_E_CHANGED_MODE` leaves the existing apartment untouched.
     let _apartment = match unsafe { RoInitialize(RO_INIT_MULTITHREADED) } {
         Ok(()) => Some(Apartment),
         Err(e) if e.code().0 == 0x80010106u32 as i32 => None,

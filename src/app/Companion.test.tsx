@@ -181,16 +181,33 @@ describe("Companion window behaviour", () => {
     expect(h.api.hideCompanion).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves Escape to an open dialog or menu instead of hiding the window underneath it", () => {
+  it("leaves Escape to an open dialog or menu instead of hiding the window underneath it", async () => {
     render(<Companion />);
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     document.body.append(dialog);
+    await waitFor(() => expect(h.api.setOverlayOpen).toHaveBeenCalledWith(true));
     press("Escape");
     expect(h.api.hideCompanion).not.toHaveBeenCalled();
     dialog.remove();
+    await waitFor(() => expect(h.api.setOverlayOpen).toHaveBeenCalledWith(false));
     press("Escape");
     expect(h.api.hideCompanion).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores non-overlay text streaming mutations in the overlay observer", async () => {
+    render(<Companion />);
+    const spy = vi.spyOn(document, "querySelector");
+    const stream = document.createElement("p");
+    document.body.append(stream);
+    stream.append(document.createTextNode("chunk 1"));
+    stream.append(document.createTextNode("chunk 2"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(spy).not.toHaveBeenCalledWith(expect.stringContaining('role="dialog"'));
+    stream.remove();
+    spy.mockRestore();
   });
 
   it("ignores Escape that something else already handled, and other keys", () => {

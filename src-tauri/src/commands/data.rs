@@ -190,13 +190,14 @@ pub async fn reset_data(
     runtime.prepare_data_change().await?;
     let result = async {
         if delete_credentials {
+            // Cancel any active Local AI download/start and clear its on-disk key first so a busy
+            // Local AI cannot fail after other credentials were already wiped.
+            local_ai.cancel();
+            local_ai.forget_credentials(&profile.0).await?;
             crate::integrations::delete_credentials(&db, &*secrets.0)?;
             delete_provider_credentials(&*secrets.0)?;
             // The managed account server keeps its account sign-ins on disk, outside Credential Manager.
             account_proxy.remove(&profile.0).await?;
-            // The local AI keeps its key in a file on disk, outside Credential Manager. Its downloaded
-            // models are not credentials and stay, so setting it up again needs no new download.
-            local_ai.forget_credentials(&profile.0).await?;
         }
         let dir = profile.0.clone();
         tokio::task::spawn_blocking(move || recovery::stage_reset(&dir))

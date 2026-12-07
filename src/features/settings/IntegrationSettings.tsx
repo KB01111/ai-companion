@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip, Disclosure } from "@/features/plugins/parts";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 import { api, errorMessage } from "@/lib/tauri";
 import { unchanged } from "@/lib/unchanged";
@@ -61,6 +62,7 @@ export function IntegrationSettings() {
     [expanded, setExpanded] = useState<string | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const visible = useWindowVisible();
   const refresh = useCallback(async () => {
     try {
       setConnectors(unchanged(await api.integrationState()));
@@ -70,9 +72,9 @@ export function IntegrationSettings() {
   }, []);
   useEffect(() => {
     void refresh();
-    const timer = setInterval(() => void refresh(), 2000);
+    const timer = visible ? setInterval(() => void refresh(), 2000) : undefined;
     return () => clearInterval(timer);
-  }, [refresh]);
+  }, [refresh, visible]);
   async function action(action: IntegrationAction) {
     setBusy(true);
     setError("");

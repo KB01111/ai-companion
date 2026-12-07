@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ComponentType } from "react";
+import { Component, type ReactNode } from "react";
 import { ArrowLeftIcon as ArrowLeft } from "@phosphor-icons/react/dist/csr/ArrowLeft";
 import { Button } from "@/components/ui/button";
 import { settingsPages, settingsSections, isSettingsSection } from "./settings-pages";
@@ -59,6 +60,40 @@ const panels = {
 } satisfies Record<SettingsSection, ComponentType>;
 
 /** Kept under its existing import name; settings are now a full main-window view. */
+class SettingsSectionErrorBoundary extends Component<
+  { section: string; children: ReactNode },
+  { error: string | null }
+> {
+  override state: { error: string | null } = { error: null };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error.message : "Something went wrong." };
+  }
+  override componentDidUpdate(prevProps: { section: string }) {
+    if (this.state.error && prevProps.section !== this.props.section) {
+      this.setState({ error: null });
+    }
+  }
+  override render() {
+    if (this.state.error) {
+      return (
+        <div role="alert" className="space-y-2 rounded-xl border border-destructive/30 p-4 text-sm">
+          <p className="font-medium text-destructive">This settings section could not be shown.</p>
+          <p className="text-xs text-muted-foreground">{this.state.error}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => this.setState({ error: null })}
+          >
+            Try again
+          </Button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function SettingsDialog() {
   const { open, section } = useSettingsDialog();
   const back = useRef<HTMLButtonElement>(null);
@@ -169,7 +204,9 @@ export function SettingsDialog() {
               </div>
             </div>
             <TabsContent value={section} aria-label={current.label}>
-              <Panel />
+              <SettingsSectionErrorBoundary section={section}>
+                <Panel />
+              </SettingsSectionErrorBoundary>
             </TabsContent>
           </div>
         </div>

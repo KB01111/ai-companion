@@ -25,7 +25,10 @@ const ACCESS: { value: PiToolAccess; label: string; name: string }[] = [
 export function EngineSettings() {
   const settings = useSettings();
   const [pi, setPi] = useState<PiStatus | null>(null);
+  const [piError, setPiError] = useState<string | null>(null);
   const [harness, setHarness] = useState<HarnessStatus | null>(null);
+  const [harnessError, setHarnessError] = useState<string | null>(null);
+  const [probeTick, setProbeTick] = useState(0);
   const change = (patch: SettingsPatch) => {
     void updateSettings(patch).catch((error: unknown) => notify("error", errorMessage(error)));
   };
@@ -36,24 +39,46 @@ export function EngineSettings() {
     let current = true;
     api
       .getPiStatus()
-      .then((status) => current && setPi(status))
-      .catch(() => current && setPi(null));
+      .then((status) => {
+        if (!current) return;
+        setPi(status);
+        setPiError(null);
+      })
+      .catch((error: unknown) => {
+        if (!current) return;
+        setPi(null);
+        setPiError(errorMessage(error));
+      });
     return () => {
       current = false;
     };
-  }, []);
+  }, [probeTick]);
 
   useEffect(() => {
     if (!usesHarness) return;
     let current = true;
     api
       .getHarnessStatus()
-      .then((status) => current && setHarness(status))
-      .catch(() => current && setHarness(null));
+      .then((status) => {
+        if (!current) return;
+        setHarness(status);
+        setHarnessError(null);
+      })
+      .catch((error: unknown) => {
+        if (!current) return;
+        setHarness(null);
+        setHarnessError(errorMessage(error));
+      });
     return () => {
       current = false;
     };
-  }, [usesHarness]);
+  }, [usesHarness, probeTick]);
+
+  const retryProbe = () => {
+    setPiError(null);
+    setHarnessError(null);
+    setProbeTick((n) => n + 1);
+  };
 
   return (
     <>
@@ -72,7 +97,22 @@ export function EngineSettings() {
           {usesPi ? (
             <div className="space-y-2 px-1 text-xs text-muted-foreground">
               <p role="status" data-found={pi?.found ? "true" : "false"}>
-                {pi === null ? "Looking for Pi…" : pi.detail}
+                {piError ? (
+                  <>
+                    Could not check Pi: {piError}{" "}
+                    <button
+                      type="button"
+                      className="underline hover:text-foreground"
+                      onClick={retryProbe}
+                    >
+                      Retry
+                    </button>
+                  </>
+                ) : pi === null ? (
+                  "Looking for Pi…"
+                ) : (
+                  pi.detail
+                )}
                 {pi?.found && pi.defaultModel && (
                   <>
                     {" "}
@@ -90,13 +130,28 @@ export function EngineSettings() {
           ) : usesHarness ? (
             <div className="space-y-2 px-1 text-xs text-muted-foreground">
               <p role="status" data-found={harness?.found ? "true" : "false"}>
-                {harness === null ? "Checking the Helios harness…" : harness.detail}
+                {harnessError ? (
+                  <>
+                    Could not check the Helios harness: {harnessError}{" "}
+                    <button
+                      type="button"
+                      className="underline hover:text-foreground"
+                      onClick={retryProbe}
+                    >
+                      Retry
+                    </button>
+                  </>
+                ) : harness === null ? (
+                  "Checking the Helios harness…"
+                ) : (
+                  harness.detail
+                )}
               </p>
               <p>
-                The Helios harness plans, delegates to read-only helpers and checks its work in a
-                durable agent loop, using your Helios provider and model. Every action it takes
-                still runs inside Helios, behind the same approvals, workspace limits and sandbox as
-                Prime. Messages with attachments are answered by Prime.
+                The Helios harness plans and delegates to read-only helpers in a durable agent loop,
+                using your Helios provider, model and settings. Every tool action still runs inside
+                Helios, behind the same approvals, workspace limits and command sandbox. Messages
+                with attachments are answered by Prime.
               </p>
             </div>
           ) : (

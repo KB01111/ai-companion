@@ -35,7 +35,7 @@ struct Active {
 }
 impl Drop for Active {
     fn drop(&mut self) {
-        self.registry.active.lock().unwrap().remove(&self.id);
+        self.registry.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&self.id);
     }
 }
 impl Registry {
@@ -47,23 +47,49 @@ impl Registry {
         token: &CancellationToken,
     ) -> AppResult<Arc<Session>> {
         let id = format!("{}:{owner}", c.id);
-        let mut sessions = self.sessions.lock().await;
-        if let Some(s) = sessions.get(&id) {
-            if !s.token.is_cancelled()
-                && s.revision == c.revision
-                && s.used.lock().unwrap().elapsed() < Duration::from_secs(300)
-            {
-                return Ok(s.clone());
+        let stale = {
+            let mut sessions = self.sessions.lock().await;
+            if let Some(s) = sessions.get(&id) {
+                if !s.token.is_cancelled()
+                    && s.revision == c.revision
+                    && s.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+                        < Duration::from_secs(300)
+                {
+                    return Ok(s.clone());
+                }
             }
-        }
-        if let Some(s) = sessions.remove(&id) {
+            let stale = sessions.remove(&id);
+            if sessions.len() >= 16 {
+                drop(sessions);
+                if let Some(s) = stale {
+                    s.token.cancel();
+                    let _ = s.service.lock().await.close_with_timeout(Duration::from_secs(2)).await;
+                }
+                return Err(AppError::InvalidInput(
+                    "Close existing connector chats before opening more sessions.".into(),
+                ));
+            }
+            stale
+        };
+        if let Some(s) = stale {
             s.token.cancel();
             let _ = s.service.lock().await.close_with_timeout(Duration::from_secs(2)).await;
         }
+        let mut service = connect(c, key, token).await?;
+        let mut sessions = self.sessions.lock().await;
+        if let Some(existing) = sessions.get(&id) {
+            if !existing.token.is_cancelled() && existing.revision == c.revision {
+                let existing = existing.clone();
+                drop(sessions);
+                service.close_with_timeout(Duration::from_secs(2)).await;
+                return Ok(existing);
+            }
+        }
         if sessions.len() >= 16 {
+            drop(sessions);
+            service.close_with_timeout(Duration::from_secs(2)).await;
             return Err(AppError::InvalidInput("Close existing connector chats before opening more sessions.".into()));
         }
-        let service = connect(c, key, token).await?;
         let session = Arc::new(Session {
             service: tokio::sync::Mutex::new(service),
             token: CancellationToken::new(),
@@ -74,6 +100,12 @@ impl Registry {
         });
         sessions.insert(id, session.clone());
         Ok(session)
+    }
+    async fn remove_session(&self, id: &str, target: &Arc<Session>) {
+        let mut sessions = self.sessions.lock().await;
+        if sessions.get(id).is_some_and(|current| Arc::ptr_eq(current, target)) {
+            sessions.remove(id);
+        }
     }
     pub async fn drain(&self, owner: Option<&str>, connector: Option<&str>) -> AppResult<()> {
         let removed = {
@@ -97,7 +129,10 @@ impl Registry {
             let ids: Vec<_> = sessions
                 .iter()
                 .filter(|(_, s)| {
-                    s.used.lock().unwrap().elapsed() > Duration::from_secs(300) && s.service.try_lock().is_ok()
+                    (s.token.is_cancelled()
+                        || s.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
+                            > Duration::from_secs(300))
+                        && s.service.try_lock().is_ok()
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -110,14 +145,14 @@ impl Registry {
     }
     pub fn remember(&self, key: &str) {
         if !key.is_empty() {
-            let mut k = self.known.lock().unwrap();
+            let mut k = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if !k.iter().any(|v| v == key) {
                 k.push(key.into());
             }
         }
     }
     pub fn scrub(&self, text: &str) -> String {
-        let k = self.known.lock().unwrap();
+        let k = self.known.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out = redact_with(text, &k.iter().map(String::as_str).collect::<Vec<_>>());
         for key in k.iter().filter(|s| !s.is_empty()) {
             let mut representations = vec![key.clone()];
@@ -130,6 +165,26 @@ impl Registry {
             }
         }
         out
+    }
+    /// Scrub string leaves inside a JSON tree without corrupting JSON syntax quotes.
+    pub fn scrub_value(&self, value: &mut Value) {
+        match value {
+            Value::String(s) => *s = self.scrub(s),
+            Value::Array(items) => {
+                for item in items {
+                    self.scrub_value(item);
+                }
+            }
+            Value::Object(map) => {
+                let entries: Vec<(String, Value)> = std::mem::take(map).into_iter().collect();
+                for (k, mut v) in entries {
+                    let scrubbed_key = self.scrub(&k);
+                    self.scrub_value(&mut v);
+                    map.insert(scrubbed_key, v);
+                }
+            }
+            _ => {}
+        }
     }
     pub fn load_keys(&self, db: &Db, secrets: &dyn SecretStore) -> AppResult<()> {
         for id in credential_accounts(db, secrets)? {
@@ -148,7 +203,7 @@ impl Registry {
         mut c: Connector,
         key: Option<String>,
     ) -> AppResult<()> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         validate(&c)?;
         if let Some(k) = &key {
             if k.len() < 6 || k.len() > 8192 || k.contains(['\r', '\n']) {
@@ -193,7 +248,7 @@ impl Registry {
         result
     }
     pub fn permission(&self, db: &Db, id: &str, name: &str, enabled: bool) -> AppResult<()> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut c = get(db, id)?;
         if enabled && !owner_enabled(db, id)? {
             return Err(AppError::Security("Enable the owning plugin before enabling its connector tools.".into()));
@@ -205,7 +260,7 @@ impl Registry {
         store(db, &c)
     }
     pub fn cancel(&self, id: &str) {
-        for (_, (owner, t)) in self.active.lock().unwrap().iter() {
+        for (_, (owner, t)) in self.active.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
             if owner == id {
                 t.cancel();
             }
@@ -213,7 +268,7 @@ impl Registry {
     }
     pub async fn revoke(&self, db: &Db, secrets: &dyn SecretStore, id: &str, remove: bool) -> AppResult<()> {
         {
-            let _guard = self.control.lock().unwrap();
+            let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut c = get(db, id)?;
             c.enabled = false;
             c.revision = c.revision.saturating_add(1);
@@ -221,7 +276,13 @@ impl Registry {
             self.cancel(id);
             secrets.delete(&account(id))?;
         }
-        while self.active.lock().unwrap().values().any(|(owner, _)| owner == id) {
+        while self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|(owner, _)| owner == id)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         self.drain(None, Some(id)).await?;
@@ -247,7 +308,7 @@ impl Registry {
         let Transport::Https { endpoint, .. } = &c.transport else { return Err(invalid()) };
         let key = oauth::authorize(config, endpoint, &token, open).await?;
         self.remember(&key);
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if token.is_cancelled() || get(db, id)?.revision != revision {
             return Err(failed());
         }
@@ -306,7 +367,7 @@ impl Registry {
         revision: u32,
         cancel: &CancellationToken,
     ) -> AppResult<(Connector, CancellationToken, Active)> {
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let c = get(db, id)?;
         if !c.enabled || c.revision != revision || !owner_enabled(db, id)? {
             return Err(AppError::Security(
@@ -316,7 +377,10 @@ impl Registry {
         validate(&c)?;
         let token = cancel.child_token();
         let call = uuid::Uuid::new_v4().to_string();
-        self.active.lock().unwrap().insert(call.clone(), (id.into(), token.clone()));
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(call.clone(), (id.into(), token.clone()));
         Ok((c, token, Active { registry: self.clone(), id: call }))
     }
     pub async fn discover(
@@ -350,14 +414,17 @@ impl Registry {
                         .chars()
                         .take(1000)
                         .collect(),
-                    schema: serde_json::from_str(&self.scrub(&serde_json::to_string(&t.input_schema)?))
-                        .map_err(AppError::from)?,
+                    schema: {
+                        let mut val = serde_json::to_value(&t.input_schema).map_err(AppError::from)?;
+                        self.scrub_value(&mut val);
+                        val
+                    },
                     enabled: false,
                 })
             })
             .collect::<AppResult<Vec<_>>>()?;
         validate(&c)?;
-        let _guard = self.control.lock().unwrap();
+        let _guard = self.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if token.is_cancelled() || get(db, id)?.revision != revision {
             return Err(failed());
         }
@@ -447,18 +514,21 @@ impl Tool for McpTool {
         if result.is_err() {
             shared.token.cancel();
             let _ = session.close_with_timeout(Duration::from_secs(2)).await;
+            drop(session);
+            self.registry.remove_session(&format!("{}:{}", c.id, self.owner), &shared).await;
+        } else {
+            *shared.used.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = std::time::Instant::now();
+            drop(session);
         }
-        *shared.used.lock().unwrap() = std::time::Instant::now();
         let result = result?;
-        let raw = self
-            .registry
-            .scrub(&serde_json::to_string(&result).map_err(|_| ToolError::Failed("Invalid MCP result.".into()))?);
-        if raw.len() > 64 * 1024 {
+        let mut value = serde_json::to_value(&result).map_err(|_| ToolError::Failed("Invalid MCP result.".into()))?;
+        self.registry.scrub_value(&mut value);
+        let raw_len = serde_json::to_string(&value).map_err(|_| ToolError::Failed("Invalid MCP result.".into()))?.len();
+        if raw_len > 64 * 1024 {
             return Err(ToolError::Failed(
                 "MCP result exceeded 64KiB. Inspect external state before repeating.".into(),
             ));
         }
-        let value = serde_json::from_str(&raw).map_err(|_| ToolError::Failed("Invalid MCP result.".into()))?;
         if result.is_error == Some(true) {
             return Err(ToolError::Failed(
                 "The MCP tool reported an error. Inspect external state before repeating.".into(),

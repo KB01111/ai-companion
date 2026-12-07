@@ -48,6 +48,7 @@ pub struct SpawnConfig {
 
 pub struct PiProcess {
     child: Box<dyn ChildWrapper>,
+    _ends_with_app: Option<crate::platform::job::EndsWithApp>,
     stdin: Option<ChildStdin>,
     pub lines: mpsc::Receiver<PiLine>,
     stderr_tail: Arc<Mutex<String>>,
@@ -69,16 +70,17 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
         .current_dir(&config.cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("NO_COLOR", "1");
+        .stderr(Stdio::piped());
     match &config.env {
         Some(env) => {
             command.env_clear();
+            command.env("NO_COLOR", "1");
             for (name, value) in env {
                 command.env(name, value);
             }
         }
         None => {
+            command.env("NO_COLOR", "1");
             for (name, _) in std::env::vars_os() {
                 if name.to_str().is_some_and(is_app_variable) {
                     command.env_remove(name);
@@ -90,13 +92,13 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
     command.wrap(KillOnDrop);
     #[cfg(windows)]
     {
-        // The job object ends Pi and everything it started with the app, even if the app is killed.
         use ::windows::Win32::System::Threading::CREATE_NO_WINDOW;
         use process_wrap::tokio::{CreationFlags, JobObject};
         command.wrap(CreationFlags(CREATE_NO_WINDOW)).wrap(JobObject);
     }
     let label = config.label;
     let mut child = command.spawn().map_err(|e| AppError::Io(format!("Could not start {label}: {e}")))?;
+    let ends_with_app = crate::platform::job::end_with_app(&*child, label);
     let stdin = child.stdin().take();
     let stdout =
         child.stdout().take().ok_or_else(|| AppError::Io(format!("{label} did not provide an output stream.")))?;
@@ -108,13 +110,15 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
     if let Some(stderr) = stderr {
         let tail = stderr_tail.clone();
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr.take(1024 * 1024));
-            let mut chunk = [0u8; 1024];
+            // Drain stderr all the way to EOF so a noisy sidecar never dies with EPIPE,
+            // retaining only the last `STDERR_KEEP` bytes in memory.
+            let mut reader = BufReader::new(stderr);
+            let mut chunk = [0u8; 2048];
             while let Ok(n) = reader.read(&mut chunk).await {
                 if n == 0 {
                     break;
                 }
-                let mut tail = tail.lock().unwrap();
+                let mut tail = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 tail.push_str(&String::from_utf8_lossy(&chunk[..n]));
                 if tail.len() > STDERR_KEEP {
                     let mut cut = tail.len() - STDERR_KEEP;
@@ -126,7 +130,7 @@ pub fn spawn(config: &SpawnConfig) -> AppResult<PiProcess> {
             }
         });
     }
-    Ok(PiProcess { child, stdin, lines: rx, stderr_tail, label })
+    Ok(PiProcess { child, _ends_with_app: ends_with_app, stdin, lines: rx, stderr_tail, label })
 }
 
 /// Splits Pi's output into records on LF only. U+2028/U+2029 are legal inside JSON strings, so a
@@ -218,7 +222,7 @@ impl PiProcess {
 
     /// What Pi wrote to stderr, redacted, for an error message.
     pub fn stderr_summary(&self) -> String {
-        let tail = self.stderr_tail.lock().unwrap();
+        let tail = self.stderr_tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let text = redact(tail.trim());
         let last: Vec<&str> = text.lines().rev().take(6).collect();
         last.into_iter().rev().collect::<Vec<_>>().join("\n")

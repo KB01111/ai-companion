@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import type { Action, ActionPreview, AutomationState, NativeTarget } from "@/bindings";
+import { useWindowVisible } from "@/features/window-controls/window-state";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
 import { unchanged } from "@/lib/unchanged";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ function OwnedAutomationPanel({ owner }: { owner: string | null }) {
   const [pending, setPending] = useState<ActionPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const visible = useWindowVisible();
   useEffect(() => {
     if (!owner || !hasNativeBackend()) return;
     let active = true;
@@ -35,12 +37,12 @@ function OwnedAutomationPanel({ owner }: { owner: string | null }) {
           if (active) setError(errorMessage(e));
         });
     void refresh();
-    const timer = setInterval(() => void refresh(), 1000);
+    const timer = visible ? setInterval(() => void refresh(), 1000) : undefined;
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [owner]);
+  }, [owner, visible]);
   async function run(task: () => Promise<unknown>) {
     setBusy(true);
     setError("");
