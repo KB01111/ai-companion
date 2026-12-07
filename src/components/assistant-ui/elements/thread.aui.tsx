@@ -34,6 +34,7 @@ import {
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TextMorph } from "@/components/ui/text-morphing";
 import { cn } from "@/lib/utils";
 import {
   ActionBarMorePrimitive,
@@ -442,11 +443,18 @@ function composerRimLevel(state: AgentVisualState, focused: boolean): number {
   return 1;
 }
 
+function workingLabel(state: AgentVisualState): string | null {
+  if (state === "thinking") return "Thinking";
+  if (state === "awaiting-approval") return "Waiting for you";
+  return null;
+}
+
 /** The "assistant is working" indicator: a small plasma orb the overlay renders (CSS when it cannot). */
 const WorkingOrb: FC = () => {
   const fx = useFxRegion<HTMLSpanElement>({ kind: "orb", level: 1 });
-  // Named only while the backend reports thinking; tool calls narrate themselves in their group.
-  const thinking = useAgentVisual() === "thinking";
+  // Named only from what the backend reports; tool calls narrate themselves in their group. The
+  // label morphs letter by letter when the state changes rather than swapping in place.
+  const label = workingLabel(useAgentVisual());
   return (
     <span className="inline-flex items-center gap-2 align-middle">
       <span
@@ -456,12 +464,12 @@ const WorkingOrb: FC = () => {
         aria-label="Assistant is working"
         className="ms-0.5 inline-block size-3.5"
       />
-      {thinking && (
+      {label && (
         <span
           aria-hidden
           className="shimmer animate-fade text-muted-foreground text-xs motion-reduce:animate-none"
         >
-          Thinking
+          <TextMorph>{label}</TextMorph>
         </span>
       )}
     </span>

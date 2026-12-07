@@ -1,6 +1,8 @@
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
+import { HeliosOrb } from "@/components/brand/HeliosOrb";
 import { LogoTile } from "@/components/brand/Logo";
 import { Button } from "@/components/ui/button";
+import { BlurredText } from "@/components/ui/streaming-text";
 import {
   refreshProviders,
   useProviders,
@@ -17,13 +19,17 @@ export function Welcome() {
   const ready = providers.some((p) => p.hasKey);
   return (
     <div className="stagger flex w-full flex-col items-start gap-4">
+      <HeliosOrb className="w-[4.5rem]" />
       <div className="flex items-center gap-2.5 text-sm font-medium text-muted-foreground">
         <LogoTile intro interactive className="size-8" />
         {greeting(new Date().getHours())}
       </div>
-      <h2 className="text-[clamp(1.75rem,5cqw,2.75rem)] leading-[1.12] font-medium tracking-[-0.045em]">
-        How can I help?
-      </h2>
+      <BlurredText
+        as="h2"
+        text="How can I help?"
+        delayChildren={0.12}
+        className="text-[clamp(1.75rem,5cqw,2.75rem)] leading-[1.12] font-medium tracking-[-0.045em]"
+      />
       {load.error ? (
         <>
           <p role="alert" className="text-sm text-destructive">

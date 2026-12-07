@@ -132,6 +132,10 @@
   --chrome-space-tight: 0.25rem;
   --chrome-space-sm: 0.5rem;
   --chrome-space-md: 0.75rem;
+
+  /* The plasma orb's sphere (components/brand/HeliosOrb.tsx). Night in both themes: the strands
+     are light, so the ball they wind through stays dark, like a lens onto the dark console. */
+  --orb-surface: oklch(0.16 calc(0.035 * var(--tint-k)) var(--accent-h));
 }
 
 .dark {
