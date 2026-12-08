@@ -165,6 +165,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_settings,
             get_pi_status,
             get_harness_status,
+            check_harness_update,
+            install_harness_runtime,
+            get_harness_install_state,
+            cancel_harness_install,
             get_sandbox_status,
             update_settings,
             set_shortcut,
@@ -624,6 +628,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     let current = settings.get();
     // Where the installer put the bundled harness runtime (absent in development builds, which use the checkout).
     agent::harness::locate::set_resource_root(app.path().resource_dir()?.join("harness-runtime"));
+    // Where a harness downloaded from GitHub (Settings > Agent) is kept.
+    agent::harness::locate::set_profile_dir(data_dir.clone());
     // Scratch directories of harness runs that never ended (the app was killed mid-run).
     let _ =
         std::thread::Builder::new().name("harness-scratch-sweep".into()).spawn(agent::harness::scratch::sweep_stale);
@@ -638,6 +644,7 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     app.manage(db);
     app.manage(update_auth::UpdateAuth::new(&data_dir));
     app.manage(storage::recovery::DataProfile(data_dir.clone()));
+    app.manage(Arc::new(agent::harness::update::HarnessInstaller::default()));
     app.manage(settings.clone());
     app.manage(Secrets(secrets));
     app.manage(state::Http);

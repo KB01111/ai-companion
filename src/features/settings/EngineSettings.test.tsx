@@ -11,6 +11,14 @@ vi.mock("@/lib/tauri", () => ({
     getSettings: vi.fn(),
     getPiStatus: piStatus,
     getHarnessStatus: harnessStatus,
+    checkHarnessUpdate: vi
+      .fn()
+      .mockResolvedValue({ latest: "4faab6e", installed: null, upToDate: false }),
+    getHarnessInstallState: vi
+      .fn()
+      .mockResolvedValue({ phase: "idle", message: "", commit: null, error: null }),
+    installHarnessRuntime: vi.fn(),
+    cancelHarnessInstall: vi.fn(),
   },
   errorMessage: String,
 }));
@@ -34,6 +42,9 @@ beforeEach(() => {
     found: true,
     nodeVersion: "v24.15.0",
     detail: "The Helios harness is ready (Node.js 24.15.0).",
+    source: "bundled",
+    commit: null,
+    harnessVersion: null,
   });
 });
 
@@ -43,6 +54,8 @@ it("makes the Helios harness the engine by default and hides Pi's controls", asy
   expect(screen.queryByRole("radio", { name: "Pi may only read" })).not.toBeInTheDocument();
   expect(await screen.findByText(/The Helios harness is ready/)).toBeInTheDocument();
   expect(screen.getByText(/behind the same approvals/)).toBeInTheDocument();
+  expect(screen.getByText("KB01111/helios-piharness")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Download and build the latest" })).toBeInTheDocument();
 });
 
 it("says when the harness is unavailable and chats fall back to Prime", async () => {
@@ -51,6 +64,9 @@ it("says when the harness is unavailable and chats fall back to Prime", async ()
     nodeVersion: null,
     detail:
       "Node.js 22.19 or newer is required for the Helios harness and was not found. Chats use Prime until then.",
+    source: null,
+    commit: null,
+    harnessVersion: null,
   });
   render(<EngineSettings />);
   const status = await screen.findByText(/Chats use Prime until then/);

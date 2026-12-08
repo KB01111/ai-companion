@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::Read,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use serde::{Deserialize, Serialize};
@@ -206,15 +206,99 @@ pub struct HarnessInstall {
     pub node_version: String,
 }
 
+/// Which copy of the harness runs chats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HarnessSource {
+    /// Downloaded from GitHub and built on this computer from Settings → Agent.
+    Downloaded,
+    /// The copy that shipped with this build of the app.
+    Bundled,
+    /// The repository checkout (development builds).
+    Checkout,
+}
+
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessStatus {
     pub found: bool,
     pub node_version: Option<String>,
     pub detail: String,
+    /// Which copy is in use, when one is.
+    pub source: Option<HarnessSource>,
+    /// Short GitHub commit of the downloaded harness in use.
+    pub commit: Option<String>,
+    /// `version` of the harness in use, when known.
+    pub harness_version: Option<String>,
 }
 
 static RESOURCE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static PROFILE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Records the app's data folder, where a harness downloaded from GitHub is kept (`harness-runtime`).
+pub fn set_profile_dir(path: PathBuf) {
+    let _ = PROFILE_DIR.set(path);
+}
+
+/// The downloaded harness's folder and what was recorded about it, when one is active.
+fn downloaded() -> Option<(PathBuf, super::update::InstalledRuntime)> {
+    super::update::current(PROFILE_DIR.get()?)
+}
+
+/// A downloaded runtime is checked against the file list digest recorded when it was built, exactly as the bundled one is
+/// checked against the digest compiled into the app.
+struct DownloadedCheck {
+    /// The tree, every size, and the contents of everything except the dependencies.
+    quick: Result<(), String>,
+    /// The dependencies, hashed in the background (slow right after an install while Defender scans them).
+    dependencies: Arc<OnceLock<Result<(), String>>>,
+}
+
+fn downloaded_message(reason: String) -> String {
+    reason.replace("reinstall Helios AI", "download the harness again in Settings → Agent")
+}
+
+type DownloadedChecks = Mutex<HashMap<(PathBuf, String), Arc<DownloadedCheck>>>;
+
+fn verify_downloaded(root: &Path, digest: &str) -> Result<(), String> {
+    static CHECKS: OnceLock<DownloadedChecks> = OnceLock::new();
+    let checks = CHECKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (root.to_path_buf(), digest.to_ascii_lowercase());
+    let known = checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
+    let check = match known {
+        Some(check) => check,
+        None => {
+            let dependencies = Arc::new(OnceLock::new());
+            let tree = check_tree(root, digest)
+                .and_then(|tree| check_contents(&tree, |rel| !is_dependency(rel)).map(|()| tree));
+            let quick = match tree {
+                Ok(tree) => {
+                    let (slot, dir) = (dependencies.clone(), root.to_path_buf());
+                    let _ = std::thread::Builder::new().name("harness-verify-downloaded".into()).spawn(move || {
+                        let result = check_contents(&tree, is_dependency);
+                        if let Err(reason) = &result {
+                            tracing::error!("{} ({})", downloaded_message(reason.clone()), dir.display());
+                        }
+                        let _ = slot.set(result);
+                    });
+                    Ok(())
+                }
+                Err(reason) => {
+                    tracing::error!("{}", downloaded_message(reason.clone()));
+                    Err(reason)
+                }
+            };
+            let check = Arc::new(DownloadedCheck { quick, dependencies });
+            checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, check.clone());
+            check
+        }
+    };
+    check.quick.clone().map_err(downloaded_message)?;
+    match check.dependencies.get() {
+        Some(Err(reason)) => Err(downloaded_message(reason.clone())),
+        _ => Ok(()),
+    }
+}
 
 /// Records where the installer placed the bundled runtime (`<resources>/harness-runtime`), and
 /// starts checking it in the background so the first chat waits for as little hashing as possible.
@@ -269,7 +353,7 @@ pub(crate) fn parse_node_version(text: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
-fn probe_node(node: &Path) -> Option<String> {
+pub(crate) fn probe_node(node: &Path) -> Option<String> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(known) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(node) {
@@ -297,14 +381,39 @@ fn probe_node(node: &Path) -> Option<String> {
 
 /// Locate the runtime. `Err` carries the reason, in words a person can act on.
 pub fn locate() -> Result<HarnessInstall, String> {
+    locate_with_source().map(|(install, _)| install)
+}
+
+/// The harness downloaded from GitHub wins when it is present and intact; otherwise the copy that shipped with the app
+/// (or, in development builds, the checkout) runs. A downloaded runtime that fails its check is never started.
+pub fn locate_with_source() -> Result<(HarnessInstall, HarnessSource), String> {
+    let path_var = std::env::var_os("PATH");
+    let mut downloaded_failure = None;
+    if let Some((root, record)) = downloaded() {
+        match locate_in(std::slice::from_ref(&root), path_var.as_deref(), probe_node, |root| {
+            verify_downloaded(root, &record.manifest_sha256)
+        }) {
+            Ok(install) => return Ok((install, HarnessSource::Downloaded)),
+            Err(reason) => {
+                tracing::warn!("The downloaded Helios harness is not usable ({reason}); trying the bundled one.");
+                downloaded_failure = Some(reason);
+            }
+        }
+    }
     let installed = installed_root();
-    locate_in(&candidate_roots(), std::env::var_os("PATH").as_deref(), probe_node, |root| {
+    locate_in(&candidate_roots(), path_var.as_deref(), probe_node, |root| {
         // The installed runtime must be the one this build shipped; a checkout (debug builds) is the developer's own.
         match &installed {
             Some(installed) if installed == root => verify_installed(root),
             _ => Ok(()),
         }
     })
+    .map(|install| {
+        let source =
+            if installed.as_ref() == Some(&install.root) { HarnessSource::Bundled } else { HarnessSource::Checkout };
+        (install, source)
+    })
+    .map_err(|reason| downloaded_failure.unwrap_or(reason))
 }
 
 pub(crate) fn locate_in(
@@ -353,15 +462,37 @@ pub(crate) fn locate_in(
 }
 
 pub fn status() -> HarnessStatus {
-    match locate() {
-        Ok(install) => HarnessStatus {
-            found: true,
-            detail: format!("The Helios harness is ready (Node.js {}).", install.node_version.trim_start_matches('v')),
-            node_version: Some(install.node_version),
-        },
-        Err(reason) => {
-            HarnessStatus { found: false, node_version: None, detail: format!("{reason} Chats use Prime until then.") }
+    match locate_with_source() {
+        Ok((install, source)) => {
+            let node = install.node_version.trim_start_matches('v').to_string();
+            let record = downloaded().filter(|_| source == HarnessSource::Downloaded).map(|(_, record)| record);
+            let detail = match (&source, &record) {
+                (HarnessSource::Downloaded, Some(record)) => format!(
+                    "The Helios harness is ready: latest GitHub build {} (Node.js {node}).",
+                    &record.commit[..7]
+                ),
+                (HarnessSource::Checkout, _) => {
+                    format!("The Helios harness is ready: development checkout (Node.js {node}).")
+                }
+                _ => format!("The Helios harness is ready: bundled build (Node.js {node})."),
+            };
+            HarnessStatus {
+                found: true,
+                detail,
+                node_version: Some(install.node_version),
+                source: Some(source),
+                commit: record.as_ref().map(|r| r.commit[..7].to_string()),
+                harness_version: record.map(|r| r.version),
+            }
         }
+        Err(reason) => HarnessStatus {
+            found: false,
+            node_version: None,
+            detail: format!("{reason} Chats use Prime until then."),
+            source: None,
+            commit: None,
+            harness_version: None,
+        },
     }
 }
 

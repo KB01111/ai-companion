@@ -12,7 +12,26 @@ This page is the integration contract. The harness's own features and configurat
 - `src/runtime/custom-provider.ts` (one host-chosen, host-authenticated model endpoint);
 - small hooks in `src/index.ts`, `src/contracts/harness-port.ts`, `src/harness/conversation-svc.ts` and `src/tools/subagent.tools.ts`: extra host tool packs, the custom provider, a thinking level, read-only subagents that inherit the parent's tool packs, and secret-redacted failure detail for the local sidecar only.
 
-To sync, copy upstream over `services/harness` keeping those files and hooks, then run `pnpm test:harness`, `npm --prefix services/harness run typecheck` and `npm --prefix services/harness run eval`.
+To sync, copy upstream over `services/harness` keeping those files and hooks, then run `pnpm harness:embed-patch` (it rewrites `src-tauri/harness-embed/helios-embed.patch`, the hooks above as a patch against the upstream commit recorded in `src-tauri/harness-embed/upstream-commit.txt`), `pnpm test:harness`, `npm --prefix services/harness run typecheck` and `npm --prefix services/harness run eval`. A Rust test fails when the patch and the vendored hooks drift apart.
+
+## Latest from GitHub, in one click
+
+[KB01111/helios-piharness](https://github.com/KB01111/helios-piharness) is the main agent harness, and the app can replace its shipped copy with the newest commit of the repository's default branch. **Settings → Agent → Engine → Helios harness** shows the commit in use, the newest commit on GitHub, and one button (**Download and build the latest**, **Update to the latest**, or **Rebuild**). Nothing else has to be installed.
+
+What the button does (`src-tauri/src/agent/harness/update.rs`):
+
+1. Resolves the newest commit (`api.github.com`) and downloads its source archive (`codeload.github.com`). Only these fixed hosts are contacted, over HTTPS, without following redirects, with size limits.
+2. Unpacks it, refusing links, special files, path escapes and oversized trees, then adds the Helios embedding layer: the sidecar sources (`src/sidecar.ts`, `src/embedded/`, `src/runtime/custom-provider.ts`, compiled into the app from `services/harness`) and `helios-embed.patch`. An upstream that already carries `src/sidecar.ts` is used as it is. If upstream changed the hooked files so the patch no longer fits, the install stops with that reason and the shipped harness stays in use.
+3. Builds with `npm ci --ignore-scripts` and `npm run build`. It uses the Node.js on `PATH` (22.19 or newer, with npm) or, on Windows, a Node.js downloaded once into `harness-runtime/node` and checked against a pinned SHA-256 (`NODE_VERSION` in `update.rs`).
+4. Stages the runtime like `scripts/harness-build.mjs` (production dependencies only, `node.exe`, a manifest of every file with size and SHA-256).
+5. Starts the staged sidecar once under the same Node permission restrictions as a real run and requires its `ready` line at this app's protocol version.
+6. Switches `harness-runtime/current.json` over to the new build. Everything before this step happens in a work folder, so a failure, a protocol mismatch or **Cancel** leaves the previous harness untouched.
+
+A downloaded runtime lives in `<app data>/harness-runtime/<commit>/` and is verified before it ever starts: the tree must match its manifest exactly (nothing added, missing, linked or resized), and every file's hash must match, with the dependencies hashed in the background just like the bundled runtime's. The manifest digest comes from `current.json`, so this guards against a damaged, partial or modified install; it does not defend against software that can already write to the app data folder as the user. A downloaded runtime that fails its check is not started; chats use the shipped one and the page offers **Rebuild**.
+
+The downloaded harness wins over the shipped one while it is present and intact. The dependencies of the downloaded commit come from npm exactly as its `package-lock.json` pins them.
+
+Commands (all in `commands/app.rs`): `check_harness_update` (newest vs. installed commit), `install_harness_runtime(force)` (starts the background install), `get_harness_install_state` (phase, message, error; polled by the page) and `cancel_harness_install`.
 
 ## What runs where
 
@@ -46,7 +65,7 @@ The sidecar talks to the same provider, endpoint and model Helios selected for t
 
 The harness is the default engine (**Settings → Agent → Engine**). A chat runs on Prime, the more contained engine, when:
 
-- the harness runtime is not installed or Node.js is older than 22.19 (the Settings page says so; this is also logged);
+- the harness runtime is not installed (neither downloaded nor shipped) or Node.js is older than 22.19 (the Settings page says so; this is also logged);
 - the message has attachments (the harness is text-only);
 - the chat is a voice session, a scheduled run, or started by another run (subagents).
 
@@ -56,6 +75,7 @@ Choosing **Prime** or **Pi** in Settings changes the engine for new chats. An in
 
 | Build              | Where the runtime comes from                                                                                                                                                                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a download         | **Settings → Agent** builds the latest GitHub commit into `<app data>/harness-runtime/<commit>` (see [Latest from GitHub](#latest-from-github-in-one-click)); it takes precedence over the shipped runtime below                                                    |
 | `pnpm tauri dev`   | the checkout (`services/harness/dist`, built on demand) and the Node.js on `PATH`                                                                                                                                                                                   |
 | `pnpm tauri build` | `scripts/harness-build.mjs` stages `src-tauri/target/harness-runtime` (built sidecar, locked production dependencies installed with `npm ci --omit=dev --ignore-scripts`, skills, and the Node.js that built the app) and ships it as `<resources>/harness-runtime` |
 
@@ -111,4 +131,5 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
 
 - **Attachments and vision** go to Prime.
 - **Plan mode** and **durable resume** across app restarts are not used: Helios owns the saved conversation and never replays interrupted actions.
-- **Runtime size:** the staged runtime excludes optional dependencies (`--omit=optional`). Its files are pinned to the build (see [integrity](#integrity-of-the-shipped-runtime)), but the Node.js version is whatever builds the installer rather than a fixed, separately downloaded release.
+- **Runtime size:** the staged runtime excludes optional dependencies (`--omit=optional`). Its files are pinned to the build (see [integrity](#integrity-of-the-shipped-runtime)), but the Node.js version is whatever builds the installer rather than a fixed, separately downloaded release. A harness built in the app uses the Node.js that built it (the user's own, or the pinned download).
+- **In-app build acceptance:** the install pipeline is unit tested (patching, unpacking, manifest, activation, rollback). It was exercised end to end on a Windows machine against the repository's `4faab6e`; run it again from Settings after a protocol change.

@@ -16,3 +16,4 @@
 pub mod locate;
 pub mod protocol;
 pub mod scratch;
+pub mod update;

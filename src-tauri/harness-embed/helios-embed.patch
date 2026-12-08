@@ -1,0 +1,304 @@
+diff --git a/src/contracts/harness-port.ts b/src/contracts/harness-port.ts
+index 145b2da..80f317e 100644
+--- a/src/contracts/harness-port.ts
++++ b/src/contracts/harness-port.ts
+@@ -26,6 +26,8 @@ export interface SideQuestionAnswer {
+ 	readonly usage?: UsageBucketView;
+ }
+ 
++export type ThinkingLevelSetting = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
++
+ export interface CreateConversationInput {
+ 	readonly tenant: TenantContext;
+ 	readonly model?: ModelSpec;
+@@ -34,6 +36,8 @@ export interface CreateConversationInput {
+ 	readonly maxTurns?: number;
+ 	/** Initial conversation mode (default `"execute"`). */
+ 	readonly mode?: ConversationMode;
++	/** Optional reasoning/thinking effort level for reasoning-capable models. */
++	readonly thinkingLevel?: ThinkingLevelSetting;
+ }
+ 
+ export interface ConversationInfo {
+diff --git a/src/harness/conversation-svc.ts b/src/harness/conversation-svc.ts
+index 1c076f9..d894ec2 100644
+--- a/src/harness/conversation-svc.ts
++++ b/src/harness/conversation-svc.ts
+@@ -53,6 +53,7 @@ import { usageCostUsd, usageTokens, type BudgetStore } from "../runtime/budget.j
+ import { clientSafeDetail, clientSafeReason } from "../runtime/client-safe.js";
+ import type { HostRuntime } from "../runtime/host-runtime.js";
+ import { entryToView, usageToView, watchConversationEvents } from "../runtime/stream-adapter.js";
++import { redactSecrets } from "../security/secret-redactor.js";
+ import type { PermissionAuditEntry, PermissionAuditStore } from "../security/permission-policy.js";
+ import {
+ 	ConversationMetaDoc,
+@@ -93,6 +94,11 @@ export interface ConversationServiceOptions {
+ 	readonly signals?: ReadonlyArray<SignalToken<unknown>>;
+ 	readonly now?: () => number;
+ 	readonly onClose?: () => Promise<void> | void;
++	/**
++	 * When true (local single-user desktop sidecar only), return redacted provider/run error details instead of
++	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP transports.
++	 */
++	readonly exposeFailureDetail?: boolean;
+ }
+ 
+ /**
+@@ -116,6 +122,7 @@ export class ConversationService implements HarnessPort {
+ 	private readonly signalMap = new Map<string, SignalToken<unknown>>();
+ 	private readonly now: () => number;
+ 	private readonly onClose?: () => Promise<void> | void;
++	private readonly exposeFailureDetail: boolean;
+ 	private readonly logger: Logger;
+ 	/** Conversation id -> owning tenant, built incrementally for tenant-scoped approval listings. */
+ 	private readonly tenantIndex = new Map<number, ConversationMetaState["tenant"]>();
+@@ -136,6 +143,7 @@ export class ConversationService implements HarnessPort {
+ 		this.sleepCycleTask = options.sleepCycleTask;
+ 		this.now = options.now ?? (() => Date.now());
+ 		this.onClose = options.onClose;
++		this.exposeFailureDetail = options.exposeFailureDetail === true;
+ 
+ 		if (options.signals) {
+ 			for (const token of options.signals) {
+@@ -173,6 +181,7 @@ export class ConversationService implements HarnessPort {
+ 				ownership: { kind: "ownerless" },
+ 				agent: {
+ 					model: { provider: model.provider, modelId: model.modelId },
++					...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+ 					...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+ 					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
+ 					...(input.maxTurns !== undefined ? { maxTurns: input.maxTurns } : {}),
+@@ -350,14 +359,19 @@ export class ConversationService implements HarnessPort {
+ 		}
+ 
+ 		if (settled.status === "unanswered") {
+-			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only.
++			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only
++			// unless running in local trusted embedded mode (where details are still secret-redacted).
+ 			this.logger.warn("submission_unanswered", {
+ 				submissionId: String(settled.id),
+ 				conversationId,
+ 				reason: settled.reason,
+ 				detail: settled.detail,
+ 			});
+-			const detail = clientSafeDetail(settled.detail);
++			const detail = this.exposeFailureDetail
++				? typeof settled.detail === "string" && settled.detail.trim().length > 0
++					? redactSecrets(settled.detail.trim()).text.slice(0, 1_500)
++					: undefined
++				: clientSafeDetail(settled.detail);
+ 			return {
+ 				submissionId: String(settled.id),
+ 				conversationId,
+diff --git a/src/index.ts b/src/index.ts
+index c937dc2..861a54c 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -178,7 +178,7 @@ import {
+ } from "./extensions/skills-loader.ext.js";
+ import { createSleepCycleExtension, type SleepCycleRetryOptions } from "./extensions/sleep-cycle.ext.js";
+ import { ConversationService } from "./harness/conversation-svc.js";
+-import { HarnessRegistryManager } from "./harness/registry.js";
++import { HarnessRegistryManager, type ToolPackDefinition } from "./harness/registry.js";
+ import { SimLog, type SimLogEntry, type SimLogEntryInput, type SimLogOutcome, type SimLogSummary } from "./learning/sim-log.js";
+ import { SkillDojo, type SkillDojoEvaluation, type SkillDojoOptions } from "./learning/skill-dojo.js";
+ import { SkillForge, type MinedWorkflow, type SkillForgeOptions } from "./learning/skill-forge.js";
+@@ -195,6 +195,13 @@ import { AppDatabase, type AppDatabaseOptions } from "./memory/db.js";
+ import { detectFrictionSignals, type FrictionAnalysisInput, type FrictionAnalysisResult } from "./memory/friction-signals.js";
+ import { SqliteArtifactStore, SqliteMemoryService, SqliteTelemetryStore } from "./memory/sqlite-memory.js";
+ export type { EmbeddingProvider, Reranker } from "./contracts/app-capabilities.js";
++export {
++	customProviderModelSpec,
++	validateCustomProvider,
++	type CustomProviderConfig,
++} from "./runtime/custom-provider.js";
++export type { ToolPackDefinition } from "./harness/registry.js";
++export { createTenantScopedTool, defineToolPack } from "./tools/tool-pack.js";
+ export {
+ 	HttpEmbeddingProvider,
+ 	HttpReranker,
+@@ -324,8 +331,27 @@ import {
+ 	type FallbackFileSearchOptions,
+ } from "./search/resilient-search.js";
+ import { createHttpServer } from "./transport/http-server.js";
++import { registerCustomProvider, type CustomProviderConfig } from "./runtime/custom-provider.js";
+ 
+ export interface BootstrapHarnessOptions {
++	/**
++	 * Tool packs defined by the embedding application (for example tools the host executes itself). They are
++	 * registered after the built-in packs, enabled by default, and subject to the same guards, redaction and
++	 * output shaping as every built-in tool. A pack whose name equals a built-in pack replaces it.
++	 */
++	readonly extraToolPacks?: readonly ToolPackDefinition[];
++	/**
++	 * One model served by an endpoint the host already chose and authenticated. Registered alongside the
++	 * built-in providers; point `config.mainModel` / `config.fastModel` at `customProviderModelSpec(...)` to use it.
++	 */
++	readonly customProvider?: CustomProviderConfig;
++	/**
++	 * When true (local single-user desktop sidecar only), return secret-redacted failure details instead of
++	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP servers.
++	 */
++	readonly exposeFailureDetail?: boolean;
++	/** When true, restrict delegated subagents to read-only profiles only (`researcher`/`reviewer`). */
++	readonly readOnlySubagents?: boolean;
+ 	/**
+ 	 * Gated self-improvement loop. `false` disables it (used by the isolated probe harnesses it spawns itself).
+ 	 * `proposer` overrides the default fast-model proposer; `gate` tunes the acceptance gate.
+@@ -475,6 +501,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 	});
+ 
+ 	if (options.mockMainHandler) catalog.testModel.setDefaultMainHandler(options.mockMainHandler);
++	if (options.customProvider) registerCustomProvider(catalog.models, options.customProvider);
+ 
+ 	const memory =
+ 		options.capabilities?.memory ??
+@@ -626,6 +653,9 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 	registryManager.registerToolPack(artifactPack, { enabled: true });
+ 	registryManager.registerToolPack(domainBundle.pack, { enabled: true });
+ 	registryManager.registerToolPack(createPlanToolPack(), { enabled: true });
++	for (const pack of options.extraToolPacks ?? []) {
++		registryManager.registerToolPack(pack, { enabled: true });
++	}
+ 	if (capabilities.fileSearch) {
+ 		registryManager.registerToolPack(createFileSearchToolPack(capabilities.fileSearch), {
+ 			enabled: true,
+@@ -653,6 +683,8 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 				maxTurns: config.subagentMaxTurns,
+ 				maxParallel: config.subagentMaxParallel,
+ 				timeoutMs: config.subagentTimeoutMs,
++				...(options.readOnlySubagents ? { readOnlyOnly: true } : {}),
++				resolveExtensions: (enabledPacks) => registryManager.resolveConversationExtensionSelection(enabledPacks),
+ 			}),
+ 			{ enabled: true },
+ 		);
+@@ -709,6 +741,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 		sleepCycleTask: sleepCycle.SleepCycleTask,
+ 		signals: [ApprovalDecisionSignal, ToolGateApprovalSignal],
+ 		now,
++		...(options.exposeFailureDetail ? { exposeFailureDetail: true } : {}),
+ 		onClose: () => {
+ 			appDb.close();
+ 		},
+diff --git a/src/tools/subagent.tools.ts b/src/tools/subagent.tools.ts
+index 704b457..aaff5b6 100644
+--- a/src/tools/subagent.tools.ts
++++ b/src/tools/subagent.tools.ts
+@@ -4,6 +4,7 @@ import {
+ 	configure,
+ 	SubmissionSettled,
+ 	type ConversationId,
++	type Extension,
+ 	type JsonObject,
+ 	type ToolExecutionApi,
+ } from "@earendil-works/pi-durable";
+@@ -52,6 +53,10 @@ export interface SubagentToolPackOptions {
+ 	readonly timeoutMs?: number;
+ 	/** Max characters returned per child answer to prevent parent context bloat (default 4000). */
+ 	readonly maxResultChars?: number;
++	/** When true, disallow the write-capable `worker` profile and keep all subagents strictly read-only. */
++	readonly readOnlyOnly?: boolean;
++	/** Resolves the parent conversation's enabled tool packs to Pi Durable extensions so children inherit the same pack set. */
++	readonly resolveExtensions?: (enabledPacks: readonly string[]) => readonly Extension[] | undefined;
+ }
+ 
+ const READ_ONLY_SUBAGENT_PERMISSIONS: readonly string[] = [
+@@ -193,6 +198,8 @@ async function spawnChildConversation(
+ 		readonly maxTurns: number;
+ 		readonly maxDepth: number;
+ 		readonly requestId: string;
++		readonly readOnlyOnly?: boolean;
++		readonly extensions?: readonly Extension[];
+ 	},
+ 	context: import("@earendil-works/chord/context").Context,
+ ): Promise<SpawnedChildRef> {
+@@ -214,9 +221,11 @@ async function spawnChildConversation(
+ 		return existing;
+ 	}
+ 
++	const effectiveProfile: SubagentProfile =
++		spec.readOnlyOnly && spec.profile === "worker" ? "researcher" : spec.profile;
+ 	const nextDepth = (parentMeta.subagentDepth ?? 0) + 1;
+ 	const allowNestedSpawn = nextDepth < spec.maxDepth;
+-	const narrowedPermissions = narrowSubagentPermissions(parentTenant, spec.profile, allowNestedSpawn);
++	const narrowedPermissions = narrowSubagentPermissions(parentTenant, effectiveProfile, allowNestedSpawn);
+ 	const childTenant: TenantContext = {
+ 		...parentTenant,
+ 		permissions: narrowedPermissions,
+@@ -224,13 +233,23 @@ async function spawnChildConversation(
+ 	const createdAt = api.now();
+ 	const signalKey = `sub_${api.callId}_${spec.memoKey.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+ 
++	const instructions =
++		spec.readOnlyOnly && effectiveProfile === "researcher"
++			? [
++					"You are a focused, read-only RESEARCHER subagent.",
++					"Gather facts accurately using only the read-only tools available in this session.",
++					"Do NOT attempt mutations. Return a concise, factual brief citing exact observations.",
++				].join("\n")
++			: PROFILE_INSTRUCTIONS[effectiveProfile];
++
+ 	const childId = await api.commit(async (tx) => {
+ 		const child = await tx.createConversation({
+ 			ownership: { kind: "task", taskId: api.taskId },
+ 		});
+ 		await configure(tx, child.id, {
+ 			model: { provider: spec.model.provider, modelId: spec.model.modelId },
+-			instructions: PROFILE_INSTRUCTIONS[spec.profile],
++			instructions,
++			...(spec.extensions !== undefined ? { extensions: spec.extensions } : {}),
+ 			maxTurns: spec.maxTurns,
+ 		});
+ 		const metaDoc = await tx.doc(ConversationMetaDoc, child.id);
+@@ -244,7 +263,7 @@ async function spawnChildConversation(
+ 		metaDoc.parentConversationId = String(api.conversationId);
+ 
+ 		const modeDoc = await tx.doc(ConversationModeDoc, child.id);
+-		modeDoc.mode = spec.profile === "worker" ? "execute" : "plan";
++		modeDoc.mode = effectiveProfile === "worker" ? "execute" : "plan";
+ 		modeDoc.updatedAt = createdAt;
+ 
+ 		return child.id;
+@@ -253,7 +272,7 @@ async function spawnChildConversation(
+ 	const ref: SpawnedChildRef = {
+ 		childId: Number(childId),
+ 		signalKey,
+-		profile: spec.profile,
++		profile: effectiveProfile,
+ 		label: spec.label,
+ 	};
+ 	const winner = await api.memo(spec.memoKey, ref, context);
+@@ -427,6 +446,7 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
+ 
+ 			const profile = args.profile as SubagentProfile;
+ 			const childTurns = Math.min(args.maxTurns ?? defaultMaxTurns, defaultMaxTurns);
++			const childExtensions = options.resolveExtensions?.(parentMeta.enabledToolPacks);
+ 			const childRef = await spawnChildConversation(
+ 				api,
+ 				tenant,
+@@ -441,6 +461,8 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
+ 					maxTurns: childTurns,
+ 					maxDepth,
+ 					requestId: `sub:${api.callId}:0`,
++					...(options.readOnlyOnly ? { readOnlyOnly: true } : {}),
++					...(childExtensions !== undefined ? { extensions: childExtensions } : {}),
+ 				},
+ 				context,
+ 			);
+@@ -545,6 +567,7 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
+ 			}
+ 
+ 			const childTurns = Math.min(args.maxTurns ?? defaultMaxTurns, defaultMaxTurns);
++			const childExtensions = options.resolveExtensions?.(parentMeta.enabledToolPacks);
+ 			const children: SpawnedChildRef[] = [];
+ 			for (let i = 0; i < args.tasks.length; i++) {
+ 				const item = args.tasks[i]!;
+@@ -563,6 +586,8 @@ export function createSubagentToolPack(options: SubagentToolPackOptions): ToolPa
+ 						maxTurns: childTurns,
+ 						maxDepth,
+ 						requestId: `sub:${api.callId}:${i}`,
++						...(options.readOnlyOnly ? { readOnlyOnly: true } : {}),
++						...(childExtensions !== undefined ? { extensions: childExtensions } : {}),
+ 					},
+ 					context,
+ 				);

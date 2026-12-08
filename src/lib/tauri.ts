@@ -172,6 +172,10 @@ export const api = {
   getSandboxStatus: () => commands.getSandboxStatus(),
   getPiStatus: () => commands.getPiStatus(),
   getHarnessStatus: () => commands.getHarnessStatus(),
+  checkHarnessUpdate: () => unwrap(commands.checkHarnessUpdate()),
+  installHarnessRuntime: (force: boolean) => unwrap(commands.installHarnessRuntime(force)),
+  getHarnessInstallState: () => commands.getHarnessInstallState(),
+  cancelHarnessInstall: () => commands.cancelHarnessInstall(),
   updateSettings: (patch: Parameters<typeof commands.updateSettings>[0]) =>
     unwrap(commands.updateSettings(patch)),
   setShortcut: (accelerator: string) => unwrap(commands.setShortcut(accelerator)),
