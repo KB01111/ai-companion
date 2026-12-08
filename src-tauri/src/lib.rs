@@ -669,7 +669,8 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     startup_phase(wiring_started, "state-wiring");
 
     if let Some(w) = companion::window(&handle) {
-        let _ = w.set_always_on_top(current.always_on_top || current.companion_dot);
+        // The open chat follows its own setting; docking makes the dot topmost itself.
+        let _ = w.set_always_on_top(current.always_on_top);
     }
     if !current.main_geometry_migrated {
         if let Some(w) = handle.get_webview_window(MAIN) {

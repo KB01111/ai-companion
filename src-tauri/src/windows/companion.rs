@@ -266,7 +266,8 @@ pub fn ready(app: &AppHandle, label: &str) -> bool {
     let (show, navigation) = ctl.ready_action();
     if show {
         show_for(app, label);
-    } else if label == COMPANION && dot_enabled(app) {
+    } else if label == COMPANION && dot_enabled(app) && !ctl.is_visible() && !ctl.is_docked() {
+        // Only the first readiness docks; a repeat (a retried startup) must not replace an open chat.
         hide_for(app, COMPANION);
     }
     for navigation in navigation {
@@ -639,8 +640,13 @@ fn dot_enabled(app: &AppHandle) -> bool {
 /// Shrink the companion to the dot and keep it on screen. Returns whether the dot is showing.
 fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let scale = w.scale_factor().unwrap_or(1.0);
+    let edge = (DOT_SIZE * scale).round() as i32;
+    // A window restored hidden at startup still holds the chat's size, so that counts too, unless
+    // the restored window is already dot-sized.
+    let dot_sized =
+        w.outer_size().is_ok_and(|s| (s.width as i32 - edge).abs() <= 2 && (s.height as i32 - edge).abs() <= 2);
     if !ctl.docked.swap(true, Ordering::SeqCst)
-        && w.is_visible().unwrap_or(false)
+        && !dot_sized
         && ctl.presentation() == Presentation::Panel
         && !ctl.in_bar.load(Ordering::SeqCst)
         && !w.is_maximized().unwrap_or(false)
@@ -658,7 +664,6 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let _ = w.set_skip_taskbar(true);
     // A dot behind other windows would be no use.
     let _ = w.set_always_on_top(true);
-    let edge = (DOT_SIZE * scale).round() as i32;
     let remembered = *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // A restart restores the persisted geometry: a dot-sized window is already where the dot was.
     let restored = w

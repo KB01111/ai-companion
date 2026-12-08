@@ -89,7 +89,10 @@ export function CompanionDot() {
           start.dragged = true;
           void getCurrentWindow()
             .startDragging()
-            .catch(() => undefined);
+            .catch(() => {
+              // The drag never started, so this press is a click: let it open the chat.
+              if (press.current === start) press.current = null;
+            });
         }}
         onClick={() => {
           const dragged = press.current?.dragged ?? false;
