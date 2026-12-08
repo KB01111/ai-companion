@@ -5,7 +5,10 @@
 //   node scripts/harness-embed-patch.mjs [upstream-commit]
 //
 // The base is the upstream commit `services/harness` was synced from (`src-tauri/harness-embed/upstream-commit.txt`).
+// It also writes SHA-256 digests of the patch and of the hooked files to `src-tauri/harness-embed/checksums.json`, which
+// a Rust test checks, so run this again after changing any hooked file.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -22,6 +25,9 @@ export const HOOKED_FILES = [
   "src/harness/conversation-svc.ts",
   "src/tools/subagent.tools.ts",
 ];
+
+/** Digests are taken of LF text, so a checkout with CRLF line endings still matches. */
+const digest = (text) => createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
 
 const git = (cwd, ...args) =>
   execFileSync("git", ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", ...args], {
@@ -47,12 +53,22 @@ export function generateEmbedPatch(commit) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const commit =
-    process.argv[2] ?? readFileSync(join(embed, "upstream-commit.txt"), "utf8").trim();
+  const commit = process.argv[2] ?? readFileSync(join(embed, "upstream-commit.txt"), "utf8").trim();
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`Not a full commit: ${commit}`);
   const patch = generateEmbedPatch(commit).replaceAll("\r\n", "\n");
-  if (!patch.trim()) throw new Error("services/harness has no changes over upstream; nothing to write.");
+  if (!patch.trim())
+    throw new Error("services/harness has no changes over upstream; nothing to write.");
   writeFileSync(join(embed, "helios-embed.patch"), patch);
   writeFileSync(join(embed, "upstream-commit.txt"), `${commit}\n`);
+  const hooked = Object.fromEntries(
+    HOOKED_FILES.map((file) => [
+      file,
+      digest(readFileSync(join(repository, "services", "harness", file), "utf8")),
+    ]),
+  );
+  writeFileSync(
+    join(embed, "checksums.json"),
+    `${JSON.stringify({ patch: digest(patch), hooked }, null, 2)}\n`,
+  );
   console.log(`Wrote src-tauri/harness-embed/helios-embed.patch against ${commit}`);
 }

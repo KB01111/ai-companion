@@ -976,9 +976,15 @@ async fn install_latest(
     let commit = latest_commit_inner(cancel).await?;
     lock(&installer.state).commit = Some(commit[..7].to_string());
     if !force {
-        if let Some((_, installed)) = current(profile) {
+        if let Some((root, installed)) = current(profile) {
             if installed.commit == commit {
-                return Ok(Installed { commit, rebuilt: false });
+                // Only a runtime that still passes its whole check counts as installed; a damaged one is rebuilt.
+                progress(InstallPhase::Checking, "Checking the installed harness…".into());
+                let digest = installed.manifest_sha256.clone();
+                match blocking(cancel, move |_| Ok(locate::verify_runtime(&root, &digest))).await? {
+                    Ok(()) => return Ok(Installed { commit, rebuilt: false }),
+                    Err(reason) => tracing::warn!("the installed harness failed its check, so it is rebuilt: {reason}"),
+                }
             }
         }
     }
@@ -1102,9 +1108,14 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
     blocking(cancel, move |_| activate(&profile, &stage, &record)).await
 }
 
+/// Serializes changes to the build folders, so the launch sweep never removes a build while it is being activated.
+static BUILD_FOLDERS: Mutex<()> = Mutex::new(());
+
 /// Move the staged runtime into place and make it current. The very last write is `current.json`; until then the
-/// previous runtime is untouched, so a failure here still leaves a working app.
+/// previous runtime is untouched, so a failure here still leaves a working app. The previous build is kept, because a
+/// chat may still be running from it; [`remove_stale_builds`] removes it at the next launch.
 fn activate(profile: &Path, stage: &Path, record: &InstalledRuntime) -> Step<()> {
+    let _folders = lock(&BUILD_FOLDERS);
     let base = runtimes_dir(profile);
     fs::create_dir_all(&base)?;
     let destination = commit_dir(profile, &record.commit);
@@ -1115,22 +1126,32 @@ fn activate(profile: &Path, stage: &Path, record: &InstalledRuntime) -> Step<()>
         })?;
     }
     fs::rename(stage, &destination)?;
+    // A failed check of an earlier build at this folder must not outlive the rebuild.
+    locate::forget_downloaded(&destination);
     let pending = base.join(".current.json.tmp");
     fs::write(&pending, serde_json::to_vec_pretty(record).map_err(|e| e.to_string())?)?;
     fs::rename(&pending, base.join(CURRENT_FILE))?;
-    // Older builds are no longer needed. One may still be running a chat on Windows; that one is removed next time.
-    for entry in fs::read_dir(&base)?.flatten() {
+    Ok(())
+}
+
+/// Removes the build folders that `current.json` does not point to: earlier installs, and builds that were replaced
+/// while a chat still ran from them. Run once at launch. A chat only ever uses the build `current.json` points to, and
+/// that one is never removed, so nothing that is running can lose its files.
+pub fn remove_stale_builds(profile: &Path) {
+    let _folders = lock(&BUILD_FOLDERS);
+    let Ok(entries) = fs::read_dir(runtimes_dir(profile)) else {
+        return;
+    };
+    for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let old_build = path != destination
-            && entry.file_type().is_ok_and(|k| k.is_dir())
+        let build = entry.file_type().is_ok_and(|k| k.is_dir())
             && name.len() == COMMIT_DIR_LEN
             && name.bytes().all(|b| b.is_ascii_hexdigit());
-        if old_build {
+        if build && current(profile).is_none_or(|(root, _)| root != path) {
             let _ = fs::remove_dir_all(path);
         }
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1206,9 +1227,17 @@ mod tests {
         assert!(parse_patch("diff --git a/x b/x\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+x\n").is_err());
     }
 
-    /// The patch must describe exactly the hooks the vendored harness carries; this fails if they drift apart.
+    /// The patch must describe exactly the hooks the vendored harness carries. Upstream is not vendored, so
+    /// `pnpm harness:embed-patch` records a SHA-256 of the patch and of every hooked file in `checksums.json`; this
+    /// fails when one of them changes without the others being regenerated.
     #[test]
     fn the_embed_patch_matches_the_vendored_harness() {
+        #[derive(Deserialize)]
+        struct Checksums {
+            patch: String,
+            hooked: BTreeMap<String, String>,
+        }
+        let digest = |text: &str| hex::encode(Sha256::digest(text.replace("\r\n", "\n")));
         let vendored: &[(&str, &str)] = &[
             ("src/index.ts", include_str!("../../../../services/harness/src/index.ts")),
             (
@@ -1221,6 +1250,17 @@ mod tests {
             ),
             ("src/tools/subagent.tools.ts", include_str!("../../../../services/harness/src/tools/subagent.tools.ts")),
         ];
+        let recorded: Checksums = serde_json::from_str(include_str!("../../../harness-embed/checksums.json")).unwrap();
+        assert_eq!(digest(EMBED_PATCH), recorded.patch, "helios-embed.patch changed; run `pnpm harness:embed-patch`");
+        assert_eq!(recorded.hooked.len(), vendored.len(), "checksums.json lists a different set of hooked files");
+        for (path, text) in vendored {
+            let expected = digest(text);
+            assert_eq!(
+                recorded.hooked.get(*path),
+                Some(&expected),
+                "services/harness/{path} changed; run `pnpm harness:embed-patch`"
+            );
+        }
         let files = parse_patch(EMBED_PATCH).unwrap();
         assert_eq!(files.len(), vendored.len(), "the patch touches a different set of files than the vendored hooks");
         for file in files {
@@ -1369,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn activation_switches_current_and_drops_older_builds() {
+    fn activation_switches_current_and_keeps_the_previous_build() {
         let profile = tempfile::tempdir().unwrap();
         let work = profile.path().join("work");
         let (first, second) = ("1".repeat(40), "2".repeat(40));
@@ -1383,12 +1423,28 @@ mod tests {
         let (root, installed) = current(profile.path()).unwrap();
         assert_eq!(installed.commit, second);
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "two");
-        assert!(!commit_dir(profile.path(), &first).exists(), "the previous build is removed");
+        assert!(commit_dir(profile.path(), &first).exists(), "a chat may still be running from the previous build");
 
         // A repair of the same commit replaces its files.
         activate(profile.path(), &staged(&work, "three"), &record(&second)).unwrap();
         let (root, _) = current(profile.path()).unwrap();
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "three");
+    }
+
+    #[test]
+    fn launch_removes_the_builds_current_does_not_point_to() {
+        let profile = tempfile::tempdir().unwrap();
+        let work = profile.path().join("work");
+        let (first, second) = ("1".repeat(40), "2".repeat(40));
+        activate(profile.path(), &staged(&work, "one"), &record(&first)).unwrap();
+        activate(profile.path(), &staged(&work, "two"), &record(&second)).unwrap();
+
+        remove_stale_builds(profile.path());
+
+        assert!(!commit_dir(profile.path(), &first).exists());
+        let (root, installed) = current(profile.path()).unwrap();
+        assert_eq!(installed.commit, second);
+        assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "two");
     }
 
     #[test]

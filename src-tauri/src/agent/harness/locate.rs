@@ -143,8 +143,7 @@ fn is_dependency(rel: &str) -> bool {
     rel.starts_with("node_modules/")
 }
 
-/// The whole check: tree, sizes, and every file's SHA-256.
-#[cfg(test)]
+/// The whole check: tree, sizes, and every file's SHA-256. Not cached, so it sees the folder as it is now.
 pub(crate) fn verify_runtime(root: &Path, expected_digest: &str) -> Result<(), String> {
     check_contents(&check_tree(root, expected_digest)?, |_| true)
 }
@@ -260,9 +259,18 @@ fn downloaded_message(reason: String) -> String {
 
 type DownloadedChecks = Mutex<HashMap<(PathBuf, String), Arc<DownloadedCheck>>>;
 
+/// The checks of downloaded runtimes, by folder and digest. A failure is remembered as well, so a damaged runtime is not
+/// hashed again for every chat; [`forget_downloaded`] clears that when the folder is rebuilt.
+static DOWNLOADED_CHECKS: OnceLock<DownloadedChecks> = OnceLock::new();
+
+/// Forgets what was checked in `root`, because the runtime there has just been (re)built.
+pub(crate) fn forget_downloaded(root: &Path) {
+    let checks = DOWNLOADED_CHECKS.get_or_init(|| Mutex::new(HashMap::new()));
+    checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(path, _), _| path.as_path() != root);
+}
+
 fn verify_downloaded(root: &Path, digest: &str) -> Result<(), String> {
-    static CHECKS: OnceLock<DownloadedChecks> = OnceLock::new();
-    let checks = CHECKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let checks = DOWNLOADED_CHECKS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (root.to_path_buf(), digest.to_ascii_lowercase());
     let known = checks.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key).cloned();
     let check = match known {
@@ -621,6 +629,22 @@ mod tests {
         let digest = stage(dir.path(), FILES);
         verify_runtime(dir.path(), &digest).unwrap();
         verify_runtime(dir.path(), &digest.to_ascii_uppercase()).unwrap();
+    }
+
+    #[test]
+    fn a_failed_check_is_made_again_once_the_runtime_is_rebuilt() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("runtime");
+        let digest = stage(&root, FILES);
+        let sidecar = root.join("dist").join("sidecar.js");
+        // Same size, different bytes: only the hash check can refuse it.
+        std::fs::write(&sidecar, b"// damaged").unwrap();
+        assert!(verify_downloaded(&root, &digest).is_err());
+
+        std::fs::write(&sidecar, b"// sidecar").unwrap();
+        assert!(verify_downloaded(&root, &digest).is_err(), "the failure is remembered until the folder is rebuilt");
+        forget_downloaded(&root);
+        assert!(verify_downloaded(&root, &digest).is_ok());
     }
 
     #[test]

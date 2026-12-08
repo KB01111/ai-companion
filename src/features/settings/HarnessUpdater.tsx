@@ -97,8 +97,13 @@ export function HarnessUpdater({
     setStarting(true);
     api
       .installHarnessRuntime(force)
-      .then(() => api.getHarnessInstallState())
-      .then(setState)
+      .then(() =>
+        // The install is running from here on. If this first read fails, the page still follows it, so Cancel and
+        // the progress line stay available instead of offering a second install that would be refused.
+        api
+          .getHarnessInstallState()
+          .then(setState, () => setState({ ...IDLE, phase: "checking", message: "Starting…" })),
+      )
       .catch((error: unknown) => notify("error", errorMessage(error)))
       .finally(() => setStarting(false));
   };

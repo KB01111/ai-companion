@@ -633,6 +633,11 @@ fn setup(app: &mut tauri::App, autostart_launch: bool) -> Result<(), Box<dyn std
     // Scratch directories of harness runs that never ended (the app was killed mid-run).
     let _ =
         std::thread::Builder::new().name("harness-scratch-sweep".into()).spawn(agent::harness::scratch::sweep_stale);
+    // Harness builds that current.json no longer points to: earlier installs, and builds replaced while a chat ran.
+    let build_sweep_profile = data_dir.clone();
+    let _ = std::thread::Builder::new()
+        .name("harness-build-sweep".into())
+        .spawn(move || agent::harness::update::remove_stale_builds(&build_sweep_profile));
     #[cfg(all(windows, feature = "prime-runtime"))]
     runtime.configure_prime_installation(app.path().resource_dir()?.join("prime-runtime"))?;
     let controller = Arc::new(WindowController::new(autostart_launch, current.presentation));

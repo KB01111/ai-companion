@@ -163,3 +163,23 @@ it("reports a refused start", async () => {
     "The harness is already being downloaded and built.",
   );
 });
+
+it("keeps following an install whose first state read fails", async () => {
+  state
+    .mockResolvedValueOnce(idle)
+    .mockRejectedValueOnce(new Error("The app is busy."))
+    .mockResolvedValue({
+      phase: "building",
+      message: "Building the harness…",
+      commit: "4faab6e",
+      error: null,
+    });
+  render(<HarnessUpdater harness={bundled} onInstalled={vi.fn()} />);
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Download and build the latest" }),
+  );
+  // The install is running, so Cancel is offered at once and the next read shows its progress.
+  expect(await screen.findByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  expect(await screen.findByText("Building the harness…")).toBeInTheDocument();
+  expect(notify).not.toHaveBeenCalled();
+});

@@ -653,9 +653,6 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 	registryManager.registerToolPack(artifactPack, { enabled: true });
 	registryManager.registerToolPack(domainBundle.pack, { enabled: true });
 	registryManager.registerToolPack(createPlanToolPack(), { enabled: true });
-	for (const pack of options.extraToolPacks ?? []) {
-		registryManager.registerToolPack(pack, { enabled: true });
-	}
 	if (capabilities.fileSearch) {
 		registryManager.registerToolPack(createFileSearchToolPack(capabilities.fileSearch), {
 			enabled: true,
@@ -688,6 +685,11 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
 			}),
 			{ enabled: true },
 		);
+	}
+
+	// Last, so a host pack named like a built-in pack replaces it, as `extraToolPacks` documents.
+	for (const pack of options.extraToolPacks ?? []) {
+		registryManager.registerToolPack(pack, { enabled: true });
 	}
 
 	const wakeScheduler = options.wakeScheduler ?? new NodeWakeScheduler({ now });

@@ -21,7 +21,7 @@ index 145b2da..80f317e 100644
  
  export interface ConversationInfo {
 diff --git a/src/harness/conversation-svc.ts b/src/harness/conversation-svc.ts
-index 1c076f9..d894ec2 100644
+index 1c076f9..630b7a4 100644
 --- a/src/harness/conversation-svc.ts
 +++ b/src/harness/conversation-svc.ts
 @@ -53,6 +53,7 @@ import { usageCostUsd, usageTokens, type BudgetStore } from "../runtime/budget.j
@@ -68,7 +68,15 @@ index 1c076f9..d894ec2 100644
  					...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
  					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
  					...(input.maxTurns !== undefined ? { maxTurns: input.maxTurns } : {}),
-@@ -350,14 +359,19 @@ export class ConversationService implements HarnessPort {
+@@ -264,6 +273,7 @@ export class ConversationService implements HarnessPort {
+ 					...(overrides?.model
+ 						? { model: { provider: overrides.model.provider, modelId: overrides.model.modelId } }
+ 						: {}),
++					...(overrides?.thinkingLevel !== undefined ? { thinkingLevel: overrides.thinkingLevel } : {}),
+ 					...(overrides?.instructions !== undefined ? { instructions: overrides.instructions } : {}),
+ 					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
+ 					...(overrides?.maxTurns !== undefined ? { maxTurns: overrides.maxTurns } : {}),
+@@ -350,14 +360,19 @@ export class ConversationService implements HarnessPort {
  		}
  
  		if (settled.status === "unanswered") {
@@ -91,7 +99,7 @@ index 1c076f9..d894ec2 100644
  				submissionId: String(settled.id),
  				conversationId,
 diff --git a/src/index.ts b/src/index.ts
-index c937dc2..861a54c 100644
+index c937dc2..5ac012c 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -178,7 +178,7 @@ import {
@@ -153,17 +161,7 @@ index c937dc2..861a54c 100644
  
  	const memory =
  		options.capabilities?.memory ??
-@@ -626,6 +653,9 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
- 	registryManager.registerToolPack(artifactPack, { enabled: true });
- 	registryManager.registerToolPack(domainBundle.pack, { enabled: true });
- 	registryManager.registerToolPack(createPlanToolPack(), { enabled: true });
-+	for (const pack of options.extraToolPacks ?? []) {
-+		registryManager.registerToolPack(pack, { enabled: true });
-+	}
- 	if (capabilities.fileSearch) {
- 		registryManager.registerToolPack(createFileSearchToolPack(capabilities.fileSearch), {
- 			enabled: true,
-@@ -653,6 +683,8 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+@@ -653,11 +680,18 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
  				maxTurns: config.subagentMaxTurns,
  				maxParallel: config.subagentMaxParallel,
  				timeoutMs: config.subagentTimeoutMs,
@@ -172,7 +170,17 @@ index c937dc2..861a54c 100644
  			}),
  			{ enabled: true },
  		);
-@@ -709,6 +741,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 	}
+ 
++	// Last, so a host pack named like a built-in pack replaces it, as `extraToolPacks` documents.
++	for (const pack of options.extraToolPacks ?? []) {
++		registryManager.registerToolPack(pack, { enabled: true });
++	}
++
+ 	const wakeScheduler = options.wakeScheduler ?? new NodeWakeScheduler({ now });
+ 
+ 	const traceExporter =
+@@ -709,6 +743,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
  		sleepCycleTask: sleepCycle.SleepCycleTask,
  		signals: [ApprovalDecisionSignal, ToolGateApprovalSignal],
  		now,
