@@ -147,13 +147,23 @@ export async function openDesktopSession({ seed, evidence } = {}) {
       stdio: "inherit",
       windowsHide: true,
     });
-  const app = spawn(application, [], { env: environment, stdio: "ignore" });
-
+  const launch = () => spawn(application, [], { env: environment, stdio: "ignore" });
+  let app = launch();
+  let companion;
   let main;
   const session = {
     profile,
     get main() {
       return main;
+    },
+    get companion() {
+      return companion;
+    },
+    async restart() {
+      await main.eval(`void window.__TAURI_INTERNALS__.invoke("quit_app")`);
+      await until("the app to quit", () => app.exitCode !== null, 30_000);
+      app = launch();
+      await attach();
     },
     invoke: (command, args) => main.invoke(command, args),
     eval: (expression) => main.eval(expression),
@@ -291,7 +301,9 @@ export async function openDesktopSession({ seed, evidence } = {}) {
     },
   };
 
-  try {
+  async function attach() {
+    main = undefined;
+    companion = undefined;
     const pages = await until(
       "the app's windows",
       async () => {
@@ -309,8 +321,13 @@ export async function openDesktopSession({ seed, evidence } = {}) {
         ),
       );
       if (role === "main") main = opened;
+      else if (role === "companion") companion = opened;
     }
     if (!main) throw new Error("The main window was not found");
+  }
+
+  try {
+    await attach();
   } catch (error) {
     await session.close();
     throw error;

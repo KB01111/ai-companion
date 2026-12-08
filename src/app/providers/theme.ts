@@ -47,13 +47,18 @@ function applyLook(apply: () => void, animate: boolean): void {
 /** Apply the colour accent to the document; the presets live in tokens.css under `data-accent`. */
 export function useApplyAccent(accent: Accent): void {
   const applied = useRef(false);
+  // A view transition runs its callback on a later frame, and a newer change can arrive before it.
+  // The callback therefore writes what is wanted when it runs, not what this effect saw: otherwise
+  // an older callback fires last and leaves the document on an accent the settings no longer hold.
+  const wanted = useRef(accent);
   useEffect(() => {
+    wanted.current = accent;
     cache(ACCENT_CACHE_KEY, accent);
     const root = document.documentElement;
     // Nothing to animate when the accent is already in place (startup, a repeated effect).
     if (root.dataset.accent !== accent) {
       applyLook(() => {
-        root.dataset.accent = accent;
+        root.dataset.accent = wanted.current;
       }, applied.current);
     }
     applied.current = true;
@@ -63,11 +68,16 @@ export function useApplyAccent(accent: Accent): void {
 /** Apply the theme to the document: a `dark` class (Tailwind/shadcn) and a `data-theme` attribute. */
 export function useApplyTheme(theme: Theme): void {
   const applied = useRef(false);
+  // As with the accent, a view transition's callback must read the theme wanted when it runs.
+  const current = useRef(theme);
   useEffect(() => {
+    current.current = theme;
     cache(THEME_CACHE_KEY, theme);
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     const wanted = () =>
-      theme === "dark" || (theme === "system" && query.matches) ? "dark" : "light";
+      current.current === "dark" || (current.current === "system" && query.matches)
+        ? "dark"
+        : "light";
     const apply = () => {
       const dark = wanted() === "dark";
       document.documentElement.classList.toggle("dark", dark);

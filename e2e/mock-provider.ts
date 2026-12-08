@@ -11,8 +11,11 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
   let requests = 0;
   let leaked = false;
   let denied = false;
-  const streams: { chunks: number; cancelled: boolean }[] = [];
+  const modelRequests: number[] = [];
+  const streams: { chunks: number; cancelled: boolean; firstChunkAt: number }[] = [];
   const server = createServer((request, response) => {
+    const isModelRequest = request.url === "/v1/chat/completions" && request.method === "POST";
+    if (isModelRequest) modelRequests.push(Date.now());
     if (request.headers.authorization !== `Bearer ${PUBLIC_FIXTURE_KEY}`) {
       response.writeHead(401).end();
       return;
@@ -27,7 +30,7 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
       );
       return;
     }
-    if (request.url !== "/v1/chat/completions" || request.method !== "POST") {
+    if (!isModelRequest) {
       response.writeHead(404).end();
       return;
     }
@@ -77,7 +80,7 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
         response.end("data: [DONE]\n\n");
         return;
       }
-      const stream = { chunks: 0, cancelled: false };
+      const stream = { chunks: 0, cancelled: false, firstChunkAt: Date.now() };
       streams.push(stream);
       response.write(
         chunk({
@@ -107,7 +110,16 @@ export async function mockProvider(mode: "stream" | "approval" = "stream") {
   const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
   return {
     endpoint,
-    state: () => ({ chunks, cancelled, authenticated, requests, leaked, denied, streams }),
+    state: () => ({
+      chunks,
+      cancelled,
+      authenticated,
+      requests,
+      leaked,
+      denied,
+      streams,
+      modelRequests,
+    }),
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
