@@ -1,6 +1,7 @@
 import { motion, useReducedMotion, useSpring, useTransform, useVelocity } from "motion/react";
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 
+import { useWindowVisible } from "@/features/window-controls/window-state";
 import { useForcedColors } from "@/graphics/hooks";
 import { cn } from "@/lib/utils";
 
@@ -47,7 +48,9 @@ export function Segmented<T extends string | number>({
   const target = Math.max(index, 0);
   const reduceMotion = useReducedMotion();
   const forcedColors = useForcedColors();
-  const still = reduceMotion || forcedColors;
+  const visible = useWindowVisible();
+  // A hidden window has nobody to watch the spring, so it lands at once instead of animating on.
+  const still = reduceMotion || forcedColors || !visible;
   const position = useSpring(target, SPRING);
   const velocity = useVelocity(position);
   const x = useTransform(position, (i) => `${i * 100}%`);

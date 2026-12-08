@@ -110,13 +110,14 @@ const FRAGMENT_SHADER = `
   uniform vec3 uColor2;
 
   const float sphereRadius = 1.2;
-  const float pi = 9.14159;
+  // Animation speed multiplier from the skecher-ui original; not the constant pi.
+  const float timeScale = 9.14159;
   const float pi2 = 6.28318;
   const float halfPi = 1.5708;
   #define MAX_STEPS 22
 
   void renderPlasma(out vec4 outputColor, in vec2 coordinate) {
-    float time = uTime * pi;
+    float time = uTime * timeScale;
 
     vec3 rayOrigin = vec3(0.0, 0.0, -3.4);
     vec3 rayDirection = normalize(
