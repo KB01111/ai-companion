@@ -92,6 +92,16 @@ export const commands = {
 	 *  found). Probing Node starts a process the first time, so it runs off the UI thread.
 	 */
 	getHarnessStatus: () => __TAURI_INVOKE<HarnessStatus>("get_harness_status"),
+	/**  How the harness in use compares with the newest commit on GitHub. */
+	checkHarnessUpdate: () => typedError<HarnessUpdate, CommandError>(__TAURI_INVOKE("check_harness_update")),
+	/**
+	 *  One click: download the latest harness from GitHub, build it here and switch to it. It runs in the background;
+	 *  progress is read with [`get_harness_install_state`]. `force` rebuilds even when the latest commit is installed.
+	 */
+	installHarnessRuntime: (force: boolean) => typedError<null, CommandError>(__TAURI_INVOKE("install_harness_runtime", { force })),
+	getHarnessInstallState: () => __TAURI_INVOKE<HarnessInstallState>("get_harness_install_state"),
+	/**  Stop the download or build in progress. The harness already in use stays in use. */
+	cancelHarnessInstall: () => __TAURI_INVOKE<void>("cancel_harness_install"),
 	/**  What the sandbox can do on this computer and whether the assistant is being offered it. */
 	getSandboxStatus: () => __TAURI_INVOKE<SandboxStatus>("get_sandbox_status"),
 	updateSettings: (patch: SettingsPatch) => typedError<AppSettings, CommandError>(__TAURI_INVOKE("update_settings", { patch })),
@@ -698,10 +708,45 @@ export type FrontendToolSpec = {
 
 export type GraphicsProfile = "ultra" | "high" | "balanced" | "eco";
 
+/**  What the Settings page shows while (and after) an install runs. */
+export type HarnessInstallState = {
+	phase: InstallPhase,
+	message: string,
+	/**  The commit being installed (or that was installed), in short form. */
+	commit: string | null,
+	/**  Why the install failed, in words a person can act on. */
+	error: string | null,
+};
+
+/**  Which copy of the harness runs chats. */
+export type HarnessSource = 
+/**  Downloaded from GitHub and built on this computer from Settings → Agent. */
+"downloaded" | 
+/**  The copy that shipped with this build of the app. */
+"bundled" | 
+/**  The repository checkout (development builds). */
+"checkout";
+
 export type HarnessStatus = {
 	found: boolean,
 	nodeVersion: string | null,
 	detail: string,
+	/**  Which copy is in use, when one is. */
+	source: HarnessSource | null,
+	/**  Short GitHub commit of the downloaded harness in use. */
+	commit: string | null,
+	/**  `version` of the harness in use, when known. */
+	harnessVersion: string | null,
+};
+
+/**  How the installed harness compares with GitHub. */
+export type HarnessUpdate = {
+	/**  Short commit of the newest harness on GitHub. */
+	latest: string,
+	/**  Short commit of the downloaded harness in use, if one was downloaded. */
+	installed: string | null,
+	/**  Whether the downloaded harness is the newest one. */
+	upToDate: boolean,
 };
 
 export type ImageRequest = {
@@ -711,6 +756,8 @@ export type ImageRequest = {
 	referenceIds: string[],
 	previousArtifactId: string | null,
 };
+
+export type InstallPhase = "idle" | "checking" | "downloading" | "unpacking" | "preparing" | "building" | "staging" | "verifying" | "done" | "failed" | "cancelled";
 
 export type InstallRequest = {
 	url: string,

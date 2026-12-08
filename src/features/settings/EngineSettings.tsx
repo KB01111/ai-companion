@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { AgentEngine, HarnessStatus, PiStatus, PiToolAccess, SettingsPatch } from "@/bindings";
 import { Switch } from "@/components/ui/switch";
@@ -6,6 +6,7 @@ import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
 
 import { Field } from "./Field";
+import { HarnessUpdater } from "./HarnessUpdater";
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
 import { updateSettings, useSettings } from "./settings-store";
@@ -74,11 +75,11 @@ export function EngineSettings() {
     };
   }, [usesHarness, probeTick]);
 
-  const retryProbe = () => {
+  const retryProbe = useCallback(() => {
     setPiError(null);
     setHarnessError(null);
     setProbeTick((n) => n + 1);
-  };
+  }, []);
 
   return (
     <>
@@ -153,6 +154,7 @@ export function EngineSettings() {
                 Helios, behind the same approvals, workspace limits and command sandbox. Messages
                 with attachments are answered by Prime.
               </p>
+              <HarnessUpdater harness={harness} onInstalled={retryProbe} />
             </div>
           ) : (
             <p className="px-1 text-xs text-muted-foreground">

@@ -273,6 +273,7 @@ export class ConversationService implements HarnessPort {
 					...(overrides?.model
 						? { model: { provider: overrides.model.provider, modelId: overrides.model.modelId } }
 						: {}),
+					...(overrides?.thinkingLevel !== undefined ? { thinkingLevel: overrides.thinkingLevel } : {}),
 					...(overrides?.instructions !== undefined ? { instructions: overrides.instructions } : {}),
 					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
 					...(overrides?.maxTurns !== undefined ? { maxTurns: overrides.maxTurns } : {}),

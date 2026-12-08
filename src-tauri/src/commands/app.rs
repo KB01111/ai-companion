@@ -9,7 +9,7 @@ use tauri_plugin_window_state::AppHandleExt;
 
 use crate::{
     agent::tools::sandbox::{SandboxHandle, SandboxPrefs, SandboxStatus},
-    error::CmdResult,
+    error::{AppError, CmdResult},
     settings::{AppSettings, Presentation, SettingsPatch, SettingsStore},
     windows::{
         companion::{self, Navigate, WindowController, MAIN, STATE_FLAGS},
@@ -309,8 +309,47 @@ pub async fn get_harness_status() -> crate::agent::harness::locate::HarnessStatu
             found: false,
             node_version: None,
             detail: "The Helios harness could not be checked.".into(),
+            source: None,
+            commit: None,
+            harness_version: None,
         }
     })
+}
+
+/// How the harness in use compares with the newest commit on GitHub.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_harness_update(
+    profile: State<'_, crate::storage::recovery::DataProfile>,
+) -> CmdResult<crate::agent::harness::update::HarnessUpdate> {
+    crate::agent::harness::update::check_update(&profile.0).await.map_err(|reason| AppError::Io(reason).into())
+}
+
+/// One click: download the latest harness from GitHub, build it here and switch to it. It runs in the background;
+/// progress is read with [`get_harness_install_state`]. `force` rebuilds even when the latest commit is installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_harness_runtime(
+    installer: State<'_, Arc<crate::agent::harness::update::HarnessInstaller>>,
+    profile: State<'_, crate::storage::recovery::DataProfile>,
+    force: bool,
+) -> CmdResult<()> {
+    installer.start(profile.0.clone(), force).map_err(|reason| AppError::InvalidInput(reason).into())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_harness_install_state(
+    installer: State<'_, Arc<crate::agent::harness::update::HarnessInstaller>>,
+) -> crate::agent::harness::update::HarnessInstallState {
+    installer.state()
+}
+
+/// Stop the download or build in progress. The harness already in use stays in use.
+#[tauri::command]
+#[specta::specta]
+pub fn cancel_harness_install(installer: State<'_, Arc<crate::agent::harness::update::HarnessInstaller>>) {
+    installer.cancel();
 }
 
 #[tauri::command]

@@ -1,0 +1,9 @@
+{
+  "patch": "b3341f96d25fe9259f96331b7eb9487c0e8da9613d89881ee77c122edba8eb96",
+  "hooked": {
+    "src/index.ts": "fc05a22c099a79c67bbc4ac4f6bae201778341642326e3b1c0bb936bc3c6e48d",
+    "src/contracts/harness-port.ts": "9d16dfe241b71026fd0fefd320eca942901939ac8e80153d2da8a89138bc2b66",
+    "src/harness/conversation-svc.ts": "5ae545065918da0566ae9140bc074dafa81424c4d71929e7271a28a134ac300c",
+    "src/tools/subagent.tools.ts": "4a90851d0c6e94702d67a4d16fc5be3f517688525cd4726e8e28822b686fd228"
+  }
+}

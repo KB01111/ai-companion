@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-harness-install"
+description = "Enables the cancel_harness_install command without any pre-configured scope."
+commands.allow = ["cancel_harness_install"]
+
+[[permission]]
+identifier = "deny-cancel-harness-install"
+description = "Denies the cancel_harness_install command without any pre-configured scope."
+commands.deny = ["cancel_harness_install"]

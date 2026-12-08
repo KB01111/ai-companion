@@ -33,6 +33,7 @@
     "test:gateway": "npm --prefix services/update-gateway test",
     "harness:build": "node scripts/harness-build.mjs build",
     "harness:stage": "node scripts/harness-build.mjs stage",
+    "harness:embed-patch": "node scripts/harness-embed-patch.mjs",
     "test:harness": "npm --prefix services/harness test",
     "prepare": "husky",
     "icons": "node scripts/make-icon.mjs && tauri icon src-tauri/app-icon.png && node scripts/make-icon.mjs --finish",
