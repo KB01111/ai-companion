@@ -75,6 +75,7 @@ it("uses shared maximize state for the restore action and preserves the full con
 
 it("keeps companion navigation, pin feedback, settings and tray hiding accessible", () => {
   h.role = "companion";
+  settingsStore.set({ ...DEFAULT_SETTINGS, companionDot: false });
   const props = { title: "Quick chat", onToggleHistory: vi.fn(), onNewConversation: vi.fn() };
   const { rerender } = render(<Titlebar {...props} navigationOpen={false} />);
   fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
@@ -87,7 +88,7 @@ it("keeps companion navigation, pin feedback, settings and tray hiding accessibl
   expect(pin).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(pin);
   expect(h.pin).toHaveBeenCalledOnce();
-  settingsStore.set({ ...DEFAULT_SETTINGS, alwaysOnTop: true });
+  settingsStore.set({ ...DEFAULT_SETTINGS, alwaysOnTop: true, companionDot: false });
   rerender(<Titlebar {...props} navigationOpen />);
   expect(screen.getByRole("button", { name: "Unpin from top" })).toHaveAttribute(
     "aria-pressed",
@@ -99,10 +100,20 @@ it("keeps companion navigation, pin feedback, settings and tray hiding accessibl
   expect(h.hide).toHaveBeenCalledOnce();
 });
 
+it("collapses the companion to the dot instead of hiding it when the dot is on", () => {
+  h.role = "companion";
+  render(<Titlebar title="Quick chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
+  expect(screen.queryByRole("button", { name: "Hide (keeps running in the tray)" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse to the dot (Esc)" }));
+  expect(h.hide).toHaveBeenCalledOnce();
+  expect(screen.getByRole("banner").querySelector(".helios-logo")).toBeNull();
+});
+
 it.each(["main", "companion"])(
   "reports a failed window action in %s without losing controls",
   async (role) => {
     h.role = role;
+    settingsStore.set({ ...DEFAULT_SETTINGS, companionDot: false });
     h.hide.mockRejectedValueOnce(new Error("Window action failed"));
     render(<Titlebar title="Draft" onToggleHistory={() => {}} onNewConversation={() => {}} />);
     fireEvent.click(
@@ -182,7 +193,8 @@ it("opens a persisted companion conversation in main, leaving an unpersisted dra
   fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
   expect(h.showMain).toHaveBeenLastCalledWith({ target: "conversation", id: "saved-chat" });
   expect(screen.queryByRole("button", { name: "Minimize" })).not.toBeInTheDocument();
-  expect(screen.getByRole("banner").querySelector(".logo-tile .helios-logo")).not.toBeNull();
+  // The companion's mark is the dot itself; its header does not repeat it.
+  expect(screen.getByRole("banner").querySelector(".helios-logo")).toBeNull();
   rerender(<Titlebar {...props} />);
   fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
   expect(h.showMain).toHaveBeenLastCalledWith(null);

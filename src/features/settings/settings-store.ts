@@ -31,6 +31,8 @@ export type Settings = {
   auroraIntensity: number;
   alwaysOnTop: boolean;
   hideOnBlur: boolean;
+  /** The closed companion stays on screen as the Helios dot. */
+  companionDot: boolean;
   shortcut: string;
   notifications: boolean;
   customInstructions: string;
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: Settings = {
   auroraIntensity: 0.6,
   alwaysOnTop: false,
   hideOnBlur: false,
+  companionDot: true,
   shortcut: "Alt+Space",
   notifications: true,
   customInstructions: "",
@@ -130,6 +133,7 @@ export function normalizeSettings(raw: AppSettings): Settings {
     auroraIntensity: raw.auroraIntensity ?? d.auroraIntensity,
     alwaysOnTop: raw.alwaysOnTop ?? d.alwaysOnTop,
     hideOnBlur: raw.hideOnBlur ?? d.hideOnBlur,
+    companionDot: raw.companionDot ?? d.companionDot,
     shortcut: raw.shortcut ?? d.shortcut,
     notifications: raw.notifications ?? d.notifications,
     customInstructions: raw.customInstructions ?? d.customInstructions,

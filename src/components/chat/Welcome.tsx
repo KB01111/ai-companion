@@ -9,6 +9,8 @@ import {
   useProviderLoadState,
 } from "@/features/settings/providers-store";
 import { openSettings } from "@/features/window-controls/window-state";
+import { windowRole } from "@/features/window-controls/window-role";
+import { cn } from "@/lib/utils";
 
 import { greeting } from "./greeting";
 import { StarterPrompts } from "./StarterPrompts";
@@ -17,18 +19,24 @@ export function Welcome() {
   const providers = useProviders();
   const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
+  // The companion is a quick question, not a home screen: the dot already is the mascot, so the
+  // welcome is just the greeting, the question and the starters.
+  const compact = windowRole() === "companion";
   return (
-    <div className="stagger flex w-full flex-col items-start gap-4">
-      <HeliosOrb className="w-[4.5rem]" />
+    <div className={cn("stagger flex w-full flex-col items-start", compact ? "gap-3" : "gap-4")}>
+      {!compact && <HeliosOrb className="w-[4.5rem]" />}
       <div className="flex items-center gap-2.5 text-sm font-medium text-muted-foreground">
-        <LogoTile intro interactive className="size-8" />
+        {!compact && <LogoTile intro interactive className="size-8" />}
         {greeting(new Date().getHours())}
       </div>
       <BlurredText
         as="h2"
         text="How can I help?"
         delayChildren={0.12}
-        className="text-[clamp(1.75rem,5cqw,2.75rem)] leading-[1.12] font-medium tracking-[-0.045em]"
+        className={cn(
+          "leading-[1.12] font-medium tracking-[-0.045em]",
+          compact ? "text-[1.625rem]" : "text-[clamp(1.75rem,5cqw,2.75rem)]",
+        )}
       />
       {load.error ? (
         <>

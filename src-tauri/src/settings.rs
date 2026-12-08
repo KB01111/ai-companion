@@ -148,6 +148,8 @@ pub struct AppSettings {
     pub aurora_intensity: f32,
     pub always_on_top: bool,
     pub hide_on_blur: bool,
+    /// Whether the closed companion stays on screen as a small Helios dot that opens the chat.
+    pub companion_dot: bool,
     pub shortcut: String,
     pub notifications: bool,
     /// Whether the app quietly checks for updates after startup and toasts when one exists.
@@ -216,6 +218,7 @@ impl Default for AppSettings {
             aurora_intensity: 0.6,
             always_on_top: false,
             hide_on_blur: false,
+            companion_dot: true,
             shortcut: DEFAULT_SHORTCUT.into(),
             notifications: true,
             auto_update_check: false,
@@ -266,6 +269,7 @@ pub struct SettingsPatch {
     pub aurora_intensity: Option<f32>,
     pub always_on_top: Option<bool>,
     pub hide_on_blur: Option<bool>,
+    pub companion_dot: Option<bool>,
     pub notifications: Option<bool>,
     pub auto_update_check: Option<bool>,
     pub custom_instructions: Option<String>,
@@ -340,6 +344,9 @@ impl AppSettings {
         }
         if let Some(v) = patch.hide_on_blur {
             self.hide_on_blur = v;
+        }
+        if let Some(v) = patch.companion_dot {
+            self.companion_dot = v;
         }
         if let Some(v) = patch.notifications {
             self.notifications = v;

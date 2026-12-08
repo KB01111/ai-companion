@@ -118,6 +118,18 @@ export function GeneralSettings() {
         <ShortcutField />
 
         <Field
+          id="companion-dot"
+          label="Keep the Helios dot on screen"
+          hint="When the companion is closed it shrinks to a small dot. Click the dot or press the shortcut to open the chat; drag the dot to move it."
+          control={
+            <Switch
+              id="companion-dot"
+              checked={s.companionDot}
+              onCheckedChange={(v) => void safe(updateSettings({ companionDot: v }))}
+            />
+          }
+        />
+        <Field
           id="always-on-top"
           label="Keep the companion on top"
           control={

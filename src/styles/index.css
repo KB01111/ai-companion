@@ -188,9 +188,11 @@
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
 
 /* Include portals, Markdown streaming dots, shimmers and every UI animation, not only the GPU. */
-html:not([data-window-visible="true"]) *,
-html:not([data-window-visible="true"]) *::before,
-html:not([data-window-visible="true"]) *::after {
+/* The docked companion counts as hidden but still shows the dot; everything else in it is
+   display: none there, so the dot is the only thing left to animate. */
+html:not([data-window-visible="true"]):not([data-companion-docked="true"]) *,
+html:not([data-window-visible="true"]):not([data-companion-docked="true"]) *::before,
+html:not([data-window-visible="true"]):not([data-companion-docked="true"]) *::after {
   animation-play-state: paused !important;
   transition: none !important;
   scroll-behavior: auto !important;
@@ -2181,4 +2183,234 @@ html:not(.dark) .css-dot {
 [data-slot="switch-thumb"] {
   transition-duration: var(--duration-base);
   transition-timing-function: var(--ease-spring);
+}
+
+/* ── The companion: the Helios dot at rest, a glass chat when open ─────────────────────────────
+   The native window is transparent. Docked, it is a 44px square holding only the dot; open, the
+   chat draws its own translucent surface so the desktop stays faintly present behind it. */
+:root {
+  --companion-glass: color-mix(in oklch, var(--background) 82%, transparent);
+  --companion-radius: 8px; /* Windows 11 rounds the native frame by the same amount. */
+}
+html:not(.dark) {
+  --companion-glass: color-mix(in oklch, var(--background) 86%, transparent);
+}
+html:has(.companion-dot),
+html:has(.companion-dot) body {
+  background: transparent;
+}
+.app-window[data-window-role="companion"] {
+  background: var(--companion-glass);
+  border-radius: var(--companion-radius);
+}
+.app-window[data-window-role="companion"]::after {
+  border-radius: inherit;
+}
+/* One surface: the header sits in the glass instead of on a bar of its own. */
+.app-titlebar--companion {
+  background: transparent;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+}
+.app-titlebar--companion .titlebar-title {
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+/* Secondary actions wait until the pointer or keyboard reaches the header. */
+.app-titlebar--companion .titlebar-actions {
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+.app-titlebar--companion:is(:hover, :focus-within) .titlebar-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .app-titlebar--companion .titlebar-actions {
+    opacity: 1;
+  }
+}
+/* In the glass, the one caption is a soft button like its neighbours, not a Windows caption. */
+.app-titlebar--companion .titlebar-captions {
+  align-self: center;
+  border-left: 0;
+}
+.app-titlebar--companion .window-caption {
+  width: 2rem;
+  height: 2rem;
+  margin-right: var(--chrome-space-sm);
+  border-radius: 0.375rem;
+}
+
+/* Opening grows the chat out of the dot (CompanionDot measures where the dot was). */
+@keyframes companion-open {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+html[data-companion-opening="true"] .app-window[data-window-role="companion"] {
+  transform-origin: var(--grow-x, 100%) var(--grow-y, 100%);
+  animation: companion-open var(--duration-base) var(--ease-out) both;
+}
+
+.companion-dot {
+  display: none;
+}
+@media (max-width: 96px) and (max-height: 96px) {
+  #root > :not(.companion-dot),
+  body > :not(#root, script) {
+    display: none !important;
+  }
+  .companion-dot {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+  }
+}
+.companion-dot__pebble {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  cursor: pointer;
+  color: inherit;
+  background: radial-gradient(
+    circle at 50% 28%,
+    color-mix(in oklch, var(--popover) 88%, var(--foreground) 12%) 0%,
+    var(--popover) 62%
+  );
+  box-shadow:
+    0 0 0 1px var(--chrome-keyline),
+    0 1px 5px -1px oklch(0 0 0 / 40%);
+  transition:
+    transform 150ms var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+.companion-dot__pebble:hover {
+  transform: translateY(-1px) scale(1.06);
+}
+.companion-dot__pebble:active {
+  transform: scale(0.96);
+  transition-duration: 160ms;
+}
+.companion-dot__mark {
+  width: 20px;
+  height: 20px;
+}
+/* The dot carries what needs a person: a step waiting for approval, or a failed run. */
+:root[data-agent="awaiting-approval"] .companion-dot__pebble {
+  box-shadow:
+    0 0 0 1.5px var(--warning),
+    0 1px 5px -1px oklch(0 0 0 / 40%);
+}
+:root[data-agent="error"] .companion-dot__pebble {
+  box-shadow:
+    0 0 0 1.5px var(--destructive),
+    0 1px 5px -1px oklch(0 0 0 / 40%);
+}
+
+/* ── The bar: an empty companion is only the message box ───────────────────────────────────────
+   Like a launcher, nothing but the Helios mark and "ask anything". The native window is sized to
+   the box (CompanionBar measures it), and grows into the chat after the first message. */
+.companion-bar-grip {
+  display: none;
+}
+html[data-companion-bar="true"] .app-titlebar--companion,
+html[data-companion-bar="true"] .app-window-jobs,
+html[data-companion-bar="true"]
+  [data-slot="aui_thread-viewport"]
+  > :not(.aui-thread-viewport-footer),
+html[data-companion-bar="true"] .aui-thread-viewport-footer > :not(.aui-composer-root),
+html[data-companion-bar="true"] .aui-composer-action-start {
+  display: none !important;
+}
+html[data-companion-bar="true"] [data-slot="aui_thread-viewport"] {
+  overflow: hidden;
+}
+html[data-companion-bar="true"] .aui-thread-viewport-footer {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+html[data-companion-bar="true"] [data-slot="aui_composer-shell"] {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem 0.375rem 2.75rem;
+  border: 0;
+  border-radius: var(--companion-radius);
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+html[data-companion-bar="true"]
+  [data-slot="aui_composer-shell"]
+  > :first-child:not(.aui-composer-input) {
+  flex-basis: 100%;
+}
+html[data-companion-bar="true"] .aui-composer-input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 15px;
+}
+html[data-companion-bar="true"] .aui-composer-input::placeholder {
+  color: color-mix(in oklch, var(--muted-foreground) 80%, transparent);
+}
+html[data-companion-bar="true"] .aui-composer-action-wrapper {
+  flex: none;
+  align-self: center;
+}
+html[data-companion-bar="true"] .companion-bar-grip {
+  position: absolute;
+  z-index: 20;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 3.25rem;
+  cursor: grab;
+}
+.companion-bar-grip__mark {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+
+/* ── The chat, distilled: messages and a flat message box on the glass ─────────────────────────
+   No card around the box, just a hairline; its extra controls surface while it is in use. */
+[data-window-role="companion"] [data-slot="aui_composer-shell"] {
+  border-color: transparent;
+  background: color-mix(in oklch, var(--foreground) 4%, transparent);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+[data-window-role="companion"]
+  [data-slot="aui_composer-shell"]:not([data-gpu-fx="on"]):focus-within {
+  border-color: color-mix(in oklch, var(--foreground) 12%, transparent);
+  box-shadow: none;
+}
+html:not([data-companion-bar="true"]) [data-window-role="companion"] .aui-composer-action-start {
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+html:not([data-companion-bar="true"])
+  [data-window-role="companion"]
+  [data-slot="aui_composer-shell"]:is(:hover, :focus-within)
+  .aui-composer-action-start {
+  opacity: 1;
+}
+@media (hover: none) {
+  html:not([data-companion-bar="true"]) [data-window-role="companion"] .aui-composer-action-start {
+    opacity: 1;
+  }
 }

@@ -24,6 +24,8 @@ import { errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { CapabilityJobs } from "@/runtime/CapabilityJobs";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
+import { CompanionBarGrip } from "./CompanionBar";
+import { useCompanionBar } from "./use-companion-bar";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -41,6 +43,12 @@ function AgentStateMarker() {
       delete root.dataset.agent;
     };
   }, [agent]);
+  return null;
+}
+
+/** The companion's empty-conversation bar; a leaf so its state re-renders nothing else. */
+function CompanionBarController() {
+  useCompanionBar();
   return null;
 }
 
@@ -138,8 +146,11 @@ export function Shell() {
       className="app-window relative flex h-full flex-col overflow-hidden bg-background"
       style={{ "--chat-text-size": textSize ? `${textSize}px` : undefined } as React.CSSProperties}
     >
-      <AuroraBackground />
+      {/* The companion is glass over the desktop; the aurora belongs to the workspace. */}
+      {!companion && <AuroraBackground />}
       <AgentStateMarker />
+      {companion && <CompanionBarController />}
+      {companion && <CompanionBarGrip />}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <Titlebar
           maximized={chrome.maximized}
@@ -149,7 +160,7 @@ export function Shell() {
           onNewConversation={newConversation}
           navigationOpen={companion ? historyOpen : !sidebarCollapsed || historyOpen}
         />
-        <div className="shrink-0 max-h-[32vh] overflow-y-auto">
+        <div className="app-window-jobs shrink-0 max-h-[32vh] overflow-y-auto">
           <CapabilityJobs />
           <ScheduledWork />
         </div>
@@ -166,7 +177,7 @@ export function Shell() {
               <WorkspaceSidebar collapsed={sidebarCollapsed} onToggleCollapsed={toggleSidebar} />
             </div>
           )}
-          <div className="flex min-w-0 flex-1 flex-col bg-(--veil-main)">
+          <div className={cn("flex min-w-0 flex-1 flex-col", !companion && "bg-(--veil-main)")}>
             <main
               data-selectable
               className={cn("min-h-0 flex-1", !companion && settingsOpen && "hidden")}

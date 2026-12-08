@@ -47,7 +47,7 @@ export function Titlebar({
   maximized = false,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
-  const { alwaysOnTop, presentation } = useSettings();
+  const { alwaysOnTop, presentation, companionDot } = useSettings();
   return (
     <header
       data-tauri-drag-region
@@ -55,7 +55,6 @@ export function Titlebar({
     >
       {companion ? (
         <div className="no-drag titlebar-navigation">
-          <LogoTile className="size-5 rounded-md" interactive />
           <TooltipIconButton
             tooltip="Conversations"
             aria-expanded={navigationOpen}
@@ -147,7 +146,15 @@ export function Titlebar({
           )}
         </div>
         <div className="titlebar-captions">
-          {companion ? (
+          {companion && companionDot ? (
+            <TooltipIconButton
+              tooltip="Collapse to the dot (Esc)"
+              className="no-drag window-caption window-caption--collapse"
+              onClick={() => safe(hideCurrentWindow())}
+            >
+              <CaptionGlyph kind="minimize" />
+            </TooltipIconButton>
+          ) : companion ? (
             <TooltipIconButton
               tooltip="Hide (keeps running in the tray)"
               className="no-drag window-caption window-caption--close"
