@@ -1,3 +1,4 @@
+import "./disable-openui-devtools";
 import "./styles/index.css";
 
 import { StrictMode } from "react";

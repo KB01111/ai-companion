@@ -88,6 +88,7 @@
     "allow-set-presentation",
     "allow-show-companion",
     "allow-hide-companion",
+    "allow-fit-companion",
     "allow-show-main",
     "allow-control-main",
     "allow-set-overlay-open",

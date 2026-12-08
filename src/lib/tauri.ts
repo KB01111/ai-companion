@@ -179,6 +179,7 @@ export const api = {
     unwrap(commands.setPresentation(mode)),
   showCompanion: () => commands.showCompanion(),
   hideCompanion: () => commands.hideCompanion(),
+  fitCompanion: (height: number | null) => commands.fitCompanion(height),
   showMain: (navigation: Parameters<typeof commands.showMain>[0] = null) =>
     unwrap(commands.showMain(navigation)),
   controlMain: (action: Parameters<typeof commands.controlMain>[0]) =>

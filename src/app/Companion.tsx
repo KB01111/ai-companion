@@ -18,10 +18,9 @@ import { conversationSelectionKey, windowRole } from "@/features/window-controls
 
 import { Shell } from "@/components/layout/Shell";
 
-import { ErrorBoundary } from "./ErrorBoundary";
+import { hasOpenOverlay, OVERLAY_SELECTOR } from "@/components/layout/use-companion-bar";
 
-/** Overlays that handle Escape themselves; the window must not hide underneath them. */
-const OVERLAY_SELECTOR = '[role="dialog"], [role="menu"], [role="listbox"], [role="alertdialog"]';
+import { ErrorBoundary } from "./ErrorBoundary";
 
 const hasOverlayNode = (node: Node): boolean =>
   node instanceof Element &&
@@ -77,7 +76,7 @@ export function Companion() {
     if (windowRole() !== "companion") return;
     let overlayOpen = false;
     const syncOverlay = () => {
-      const open = Boolean(document.querySelector(OVERLAY_SELECTOR));
+      const open = hasOpenOverlay();
       if (open !== overlayOpen) {
         overlayOpen = open;
         void api.setOverlayOpen(open).catch(() => undefined);
@@ -90,12 +89,12 @@ export function Companion() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["role"],
+      attributeFilter: ["role", "inert"],
     });
     syncOverlay();
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector(OVERLAY_SELECTOR)) return;
+      if (hasOpenOverlay()) return;
       void api.hideCompanion();
     };
     window.addEventListener("keydown", onKey);

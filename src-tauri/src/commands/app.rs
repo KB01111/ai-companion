@@ -99,6 +99,15 @@ pub fn set_overlay_open(caller: WebviewWindow, controller: State<'_, Arc<WindowC
     controller.state(caller.label()).overlay_open.store(open, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// The empty companion asks to be a bar of this logical height; `None` asks for the full chat.
+#[tauri::command]
+#[specta::specta]
+pub fn fit_companion(app: AppHandle, caller: WebviewWindow, height: Option<f64>) {
+    if caller.label() == companion::COMPANION {
+        companion::fit_bar(&app, height);
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn show_main(app: AppHandle, navigation: Option<Navigate>) -> CmdResult<()> {
@@ -326,9 +335,17 @@ pub async fn update_settings(
     patch: SettingsPatch,
 ) -> CmdResult<AppSettings> {
     let always_on_top = patch.always_on_top;
+    let companion_dot = patch.companion_dot;
     let next = settings.patch(patch).await?;
+    let docked = app.state::<Arc<WindowController>>().state(companion::COMPANION).is_docked();
     if let (Some(on_top), Some(w)) = (always_on_top, companion::window(&app)) {
-        let _ = w.set_always_on_top(on_top);
+        // The dot is always on top; the setting applies to the open chat.
+        if !docked {
+            let _ = w.set_always_on_top(on_top);
+        }
+    }
+    if let Some(enabled) = companion_dot {
+        companion::apply_dot_setting(&app, enabled);
     }
     Ok(next)
 }

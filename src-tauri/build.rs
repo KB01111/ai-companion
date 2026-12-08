@@ -78,6 +78,7 @@ const COMMANDS: &[&str] = &[
     "set_presentation",
     "show_companion",
     "hide_companion",
+    "fit_companion",
     "show_main",
     "control_main",
     "set_overlay_open",

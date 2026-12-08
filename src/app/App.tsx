@@ -9,7 +9,8 @@ import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import { markBoot, measureBoot } from "@/runtime/bootstrap";
 import { api, errorMessage, hasNativeBackend } from "@/lib/tauri";
 import { hideCurrentWindow, visibilityStore } from "@/features/window-controls/window-state";
-import { conversationSelectionKey } from "@/features/window-controls/window-role";
+import { conversationSelectionKey, windowRole } from "@/features/window-controls/window-role";
+import { CompanionDot } from "@/components/layout/CompanionDot";
 
 import { Companion } from "./Companion";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -95,7 +96,19 @@ function StartupFailure({ message, onRetry }: { message: string; onRetry: () => 
   );
 }
 
+/** The companion window can shrink to the Helios dot in any boot state, so the dot sits beside it. */
 export function App() {
+  const content = <AppContent />;
+  if (windowRole() !== "companion") return content;
+  return (
+    <>
+      {content}
+      <CompanionDot />
+    </>
+  );
+}
+
+function AppContent() {
   const { theme, accent } = useSettings();
   useApplyTheme(theme);
   useApplyAccent(accent);

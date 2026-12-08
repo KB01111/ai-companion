@@ -24,6 +24,13 @@ pub const MAIN_MIN: (f64, f64) = (760.0, 560.0);
 pub const PANEL_SIZE: (f64, f64) = (420.0, 600.0);
 pub const PANEL_MIN: (f64, f64) = (320.0, 360.0);
 pub const EXPANDED_MIN: (f64, f64) = (480.0, 360.0);
+/// Logical edge of the docked companion: a small square that holds only the Helios dot.
+pub const DOT_SIZE: f64 = 44.0;
+/// Logical gap between the default dot and the work-area corner.
+const DOT_INSET: f64 = 20.0;
+/// Logical height range of the empty companion: a single "ask anything" bar that grows with the
+/// draft and attachments, never into a full panel.
+const BAR_HEIGHT: (f64, f64) = (44.0, 320.0);
 
 /// The plugin persists geometry under each native label, without restoring startup
 /// visibility. MAXIMIZED is included so a maximized window survives a restart; the
@@ -113,6 +120,18 @@ pub struct WindowState {
     bounds: Mutex<Option<(Rect, u64, Presentation)>>,
     constrained_size: Mutex<Option<(u32, u32)>>,
     state_saved: Mutex<Option<Instant>>,
+    /// The companion is shown as the dot rather than the chat. A docked window is on screen but
+    /// counts as hidden everywhere else (`visible` is false), so blur, voice and the renderer rest.
+    docked: AtomicBool,
+    /// Where the dot sits (physical outer position); the chat opens anchored to it.
+    dot_position: Mutex<Option<(i32, i32)>>,
+    /// The panel's logical size before it became the dot or the bar, so it returns to that size.
+    chat_size: Mutex<Option<(f64, f64)>>,
+    /// The bar height the frontend asked for while the conversation is empty; `None` asks for the
+    /// chat. Only the panel presentation follows it.
+    bar: Mutex<Option<f64>>,
+    /// The window currently has the bar's geometry.
+    in_bar: AtomicBool,
 }
 
 impl WindowState {
@@ -131,7 +150,24 @@ impl WindowState {
             bounds: Mutex::new(None),
             constrained_size: Mutex::new(None),
             state_saved: Mutex::new(None),
+            docked: AtomicBool::new(false),
+            dot_position: Mutex::new(None),
+            chat_size: Mutex::new(None),
+            bar: Mutex::new(None),
+            in_bar: AtomicBool::new(false),
         }
+    }
+
+    /// The bar height to show, if the empty companion should be a bar right now.
+    fn bar_height(&self) -> Option<f64> {
+        if self.presentation() != Presentation::Panel {
+            return None;
+        }
+        *self.bar.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn is_docked(&self) -> bool {
+        self.docked.load(Ordering::SeqCst)
     }
 
     pub fn presentation(&self) -> Presentation {
@@ -207,7 +243,9 @@ impl WindowState {
 
     async fn resize_settled(&self, generation: u64) -> bool {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        self.resize_generation.load(Ordering::SeqCst) == generation && self.presentation() == Presentation::Expanded
+        self.resize_generation.load(Ordering::SeqCst) == generation
+            && self.presentation() == Presentation::Expanded
+            && !self.is_docked()
     }
 }
 
@@ -228,6 +266,9 @@ pub fn ready(app: &AppHandle, label: &str) -> bool {
     let (show, navigation) = ctl.ready_action();
     if show {
         show_for(app, label);
+    } else if label == COMPANION && dot_enabled(app) && !ctl.is_visible() && !ctl.is_docked() {
+        // Only the first readiness docks; a repeat (a retried startup) must not replace an open chat.
+        hide_for(app, COMPANION);
     }
     for navigation in navigation {
         let _ = navigation.emit_to(app, label);
@@ -267,7 +308,12 @@ pub fn show_for(app: &AppHandle, label: &str) {
             crate::platform::windows::foreground_window();
     }
     let _ = w.unminimize();
-    place_on_screen(app, &w, label == COMPANION && !ctl.is_visible());
+    // Opening from the dot anchors the chat to it; otherwise a reveal follows the cursor.
+    let undocked = label == COMPANION && undock(app, &ctl, &w);
+    place_on_screen(app, &w, label == COMPANION && !ctl.is_visible() && !undocked);
+    if label == COMPANION && !undocked {
+        apply_bar(&ctl, &w);
+    }
     let shown = w.show().is_ok();
     focus(app, &w);
     set_visible(app, label, shown && w.is_visible().unwrap_or(false), true);
@@ -299,7 +345,8 @@ pub fn hide_for(app: &AppHandle, label: &str) {
     let Some(ctl) = controller_for(app, label) else { return };
     let Some(w) = app.get_webview_window(label) else { return };
     let restore = w.is_focused().unwrap_or(false);
-    if w.hide().is_ok() {
+    let hidden = if label == COMPANION && dot_enabled(app) { dock(&ctl, &w) } else { w.hide().is_ok() };
+    if hidden {
         set_visible(app, label, false, false);
         if restore {
             if let Some(previous) = ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
@@ -324,7 +371,8 @@ pub fn toggle(app: &AppHandle) {
         return;
     }
     let Some(w) = window(app) else { return };
-    let showing = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false);
+    let docked = controller(app).is_some_and(|ctl| ctl.is_docked());
+    let showing = w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && !docked;
     if !showing {
         show(app);
     } else if w.is_focused().unwrap_or(false) {
@@ -361,9 +409,16 @@ pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64
     let Some(w) = window(app) else { return };
     let Some(ctl) = controller(app) else { return };
     *ctl.presentation.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
+    if ctl.is_docked() {
+        // The dot keeps its size; the chat opens in the new mode next time.
+        let _ = PresentationChanged { mode }.emit_to(app, COMPANION);
+        return;
+    }
     *ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let _ = w.set_max_size(None::<LogicalSize<f64>>);
     let _ = w.unmaximize();
+    // Both modes start from a full-size window; an empty panel then shrinks back to the bar.
+    ctl.in_bar.store(false, Ordering::SeqCst);
     match mode {
         Presentation::Panel => {
             let _ = w.set_resizable(true);
@@ -377,6 +432,7 @@ pub fn set_presentation(app: &AppHandle, mode: Presentation, expanded: (f64, f64
         }
     }
     place_on_screen(app, &w, false);
+    apply_bar(&ctl, &w);
     let _ = PresentationChanged { mode }.emit_to(app, COMPANION);
 }
 
@@ -385,6 +441,7 @@ pub fn remember_expanded_size(app: &AppHandle) {
     let Some(ctl) = controller(app) else { return };
     let eligible = window(app).is_some_and(|w| {
         if ctl.presentation() != Presentation::Expanded
+            || ctl.is_docked()
             || w.is_maximized().unwrap_or(true)
             || w.is_minimized().unwrap_or(true)
         {
@@ -477,6 +534,16 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
     let (win_w, win_h) = (size.width as i32, size.height as i32);
     let center = (pos.x + win_w / 2, pos.y + win_h / 2);
     let current = areas.iter().copied().find(|a| a.contains(center.0, center.1));
+    if let Some(ctl) = controller_for(app, w.label()).filter(|ctl| ctl.is_docked()) {
+        // The dot only has to stay reachable: keep it inside its monitor and remember where it is.
+        let area = current.unwrap_or(areas[0]);
+        let (x, y) = clamp_into(area, pos.x, pos.y, win_w, win_h);
+        if (x, y) != (pos.x, pos.y) {
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+        }
+        *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
+        return;
+    }
     let cursor =
         w.cursor_position().ok().and_then(|c| areas.iter().copied().find(|a| a.contains(c.x as i32, c.y as i32)));
 
@@ -494,6 +561,8 @@ fn place_on_screen(app: &AppHandle, w: &WebviewWindow, follow_cursor: bool) {
         MAIN_MIN
     } else if controller_for(app, w.label()).is_some_and(|ctl| ctl.presentation() == Presentation::Expanded) {
         EXPANDED_MIN
+    } else if controller_for(app, w.label()).is_some_and(|ctl| ctl.in_bar.load(Ordering::SeqCst)) {
+        (PANEL_MIN.0, BAR_HEIGHT.0)
     } else {
         PANEL_MIN
     };
@@ -545,15 +614,235 @@ pub fn reconcile_geometry_for(app: &AppHandle, label: &str) {
     if controller_for(app, label).is_none() {
         return;
     }
-    if let Some(w) = app.get_webview_window(label) {
+    // A hidden window is placed when it is revealed; resizing it now would also undo the dot's
+    // size that the window-state plugin restored.
+    if let Some(w) = app.get_webview_window(label).filter(|w| w.is_visible().unwrap_or(false)) {
         place_on_screen(app, &w, false);
     }
 }
 
 pub fn sync_visibility(app: &AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
-        set_visible(app, label, w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false), false);
+        let docked = controller_for(app, label).is_some_and(|ctl| ctl.is_docked());
+        set_visible(
+            app,
+            label,
+            w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && !docked,
+            false,
+        );
     }
+}
+
+fn dot_enabled(app: &AppHandle) -> bool {
+    app.try_state::<Arc<SettingsStore>>().is_some_and(|s| s.get().companion_dot)
+}
+
+/// Shrink the companion to the dot and keep it on screen. Returns whether the dot is showing.
+fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let edge = (DOT_SIZE * scale).round() as i32;
+    // A window restored hidden at startup still holds the chat's size, so that counts too, unless
+    // the restored window is already dot-sized.
+    let dot_sized =
+        w.outer_size().is_ok_and(|s| (s.width as i32 - edge).abs() <= 2 && (s.height as i32 - edge).abs() <= 2);
+    if !ctl.docked.swap(true, Ordering::SeqCst)
+        && !dot_sized
+        && ctl.presentation() == Presentation::Panel
+        && !ctl.in_bar.load(Ordering::SeqCst)
+        && !w.is_maximized().unwrap_or(false)
+    {
+        *ctl.chat_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = to_logical(w);
+    }
+    ctl.in_bar.store(false, Ordering::SeqCst);
+    let _ = w.unmaximize();
+    let _ = w.unminimize();
+    *ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let _ = w.set_min_size(None::<LogicalSize<f64>>);
+    let _ = w.set_max_size(None::<LogicalSize<f64>>);
+    let _ = w.set_resizable(false);
+    let _ = w.set_shadow(false);
+    let _ = w.set_skip_taskbar(true);
+    // A dot behind other windows would be no use.
+    let _ = w.set_always_on_top(true);
+    let remembered = *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A restart restores the persisted geometry: a dot-sized window is already where the dot was.
+    let restored = w
+        .outer_size()
+        .ok()
+        .filter(|s| (s.width as i32 - edge).abs() <= 2 && (s.height as i32 - edge).abs() <= 2)
+        .and_then(|_| w.outer_position().ok())
+        .map(|p| (p.x, p.y));
+    let _ = w.set_size(tauri::PhysicalSize::new(edge as u32, edge as u32));
+    let areas = work_areas(w);
+    let position = remembered.or(restored).or_else(|| {
+        let area = w
+            .outer_position()
+            .ok()
+            .and_then(|p| areas.iter().copied().find(|a| a.contains(p.x, p.y)))
+            .or_else(|| areas.first().copied())?;
+        Some(default_dot(area, edge, (DOT_INSET * scale).round() as i32))
+    });
+    if let Some((x, y)) = position {
+        let area = areas.iter().copied().find(|a| a.contains(x + edge / 2, y + edge / 2)).or(areas.first().copied());
+        let (x, y) = area.map_or((x, y), |a| clamp_into(a, x, y, edge, edge));
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+        *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
+    }
+    w.show().is_ok()
+}
+
+/// Grow the dot back into the chat, anchored to the corner nearest the dot. Returns false when the
+/// window was not docked.
+fn undock(app: &AppHandle, ctl: &WindowState, w: &WebviewWindow) -> bool {
+    if !ctl.docked.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    let settings = app.state::<Arc<SettingsStore>>().get();
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let bar = ctl.bar_height();
+    ctl.in_bar.store(bar.is_some(), Ordering::SeqCst);
+    let (width, height) = match ctl.presentation() {
+        Presentation::Panel => {
+            let chat = ctl.chat_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or(PANEL_SIZE);
+            // An empty conversation opens as the bar; the chat keeps its size for later.
+            bar.map_or(chat, |h| (chat.0, h))
+        }
+        Presentation::Expanded => {
+            (settings.expanded_width.max(EXPANDED_MIN.0), settings.expanded_height.max(EXPANDED_MIN.1))
+        }
+    };
+    let size = ((width * scale).round() as i32, (height * scale).round() as i32);
+    let dot = w.outer_position().ok().map(|p| (p.x, p.y));
+    let edge = (DOT_SIZE * scale).round() as i32;
+    let areas = work_areas(w);
+    if let Some((x, y)) = dot {
+        *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
+        if let Some(area) =
+            areas.iter().copied().find(|a| a.contains(x + edge / 2, y + edge / 2)).or(areas.first().copied())
+        {
+            let (cw, ch) = fit_size(area, size.0, size.1);
+            let (ax, ay) = anchor_chat(area, Rect { x, y, w: edge, h: edge }, cw, ch);
+            // Move first, then grow: a frame of the dot in the new place beats a frame of the chat
+            // in the wrong one.
+            let _ = w.set_position(PhysicalPosition::new(ax, ay));
+        }
+    }
+    let _ = w.set_skip_taskbar(false);
+    let _ = w.set_shadow(true);
+    let _ = w.set_resizable(bar.is_none());
+    let _ = w.set_always_on_top(settings.always_on_top);
+    let _ = w.set_size(LogicalSize::new(width, height));
+    *ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    true
+}
+
+/// The frontend's request for the empty-conversation bar (`Some(height)`) or the chat (`None`).
+/// A docked or hidden companion only remembers it and applies it when it next opens.
+pub fn fit_bar(app: &AppHandle, height: Option<f64>) {
+    let (Some(ctl), Some(w)) = (controller(app), window(app)) else { return };
+    let height = height.filter(|h| h.is_finite()).map(|h| h.clamp(BAR_HEIGHT.0, BAR_HEIGHT.1));
+    *ctl.bar.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = height;
+    if ctl.is_docked() || !w.is_visible().unwrap_or(false) {
+        return;
+    }
+    apply_bar(&ctl, &w);
+}
+
+/// Give the visible companion the geometry the frontend asked for: the bar keeps the chat's width
+/// and the edge facing away from the middle of the screen, so it shrinks toward where it opened.
+fn apply_bar(ctl: &WindowState, w: &WebviewWindow) {
+    if ctl.is_docked() || w.is_maximized().unwrap_or(true) || w.is_minimized().unwrap_or(true) {
+        return;
+    }
+    let Some((width, height)) = to_logical(w) else { return };
+    let bar = ctl.bar_height();
+    let (target_w, target_h) = match bar {
+        Some(h) => {
+            if !ctl.in_bar.swap(true, Ordering::SeqCst) {
+                *ctl.chat_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((width, height));
+            }
+            (width, h)
+        }
+        None => {
+            if !ctl.in_bar.swap(false, Ordering::SeqCst) {
+                return;
+            }
+            let chat = ctl.chat_size.lock().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or(PANEL_SIZE);
+            (width, chat.1)
+        }
+    };
+    *ctl.bounds.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let _ = w.set_max_size(None::<LogicalSize<f64>>);
+    if bar.is_some() {
+        let _ = w.set_min_size(None::<LogicalSize<f64>>);
+        let _ = w.set_resizable(false);
+    } else {
+        let _ = w.set_min_size(Some(LogicalSize::new(PANEL_MIN.0, PANEL_MIN.1)));
+        let _ = w.set_resizable(true);
+    }
+    if (target_w - width).abs() < 0.5 && (target_h - height).abs() < 0.5 {
+        return;
+    }
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else { return };
+    let current = Rect { x: pos.x, y: pos.y, w: size.width as i32, h: size.height as i32 };
+    let next = ((target_w * scale).round() as i32, (target_h * scale).round() as i32);
+    let areas = work_areas(w);
+    let area = areas
+        .iter()
+        .copied()
+        .find(|a| a.contains(current.x + current.w / 2, current.y + current.h / 2))
+        .or(areas.first().copied());
+    let (x, y) = area.map_or((current.x, current.y), |area| resize_in_place(area, current, next.0, next.1));
+    let grow = next.1 > current.h;
+    // Growing moves first so the larger window never hangs off the screen; shrinking resizes first.
+    if grow {
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+    let _ = w.set_size(LogicalSize::new(target_w, target_h));
+    if !grow {
+        let _ = w.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+/// Where a window of `w`x`h` goes when `current` changes size: it keeps the vertical edge that
+/// faces away from the middle of the work area (the bottom in the lower half), then is clamped.
+fn resize_in_place(area: Rect, current: Rect, w: i32, h: i32) -> (i32, i32) {
+    let bottom = current.y + current.h / 2 > area.y + area.h / 2;
+    let y = if bottom { current.y + current.h - h } else { current.y };
+    clamp_into(area, current.x, y, w, h)
+}
+
+/// Turning the dot on docks a hidden companion; turning it off hides a docked one.
+pub fn apply_dot_setting(app: &AppHandle, enabled: bool) {
+    let (Some(ctl), Some(w)) = (controller(app), window(app)) else { return };
+    if !ctl.ready.load(Ordering::SeqCst) {
+        return;
+    }
+    if enabled {
+        if !ctl.is_visible() {
+            hide_for(app, COMPANION);
+        }
+    } else if ctl.is_docked() {
+        let _ = w.hide();
+        let _ = undock(app, &ctl, &w);
+        set_visible(app, COMPANION, false, false);
+    }
+}
+
+/// The first dot sits in the work area's lower right corner, just above the taskbar.
+fn default_dot(area: Rect, edge: i32, inset: i32) -> (i32, i32) {
+    clamp_into(area, area.x + area.w - edge - inset, area.y + area.h - edge - inset, edge, edge)
+}
+
+/// Place a chat of `w`x`h` so it grows out of the dot: it shares the dot's corner that faces the
+/// middle of the screen, then is clamped inside the work area.
+fn anchor_chat(area: Rect, dot: Rect, w: i32, h: i32) -> (i32, i32) {
+    let right = dot.x + dot.w / 2 > area.x + area.w / 2;
+    let bottom = dot.y + dot.h / 2 > area.y + area.h / 2;
+    let x = if right { dot.x + dot.w - w } else { dot.x };
+    let y = if bottom { dot.y + dot.h - h } else { dot.y };
+    clamp_into(area, x, y, w, h)
 }
 
 /// Ignore old panel geometry; migrate a valid legacy expanded size exactly once.
@@ -730,6 +1019,43 @@ mod tests {
         assert_eq!(fit_size(area, 840, 1200), (800, 560));
         assert_eq!(clamp_into(area, 0, 0, 800, 560), (-800, -600));
         assert_eq!(fit_size(area, 620, 500), (620, 500));
+    }
+
+    #[test]
+    fn the_first_dot_sits_in_the_lower_right_corner_of_the_work_area() {
+        let area = Rect { x: 0, y: 0, w: 1920, h: 1032 };
+        assert_eq!(default_dot(area, 44, 20), (1920 - 64, 1032 - 64));
+        let left = Rect { x: -1280, y: 200, w: 1280, h: 984 };
+        assert_eq!(default_dot(left, 66, 30), (-96, 200 + 984 - 96));
+    }
+
+    #[test]
+    fn the_chat_grows_out_of_the_dot_toward_the_middle_of_the_screen() {
+        let area = Rect { x: 0, y: 0, w: 1920, h: 1040 };
+        let dot = |x, y| Rect { x, y, w: 44, h: 44 };
+        // Lower right: the chat shares the dot's lower right corner.
+        assert_eq!(anchor_chat(area, dot(1856, 976), 420, 600), (1856 + 44 - 420, 976 + 44 - 600));
+        // Upper left: it shares the top left corner.
+        assert_eq!(anchor_chat(area, dot(20, 20), 420, 600), (20, 20));
+        // Lower left near the edge: it grows up and right.
+        assert_eq!(anchor_chat(area, dot(0, 1000), 420, 600), (0, 1000 + 44 - 600 - 4));
+        // A chat taller than the room above the dot is clamped inside the work area.
+        let short = Rect { x: 0, y: 0, w: 1280, h: 500 };
+        assert_eq!(anchor_chat(short, dot(1200, 420), 420, 600), (1200 + 44 - 420, 0));
+    }
+
+    #[test]
+    fn the_bar_keeps_the_edge_that_faces_away_from_the_middle() {
+        let area = Rect { x: 0, y: 0, w: 1920, h: 1040 };
+        // A chat in the lower right shrinks down to its bottom edge...
+        let low = Rect { x: 1480, y: 420, w: 420, h: 600 };
+        assert_eq!(resize_in_place(area, low, 420, 60), (1480, 960));
+        // ...and grows back up from it.
+        let bar = Rect { x: 1480, y: 960, w: 420, h: 60 };
+        assert_eq!(resize_in_place(area, bar, 420, 600), (1480, 420));
+        // In the upper half it keeps its top edge, clamped into the work area.
+        let high = Rect { x: 20, y: 20, w: 420, h: 60 };
+        assert_eq!(resize_in_place(area, high, 420, 1200), (20, 0));
     }
 
     #[test]
