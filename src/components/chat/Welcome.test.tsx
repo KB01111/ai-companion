@@ -6,7 +6,10 @@ vi.mock("@/lib/tauri", () => ({
   api: { listProviders: list },
   errorMessage: (e: Error) => e.message,
 }));
-vi.mock("@/features/window-controls/window-state", () => ({ openSettings: vi.fn() }));
+vi.mock("@/features/window-controls/window-state", () => ({
+  openSettings: vi.fn(),
+  useWindowVisible: () => false,
+}));
 import { refreshProviders } from "@/features/settings/providers-store";
 import { Welcome } from "./Welcome";
 it("offers retry after provider loading fails instead of treating the failure as an empty account", async () => {

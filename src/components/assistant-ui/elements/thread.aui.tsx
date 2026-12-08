@@ -34,6 +34,7 @@ import {
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WorkingIndicator } from "@/components/chat/WorkingIndicator";
 import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -453,32 +454,6 @@ function composerRimLevel(state: AgentVisualState, focused: boolean): number {
   return 1;
 }
 
-/** The "assistant is working" indicator: a small plasma orb the overlay renders (CSS when it cannot). */
-const WorkingOrb: FC = () => {
-  const fx = useFxRegion<HTMLSpanElement>({ kind: "orb", level: 1 });
-  // Named only while the backend reports thinking; tool calls narrate themselves in their group.
-  const thinking = useAgentVisual() === "thinking";
-  return (
-    <span className="inline-flex items-center gap-2 align-middle">
-      <span
-        {...fx}
-        role="status"
-        data-slot="aui_assistant-message-indicator"
-        aria-label="Assistant is working"
-        className="ms-0.5 inline-block size-3.5"
-      />
-      {thinking && (
-        <span
-          aria-hidden
-          className="shimmer animate-fade text-muted-foreground text-xs motion-reduce:animate-none"
-        >
-          Thinking
-        </span>
-      )}
-    </span>
-  );
-};
-
 const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
   const run = useDisplayedConversationRun();
   const blocked = run?.isBusy && run.isRemoteOwner;
@@ -736,7 +711,7 @@ const AssistantMessage: FC = () => {
                 );
               case "indicator":
                 return (
-                  <WorkingOrb />
+                  <WorkingIndicator />
                 );
               default:
                 return null;
