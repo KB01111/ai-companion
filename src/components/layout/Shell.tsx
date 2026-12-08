@@ -28,6 +28,14 @@ import { CompanionBarGrip } from "./CompanionBar";
 import { useCompanionBar } from "./use-companion-bar";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
+import { WorkspaceRail } from "./WorkspaceRail";
+import { DevopsSync } from "@/features/devops/use-devops-thread";
+import { WorkspacePageHost } from "@/features/workspace/WorkspacePageHost";
+import {
+  openWorkspacePage,
+  useWorkspacePage,
+  workspacePageStore,
+} from "@/features/workspace/workspace-page";
 
 /**
  * Publishes the real agent state on the window as `data-agent`, so the chrome (the current line
@@ -58,6 +66,9 @@ export function Shell() {
   const companion = windowRole() === "companion";
   const chrome = useWindowChrome();
   const { open: settingsOpen } = useSettingsDialog();
+  const workspacePage = useWorkspacePage();
+  // A workspace page covers the thread without unmounting it, exactly as settings does.
+  const pageOpen = !companion && !settingsOpen && workspacePage !== "chat";
   const title = useAuiState((s) => s.threadListItem.title);
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -86,6 +97,7 @@ export function Shell() {
   }, [setSidebarCollapsed]);
   const newConversation = useCallback(() => {
     closeSettings();
+    workspacePageStore.set("chat");
     void aui.threads().switchToNewThread();
     setHistoryOpen(false);
   }, [aui]);
@@ -117,6 +129,7 @@ export function Shell() {
         sidebar: toggleHistory,
         composer: () => {
           closeSettings();
+          workspacePageStore.set("chat");
           setHistoryOpen(false);
           requestAnimationFrame(() =>
             document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus(),
@@ -134,6 +147,7 @@ export function Shell() {
       searchConversations,
       toggleSidebar: toggleHistory,
       showShortcuts,
+      openPage: openWorkspacePage,
     }),
     [newConversation, searchConversations, showShortcuts, toggleHistory],
   );
@@ -149,6 +163,7 @@ export function Shell() {
       {/* The companion is glass over the desktop; the aurora belongs to the workspace. */}
       {!companion && <AuroraBackground />}
       <AgentStateMarker />
+      {!companion && <DevopsSync />}
       {companion && <CompanionBarController />}
       {companion && <CompanionBarGrip />}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
@@ -165,6 +180,7 @@ export function Shell() {
           <ScheduledWork />
         </div>
         <div className="flex min-h-0 flex-1">
+          {!companion && <WorkspaceRail />}
           {!companion && (
             <div
               ref={sidebar}
@@ -180,12 +196,13 @@ export function Shell() {
           <div className={cn("flex min-w-0 flex-1 flex-col", !companion && "bg-(--veil-main)")}>
             <main
               data-selectable
-              className={cn("min-h-0 flex-1", !companion && settingsOpen && "hidden")}
-              aria-hidden={!companion && settingsOpen}
+              className={cn("min-h-0 flex-1", !companion && (settingsOpen || pageOpen) && "hidden")}
+              aria-hidden={!companion && (settingsOpen || pageOpen)}
             >
               <CompanionThread />
             </main>
             {!companion && <SettingsDialog />}
+            {!companion && !settingsOpen && <WorkspacePageHost />}
           </div>
         </div>
       </div>
