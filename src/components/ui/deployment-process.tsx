@@ -1,7 +1,8 @@
 "use client";
 
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
+import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { AnimatePresence, motion, useAnimate, useReducedMotion } from "motion/react";
-import { IconBoltFillDuo18, IconXmarkFillDuo18 } from "nucleo-ui-essential-fill-duo-18";
 import { type ComponentType, type SVGProps, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
@@ -455,7 +456,7 @@ function StageLabel({ item }: { item: StageView }) {
 }
 
 function StageIcon({ item }: { item: StageView }) {
-  const Icon = item.stage.icon ?? IconBoltFillDuo18;
+  const Icon = item.stage.icon ?? LightningIcon;
   return (
     <span
       aria-hidden="true"
@@ -483,7 +484,7 @@ function StageTimer({ item, now }: { item: StageView; now: number }) {
         {formatDuration((item.timing.end ?? Math.max(now, start)) - start, true)}
       </span>
       {failed ? (
-        <IconXmarkFillDuo18 aria-hidden="true" className="text-destructive" size={14} />
+        <XIcon aria-hidden="true" className="text-destructive" size={14} />
       ) : (
         <svg
           aria-hidden="true"

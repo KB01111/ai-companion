@@ -6,7 +6,7 @@ import { useSettings } from "@/features/settings/settings-store";
 import { api } from "@/lib/tauri";
 
 /** The docked companion is a square this small; CSS shows the dot (and hides the chat) below it. */
-export const DOCKED_QUERY = "(max-width: 96px) and (max-height: 96px)";
+const DOCKED_QUERY = "(max-width: 96px) and (max-height: 96px)";
 
 /** A press that travels further than this (CSS px) moves the dot instead of opening the chat. */
 const DRAG_SLOP = 3;

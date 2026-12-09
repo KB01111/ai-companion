@@ -60,9 +60,10 @@ it("lists services with their state and redeploys one in a click", () => {
       deployment({
         id: "a",
         status: "error",
+        createdAt: "2026-01-02T00:00:00.000Z",
         target: { kind: "compose", id: "c1", name: "Stack" },
       }),
-      deployment({ id: "b" }),
+      deployment({ id: "b", createdAt: "2026-01-01T00:00:00.000Z" }),
     ],
     syncedAt: Date.now(),
     task: undefined,
