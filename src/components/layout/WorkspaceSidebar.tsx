@@ -5,7 +5,7 @@ import { CommandIcon } from "@phosphor-icons/react/dist/csr/Command";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
-import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
+import { ThreadList, ThreadListNew } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -14,7 +14,13 @@ import {
   closeSettings,
   useSettingsDialog,
 } from "@/features/window-controls/window-state";
-import { workspacePageStore } from "@/features/workspace/workspace-page";
+import {
+  openWorkspacePage,
+  useWorkspacePage,
+  workspacePageIds,
+  workspacePages,
+  workspacePageStore,
+} from "@/features/workspace/workspace-page";
 import { useProviders } from "@/features/settings/providers-store";
 import { useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -27,11 +33,17 @@ interface WorkspaceSidebarProps {
   onToggleCollapsed: () => void;
 }
 
+/**
+ * The main window's one navigation column. Top: start a conversation and find one. Middle: the
+ * history. Bottom: the places that are not a conversation (pages, plugins, settings). Collapsed,
+ * the same rows shrink to icons with their names in tooltips, so nothing moves between modes.
+ */
 export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSidebarProps) {
   const providers = useProviders();
   const configured = providers.filter((p) => p.hasKey).length;
   const { shortcut } = useSettings();
   const settings = useSettingsDialog();
+  const page = useWorkspacePage();
   const onPlugins = settings.open && settings.section === "plugins";
   const [activeShortcut, setActiveShortcut] = useState<string>();
   useEffect(() => {
@@ -46,6 +58,16 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
       disposed = true;
     };
   }, [shortcut]);
+  const toggle = (
+    <IconAction
+      collapsed={collapsed}
+      label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+      aria-expanded={!collapsed}
+      onClick={onToggleCollapsed}
+    >
+      <SidebarSimpleIcon />
+    </IconAction>
+  );
   return (
     <TooltipProvider delayDuration={150}>
       <aside
@@ -53,20 +75,34 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
         data-collapsed={collapsed}
         className="workspace-sidebar group/sidebar flex h-full w-full shrink-0 flex-col overflow-hidden border-r border-border/50 bg-(--veil-side)"
       >
-        <div className="flex h-12 shrink-0 items-center px-2">
-          <SidebarAction
-            collapsed={collapsed}
-            label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            icon={<SidebarSimpleIcon className="size-4 text-muted-foreground" />}
-            aria-expanded={!collapsed}
-            className="font-medium"
-            onClick={onToggleCollapsed}
-          >
-            Conversations
-          </SidebarAction>
+        <div
+          className={cn(
+            "flex shrink-0 gap-1 px-2 pt-2 pb-1",
+            collapsed ? "flex-col items-stretch" : "items-center",
+          )}
+        >
+          {collapsed ? (
+            toggle
+          ) : (
+            <>
+              <div
+                className="min-w-0 flex-1"
+                onClick={() => {
+                  closeSettings();
+                  workspacePageStore.set("chat");
+                }}
+              >
+                <ThreadListNew
+                  aria-label="New conversation"
+                  className="w-full motion-reduce:transition-none"
+                />
+              </div>
+              {toggle}
+            </>
+          )}
         </div>
         <div
-          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-4"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3"
           onClick={(e) => {
             if (
               (e.target as HTMLElement).closest(
@@ -78,25 +114,55 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
             }
           }}
         >
-          <ThreadList collapsed={collapsed} onExpand={onToggleCollapsed} />
+          <ThreadList collapsed={collapsed} onExpand={onToggleCollapsed} hideNew={!collapsed} />
         </div>
-        <div className="space-y-1 border-t border-border/50 p-2">
+        <nav aria-label="Workspace pages" className="sidebar-places flex flex-col gap-0.5 p-2">
           {/* Only worth a row while it asks for something; once connected it is just noise. */}
           {!configured && (
-            <SidebarAction
+            <SidebarRow
               collapsed={collapsed}
               label="Connect a provider"
-              className="text-muted-foreground"
+              icon={<Circle weight="fill" className="text-warning" />}
               onClick={() => openSettings("providers")}
-              icon={<Circle className="size-4 text-warning" />}
-            >
-              Connect a provider
-            </SidebarAction>
+            />
           )}
-          {/* The everyday destinations as one quiet row of icons; it wraps into a column in the
-              icon rail. Names and shortcuts live in the tooltips. */}
-          <div className="flex flex-wrap items-center gap-1">
-            <FooterAction
+          {workspacePageIds
+            .filter((id) => id !== "chat")
+            .map((id) => {
+              const { label, icon: Icon } = workspacePages[id];
+              return (
+                <SidebarRow
+                  key={id}
+                  collapsed={collapsed}
+                  label={label}
+                  icon={<Icon />}
+                  active={!settings.open && page === id}
+                  onClick={() => openWorkspacePage(id)}
+                />
+              );
+            })}
+          <SidebarRow
+            collapsed={collapsed}
+            label="Plugins"
+            icon={<Puzzle />}
+            active={onPlugins}
+            onClick={() => openSettings("plugins")}
+          />
+          <div
+            className={cn(
+              "sidebar-footer mt-1 flex gap-0.5 border-t border-border/50 pt-2",
+              collapsed ? "flex-col" : "items-center",
+            )}
+          >
+            <SidebarRow
+              collapsed={collapsed}
+              label="Settings"
+              icon={<Settings />}
+              active={settings.open && !onPlugins}
+              className={collapsed ? undefined : "flex-1"}
+              onClick={() => openSettings()}
+            />
+            <IconAction
               collapsed={collapsed}
               label="Open companion"
               shortcut={activeShortcut}
@@ -107,46 +173,36 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
               }
             >
               <ArrowUpRight />
-            </FooterAction>
-            <FooterAction
+            </IconAction>
+            <IconAction
               collapsed={collapsed}
               label="Commands"
               shortcut={PALETTE_SHORTCUT}
               onClick={openPalette}
             >
               <CommandIcon />
-            </FooterAction>
-            <FooterAction
-              collapsed={collapsed}
-              label="Plugins"
-              active={onPlugins}
-              onClick={() => openSettings("plugins")}
-            >
-              <Puzzle />
-            </FooterAction>
-            <FooterAction
-              collapsed={collapsed}
-              label="Settings"
-              active={settings.open && !onPlugins}
-              onClick={() => openSettings()}
-            >
-              <Settings />
-            </FooterAction>
+            </IconAction>
           </div>
-        </div>
+        </nav>
       </aside>
     </TooltipProvider>
   );
 }
 
-function SidebarAction({
+/** A labelled navigation row that shrinks to its icon (name in a tooltip) when collapsed. */
+function SidebarRow({
   collapsed,
   label,
   icon,
-  children,
+  active = false,
   className,
   ...props
-}: ComponentProps<typeof Button> & { collapsed: boolean; label: string; icon: ReactNode }) {
+}: ComponentProps<typeof Button> & {
+  collapsed: boolean;
+  label: string;
+  icon: ReactNode;
+  active?: boolean;
+}) {
   const [tooltipOpen, setTooltipOpen] = useState(false);
   return (
     <Tooltip open={collapsed && tooltipOpen} onOpenChange={setTooltipOpen}>
@@ -154,18 +210,14 @@ function SidebarAction({
         <Button
           variant="ghost"
           aria-label={label}
-          className={cn(
-            "h-9 w-full justify-start gap-0 overflow-hidden px-3 text-ui font-normal motion-reduce:transition-none",
-            className,
-          )}
+          aria-current={active ? "page" : undefined}
+          data-slot="sidebar-row"
+          className={cn("sidebar-row", className)}
           {...props}
         >
           {icon}
-          <span
-            aria-hidden={collapsed}
-            className="sidebar-label ml-2.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left"
-          >
-            {children}
+          <span aria-hidden={collapsed} className="sidebar-label min-w-0 flex-1 truncate text-left">
+            {label}
           </span>
         </Button>
       </TooltipTrigger>
@@ -178,20 +230,18 @@ function SidebarAction({
   );
 }
 
-function FooterAction({
+/** A square icon button; its name (and shortcut, when it has one) lives in the tooltip. */
+function IconAction({
   collapsed,
   label,
   shortcut,
-  active = false,
   children,
-  onClick,
-}: {
+  className,
+  ...props
+}: ComponentProps<typeof Button> & {
   collapsed: boolean;
   label: string;
   shortcut?: string | undefined;
-  active?: boolean;
-  children: ReactNode;
-  onClick: () => void;
 }) {
   return (
     <Tooltip>
@@ -200,12 +250,9 @@ function FooterAction({
           variant="ghost"
           size="icon"
           aria-label={label}
-          aria-current={active ? "page" : undefined}
-          className={cn(
-            "size-9 rounded-full text-muted-foreground hover:text-foreground motion-reduce:transition-none [&_svg]:size-4",
-            active && "bg-muted text-foreground",
-          )}
-          onClick={onClick}
+          data-slot="sidebar-icon"
+          className={cn("sidebar-icon", className)}
+          {...props}
         >
           {children}
         </Button>

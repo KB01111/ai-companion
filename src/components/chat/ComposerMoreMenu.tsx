@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -22,7 +22,8 @@ interface MoreMenu {
 const MoreMenuContext = createContext<MoreMenu | null>(null);
 
 /**
- * Keeps the composer's less frequent tools behind one button. The tools themselves stay mounted
+ * The composer's "+" menu: attachments and the less frequent tools behind one button, so the
+ * row under the message keeps only what is used on most messages. The tools themselves stay mounted
  * in the composer, so their dialogs, running work and state survive the menu closing; only their
  * triggers render inside the menu (see `ComposerTool`).
  */
@@ -41,7 +42,6 @@ export function ComposerMoreMenu({ children }: { children: ReactNode }) {
   const menu = useMemo(() => ({ target: open ? list : null, chosen }), [open, list, chosen]);
   return (
     <MoreMenuContext value={menu}>
-      {children}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -49,27 +49,36 @@ export function ComposerMoreMenu({ children }: { children: ReactNode }) {
             type="button"
             variant="ghost"
             size="sm"
-            className="size-7 rounded-full p-0 text-muted-foreground data-[state=open]:bg-foreground/[0.06] data-[state=open]:text-foreground"
-            aria-label="More tools"
-            title="More tools"
+            className="composer-add size-7 rounded-full p-0 text-muted-foreground data-[state=open]:bg-foreground/[0.08] data-[state=open]:text-foreground"
+            aria-label="Add files and tools"
+            title="Add files and tools"
           >
-            <DotsThreeIcon weight="bold" className="size-4" />
+            <PlusIcon
+              weight="bold"
+              className="size-4 transition-transform duration-200 ease-(--ease-out) in-data-[state=open]:rotate-45 motion-reduce:transition-none"
+            />
           </Button>
         </PopoverTrigger>
         <PopoverContent
           side="top"
           align="start"
           sideOffset={8}
-          className="w-56 rounded-xl p-1"
+          className="w-60 rounded-xl p-1"
           onCloseAutoFocus={(event) => {
             // The chosen item already placed focus; do not pull it back out of its dialog.
             if (choosing.current) event.preventDefault();
             choosing.current = false;
           }}
         >
-          <div ref={setList} role="group" aria-label="More tools" className="flex flex-col" />
+          <div
+            ref={setList}
+            role="group"
+            aria-label="Add files and tools"
+            className="flex flex-col"
+          />
         </PopoverContent>
       </Popover>
+      {children}
     </MoreMenuContext>
   );
 }

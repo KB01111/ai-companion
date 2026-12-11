@@ -124,8 +124,8 @@ components:
   sidebar-item:
     backgroundColor: "transparent"
     textColor: "{colors.text}"
-    rounded: "10px"
-    height: "38px"
+    rounded: "8px"
+    height: "32px"
   setting-value:
     backgroundColor: "{colors.night-base}"
     textColor: "{colors.text}"
@@ -219,13 +219,13 @@ A cool navy ground with a single electric blue and a pale ice highlight; warm co
 
 ## Layout
 
-A frameless window: a 48px titlebar (44px in the companion) over a body that holds a collapsible conversation sidebar and the thread. The thread column is capped at 50rem and centred, with generous vertical rhythm (line-height 1.7, 1.5rem top padding). Below 960px the sidebar collapses behind a history button and Settings moves into the titlebar.
+A frameless window: a 48px titlebar (44px in the companion) over a body that holds one collapsible sidebar and the thread. The sidebar is the only navigation column: a header row with New conversation and the collapse toggle, then search and the conversation list, and at its foot the secondary pages (Deployments, DevOps), Plugins, and a Settings row beside the companion and command-palette shortcuts. There is no separate icon rail. The thread column is capped at 50rem and centred, with generous vertical rhythm (line-height 1.7, 1.5rem top padding). Below 960px the sidebar collapses behind a history button and Settings moves into the titlebar.
 
-The companion rests as the **Helios dot**: the small mark in a 32px glass pebble, always on top in a corner of the desktop, moving only when the assistant works and ringed amber when a step waits for approval (red after a failure). Clicking it or pressing the shortcut opens a single launcher-style bar (the mark as a drag handle, "Ask Helios anything…", send), sized natively to the message box; it grows into the chat only after the first message, and Esc shrinks it back to the dot. The chat is one translucent glass surface over the desktop (no aurora, no titlebar bar), with secondary header actions shown on hover or focus and a flat message box whose extra controls surface while it is in use. It is the same system at lower density: a narrower column, the same tokens, and a composer whose extras scroll sideways on one row with a fading edge rather than wrapping into a tall block. Controls follow a 24 / 32 / 36 / 40px height scale, with 4 / 8 / 12px steps inside chrome. Settings is a dedicated view with a left section list and staggered content panels.
+The companion rests as the **Helios dot**: the small mark in a 32px glass pebble, always on top in a corner of the desktop, moving only when the assistant works and ringed amber when a step waits for approval (red after a failure). Clicking it or pressing the shortcut opens a single launcher-style bar (the mark as a drag handle, "Ask Helios anything…", send), sized natively to the message box; it grows into the chat only after the first message, and Esc shrinks it back to the dot. The chat is one translucent glass surface over the desktop (no aurora, no titlebar bar), with secondary header actions shown on hover or focus and a flat message box whose extra controls surface while it is in use. It is the same system at lower density: a narrower column, the same tokens, and a composer whose extras sit behind the "+" menu (see Composer) so its action row fits on one line. Controls follow a 24 / 32 / 36 / 40px height scale, with 4 / 8 / 12px steps inside chrome. Settings is a dedicated view with one left column (Back to chat, the Settings heading and the section list; a section dropdown when narrow) and staggered content panels under a plain icon-and-heading header.
 
 ## Elevation & Depth
 
-Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background. In Midnight the thread pane is a light veil (about 42% opaque, so the rain stays lively where the Calm Column Rule already quiets it), while the sidebar is nearly opaque (about 74%): it is all text, and glyph columns running through conversation titles hurt legibility. Shadows are ambient and rare: they exist for things that genuinely float.
+Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background. In Midnight the thread pane is a light veil (about 62% opaque, so the rain reads as a soft movement behind the conversation rather than competing with it), while the sidebar is nearly opaque (about 74%): it is all text, and glyph columns running through conversation titles hurt legibility. Shadows are ambient and rare: they exist for things that genuinely float.
 
 ### Shadow Vocabulary
 
@@ -239,11 +239,11 @@ Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Li
 
 **The Transparent Footer Rule.** The thread's sticky footer draws no surface, border or blur; only the composer box itself does. This prevents a visible halo block against the background.
 
-**The Calm Column Rule.** Wherever there is text to read, the background steps back: the GPU rain fades to about a quarter of its strength behind the reading column (marked `data-rain-calm`, feathered at its edges), and the CSS streaks through the middle of the window stay faint. Blur is used only where it has a job: the titlebar and composer soften the moving rain behind their text, and a modal's overlay blurs what it covers.
+**The Calm Column Rule.** Wherever there is text to read, the background steps back: the GPU rain fades to about a seventh of its strength behind the reading column (marked `data-rain-calm`, feathered at its edges), and the CSS streaks through the middle of the window stay faint. Blur is used only where it has a job: the titlebar and composer soften the moving rain behind their text, and a modal's overlay blurs what it covers.
 
 ## Shapes
 
-Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar items 10px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section are a whole tinted row (`--row-active`) with a fine inset accent edge (`--row-active-edge`); hover is a quieter wash (`--row-hover`). One-sided accent bars are not used.
+Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar rows 8px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section are a whole tinted row (`--row-active`) with a fine inset accent edge (`--row-active-edge`); hover is a quieter wash (`--row-hover`). One-sided accent bars are not used.
 
 ## Components
 
@@ -264,7 +264,7 @@ All controls are compact, native-Windows-feeling and refined: the accent appears
 
 ### Composer (signature)
 
-The message box is the product's centre of gravity: a 16px-radius panel (Night Panel at ~85%, with a light blur so the rain behind it is a soft movement) with 8px internal padding, a faint Hairline border that strengthens on focus-within, the lit top edge, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. In the companion its action row scrolls sideways instead of wrapping.
+The message box is the product's centre of gravity: a 16px-radius panel (Night Panel at ~85%, with a light blur so the rain behind it is a soft movement) with 8px internal padding, a faint Hairline border that strengthens on focus-within, the lit top edge, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. Its action row stays short: a "+" button (it turns to × while open) holds attach, screenshot, research, workspace folder, voice and chat context, followed by the model picker showing a readable model name ("Claude Sonnet 5.5", not the raw id; the id and provider live in its tooltip), the profile, web search and send. Things that are on show as small inline chips beside the "+": the chosen folder, a temporary chat, a live voice session.
 
 ### Helios mark
 
@@ -280,7 +280,7 @@ One pill (`components/ui/badge.tsx`) for labels, counts and states. A label badg
 
 ### Navigation (sidebar)
 
-Conversation rows are 38px tall with 10px radius and 13px text. A "new conversation" button sits above, bordered and Night Base filled. The active row is a tinted row with a fine accent edge. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
+Conversation and page rows share a 32px rhythm with 8px radius and 13px text; titles are muted until hovered or active. The New conversation button heads the column beside the collapse toggle: 36px, Night Raised filled with the lit top edge and a Console Blue icon. Secondary pages, Plugins and Settings sit at the foot of the same column; when collapsed, every row becomes a centred icon with a tooltip. The active row is a tinted row with a fine accent edge. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
 
 ### Background (signature)
 
