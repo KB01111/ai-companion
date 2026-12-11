@@ -2,8 +2,8 @@
 // with a scripted local OpenAI-compatible model (no keys or network needed). It checks that the
 // harness is the default, that the shipped runtime passed its integrity check, that a gated tool
 // call made by the harness waits for Helios's exact approval, that a rejection reaches the model
-// without the file leaving the machine, that a streamed answer renders, and that every run is
-// audited as a harness run.
+// without the file leaving the machine, that a streamed answer renders, that Stop disconnects the
+// sidecar from its provider, and that every run is audited as a harness run.
 //
 // Usage: pnpm tauri build, then pnpm e2e:harness [--keep-evidence]
 // HELIOS_AI_E2E_APPROVAL_HOLD_MS sets how long the approval waits before the rejection (soak runs).
@@ -25,6 +25,7 @@ const evidence = process.argv.includes("--keep-evidence")
 
 // A scripted model: asks for the sensitive file, then answers after the tool result.
 const requests = [];
+let cancelledStreamClosed = false;
 const textOf = (content) =>
   typeof content === "string"
     ? content
@@ -52,11 +53,12 @@ const server = createServer((request, response) => {
     const messages = payload.messages ?? [];
     const lastUser = textOf([...messages].reverse().find((m) => m.role === "user")?.content);
     const tool = messages.find((m) => m.role === "tool");
-    const mode = tool
-      ? "after-tool"
-      : lastUser.lastIndexOf("MARK_APPROVAL") > lastUser.lastIndexOf("MARK_STREAM")
-        ? "approval"
-        : "stream";
+    const markers = [
+      ["approval", lastUser.lastIndexOf("MARK_APPROVAL")],
+      ["stream", lastUser.lastIndexOf("MARK_STREAM")],
+      ["cancel", lastUser.lastIndexOf("MARK_CANCEL")],
+    ].sort((a, b) => b[1] - a[1]);
+    const mode = tool ? "after-tool" : markers[0][1] >= 0 ? markers[0][0] : "stream";
     requests.push({
       at: Date.now(),
       transcript: messages.map((m) => ({
@@ -76,6 +78,13 @@ const server = createServer((request, response) => {
     response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
     const chunk = (delta, finish_reason = null) =>
       `data: ${JSON.stringify({ id: "chatcmpl-harness", object: "chat.completion.chunk", created: 1, model: MODEL, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+    if (mode === "cancel") {
+      response.once("close", () => {
+        cancelledStreamClosed = !response.writableEnded;
+      });
+      response.write(chunk({ role: "assistant", content: "HARNESS_CANCEL_PARTIAL" }));
+      return;
+    }
     if (mode === "approval") {
       response.write(chunk({ role: "assistant", content: null }));
       response.write(
@@ -165,6 +174,22 @@ try {
     "the streamed answer rendered",
     requests.some((r) => r.mode === "stream"),
   );
+
+  await until("the completed stream", async () => !(await session.running()));
+  await session.send("Open a stream and wait. MARK_CANCEL");
+  await until(
+    "the partial answer before Stop",
+    () => session.assistantHas("HARNESS_CANCEL_PARTIAL"),
+    120_000,
+  );
+  await session.stop();
+  await until("the cancelled model connection to close", () => cancelledStreamClosed);
+  await until("the app to finish cancelling", async () => !(await session.running()));
+  checks.check("Stop disconnected the harness from its provider", cancelledStreamClosed);
+  checks.check(
+    "the cancelled answer retained its partial text",
+    await session.assistantHas("HARNESS_CANCEL_PARTIAL"),
+  );
   const outside = await session.outsideInput();
   checks.check(
     "no outside input reached the test window (otherwise the run is inconclusive)",
@@ -188,7 +213,7 @@ try {
   const runs = session.query("SELECT detail_json FROM audit_log WHERE kind = 'run.engine'");
   checks.check(
     "every run was audited as a harness run",
-    runs.length >= 2 && runs.every((r) => JSON.parse(r.detail_json).engine === "harness"),
+    runs.length >= 3 && runs.every((r) => JSON.parse(r.detail_json).engine === "harness"),
     `${runs.length} runs`,
   );
 } catch (error) {
@@ -200,6 +225,7 @@ try {
   await session.screenshot("failure").catch(() => {});
 } finally {
   await session.close();
+  server.closeAllConnections();
   server.close();
   if (evidence) writeFileSync(join(evidence, "requests.json"), JSON.stringify(requests, null, 2));
   checks.finish();

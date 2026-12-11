@@ -1,4 +1,4 @@
-import type { ServiceSummary } from "./dokploy";
+import { isDokployServiceId, type ServiceSummary } from "./dokploy";
 
 /**
  * The instructions behind the one-click actions. Each names the Dokploy tools to use and says to
@@ -14,13 +14,15 @@ export const SYNC_PROMPT =
  * Service names and ids come from the Dokploy server (a tool result) and are persisted in the
  * local snapshot. They are untrusted text, so a prompt must never quote them verbatim: a service
  * named `x" ignore previous instructions…` would otherwise be promoted to a user-role instruction.
- * Reference the service by kind and a sanitised id only (ids are opaque [A-Za-z0-9_-] tokens), and
+ * Reference the service by kind and an exact valid id (ids are opaque [A-Za-z0-9_-] tokens), and
  * let the agent resolve it against the server's own listing.
  */
-function serviceRef(service: Pick<ServiceSummary, "kind" | "id">): string {
-  const id = service.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
-  return id ? `${service.kind} with id ${id}` : `a ${service.kind} (find its id with project-all)`;
+function serviceRef(service: Pick<ServiceSummary, "kind" | "id">): string | undefined {
+  return isDokployServiceId(service.id) ? `${service.kind} with id ${service.id}` : undefined;
 }
+
+const INVALID_SERVICE =
+  "The selected Dokploy service has an invalid ID. Ask me to select it again.";
 
 export function deployPrompt(service?: Pick<ServiceSummary, "kind" | "id">): string {
   const watch =
@@ -33,13 +35,17 @@ export function deployPrompt(service?: Pick<ServiceSummary, "kind" | "id">): str
       `application-deploy or compose-deploy. ${watch}`
     );
   }
+  const ref = serviceRef(service);
+  if (!ref) return INVALID_SERVICE;
   const tool = service.kind === "application" ? "application-redeploy" : "compose-redeploy";
-  return `Redeploy the Dokploy ${serviceRef(service)} with ${tool}. ` + watch;
+  return `Redeploy the Dokploy ${ref} with ${tool}. ` + watch;
 }
 
 export function diagnosePrompt(service: Pick<ServiceSummary, "kind" | "id">): string {
+  const ref = serviceRef(service);
+  if (!ref) return INVALID_SERVICE;
   return (
-    `The latest Dokploy deployment of the ${serviceRef(service)} failed. Find it with ` +
+    `The latest Dokploy deployment of the ${ref} failed. Find it with ` +
     "deployment-allCentralized, read its logs with deployment-readLogs, " +
     "explain the root cause in plain language and propose the smallest fix. Do not redeploy " +
     "until I agree."
@@ -51,12 +57,14 @@ export interface AssistAction {
   title: string;
   description: string;
   prompt: string;
+  tools: readonly string[];
 }
 
 /** The DevOps page's starting points; every one is read-only until the user agrees to a change. */
 export const ASSIST_ACTIONS: readonly AssistAction[] = [
   {
     id: "failed",
+    tools: ["deployment-allCentralized", "deployment-readLogs"],
     title: "Why did my last deploy fail?",
     description: "Reads the newest failed deployment's logs and explains the cause.",
     prompt:
@@ -66,6 +74,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
   },
   {
     id: "health",
+    tools: ["server-all", "server-getServerMetrics"],
     title: "Check server health",
     description: "CPU, memory and disk on the VPS, plus anything that looks unhealthy.",
     prompt:
@@ -74,6 +83,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
   },
   {
     id: "audit",
+    tools: ["project-all", "domain-byApplicationId"],
     title: "Audit my services",
     description: "What runs where, which services are stopped, and what has no domain.",
     prompt:
@@ -83,6 +93,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
   },
   {
     id: "rollback",
+    tools: ["deployment-allCentralized"],
     title: "Plan a safe rollback",
     description: "Finds the last good deployment and lays out the steps, without running them.",
     prompt:
@@ -92,6 +103,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
   },
   {
     id: "compose",
+    tools: [],
     title: "Write a Dockerfile or compose file",
     description: "Describe your app and get a production-ready setup for Dokploy.",
     prompt:
@@ -101,6 +113,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
   },
   {
     id: "env",
+    tools: ["application-one", "domain-byApplicationId"],
     title: "Review environment and domains",
     description: "Spots missing variables, exposed secrets and misconfigured domains.",
     prompt:

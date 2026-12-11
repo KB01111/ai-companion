@@ -12,13 +12,18 @@ import { DeployTaskCard } from "./DeployTaskCard";
 import { DokployConnectCard } from "./DokployConnectCard";
 import { deployPrompt, diagnosePrompt, SYNC_PROMPT } from "./devops-prompts";
 import { useDevops } from "./devops-store";
-import { summarizeServices, type DeploymentStatus, type ServiceSummary } from "./dokploy";
+import {
+  hasEnabledDokployTools,
+  summarizeServices,
+  type DeploymentStatus,
+  type ServiceSummary,
+} from "./dokploy";
 import { ago } from "./format";
 import { useDevopsLaunch } from "./use-devops-thread";
 import { useDokployConnection } from "./use-dokploy-connection";
 
 const STATUS: Record<DeploymentStatus, readonly [BadgeTone, string]> = {
-  done: ["done", "Live"],
+  done: ["done", "Succeeded"],
   running: ["live", "Deploying"],
   queued: ["warn", "Queued"],
   error: ["fail", "Failed"],
@@ -37,11 +42,15 @@ function Stat({ label, value }: { label: string; value: number }) {
 function ServiceRow({
   service,
   busy,
+  canDeploy,
+  canDiagnose,
   onDeploy,
   onDiagnose,
 }: {
   service: ServiceSummary;
   busy: boolean;
+  canDeploy: boolean;
+  canDiagnose: boolean;
   onDeploy: () => void;
   onDiagnose: () => void;
 }) {
@@ -63,11 +72,11 @@ function ServiceRow({
       </div>
       <div className="flex gap-1.5">
         {service.latest.status === "error" && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onDiagnose}>
+          <Button size="sm" variant="ghost" disabled={busy || !canDiagnose} onClick={onDiagnose}>
             <StethoscopeIcon /> Diagnose
           </Button>
         )}
-        <Button size="sm" variant="outline" disabled={busy} onClick={onDeploy}>
+        <Button size="sm" variant="outline" disabled={busy || !canDeploy} onClick={onDeploy}>
           <RocketLaunchIcon /> Redeploy
         </Button>
       </div>
@@ -77,11 +86,17 @@ function ServiceRow({
 
 export function DeploymentsPage() {
   const { connection, error, refresh } = useDokployConnection();
-  const { deployments, syncedAt } = useDevops();
+  const { connectorId, deployments, syncedAt } = useDevops();
   const { launch, busy } = useDevopsLaunch();
   const services = useMemo(() => summarizeServices(deployments), [deployments]);
   const ready = connection.state === "ready";
-  const live = services.filter((s) => s.latest.status === "done").length;
+  const hasListing = ready && connection.connector.id === connectorId;
+  const canStartDeploy =
+    ready &&
+    hasEnabledDokployTools(connection.connector, "project-all") &&
+    (hasEnabledDokployTools(connection.connector, "application-deploy") ||
+      hasEnabledDokployTools(connection.connector, "compose-deploy"));
+  const succeeded = services.filter((s) => s.latest.status === "done").length;
   const failing = services.filter((s) => s.latest.status === "error").length;
   const building = services.filter(
     (s) => s.latest.status === "running" || s.latest.status === "queued",
@@ -91,7 +106,7 @@ export function DeploymentsPage() {
     <PageFrame
       label="Deployments"
       title="Deployments"
-      description="See what is running on your Dokploy server and ship with one click."
+      description="Check recent deployment results and start a deployment."
       icon={RocketLaunchIcon}
       actions={
         ready && (
@@ -106,7 +121,7 @@ export function DeploymentsPage() {
             </Button>
             <Button
               size="sm"
-              disabled={busy}
+              disabled={busy || !canStartDeploy}
               onClick={() => launch({ kind: "deploy", label: "Deploying with AI" }, deployPrompt())}
             >
               <SparkleIcon /> Deploy with AI
@@ -116,16 +131,22 @@ export function DeploymentsPage() {
       }
     >
       {!ready && <DokployConnectCard connection={connection} onChanged={refresh} />}
+      {ready && !canStartDeploy && (
+        <p className="text-sm text-muted-foreground">
+          Enable project listing and an application or compose deploy tool in Settings → Plugins to
+          use Deploy with AI.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}
       <DeployTaskCard />
-      {ready && services.length > 0 && (
+      {hasListing && services.length > 0 && (
         <>
           <div className="grid grid-cols-3 gap-3">
-            <Stat label="Live" value={live} />
+            <Stat label="Succeeded" value={succeeded} />
             <Stat label="Deploying" value={building} />
             <Stat label="Failing" value={failing} />
           </div>
@@ -144,6 +165,11 @@ export function DeploymentsPage() {
                   key={service.key}
                   service={service}
                   busy={busy}
+                  canDeploy={hasEnabledDokployTools(
+                    connection.connector,
+                    `${service.kind}-redeploy`,
+                  )}
+                  canDiagnose={hasEnabledDokployTools(connection.connector, "deployment-readLogs")}
                   onDeploy={() =>
                     launch(
                       {
@@ -170,7 +196,7 @@ export function DeploymentsPage() {
           </section>
         </>
       )}
-      {ready && services.length === 0 && (
+      {ready && (!hasListing || services.length === 0) && (
         <p className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
           No deployments loaded yet. Choose Refresh and your assistant will read them from Dokploy.
         </p>

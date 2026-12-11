@@ -56,9 +56,9 @@ alone do not establish installation acceptance. The updater also requires the si
 authenticated version to match `latest.json`, preventing an endpoint from announcing a newer
 version while serving an older signed artifact.
 
-`pnpm notices:release` is a strict gate. It currently reports unresolved upstream attribution
-provenance for react-remove-scroll-bar 2.3.8 and use-composed-ref 1.4.0; see
-[dependency-security.md](dependency-security.md). Do not suppress that failure or invent credits.
+`pnpm notices:release` must pass against the release lockfiles. See
+[dependency-security.md](dependency-security.md) for the changes that resolved the known
+attribution gaps.
 
 ## Real providers and sandbox
 

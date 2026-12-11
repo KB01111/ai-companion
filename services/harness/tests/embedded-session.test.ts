@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -10,6 +11,27 @@ import { runEmbeddedSession } from "../src/embedded/session.js";
 
 // Each test boots a real harness (database, extensions, provider client); CI machines can be slow to do that cold.
 vi.setConfig({ testTimeout: 30_000 });
+
+async function listenLoopback(server: Server): Promise<number> {
+	for (let attempt = 0; attempt < 8; attempt++) {
+		// Windows may allocate an ephemeral port that Fetch refuses to use.
+		const port = randomInt(20_000, 60_000);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(port, "127.0.0.1", () => {
+					server.off("error", reject);
+					resolve();
+				});
+			});
+			return port;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "EADDRINUSE" && code !== "EACCES") throw error;
+		}
+	}
+	throw new Error("Could not allocate a loopback port usable by the model client.");
+}
 
 /** A minimal OpenAI Chat Completions endpoint that streams scripted replies and records what it received. */
 class FakeOpenAi {
@@ -24,8 +46,7 @@ class FakeOpenAi {
 	}
 
 	async start(): Promise<string> {
-		await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
-		return `http://127.0.0.1:${(this.server.address() as AddressInfo).port}/v1`;
+		return `http://127.0.0.1:${await listenLoopback(this.server)}/v1`;
 	}
 
 	async stop(): Promise<void> {
@@ -148,7 +169,15 @@ function startSession(options: { apiKey?: string; dataDir: string }): Harnessed 
 		waitFor(type) {
 			const existing = sent.find((message) => message.type === type);
 			if (existing) return Promise.resolve(existing as never);
-			return new Promise((resolve) => waiters.push({ type, resolve: resolve as never }));
+			return Promise.race([
+				new Promise<Extract<SidecarMessage, { type: typeof type }>>((resolve) => {
+					waiters.push({ type, resolve: resolve as never });
+				}),
+				exit.then((code) => {
+					const last = sent.at(-1);
+					throw new Error(`Sidecar exited with code ${code} before ${type}: ${JSON.stringify(last)}`);
+				}),
+			]);
 		},
 	};
 }
@@ -208,6 +237,29 @@ describe("embedded sidecar session", () => {
 		expect(fake.requests[0]?.body.model).toBe("fake-model");
 		// The key must never be echoed back on the wire.
 		expect(JSON.stringify(session.sent)).not.toContain("sk-test-secret");
+	});
+
+	it("exposes only the desktop's host tools and bounded read-only subagents", async () => {
+		fake.reply(() => textChunks("desktop reply"));
+		const session = startSession({ dataDir });
+		session.push(runLine(baseUrl));
+		expect(await session.exit).toBe(0);
+		expect(session.sent.at(-1)).toMatchObject({ type: "done", status: "done", answer: "desktop reply" });
+		expect(fake.requests[0]?.headers.authorization).toBeUndefined();
+		const tools = (fake.requests[0]?.body.tools ?? []) as Array<{ function: { name: string; parameters: object } }>;
+		const names = tools.map((tool) => tool.function.name);
+		expect(names).toContain("read_file");
+		expect(names).toContain("subagent_delegate");
+		expect(names).toContain("subagent_parallel");
+		expect(names).not.toContain("subagent_start");
+		expect(names).not.toContain("subagent_status");
+		expect(names).not.toContain("mcp_discover");
+
+		const delegateSchema = JSON.stringify(tools.find((tool) => tool.function.name === "subagent_delegate")?.function.parameters);
+		expect(delegateSchema).toContain("researcher");
+		expect(delegateSchema).toContain("reviewer");
+		expect(delegateSchema).not.toContain("worker");
+		expect(delegateSchema).not.toContain("devops-ops");
 	});
 
 	it("streams text that adds up exactly to the answer even when the provider replies instantly", async () => {
@@ -425,9 +477,10 @@ describe("sidecar process", () => {
 		}
 	}, 60_000);
 
-	it("runs the compiled dist/sidecar.js under Node --permission confinement and stripped env", async () => {
+	it("runs the confined sidecar through a host tool reply and exits with stdin still open", async () => {
 		const { existsSync } = await import("node:fs");
 		const { spawn } = await import("node:child_process");
+		const { createInterface } = await import("node:readline");
 		const harnessRoot = path.resolve(import.meta.dirname, "..");
 		const entry = path.join(harnessRoot, "dist", "sidecar.js");
 		if (!existsSync(entry)) return;
@@ -435,6 +488,7 @@ describe("sidecar process", () => {
 		const baseUrl = await fake.start();
 		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-sidecar-perm-"));
 		try {
+			fake.reply(() => toolCallChunks("read_file", { path: "owned.txt" }));
 			fake.reply(() => textChunks("confined sidecar ok"));
 			const env: Record<string, string> = {
 				NODE_ENV: "production",
@@ -467,24 +521,30 @@ describe("sidecar process", () => {
 			);
 			let stdout = "";
 			let stderr = "";
-			let readySeen = false;
-			child.stdout.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString("utf8");
-				if (!readySeen && stdout.includes('"type":"ready"')) {
-					readySeen = true;
-					child.stdin.write(`${runLine(baseUrl, { tools: [] })}\n`);
+			const messages: SidecarMessage[] = [];
+			createInterface({ input: child.stdout }).on("line", (line) => {
+				stdout += line + "\n";
+				const message = JSON.parse(line) as SidecarMessage;
+				messages.push(message);
+				if (message.type === "ready") {
+					child.stdin.write(`${runLine(baseUrl)}\n`);
+				} else if (message.type === "host_tool") {
+					child.stdin.write(
+						JSON.stringify({
+							type: "tool_result",
+							callId: message.callId,
+							isError: true,
+							content: "Fixture host denied the read.",
+						}) + "\n",
+					);
 				}
 			});
 			child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
 			const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
 
 			expect(code, `stderr: ${stderr}`).toBe(0);
-			expect(readySeen).toBe(true);
-			const messages = stdout
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as SidecarMessage);
 			expect(messages[0]).toEqual({ type: "ready", protocol: 1 });
+			expect(messages.filter((message) => message.type === "host_tool")).toHaveLength(1);
 			expect(messages.at(-1)).toMatchObject({ type: "done", status: "done", answer: "confined sidecar ok" });
 			expect(stdout).not.toContain("sk-confined-secret");
 			expect(stderr).not.toContain("sk-confined-secret");
@@ -548,14 +608,46 @@ describe("custom provider endpoints", () => {
 		}
 	});
 
+	it("refuses a model endpoint redirect without handing the key to its destination", async () => {
+		let received = 0;
+		const target = createServer((_request, response) => {
+			received += 1;
+			response.writeHead(500).end();
+		});
+		const targetPort = await listenLoopback(target);
+		let originalAuthorization: string | undefined;
+		const redirect = createServer((request, response) => {
+			originalAuthorization = request.headers.authorization;
+			response.writeHead(307, {
+				location: `http://127.0.0.1:${targetPort}/v1/chat/completions`,
+			}).end();
+		});
+		const baseUrl = `http://127.0.0.1:${await listenLoopback(redirect)}/v1`;
+		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-redirect-"));
+		try {
+			const session = startSession({ apiKey: "fixture-provider-credential", dataDir });
+			session.push(runLine(baseUrl, { tools: [], modelMaxRetries: 0 }));
+			const done = await session.waitFor("done");
+			await session.exit;
+			expect(done.status).toBe("unanswered");
+			expect(originalAuthorization).toBe("Bearer fixture-provider-credential");
+			expect(received).toBe(0);
+		} finally {
+			await Promise.all([target, redirect].map((server) => new Promise<void>((done) => {
+				server.closeAllConnections();
+				server.close(() => done());
+			})));
+			rmSync(dataDir, { recursive: true, force: true });
+		}
+	});
+
 	it("surfaces redacted provider error details instead of collapsing them to a generic error", async () => {
 		const { createServer } = await import("node:http");
 		const server = createServer((_req, res) => {
 			res.writeHead(401, { "content-type": "application/json" });
 			res.end(JSON.stringify({ error: { message: "Incorrect API key provided: sk-secret1234567890" } }));
 		});
-		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-		const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+		const baseUrl = `http://127.0.0.1:${await listenLoopback(server)}/v1`;
 		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-err-"));
 		try {
 			const session = startSession({ apiKey: "sk-secret1234567890", dataDir });
@@ -581,7 +673,7 @@ describe("host tool names", () => {
 			sleepCycleScheduler: false,
 			improvements: false,
 			autoResume: false,
-			config: { piDbPath: ":memory:", appDbPath: ":memory:", useMockModels: true, codemodeEnabled: true },
+			config: { piDbPath: ":memory:", appDbPath: ":memory:", useMockModels: true, codemodeEnabled: true, personalToolsEnabled: false },
 		});
 		try {
 			const builtIn = runtime.harness.listToolPacks().flatMap((pack) => pack.tools);

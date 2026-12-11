@@ -784,7 +784,7 @@ export type InstalledPlugin = {
 	connectors: PluginConnectorView[],
 };
 
-export type IntegrationAction = { type: "save"; config: Connector; key: string | null } | { type: "discover"; id: string } | { type: "authorize"; id: string } | { type: "revoke"; id: string; remove: boolean } | { type: "tool"; id: string; name: string; enabled: boolean };
+export type IntegrationAction = { type: "save"; config: Connector; key: string | null } | { type: "discover"; id: string } | { type: "discoverDokploy"; id: string } | { type: "authorize"; id: string } | { type: "revoke"; id: string; remove: boolean } | { type: "tool"; id: string; name: string; enabled: boolean };
 
 export type JobStatus = "running" | "completed" | "cancelled" | "failed" | "interrupted";
 

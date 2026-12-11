@@ -57,7 +57,16 @@ it("starts empty when the stored text is not JSON", async () => {
 
 it("saves a new listing for next time", async () => {
   const { devopsStore, recordDeployments } = await import("./devops-store");
-  recordDeployments([row as never]);
+  recordDeployments("connector-a", [row as never], 100);
+  expect(devopsStore.get().connectorId).toBe("connector-a");
   expect(devopsStore.get().syncedAt).toBeTypeOf("number");
   expect(JSON.parse(window.localStorage.getItem(KEY) ?? "{}").deployments).toHaveLength(1);
+});
+
+it("keeps a newer listing when the user reopens an older transcript", async () => {
+  const { devopsStore, recordDeployments } = await import("./devops-store");
+  recordDeployments("connector-a", [row as never], 100);
+  recordDeployments("connector-a", [], 90);
+  expect(devopsStore.get().deployments).toHaveLength(1);
+  expect(devopsStore.get().syncedAt).toBe(100);
 });

@@ -1,7 +1,7 @@
 import { useState, type SubmitEvent } from "react";
 import { PlugsIcon } from "@phosphor-icons/react/dist/csr/Plugs";
 
-import type { Connector } from "@/bindings";
+import type { Connector, IntegrationAction } from "@/bindings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { openSettings } from "@/features/window-controls/window-state";
@@ -12,10 +12,29 @@ import type { DokployConnection } from "./use-dokploy-connection";
 /** An HTTPS URL, or the reason it is not one. */
 function endpointProblem(value: string): string | undefined {
   try {
-    return new URL(value).protocol === "https:" ? undefined : "Use an https:// address.";
+    const url = new URL(value);
+    if (url.protocol !== "https:") return "Use an https:// address.";
+    if (url.username || url.password || url.search || url.hash)
+      return "Enter the endpoint without credentials, query parameters, or a fragment.";
+    return undefined;
   } catch {
     return "Enter the full address of your server's MCP endpoint.";
   }
+}
+
+// Submitting the action returns a job ID before the native operation finishes.
+async function completeSetupAction(action: IntegrationAction): Promise<void> {
+  const id = await api.integrationAction(action);
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const job = (await api.listCapabilityJobs()).find((entry) => entry.id === id);
+    if (job?.status === "completed") return;
+    if (job && job.status !== "running") {
+      throw new Error(job.error ?? "Dokploy setup did not complete.");
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("Dokploy setup is still pending. Check the operation in the workspace.");
 }
 
 /**
@@ -33,7 +52,7 @@ export function DokployConnectCard({
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const pending = connection.state === "pending" ? connection.connector : undefined;
+  const pending = connection.state === "pending" ? connection.view : undefined;
 
   async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,15 +78,14 @@ export function DokployConnectCard({
       tools: [],
     };
     try {
-      await api.integrationAction({ type: "save", config, key: key.trim() });
-      await api.integrationAction({ type: "discover", id: config.id });
+      await completeSetupAction({ type: "save", config, key: key.trim() });
       setKey("");
-      await onChanged();
+      await completeSetupAction({ type: "discoverDokploy", id: config.id });
     } catch (e) {
       setKey(""); // never leave a typed secret sitting in the form after a failed attempt
       setError(errorMessage(e));
-      await onChanged();
     } finally {
+      await onChanged();
       setBusy(false);
     }
   }
@@ -76,7 +94,7 @@ export function DokployConnectCard({
     setBusy(true);
     setError("");
     try {
-      await api.integrationAction({ type: "discover", id });
+      await completeSetupAction({ type: "discoverDokploy", id });
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -102,15 +120,31 @@ export function DokployConnectCard({
           </p>
         </div>
       </div>
-      {pending ? (
+      {connection.state === "loading" ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Checking connector setup…
+        </p>
+      ) : connection.state === "unavailable" ? (
+        <Button size="sm" onClick={() => void onChanged()}>
+          Retry
+        </Button>
+      ) : pending ? (
         <div className="space-y-3 text-sm">
           <p className="text-muted-foreground">
-            “{pending.title}” is saved but its tools have not been discovered yet.
+            {pending.state === "revoked"
+              ? "Enable your saved connector in Settings."
+              : pending.state === "credentialRequired"
+                ? "Add a credential for your saved connector in Settings."
+                : pending.config.tools.length === 0
+                  ? "Discover the tools available from your saved connector."
+                  : "Enable the deployment listing tool in Settings."}
           </p>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy} onClick={() => void discover(pending.id)}>
-              {busy ? "Discovering…" : "Discover tools"}
-            </Button>
+            {pending.state === "configured" && (
+              <Button size="sm" disabled={busy} onClick={() => void discover(pending.config.id)}>
+                {busy ? "Discovering…" : "Discover tools"}
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => openSettings("plugins")}>
               Edit in settings
             </Button>

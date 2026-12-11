@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DEPLOY_STAGES, deployProgress, latestSince } from "./deploy-run";
+import { DEPLOY_STAGES, deployProgress, taskDeployment } from "./deploy-run";
 import type { DeploymentRecord } from "./dokploy";
 
 const deployment = (over: Partial<DeploymentRecord> = {}): DeploymentRecord => ({
@@ -20,10 +20,10 @@ describe("deployProgress", () => {
       deployProgress({ agentRunning: true, deployCall: "none", latest: undefined }),
     ).toMatchObject({ activeIndex: 0, status: "running" });
   });
-  it("flags an agent that stopped without deploying", () => {
+  it("leaves a stopped assistant's missing deployment unconfirmed", () => {
     expect(
       deployProgress({ agentRunning: false, deployCall: "none", latest: undefined }),
-    ).toMatchObject({ activeIndex: 0, status: "error" });
+    ).toMatchObject({ activeIndex: 0, status: "unconfirmed" });
   });
   it("moves to Trigger, and pins a refused request there", () => {
     expect(
@@ -58,17 +58,17 @@ describe("deployProgress", () => {
   it("reaches a terminal state when the assistant stops mid-deploy", () => {
     expect(
       deployProgress({ agentRunning: false, deployCall: "pending", latest: undefined }),
-    ).toMatchObject({ activeIndex: 1, status: "error" });
+    ).toMatchObject({ activeIndex: 1, status: "unconfirmed" });
     expect(
       deployProgress({ agentRunning: false, deployCall: "ok", latest: undefined }),
-    ).toMatchObject({ activeIndex: 2, status: "error" });
+    ).toMatchObject({ activeIndex: 2, status: "unconfirmed" });
     expect(
       deployProgress({
         agentRunning: false,
         deployCall: "ok",
         latest: deployment({ status: "running" }),
       }),
-    ).toMatchObject({ activeIndex: 2, status: "error" });
+    ).toMatchObject({ activeIndex: 2, status: "unconfirmed" });
   });
   it("reports a failed build with its message", () => {
     expect(
@@ -81,16 +81,14 @@ describe("deployProgress", () => {
   });
 });
 
-describe("latestSince", () => {
-  it("ignores deployments from before the run", () => {
-    const start = Date.parse("2026-12-07T10:00:00.000Z");
-    const older = deployment({ id: "old", createdAt: "2026-12-07T08:00:00.000Z" });
-    const fresh = deployment({ id: "new" });
-    expect(latestSince([fresh, older], start)?.id).toBe("new");
-    expect(latestSince([older], start)).toBeUndefined();
+describe("taskDeployment", () => {
+  it("ignores a concurrent deployment of the same service", () => {
+    const mine = deployment({ id: "mine", title: "Helios token" });
+    const concurrent = deployment({ id: "concurrent", status: "done" });
+    expect(taskDeployment([concurrent, mine], "Helios token")?.id).toBe("mine");
+    expect(taskDeployment([concurrent], "Helios token")).toBeUndefined();
   });
   it("only claims deployments of the targeted service", () => {
-    const start = Date.parse("2026-12-07T10:00:00.000Z");
     const other = deployment({
       id: "other-done",
       status: "done",
@@ -102,9 +100,8 @@ describe("latestSince", () => {
       target: { kind: "application", id: "a", name: "Web" },
     });
     const target = { kind: "application" as const, id: "a" };
-    // Another service finishing inside the window must not satisfy this run.
-    expect(latestSince([other], start, target)).toBeUndefined();
-    expect(latestSince([other, mine], start, target)?.id).toBe("mine");
-    expect(latestSince([other], start, { kind: "compose", id: "a" })).toBeUndefined();
+    expect(taskDeployment([other], "Deploy", target)).toBeUndefined();
+    expect(taskDeployment([other, mine], "Deploy", target)?.id).toBe("mine");
+    expect(taskDeployment([mine], "Deploy", { kind: "compose", id: "a" })).toBeUndefined();
   });
 });

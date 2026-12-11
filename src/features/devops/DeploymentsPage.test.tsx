@@ -21,7 +21,26 @@ vi.mock("./DeployTaskCard", () => ({ DeployTaskCard: () => null }));
 
 import { DeploymentsPage } from "./DeploymentsPage";
 
-const ready: DokployConnection = { state: "ready", connector: {} as Connector };
+const ready: DokployConnection = {
+  state: "ready",
+  connector: {
+    id: "test-connector",
+    tools: [
+      "application-deploy",
+      "application-redeploy",
+      "compose-redeploy",
+      "deployment-allCentralized",
+      "deployment-readLogs",
+      "project-all",
+    ].map((name) => ({
+      name,
+      nativeName: `test_${name}`,
+      description: "",
+      schema: {},
+      enabled: true,
+    })),
+  } as Connector,
+};
 
 const deployment = (over: Partial<DeploymentRecord>): DeploymentRecord => ({
   id: "d1",
@@ -56,6 +75,7 @@ it("explains the empty state once connected", () => {
 it("lists services with their state and redeploys one in a click", () => {
   connection = ready;
   devopsStore.set({
+    connectorId: "test-connector",
     deployments: [
       deployment({
         id: "a",
@@ -73,7 +93,7 @@ it("lists services with their state and redeploys one in a click", () => {
   expect(rows).toHaveLength(2);
   const list = within(screen.getByRole("list", { name: "Services" }));
   expect(list.getByText("Failed")).toBeInTheDocument();
-  expect(list.getByText("Live")).toBeInTheDocument();
+  expect(list.getByText("Succeeded")).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: /Redeploy/ })[0]!);
   expect(launch).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "deploy", label: "Redeploying Stack" }),
@@ -84,6 +104,7 @@ it("lists services with their state and redeploys one in a click", () => {
 it("offers to diagnose a failed service", () => {
   connection = ready;
   devopsStore.set({
+    connectorId: "test-connector",
     deployments: [deployment({ status: "error" })],
     syncedAt: Date.now(),
     task: undefined,
@@ -94,4 +115,17 @@ it("offers to diagnose a failed service", () => {
     expect.objectContaining({ kind: "assist" }),
     expect.stringContaining("deployment-readLogs"),
   );
+});
+
+it("keeps a previous connector's deployments out of the selected connector's page", () => {
+  connection = ready;
+  devopsStore.set({
+    connectorId: "previous-connector",
+    deployments: [deployment({})],
+    syncedAt: Date.now(),
+    task: undefined,
+  });
+  render(<DeploymentsPage />);
+  expect(screen.getByText(/No deployments loaded yet/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Redeploy/ })).not.toBeInTheDocument();
 });

@@ -13,7 +13,7 @@ export const DEPLOY_STAGES: readonly DeploymentStage[] = [
   { id: "plan", label: "Plan" },
   { id: "trigger", label: "Trigger" },
   { id: "build", label: "Build" },
-  { id: "live", label: "Live" },
+  { id: "complete", label: "Complete" },
 ];
 
 export interface RunFacts {
@@ -25,19 +25,19 @@ export interface RunFacts {
 
 export interface RunProgress {
   activeIndex: number;
-  status: ProcessStatus;
+  status: ProcessStatus | "unconfirmed";
   log: string;
 }
 
 /**
- * Where an AI deploy stands. Nothing here is guessed: "Live" only shows once Dokploy itself has
- * reported the deployment as done, and a failure is pinned to the step that failed.
+ * The deployment completes when Dokploy reports it. An assistant stopping without a result
+ * leaves an unconfirmed outcome.
  */
 export function deployProgress({ agentRunning, deployCall, latest }: RunFacts): RunProgress {
   if (deployCall === "none") {
     return agentRunning
       ? { activeIndex: 0, status: "running", log: "Choosing what to deploy" }
-      : { activeIndex: 0, status: "error", log: "The agent stopped before starting a deployment" };
+      : { activeIndex: 0, status: "unconfirmed", log: "No deployment request was sent." };
   }
   if (deployCall === "pending") {
     // A stopped assistant must reach a terminal state, or its card spins forever next to
@@ -46,8 +46,8 @@ export function deployProgress({ agentRunning, deployCall, latest }: RunFacts): 
       ? { activeIndex: 1, status: "running", log: "Starting the deployment on Dokploy" }
       : {
           activeIndex: 1,
-          status: "error",
-          log: "The assistant stopped while the deploy request was waiting",
+          status: "unconfirmed",
+          log: "The request was still pending when the assistant stopped.",
         };
   }
   if (deployCall === "failed") {
@@ -65,27 +65,23 @@ export function deployProgress({ agentRunning, deployCall, latest }: RunFacts): 
   }
   return {
     activeIndex: 2,
-    status: agentRunning ? "running" : "error",
+    status: agentRunning ? "running" : "unconfirmed",
     log: agentRunning
       ? "Building and starting the new version"
-      : "The assistant stopped before Dokploy reported a result for this deployment",
+      : "The request was sent. Check Dokploy for the deployment outcome.",
   };
 }
 
-/**
- * The newest deployment that began at or after the run did (with a little clock-skew leeway).
- * A run aimed at one service only ever claims that service's deployments: another service's
- * deployment finishing inside the window must never render this run as "Live".
- */
-export function latestSince(
+/** Find the deployment tagged by the exact request, regardless of server clock skew. */
+export function taskDeployment(
   deployments: readonly DeploymentRecord[],
-  startedAt: number,
+  title: string | undefined,
   target?: { kind: "application" | "compose"; id: string },
 ): DeploymentRecord | undefined {
-  const floor = startedAt - 60_000;
+  if (!title) return undefined;
   return deployments.find(
     (deployment) =>
-      Date.parse(deployment.createdAt) >= floor &&
+      deployment.title === title &&
       (!target || (deployment.target.kind === target.kind && deployment.target.id === target.id)),
   );
 }
