@@ -70,6 +70,71 @@ fn connector_account_inventory_survives_data_reset_that_keeps_credentials() {
     assert!(!vault.has(&account(&get(&old_db, &list(&old_db).unwrap()[0].id).unwrap().id)).unwrap());
 }
 #[tokio::test]
+async fn dokploy_discovery_keeps_only_the_supported_tools_from_a_large_catalog() {
+    use wiremock::{
+        matchers::{method, path},
+        Mock, MockServer, ResponseTemplate,
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body.get("id").is_none() {
+                return ResponseTemplate::new(202);
+            }
+            let tool = |name| serde_json::json!({"name": name, "inputSchema": {"type": "object"}});
+            let result = match body["method"].as_str().unwrap() {
+                "initialize" => serde_json::json!({
+                    "protocolVersion": body["params"]["protocolVersion"],
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "owned-dokploy-catalog", "version": "1"}
+                }),
+                "tools/list" if body["params"]["cursor"] == "second" => serde_json::json!({
+                    "tools": [tool("deployment-allCentralized".to_owned()), tool("application-deploy".to_owned())]
+                }),
+                "tools/list" => serde_json::json!({
+                    "nextCursor": "second",
+                    "tools": (0..100).map(|i| tool(format!("unused-{i}"))).collect::<Vec<_>>()
+                }),
+                other => panic!("unexpected MCP request: {other}"),
+            };
+            ResponseTemplate::new(200)
+                .insert_header("mcp-session-id", "owned-dokploy-catalog")
+                .set_body_json(serde_json::json!({"jsonrpc": "2.0", "id": body["id"], "result": result}))
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(405)).mount(&server).await;
+    Mock::given(method("DELETE")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+    let db = Db::open_in_memory().unwrap();
+    let vault = MemoryStore::default();
+    let registry = Arc::new(client::Registry::default());
+    let connector = Connector {
+        id: uuid::Uuid::new_v4().to_string(),
+        title: "Dokploy".into(),
+        transport: Transport::Https { endpoint: format!("{}/mcp", server.uri()), header: None },
+        oauth: None,
+        public_network_only: false,
+        enabled: true,
+        revision: 0,
+        tools: vec![],
+    };
+    registry.configure(&db, &vault, connector.clone(), None).unwrap();
+    let cancel = CancellationToken::new();
+    assert!(registry.discover(&db, &vault, &connector.id, &cancel).await.is_err());
+    registry.discover_dokploy(&db, &vault, &connector.id, &cancel).await.unwrap();
+
+    let saved = get(&db, &connector.id).unwrap();
+    assert_eq!(
+        saved.tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
+        ["deployment-allCentralized", "application-deploy"]
+    );
+    assert!(saved.tools.iter().all(|tool| !tool.enabled && tool.native_name == native_name(&saved.id, &tool.name)));
+}
+
+#[tokio::test]
 async fn restored_api_or_oauth_destination_cannot_reuse_a_newer_vault_key() {
     for mode in ["apiEndpoint", "oauthIssuer", "oauthResource"] {
         let old_server = wiremock::MockServer::start().await;

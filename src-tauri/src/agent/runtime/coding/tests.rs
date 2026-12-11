@@ -171,6 +171,14 @@ async fn installed_dispatcher_keeps_coding_files_across_saved_turns_and_parent_j
     )
     .unwrap();
     let (_directory, runtime, ready, original, private) = fixture_with_runtime(Some(root), assets.identity());
+    crate::settings::SettingsStore::load(runtime.inner.db.clone())
+        .unwrap()
+        .patch(crate::settings::SettingsPatch {
+            agent_engine: Some(crate::settings::AgentEngine::Harness),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let server = MockServer::start().await;
     runtime.inner.secrets.set(&provider_account("openai"), "owned-dispatch-key").unwrap();
     runtime

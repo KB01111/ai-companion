@@ -6,11 +6,11 @@ This page is the integration contract. The harness's own features and configurat
 
 ## Source
 
-`services/harness` is vendored from [KB01111/helios-piharness](https://github.com/KB01111/helios-piharness), currently at upstream `4faab6e` (XERJ file and code search). Apart from line endings, it matches upstream except for the embedding layer Helios adds:
+`services/harness` is based on [KB01111/helios-piharness](https://github.com/KB01111/helios-piharness) at `b686604`, with Pi Durable 1.8. The desktop runtime adds:
 
 - `src/sidecar.ts`, `src/embedded/` (the stdin/stdout protocol, session and host-tool bridge) and `tests/embedded-session.test.ts`;
 - `src/runtime/custom-provider.ts` (one host-chosen, host-authenticated model endpoint);
-- small hooks in `src/index.ts`, `src/contracts/harness-port.ts`, `src/harness/conversation-svc.ts` and `src/tools/subagent.tools.ts`: extra host tool packs, the custom provider, a thinking level, read-only subagents that inherit the parent's tool packs, and secret-redacted failure detail for the local sidecar only.
+- hooks in `src/index.ts`, `src/contracts/harness-port.ts`, `src/harness/conversation-svc.ts` and `src/tools/subagent.tools.ts` for host tool packs, the selected provider, thinking level, and redacted failure details. The sidecar limits delegation to bounded researcher and reviewer profiles and uses the app's tool broker for actions. Standalone tool packs and detached subagents stay outside the desktop session.
 
 To sync, copy upstream over `services/harness` keeping those files and hooks, then run `pnpm harness:embed-patch <new-upstream-commit>` with the full 40-character commit. It rewrites `src-tauri/harness-embed/helios-embed.patch` (the hooks above, as a patch against that commit), records the commit in `src-tauri/harness-embed/upstream-commit.txt` and writes the digests to `src-tauri/harness-embed/checksums.json`. Pass the commit: otherwise the patch is made against the old base and will not apply to the newest upstream. Then run `pnpm test:harness`, `npm --prefix services/harness run typecheck` and `npm --prefix services/harness run eval`. A Rust test fails when the patch or a vendored hook changes without the patch being regenerated.
 
@@ -67,9 +67,10 @@ The harness is the default engine (**Settings → Agent → Engine**). A chat ru
 
 - the harness runtime is not installed (neither downloaded nor shipped) or Node.js is older than 22.19 (the Settings page says so; this is also logged);
 - the message has attachments (the harness is text-only);
+- the Coding conversation has a repository selected, so edits run in its private checkout;
 - the chat is a voice session, a scheduled run, or started by another run (subagents).
 
-Choosing **Prime** or **Pi** in Settings changes the engine for new chats. An install that saved an engine choice keeps it; every other install gets the harness as its default.
+Choosing **Prime** or **Pi** in Settings changes the default engine for new chats. An install that saved an engine choice keeps it; every other install gets the harness as its default.
 
 ## Packaging
 
@@ -111,7 +112,7 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
   - the harness is the default engine and the shipped runtime passes its integrity check;
   - the model's request to read a sensitive workspace file waits at Helios's exact approval (also while the user takes time to decide);
   - a rejection reaches the model, and the file never leaves the machine;
-  - a streamed answer renders, every model call comes from the sidecar, and every run is audited as `harness`.
+  - a streamed answer renders, Stop disconnects a stalled provider stream and keeps its partial text, and every run is audited as `harness`.
 
   It passed on 2026-11-29, including three soak runs that held the approval for 150 seconds (`HELIOS_AI_E2E_APPROVAL_HOLD_MS=150000`). It found that the first chat after a fresh build could exceed the old 15-second sidecar startup limit while Defender scanned the runtime (now 60 seconds, and startup failures include the sidecar's own error output).
 

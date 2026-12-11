@@ -144,21 +144,6 @@
       }
     ]
   },
-  "JavaScript/react-remove-scroll-bar/2.3.8": {
-    "repository": "https://github.com/theKashey/react-remove-scroll-bar",
-    "revision": "7301c160fda44cb8cf2b9fdfde61efad35736196",
-    "revisionAuthority": "GitHub commit adding LICENSE, 2025-05-21; npm 2.3.8 gitHead b3b1287aad81def2e2ae707274b74531b61ddbaf is unavailable (GitHub 422 / raw 404), release tags v2.3.8 and 2.3.8 absent.",
-    "versionAssociationLimitation": "This immutable upstream licence was added after the 2.3.8 release and cannot be verified against the unresolvable npm gitHead. Confirm release attribution with upstream before public distribution.",
-    "unresolvedProvenance": true,
-    "files": [
-      {
-        "file": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84.txt",
-        "path": "LICENSE",
-        "url": "https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE",
-        "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
-      }
-    ]
-  },
   "JavaScript/rehype-katex/7.0.1": {
     "repository": "https://github.com/remarkjs/remark-math",
     "revision": "88a9497e1ede93b958237c85edbf5651faeca7af",
@@ -195,21 +180,6 @@
         "path": "LICENSE",
         "url": "https://raw.githubusercontent.com/standard-webhooks/standard-webhooks/b4d2c14fc5b4ccff3ff271e3b087dff812254c59/LICENSE",
         "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
-      }
-    ]
-  },
-  "JavaScript/use-composed-ref/1.4.0": {
-    "repository": "https://github.com/Andarist/use-composed-ref",
-    "revision": "ea2c9d969f2f90a349f4c99338b806423824cea2",
-    "revisionAuthority": "npm 1.4.0 gitHead; exact source tree and package README/manifest inspected. No LICENSE/COPYING/NOTICE or copyright notice exists. Official SPDX MIT permission template is included pursuant to the package declared MIT identifier; template placeholders are not package attribution.",
-    "versionAssociationLimitation": "UNRESOLVED UPSTREAM COPYRIGHT NOTICE: package declares MIT but publishes no copyright notice; upstream/owner must supply or verify the applicable attribution before public distribution. No author or year is invented here.",
-    "unresolvedProvenance": true,
-    "files": [
-      {
-        "file": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5.txt",
-        "path": "SPDX-MIT-permission-template.txt",
-        "url": "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text/MIT.txt",
-        "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
       }
     ]
   },

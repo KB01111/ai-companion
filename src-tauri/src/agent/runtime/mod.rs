@@ -1650,15 +1650,21 @@ impl AgentRuntime {
         if req.user_message.id == req.assistant_message_id {
             return Err(AppError::InvalidInput("message ids must differ".into()));
         }
-        // The user's own Pi agent, when chosen as the engine. Resolved here, under the lifecycle lock,
-        // because it reads settings. Voice sessions and other parent-owned runs always stay on Prime:
-        // they run unattended and need its contained authority.
+        // Resolve the engine under lifecycle admission. Parent-owned runs need contained authority,
+        // and a Coding repository must use Prime's private checkout rather than the original workspace.
         #[cfg(all(windows, feature = "prime-runtime"))]
         if parent.is_none() && matches!(&driver, RunDriver::InstalledPrime) {
-            if let Some(config) = self.pi_run_config()? {
-                driver = RunDriver::PiRpc(Box::new(config));
-            } else if let Some(config) = self.harness_run_config(&req)? {
-                driver = RunDriver::Harness(Box::new(config));
+            let needs_private_checkout = inner.db.for_conversation(&req.conversation_id)?.with(|conn| {
+                let conversation = conversations::get(conn, &req.conversation_id)?;
+                Ok(conversation.profile_id == crate::storage::agent_profiles::AgentProfileId::Coding
+                    && conversation.workspace_path.is_some())
+            })?;
+            if !needs_private_checkout {
+                if let Some(config) = self.pi_run_config()? {
+                    driver = RunDriver::PiRpc(Box::new(config));
+                } else if let Some(config) = self.harness_run_config(&req)? {
+                    driver = RunDriver::Harness(Box::new(config));
+                }
             }
         }
         #[cfg(all(windows, feature = "prime-runtime"))]

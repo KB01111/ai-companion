@@ -75,6 +75,13 @@ jobs:
       - name: Protobuf compiler for LanceDB
         shell: pwsh
         run: ./scripts/setup-protoc.ps1
+      - name: Prepare pinned analysis archives for the strict sandbox tests
+        shell: pwsh
+        run: |
+          $archiveDir = Join-Path $env:RUNNER_TEMP "helios-analysis-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          node scripts/prepare-analysis-archives.mjs "$archiveDir"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned analysis archive preparation failed' }
+          "HELIOS_ANALYSIS_ARCHIVES=$archiveDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Required native, sandbox, live provider and contract gates
         shell: pwsh
         working-directory: src-tauri

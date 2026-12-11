@@ -52,6 +52,7 @@ pub fn integration_state(
 pub enum IntegrationAction {
     Save { config: Connector, key: Option<String> },
     Discover { id: String },
+    DiscoverDokploy { id: String },
     Authorize { id: String },
     Revoke { id: String, remove: bool },
     Tool { id: String, name: String, enabled: bool },
@@ -80,6 +81,10 @@ pub async fn integration_action(
                     }
                     IntegrationAction::Discover { id } => {
                         registry.discover(&db, &*secrets, &id, &token).await?;
+                        registry.drain(None, Some(&id)).await?;
+                    }
+                    IntegrationAction::DiscoverDokploy { id } => {
+                        registry.discover_dokploy(&db, &*secrets, &id, &token).await?;
                         registry.drain(None, Some(&id)).await?;
                     }
                     IntegrationAction::Authorize { id } => {

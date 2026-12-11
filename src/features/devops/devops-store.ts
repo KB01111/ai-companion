@@ -1,4 +1,5 @@
 import { Store, useStore } from "@/lib/store";
+import { unchanged } from "@/lib/unchanged";
 
 import type { DeploymentRecord } from "./dokploy";
 
@@ -6,15 +7,18 @@ import type { DeploymentRecord } from "./dokploy";
 export interface DevopsTask {
   kind: "deploy" | "sync" | "assist";
   label: string;
-  /** Epoch ms the user started it; deployments older than this are not part of the run. */
+  threadId: string;
+  deploymentTitle?: string;
+  /** Epoch ms the user started the task. */
   startedAt: number;
   /** The service this run targets, when the user picked one; progress must not borrow another's. */
   target?: { kind: "application" | "compose"; id: string };
 }
 
 export interface DevopsState {
+  connectorId?: string;
   deployments: readonly DeploymentRecord[];
-  /** Epoch ms of the last listing read back from the agent. */
+  /** Timestamp of the assistant message carrying the last listing. */
   syncedAt: number | undefined;
   task: DevopsTask | undefined;
 }
@@ -46,19 +50,23 @@ function isRecord(value: unknown): value is DeploymentRecord {
   );
 }
 
-function load(): Pick<DevopsState, "deployments" | "syncedAt"> {
+function load(): Pick<DevopsState, "connectorId" | "deployments" | "syncedAt"> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { deployments: [], syncedAt: undefined };
-    const parsed = JSON.parse(raw) as { deployments?: DeploymentRecord[]; syncedAt?: number };
+    const parsed = JSON.parse(raw) as Partial<DevopsState>;
     return {
+      connectorId: typeof parsed.connectorId === "string" ? parsed.connectorId : undefined,
       deployments: Array.isArray(parsed.deployments)
         ? parsed.deployments
             .filter(isRecord)
             .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
             .slice(0, MAX_KEPT)
         : [],
-      syncedAt: typeof parsed.syncedAt === "number" ? parsed.syncedAt : undefined,
+      syncedAt:
+        typeof parsed.syncedAt === "number" && Number.isFinite(new Date(parsed.syncedAt).getTime())
+          ? parsed.syncedAt
+          : undefined,
     };
   } catch {
     return { deployments: [], syncedAt: undefined };
@@ -72,21 +80,32 @@ function persist(state: DevopsState): void {
   try {
     window.localStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({ deployments: state.deployments, syncedAt: state.syncedAt }),
+      JSON.stringify({
+        connectorId: state.connectorId,
+        deployments: state.deployments,
+        syncedAt: state.syncedAt,
+      }),
     );
   } catch {
     /* ignored */
   }
 }
 
-export function recordDeployments(deployments: readonly DeploymentRecord[]): void {
+export function recordDeployments(
+  connectorId: string,
+  deployments: readonly DeploymentRecord[],
+  observedAt: number,
+): void {
+  if (!Number.isFinite(observedAt)) return;
   devopsStore.update((state) => {
-    const next = {
+    if (connectorId === state.connectorId && observedAt < (state.syncedAt ?? 0)) return state;
+    const next = unchanged<DevopsState>({
       ...state,
+      connectorId,
       deployments: deployments.slice(0, MAX_KEPT),
-      syncedAt: Date.now(),
-    };
-    persist(next);
+      syncedAt: observedAt,
+    })(state);
+    if (next !== state) persist(next);
     return next;
   });
 }

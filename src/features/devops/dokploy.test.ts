@@ -6,8 +6,7 @@ import {
   findDokployConnector,
   findPendingDokployConnector,
   isDeploymentList,
-  isOneOf,
-  isTool,
+  isDokployCall,
   parseDeployments,
   summarizeServices,
 } from "./dokploy";
@@ -25,9 +24,9 @@ const record = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const tool = (nativeName: string): RemoteTool => ({
-  name: `dokploy__${nativeName}`,
-  nativeName,
+const tool = (name: string): RemoteTool => ({
+  name,
+  nativeName: `mcp_7c437007d17640f59d6963e2cb78c52c_${name.length.toString(16).padStart(20, "0")}`,
   description: "",
   schema: {},
   enabled: true,
@@ -92,6 +91,21 @@ describe("parseDeployments", () => {
     expect(parsed[0]).toMatchObject({ status: "error", error: "build failed" });
   });
 
+  it("uses a flat application ID when the application relation is absent", () => {
+    const [deployment] = parseDeployments([record({ application: null })]);
+    expect(deployment?.target).toMatchObject({ kind: "application", id: "app-1" });
+  });
+
+  it("rejects malformed rows without treating their array as an empty listing", () => {
+    const invalid = [
+      record({ status: "constructor" }),
+      record({ createdAt: "invalid date" }),
+      record({ application: null, applicationId: null }),
+    ];
+    expect(parseDeployments(invalid)).toEqual([]);
+    expect(isDeploymentList(invalid)).toBe(false);
+  });
+
   it("returns nothing for unrecognised results", () => {
     expect(parseDeployments(undefined)).toEqual([]);
     expect(parseDeployments("not json")).toEqual([]);
@@ -107,11 +121,16 @@ describe("parseDeployments", () => {
 });
 
 describe("tool matching", () => {
-  it("matches namespaced integration tools by their native tail", () => {
-    expect(isTool("application-deploy", "application-deploy")).toBe(true);
-    expect(isTool("dokploy__application-deploy", "application-deploy")).toBe(true);
-    expect(isTool("dokploy__application-deployX", "application-deploy")).toBe(false);
-    expect(isOneOf("compose-redeploy", ["compose-deploy", "compose-redeploy"])).toBe(true);
+  it("matches a transcript tool against the selected connector's enabled catalog", () => {
+    const deploy = tool("application-deploy");
+    const connector = view("Dokploy", [deploy]).config;
+    expect(isDokployCall(connector, deploy.nativeName, ["application-deploy"])).toBe(true);
+    expect(isDokployCall(connector, deploy.nativeName, ["compose-redeploy"])).toBe(false);
+    expect(isDokployCall(connector, "other__application-deploy", ["application-deploy"])).toBe(
+      false,
+    );
+    const disabled = view("Dokploy", [{ ...deploy, enabled: false }]).config;
+    expect(isDokployCall(disabled, deploy.nativeName, ["application-deploy"])).toBe(false);
   });
 });
 
@@ -126,14 +145,31 @@ describe("connectors", () => {
   });
   it("does not count a signature tool the user disabled in Settings", () => {
     const disabled = [
-      { ...tool("application-deploy"), enabled: false },
-      tool("deployment-allCentralized"),
+      tool("application-deploy"),
+      { ...tool("deployment-allCentralized"), enabled: false },
     ];
     expect(findDokployConnector([view("Dokploy", disabled)])).toBeUndefined();
+  });
+  it("allows read-only setup without granting a deploy tool", () => {
+    const readOnly = [tool("deployment-allCentralized")];
+    expect(findDokployConnector([view("Dokploy", readOnly)])?.config.tools).toEqual(readOnly);
   });
   it("spots a Dokploy connector still waiting for tool discovery", () => {
     expect(findPendingDokployConnector([view("My Dokploy", [])])?.config.title).toBe("My Dokploy");
     expect(findPendingDokployConnector([view("Dokploy", full)])).toBeUndefined();
+  });
+
+  it("keeps a discovered, disabled toolset in setup until the user grants its tools", () => {
+    const disabled = full.map((remote) => ({ ...remote, enabled: false }));
+    expect(findPendingDokployConnector([view("Dokploy", disabled)])?.config.tools).toEqual(
+      disabled,
+    );
+  });
+
+  it("does not offer actions when a configured toolset needs credentials", () => {
+    const viewWithoutKey = { ...view("Dokploy", full), state: "credentialRequired", keySet: false };
+    expect(findDokployConnector([viewWithoutKey])).toBeUndefined();
+    expect(findPendingDokployConnector([viewWithoutKey])).toBe(viewWithoutKey);
   });
 });
 

@@ -121,7 +121,7 @@ export function DeploymentProcess({
     : status === "error"
       ? {
           clock: formatClock(current.timing.start),
-          text: `${current.stage.label} failed${
+          text: log ?? `${current.stage.label} failed${
             current.timing.start !== undefined && current.timing.end !== undefined
               ? ` after ${formatDuration(current.timing.end - current.timing.start)}`
               : ""
@@ -148,7 +148,7 @@ export function DeploymentProcess({
         {ready
           ? "Deployment ready"
           : status === "error"
-            ? `${current.stage.label} failed`
+            ? (log ?? `${current.stage.label} failed`)
             : `${current.stage.label} in progress`}
       </p>
     </div>

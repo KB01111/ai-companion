@@ -1,57 +1,58 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 
 import type { Connector, ConnectorView } from "@/bindings";
 import { useWindowVisible } from "@/features/window-controls/window-state";
 import { api, errorMessage } from "@/lib/tauri";
+import { Store, useStore } from "@/lib/store";
 import { unchanged } from "@/lib/unchanged";
 
 import { findDokployConnector, findPendingDokployConnector } from "./dokploy";
 
 export type DokployConnection =
   | { state: "loading" }
+  | { state: "unavailable" }
   | { state: "missing" }
-  | { state: "pending"; connector: Connector; keySet: boolean }
+  | { state: "pending"; view: ConnectorView }
   | { state: "ready"; connector: Connector };
 
-/** Where the user's Dokploy MCP connector stands; polls while the window is visible. */
-export function useDokployConnection(): {
+interface ConnectionState {
   connection: DokployConnection;
   error: string;
-  refresh: () => Promise<void>;
-} {
-  const [views, setViews] = useState<ConnectorView[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
-  const visible = useWindowVisible();
-  const sequence = useRef(0);
-  const refresh = useCallback(async () => {
-    const mine = (sequence.current += 1);
-    try {
-      const next = await api.integrationState();
-      if (sequence.current !== mine) return; // a newer refresh already landed; drop the stale one
-      setViews(unchanged(next));
-      setLoaded(true);
-      setError("");
-    } catch (e) {
-      if (sequence.current === mine) setError(errorMessage(e));
-    }
-  }, []);
-  useEffect(() => {
-    // refresh() only sets state after its request resolves, never during the effect itself.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refresh();
-    const timer = visible ? setInterval(() => void refresh(), 3000) : undefined;
-    return () => clearInterval(timer);
-  }, [refresh, visible]);
+}
+const connectionStore = new Store<ConnectionState>({ connection: { state: "loading" }, error: "" });
 
-  let connection: DokployConnection = { state: "loading" };
-  if (loaded) {
+let sequence = 0;
+async function refresh(): Promise<void> {
+  const request = ++sequence;
+  try {
+    const views = await api.integrationState();
+    if (request !== sequence) return;
     const ready = findDokployConnector(views);
     const pending = findPendingDokployConnector(views);
-    if (ready) connection = { state: "ready", connector: ready.config };
-    else if (pending)
-      connection = { state: "pending", connector: pending.config, keySet: pending.keySet };
-    else connection = { state: "missing" };
+    const connection: DokployConnection = ready
+      ? { state: "ready", connector: ready.config }
+      : pending
+        ? { state: "pending", view: pending }
+        : { state: "missing" };
+    connectionStore.update(unchanged<ConnectionState>({ connection, error: "" }));
+  } catch (error) {
+    if (request === sequence) {
+      connectionStore.set({ connection: { state: "unavailable" }, error: errorMessage(error) });
+    }
   }
-  return { connection, error, refresh };
+}
+
+/** Mount once in the workspace so pages and transcript readers use the same connector catalog. */
+export function useDokployPolling(): void {
+  const visible = useWindowVisible();
+  useEffect(() => {
+    if (!visible) return;
+    void refresh();
+    const timer = setInterval(() => void refresh(), 3000);
+    return () => clearInterval(timer);
+  }, [visible]);
+}
+
+export function useDokployConnection() {
+  return { ...useStore(connectionStore), refresh };
 }

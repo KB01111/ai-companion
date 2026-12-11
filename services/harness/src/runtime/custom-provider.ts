@@ -90,24 +90,36 @@ export function registerCustomProvider(models: MutableModels, config: CustomProv
 			: config.api === "openai-responses"
 				? openAIResponsesApi()
 				: openAICompletionsApi();
-	const defaultTemp = config.temperature;
-	const streams =
-		defaultTemp === undefined
-			? baseStreams
-			: {
-					...baseStreams,
-					stream: (model: never, context: never, options?: Record<string, unknown>) =>
-						(baseStreams.stream as (m: never, c: never, o?: Record<string, unknown>) => unknown)(model, context, {
-							temperature: defaultTemp,
-							...options,
-						}) as never,
-					streamSimple: (model: never, context: never, options?: Record<string, unknown>) =>
-						(baseStreams.streamSimple as (m: never, c: never, o?: Record<string, unknown>) => unknown)(model, context, {
-							temperature: defaultTemp,
-							...options,
-						}) as never,
-				};
-	const apiKey = config.apiKey?.trim() ? config.apiKey.trim() : undefined;
+	const configuredKey = config.apiKey?.trim() || undefined;
+	const keyless = configuredKey === undefined && config.api === "openai-completions";
+	// Pi's OpenAI transport requires an SDK key. The fetch adapter removes the header for a
+	// keyless compatible server before any request is sent.
+	const apiKey = keyless ? "helios-no-credential" : configuredKey;
+	const origin = new URL(baseUrl).origin;
+	const fetchSelected: typeof fetch = async (input, init) => {
+		const request = new Request(input, { ...init, redirect: "error" });
+		if (new URL(request.url).origin !== origin) {
+			throw new Error("The model request did not target the selected provider.");
+		}
+		if (keyless) request.headers.delete("authorization");
+		return fetch(request);
+	};
+	const requestOptions = (options?: Record<string, unknown>) => ({
+		...(config.temperature === undefined ? {} : { temperature: config.temperature }),
+		...options,
+		fetch: fetchSelected,
+	});
+	const streams = {
+		...baseStreams,
+		stream: (model: never, context: never, options?: Record<string, unknown>) =>
+			(baseStreams.stream as (m: never, c: never, o?: Record<string, unknown>) => unknown)(
+				model, context, requestOptions(options),
+			) as never,
+		streamSimple: (model: never, context: never, options?: Record<string, unknown>) =>
+			(baseStreams.streamSimple as (m: never, c: never, o?: Record<string, unknown>) => unknown)(
+				model, context, requestOptions(options),
+			) as never,
+	};
 	models.setProvider(
 		createProvider({
 			id: config.id,
@@ -116,7 +128,6 @@ export function registerCustomProvider(models: MutableModels, config: CustomProv
 			auth: {
 				apiKey: {
 					name: `${config.displayName ?? config.id} API key`,
-					// Keyless local servers still need a resolvable (empty) auth to count as configured.
 					resolve: async () => ({ auth: { ...(apiKey ? { apiKey } : {}), baseUrl } }),
 				},
 			},

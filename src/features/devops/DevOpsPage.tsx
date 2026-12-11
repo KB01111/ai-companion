@@ -7,6 +7,7 @@ import { PageFrame } from "@/features/workspace/PageFrame";
 import { DeployTaskCard } from "./DeployTaskCard";
 import { DokployConnectCard } from "./DokployConnectCard";
 import { ASSIST_ACTIONS } from "./devops-prompts";
+import { hasEnabledDokployTools } from "./dokploy";
 import { useDevopsLaunch } from "./use-devops-thread";
 import { useDokployConnection } from "./use-dokploy-connection";
 
@@ -43,8 +44,11 @@ export function DevOpsPage() {
               <Button
                 size="sm"
                 variant="outline"
-                // Writing a Dockerfile needs no server; everything else reads from Dokploy.
-                disabled={busy || (!ready && action.id !== "compose")}
+                disabled={
+                  busy ||
+                  (action.tools.length > 0 &&
+                    (!ready || !hasEnabledDokployTools(connection.connector, ...action.tools)))
+                }
                 onClick={() => launch({ kind: "assist", label: action.title }, action.prompt)}
               >
                 <SparkleIcon /> Ask AI
