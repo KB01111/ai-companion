@@ -52,8 +52,24 @@ for archive in archives:
             assert path.lower() not in (p.lower() for p in files), path
             payload = z.read(info)
             files[path] = {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
-manifest = {"id": f"cpython-{version}-win-amd64-analysis-1", "pythonVersion": version,
-            "archives": archives, "files": files}
+overlay_dir = Path("tools/analysis-headless")
+overlays = {}
+with zipfile.ZipFile(overlay_dir / "runtime-overlays.zip") as z:
+    for entry in sorted(z.namelist()):
+        assert entry in files and entry not in overlays, entry
+        payload = z.read(entry)
+        digest = hashlib.sha256(payload).hexdigest()
+        assert digest != files[entry]["sha256"], entry
+        overlays[entry] = {"sha256": digest, "size": len(payload)}
+assert overlays, "Missing headless runtime extensions"
+for filename, attribution in (
+    ("pybind11-LICENSE.txt", "pybind11 3.0.1 (Matplotlib headless extension)\nhttps://github.com/pybind/pybind11/tree/v3.0.1"),
+    ("raqm-LICENSE.txt", "Raqm bundled by Pillow 13.0.0 (Pillow headless extension)\nhttps://github.com/python-pillow/Pillow/tree/13.0.0/src/thirdparty/raqm"),
+    ("unicode-LICENSE.txt", "Unicode 17.0.0 data in Pillow's bundled Raqm\nhttps://www.unicode.org/versions/Unicode17.0.0/"),
+):
+    notices.append(f"\n{'=' * 72}\n{attribution}\n\n" + (overlay_dir / filename).read_text(encoding="utf-8"))
+manifest = {"id": f"cpython-{version}-win-amd64-analysis-2", "pythonVersion": version,
+            "archives": archives, "files": files, "overlays": overlays}
 Path("src-tauri/analysis-runtime.lock.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
 notice_text = "\n".join(notices).replace("\r\r\n", "\n").replace("\r\n", "\n").replace("\r", "\n")
 notice_text = "\n".join(line.rstrip() for line in notice_text.split("\n")).rstrip() + "\n"

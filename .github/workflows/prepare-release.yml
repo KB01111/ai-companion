@@ -92,6 +92,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Clippy failed' }
           cargo nextest run --profile ci --features updater
           if ($LASTEXITCODE -ne 0) { throw 'Native/sandbox qualification failed' }
+          cargo nextest run --profile ci --features updater --test analysis_runtime --run-ignored only -E 'test(analysis_supplied_packages_generate_every_required_format_in_real_sandbox)'
+          if ($LASTEXITCODE -ne 0) { throw 'Strict Python output qualification failed' }
           cargo test --lib live_provider_contract_tests::real_provider_matrix -- --ignored
           if ($LASTEXITCODE -ne 0) { throw 'Live provider matrix failed' }
           cargo test --test isolated_credentials -- --ignored --nocapture

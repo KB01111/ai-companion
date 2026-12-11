@@ -8,10 +8,10 @@ historical artifact evidence, not current-branch acceptance. Task9 explicitly sk
 helper, driver, UIA and desktop launches; visual/startup/hotkey/idle/installed acceptance for a
 signed release remains unverified.
 
-Full six-package Python analysis is **KNOWN FAILED and disabled**: required pandas/_ctypes/OLE
-cannot import under the enforced MXC policy. Verified installation, strict native bounds and the
-closed5,343-file namespace do not qualify that failed stack. Schedules and restored profiles must
-not infer usability from installed files.
+The optional Python runtime needs verified installation and a successful compatibility check
+before it can run analysis. The rebuilt Windows extensions passed the local strict process-container
+test that generates all eight output formats. The signed release workflow runs that test explicitly
+against the selected release revision. See [the analysis runtime](analysis-runtime.md).
 
 Local and PR builds are unsigned development artifacts; their updater is off and About says
 updates are unconfigured. They must not be distributed as a production release. PR CI requires
