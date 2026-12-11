@@ -367,13 +367,17 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     ).toBe(true);
     await $("button[aria-label='Open companion']").click();
     await browser.switchToWindow(handles.get("companion")!);
+    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
     const companionProfile = () => $("select[aria-label='Profile']");
+    await expect(companionProfile()).toBeDisplayed();
     await expect(companionProfile()).toHaveValue("personal");
     await companionProfile().selectByAttribute("value", "coding");
     await expect(companionProfile()).toHaveValue("coding");
     await companionProfile().selectByAttribute("value", "personal");
     await expect(companionProfile()).toHaveValue("personal");
     await snapshot("companion-profile-selector");
+    await $(".app-titlebar button[aria-label='Restore compact companion']").click();
+    await expect($("button.companion-bar-expand")).toBeDisplayed();
     await browser.switchToWindow(handles.get("main")!);
     await expect($("select[aria-label='Profile']")).toHaveValue("coding");
   });

@@ -10,9 +10,10 @@ const handles = new Map<string, string>();
 const input = () => $("textarea[aria-label='Message input']");
 const reply = () => $("[data-role='assistant']");
 const settings = () => $("section[aria-label='Settings']");
-const binary = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe");
+const binary = process.env.HELIOS_AI_E2E_APPLICATION!;
 const images = resolve(
-  process.env.HELIOS_AI_E2E_IMAGES ?? "docs/images/desktop-workspace-2026-11-02",
+  process.env.HELIOS_AI_E2E_IMAGES ??
+    join(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "desktop-e2e-evidence"),
 );
 
 async function select(role: "main" | "companion") {
@@ -156,12 +157,14 @@ describe("Helios AI (two persistent native windows)", () => {
     await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
+    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
+    await expect($(".app-titlebar button[aria-label='Restore compact companion']")).toBeDisplayed();
     await select("main");
     await $("button=Close window").click();
     await visible(false);
     await select("companion");
     await visible(true);
-    await $("button=Hide (keeps running in the tray)").click();
+    await $("button[aria-label='Collapse to the dot (Esc)']").click();
     await visible(false);
     await activate();
     await select("main");
@@ -283,7 +286,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await capture("main-passive-stream-dark");
     await select("companion");
     await expect(input()).toHaveValue("COMPANION_STREAM_DRAFT");
-    await $("button=Hide (keeps running in the tray)").click();
+    await $("button[aria-label='Collapse to the dot (Esc)']").click();
     await visible(false);
     await select("main");
     await assistantContains("STREAM_ALPHA");

@@ -2318,10 +2318,9 @@ html[data-companion-opening="true"] .app-window[data-window-role="companion"] {
     0 1px 5px -1px oklch(0 0 0 / 40%);
 }
 
-/* ── The bar: an empty companion is only the message box ───────────────────────────────────────
-   Like a launcher, nothing but the Helios mark and "ask anything". The native window is sized to
-   the box (CompanionBar measures it), and grows into the chat after the first message. */
-.companion-bar-grip {
+/* The compact window fits the message box. Expand opens chat controls before the first message. */
+.companion-bar-grip,
+.companion-bar-expand {
   display: none;
 }
 html[data-companion-bar="true"] .app-titlebar--companion,
@@ -2345,7 +2344,7 @@ html[data-companion-bar="true"] [data-slot="aui_composer-shell"] {
   flex-flow: row wrap;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.375rem 0.5rem 0.375rem 2.75rem;
+  padding: 0.375rem 2.75rem;
   border: 0;
   border-radius: var(--companion-radius);
   background: transparent;
@@ -2379,6 +2378,14 @@ html[data-companion-bar="true"] .companion-bar-grip {
   width: 2.75rem;
   height: 3.25rem;
   cursor: grab;
+}
+html[data-companion-bar="true"] .companion-bar-expand {
+  position: absolute;
+  z-index: 20;
+  top: 0.625rem;
+  right: 0.5rem;
+  display: grid;
+  place-items: center;
 }
 .companion-bar-grip__mark {
   width: 18px;
