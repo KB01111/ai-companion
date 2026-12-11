@@ -672,21 +672,25 @@ describe("custom provider endpoints", () => {
 
 	it("surfaces redacted provider error details instead of collapsing them to a generic error", async () => {
 		const { createServer } = await import("node:http");
+		const key = "fixture-provider-credential-1234567890";
 		const server = createServer((_req, res) => {
 			res.writeHead(401, { "content-type": "application/json" });
-			res.end(JSON.stringify({ error: { message: "Incorrect API key provided: sk-secret1234567890" } }));
+			res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${key}` } }));
 		});
 		const baseUrl = `http://127.0.0.1:${await listenLoopback(server)}/v1`;
 		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-err-"));
+		const diagnostics = vi.spyOn(process.stderr, "write");
 		try {
-			const session = startSession({ apiKey: "sk-secret1234567890", dataDir });
+			const session = startSession({ apiKey: key, dataDir });
 			session.push(runLine(baseUrl, { tools: [], modelMaxRetries: 0 }));
 			const done = await session.waitFor("done");
 			await session.exit;
 			expect(done).toMatchObject({ status: "unanswered" });
 			expect(done.type === "done" && done.detail).toContain("Incorrect API key");
-			expect(done.type === "done" && done.detail).not.toContain("sk-secret1234567890");
+			expect(done.type === "done" && done.detail).not.toContain(key);
+			expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(key);
 		} finally {
+			diagnostics.mockRestore();
 			server.closeAllConnections();
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 			rmSync(dataDir, { recursive: true, force: true });

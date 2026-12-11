@@ -114,6 +114,8 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
   - a rejection reaches the model, and the file never leaves the machine;
   - a streamed answer renders, Stop disconnects a stalled provider stream and keeps its partial text, and every run is audited as `harness`.
 
+  Run `pnpm e2e:harness --download-latest` to exercise the in-app GitHub and npm installer first and repeat the same checks against the downloaded build. The test records the active GitHub commit and removes the downloaded runtime with its isolated profile. This mode needs network access to GitHub and npm.
+
   It passed on 2026-11-29, including three soak runs that held the approval for 150 seconds (`HELIOS_AI_E2E_APPROVAL_HOLD_MS=150000`). It found that the first chat after a fresh build could exceed the old 15-second sidecar startup limit while Defender scanned the runtime (now 60 seconds, and startup failures include the sidecar's own error output).
 
   The test keeps its window minimized and records every input the window receives. It fails as inconclusive if any trusted (real) input arrives: during development, a person clicking the test window approved the pending read. That was correct behaviour (the read waited for, and honoured, an explicit Approve), but it was not the test's decision.

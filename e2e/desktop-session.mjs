@@ -51,8 +51,26 @@ class Page {
   static async open(url) {
     const socket = new WebSocket(url);
     await new Promise((done, fail) => {
-      socket.addEventListener("open", done, { once: true });
-      socket.addEventListener("error", fail, { once: true });
+      const timer = setTimeout(() => {
+        fail(new Error("Timed out connecting to the WebView"));
+        socket.close();
+      }, 3_000);
+      socket.addEventListener(
+        "open",
+        () => {
+          clearTimeout(timer);
+          done();
+        },
+        { once: true },
+      );
+      socket.addEventListener(
+        "error",
+        () => {
+          clearTimeout(timer);
+          fail(new Error("WebView connection failed"));
+        },
+        { once: true },
+      );
     });
     return new Page(socket);
   }
@@ -60,6 +78,10 @@ class Page {
     this.socket = socket;
     this.next = 0;
     this.pending = new Map();
+    socket.addEventListener("close", () => {
+      for (const waiter of this.pending.values()) waiter.fail(new Error("WebView disconnected"));
+      this.pending.clear();
+    });
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(event.data);
       const waiter = this.pending.get(message.id);
@@ -69,17 +91,29 @@ class Page {
       else waiter.done(message.result);
     });
   }
-  send(method, params = {}) {
+  send(method, params = {}, timeout) {
     const id = ++this.next;
     this.socket.send(JSON.stringify({ id, method, params }));
-    return new Promise((done, fail) => this.pending.set(id, { done, fail }));
+    let timer;
+    return new Promise((done, fail) => {
+      this.pending.set(id, { done, fail });
+      if (timeout)
+        timer = setTimeout(() => {
+          this.pending.delete(id);
+          fail(new Error(`WebView did not respond to ${method}`));
+        }, timeout);
+    }).finally(() => clearTimeout(timer));
   }
-  async eval(expression) {
-    const result = await this.send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+  async eval(expression, timeout) {
+    const result = await this.send(
+      "Runtime.evaluate",
+      {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      timeout,
+    );
     if (result.exceptionDetails)
       throw new Error(
         result.exceptionDetails.exception?.description ?? result.exceptionDetails.text,
@@ -315,26 +349,53 @@ export async function openDesktopSession({ seed, evidence } = {}) {
   async function attach() {
     main = undefined;
     companion = undefined;
-    const pages = await until(
-      "the app's windows",
-      async () => {
-        const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-        const found = list.filter((t) => t.type === "page");
-        return found.length >= 2 ? found : null;
-      },
-      120_000,
-    );
-    for (const page of pages) {
-      const opened = await Page.open(page.webSocketDebuggerUrl);
-      const role = await until("a window role", () =>
-        opened.eval(
-          `document.querySelector("[data-window-role]")?.getAttribute("data-window-role")`,
-        ),
-      );
-      if (role === "main") main = opened;
-      else if (role === "companion") companion = opened;
+    const connected = new Map();
+    try {
+      ({ main, companion } = await until(
+        "both Helios window roles",
+        async () => {
+          const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+            signal: AbortSignal.timeout(3_000),
+          });
+          const list = await response.json();
+          const pages = list.filter(
+            (target) => target.type === "page" && target.webSocketDebuggerUrl,
+          );
+          for (const [url, page] of connected) {
+            if (
+              page.socket.readyState !== WebSocket.OPEN ||
+              !pages.some((p) => p.webSocketDebuggerUrl === url)
+            ) {
+              page.socket.close();
+              connected.delete(url);
+            }
+          }
+          const roles = {};
+          await Promise.allSettled(
+            pages.map(async ({ webSocketDebuggerUrl: url }) => {
+              const endpoint = new URL(url);
+              if (endpoint.origin !== `ws://127.0.0.1:${port}`) return;
+              let page = connected.get(url);
+              if (!page) {
+                page = await Page.open(url);
+                connected.set(url, page);
+              }
+              const role = await page.eval(
+                `document.querySelector("[data-window-role]")?.getAttribute("data-window-role")`,
+                3_000,
+              );
+              if (role === "main" || role === "companion") roles[role] = page;
+            }),
+          );
+          return roles.main && roles.companion ? roles : null;
+        },
+        120_000,
+      ));
+    } finally {
+      for (const page of connected.values()) {
+        if (page !== main && page !== companion) page.socket.close();
+      }
     }
-    if (!main) throw new Error("The main window was not found");
   }
 
   try {

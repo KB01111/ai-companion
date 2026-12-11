@@ -513,13 +513,12 @@ export class ConversationService implements HarnessPort {
 		}
 
 		if (settled.status === "unanswered") {
-			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only
-			// unless running in local trusted embedded mode (where details are still secret-redacted).
+			// Provider error bodies can echo credentials. Keep diagnostics to stable identifiers and reasons.
+			const reason = clientSafeReason(settled.reason);
 			this.logger.warn("submission_unanswered", {
 				submissionId: String(settled.id),
 				conversationId,
-				reason: settled.reason,
-				detail: settled.detail,
+				reason,
 			});
 			const detail = this.exposeFailureDetail
 				? typeof settled.detail === "string" && settled.detail.trim().length > 0
@@ -530,7 +529,7 @@ export class ConversationService implements HarnessPort {
 				submissionId: String(settled.id),
 				conversationId,
 				status: "unanswered",
-				reason: clientSafeReason(settled.reason),
+				reason,
 				...(detail !== undefined ? { detail } : {}),
 			};
 		}

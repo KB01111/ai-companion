@@ -46,7 +46,13 @@ export function generateEmbedPatch(commit) {
       mkdirSync(dirname(join(work, file)), { recursive: true });
       copyFileSync(join(repository, "services", "harness", file), join(work, file));
     }
-    return git(work, "diff", "--no-color", "--ignore-space-at-eol");
+    const index = "src/index.ts";
+    const diff = ["diff", "--no-color", "--ignore-space-at-eol"];
+    // Keep the index's neighboring hooks separate so upstream code between them can coexist.
+    return (
+      git(work, ...diff, "--", ...HOOKED_FILES.filter((file) => file !== index)) +
+      git(work, ...diff, "--unified=1", "--", index)
+    );
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

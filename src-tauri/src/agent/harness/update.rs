@@ -521,8 +521,6 @@ fn unpack_zip(archive: &Path, dest: &Path, cancel: &CancellationToken) -> Step<(
 // ---------------------------------------------------------------------------------------------------------------
 
 struct Hunk {
-    /// 1-based line in the original file where the hunk says it starts.
-    start: usize,
     old: Vec<String>,
     new: Vec<String>,
 }
@@ -548,12 +546,8 @@ fn parse_patch(patch: &str) -> Result<Vec<FilePatch>, String> {
         } else if line.starts_with("--- /dev/null") || line.starts_with("+++ /dev/null") {
             return Err("patch: adding or removing whole files is not supported".into());
         } else if line.starts_with("@@ ") {
-            let start = parse_hunk_start(line).ok_or("patch: bad hunk header")?;
-            files.last_mut().ok_or("patch: hunk outside a file")?.hunks.push(Hunk {
-                start,
-                old: Vec::new(),
-                new: Vec::new(),
-            });
+            parse_hunk_start(line).ok_or("patch: bad hunk header")?;
+            files.last_mut().ok_or("patch: hunk outside a file")?.hunks.push(Hunk { old: Vec::new(), new: Vec::new() });
         } else if let Some(hunk) = files.last_mut().and_then(|f| f.hunks.last_mut()) {
             if line.starts_with('\\') {
                 continue;
@@ -584,22 +578,16 @@ fn matches_at(lines: &[String], at: usize, block: &[String]) -> bool {
         && lines[at..at + block.len()].iter().zip(block).all(|(a, b)| a.trim_end() == b.trim_end())
 }
 
-/// Apply every hunk to `content` (LF text). Hunks may sit a few lines (or many) away from where the patch expects, as
-/// upstream edits unrelated parts of the file; their lines must still match exactly.
+/// Apply each hunk to its unique context. Upstream can insert lines between hooks.
 fn apply_hunks(content: &str, hunks: &[Hunk]) -> Result<String, usize> {
     let mut lines: Vec<String> = content.replace("\r\n", "\n").split('\n').map(str::to_string).collect();
-    let mut delta: isize = 0;
     for (number, hunk) in hunks.iter().enumerate() {
-        let expected = (hunk.start.saturating_sub(1) as isize + delta).max(0) as usize;
-        let found = (0..=lines.len()).find_map(|distance| {
-            [expected.checked_add(distance), expected.checked_sub(distance)]
-                .into_iter()
-                .flatten()
-                .find(|at| matches_at(&lines, *at, &hunk.old))
-        });
-        let at = found.ok_or(number + 1)?;
+        let mut matches = (0..lines.len()).filter(|&at| matches_at(&lines, at, &hunk.old));
+        let at = matches.next().ok_or(number + 1)?;
+        if matches.next().is_some() {
+            return Err(number + 1);
+        }
         lines.splice(at..at + hunk.old.len(), hunk.new.iter().cloned());
-        delta += hunk.new.len() as isize - hunk.old.len() as isize;
     }
     Ok(lines.join("\n"))
 }
@@ -1213,6 +1201,12 @@ mod tests {
     #[test]
     fn a_changed_upstream_line_refuses_the_patch() {
         assert_eq!(apply_hunks("one\ntwo\nthree\nCHANGED\nfive\n", &hunks(PATCH)).unwrap_err(), 1);
+    }
+
+    #[test]
+    fn duplicate_upstream_context_refuses_the_patch() {
+        let content = "one\ntwo\nthree\nfour\nfive\nthree\nfour\nfive\n";
+        assert_eq!(apply_hunks(content, &hunks(PATCH)).unwrap_err(), 1);
     }
 
     #[test]

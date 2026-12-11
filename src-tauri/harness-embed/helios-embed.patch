@@ -20,7 +20,7 @@ index 97711e8..6d92ef1 100644
  
  export interface ConversationInfo {
 diff --git a/src/harness/conversation-svc.ts b/src/harness/conversation-svc.ts
-index dc16acb..7c2d5ed 100644
+index dc16acb..66b751e 100644
 --- a/src/harness/conversation-svc.ts
 +++ b/src/harness/conversation-svc.ts
 @@ -54,6 +54,7 @@ import { usageCostUsd, usageTokens, type BudgetStore } from "../runtime/budget.j
@@ -75,18 +75,19 @@ index dc16acb..7c2d5ed 100644
  					...(overrides?.instructions !== undefined ? { instructions: overrides.instructions } : {}),
  					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
  					...(overrides?.maxTurns !== undefined ? { maxTurns: overrides.maxTurns } : {}),
-@@ -503,14 +513,19 @@ export class ConversationService implements HarnessPort {
+@@ -503,19 +513,23 @@ export class ConversationService implements HarnessPort {
  		}
  
  		if (settled.status === "unanswered") {
 -			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only.
-+			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only
-+			// unless running in local trusted embedded mode (where details are still secret-redacted).
++			// Provider error bodies can echo credentials. Keep diagnostics to stable identifiers and reasons.
++			const reason = clientSafeReason(settled.reason);
  			this.logger.warn("submission_unanswered", {
  				submissionId: String(settled.id),
  				conversationId,
- 				reason: settled.reason,
- 				detail: settled.detail,
+-				reason: settled.reason,
+-				detail: settled.detail,
++				reason,
  			});
 -			const detail = clientSafeDetail(settled.detail);
 +			const detail = this.exposeFailureDetail
@@ -97,95 +98,12 @@ index dc16acb..7c2d5ed 100644
  			return {
  				submissionId: String(settled.id),
  				conversationId,
-diff --git a/src/index.ts b/src/index.ts
-index 120cf82..dd77531 100644
---- a/src/index.ts
-+++ b/src/index.ts
-@@ -189,7 +189,7 @@ import {
- 	type DefaultAgentProfileRegistryOptions,
- } from "./harness/agent-profiles.js";
- import { ConversationService } from "./harness/conversation-svc.js";
--import { HarnessRegistryManager } from "./harness/registry.js";
-+import { HarnessRegistryManager, type ToolPackDefinition } from "./harness/registry.js";
- import {
- 	SqlitePersonalStore,
- 	type DailyBriefing,
-@@ -216,6 +216,13 @@ import { AppDatabase, type AppDatabaseOptions } from "./memory/db.js";
- import { detectFrictionSignals, type FrictionAnalysisInput, type FrictionAnalysisResult } from "./memory/friction-signals.js";
- import { SqliteArtifactStore, SqliteMemoryService, SqliteTelemetryStore } from "./memory/sqlite-memory.js";
- export type { EmbeddingProvider, Reranker } from "./contracts/app-capabilities.js";
-+export {
-+	customProviderModelSpec,
-+	validateCustomProvider,
-+	type CustomProviderConfig,
-+} from "./runtime/custom-provider.js";
-+export type { ToolPackDefinition } from "./harness/registry.js";
-+export { createTenantScopedTool, defineToolPack } from "./tools/tool-pack.js";
- export {
- 	HttpEmbeddingProvider,
- 	HttpReranker,
-@@ -373,8 +380,27 @@ import {
- 	type FallbackFileSearchOptions,
- } from "./search/resilient-search.js";
- import { createHttpServer, type WebhookIngressOptions } from "./transport/http-server.js";
-+import { registerCustomProvider, type CustomProviderConfig } from "./runtime/custom-provider.js";
- 
- export interface BootstrapHarnessOptions {
-+	/**
-+	 * Tool packs defined by the embedding application (for example tools the host executes itself). They are
-+	 * registered after the built-in packs, enabled by default, and subject to the same guards, redaction and
-+	 * output shaping as every built-in tool. A pack whose name equals a built-in pack replaces it.
-+	 */
-+	readonly extraToolPacks?: readonly ToolPackDefinition[];
-+	/**
-+	 * One model served by an endpoint the host already chose and authenticated. Registered alongside the
-+	 * built-in providers; point `config.mainModel` / `config.fastModel` at `customProviderModelSpec(...)` to use it.
-+	 */
-+	readonly customProvider?: CustomProviderConfig;
-+	/**
-+	 * When true (local single-user desktop sidecar only), return secret-redacted failure details instead of
-+	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP servers.
-+	 */
-+	readonly exposeFailureDetail?: boolean;
-+	/** Whether this runtime can own detached subagents. Defaults to true for standalone runtimes. */
-+	readonly allowBackgroundSubagents?: boolean;
- 	/**
- 	 * Gated self-improvement loop. `false` disables it (used by the isolated probe harnesses it spawns itself).
- 	 * `proposer` overrides the default fast-model proposer; `gate` tunes the acceptance gate.
-@@ -542,6 +568,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
- 	});
- 
- 	if (options.mockMainHandler) catalog.testModel.setDefaultMainHandler(options.mockMainHandler);
-+	if (options.customProvider) registerCustomProvider(catalog.models, options.customProvider);
- 
- 	const memory =
- 		options.capabilities?.memory ??
-@@ -860,11 +887,17 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
- 				registryManager,
- 				auditStore: permissionAuditStore,
- 				capabilities,
-+				allowBackground: options.allowBackgroundSubagents ?? true,
- 			}),
- 			{ enabled: true },
- 		);
- 	}
- 
-+	// Last, so a host pack named like a built-in pack replaces it, as `extraToolPacks` documents.
-+	for (const pack of options.extraToolPacks ?? []) {
-+		registryManager.registerToolPack(pack, { enabled: true });
-+	}
-+
- 	const wakeScheduler = options.wakeScheduler ?? new NodeWakeScheduler({ now });
- 
- 	const traceExporter =
-@@ -917,6 +950,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
- 		sleepCycleTask: sleepCycle.SleepCycleTask,
- 		signals: [ApprovalDecisionSignal, ToolGateApprovalSignal],
- 		now,
-+		...(options.exposeFailureDetail ? { exposeFailureDetail: true } : {}),
- 		onClose: () => {
- 			appDb.close();
- 		},
+ 				status: "unanswered",
+-				reason: clientSafeReason(settled.reason),
++				reason,
+ 				...(detail !== undefined ? { detail } : {}),
+ 			};
+ 		}
 diff --git a/src/tools/subagent.tools.ts b/src/tools/subagent.tools.ts
 index e9e07db..b73ce86 100644
 --- a/src/tools/subagent.tools.ts
@@ -209,3 +127,66 @@ index e9e07db..b73ce86 100644
 +			: [subagentDelegate, subagentParallel, subagentStart, subagentStatus, advisorConsult],
  	});
  }
+diff --git a/src/index.ts b/src/index.ts
+index 120cf82..dd77531 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -191,3 +191,3 @@ import {
+ import { ConversationService } from "./harness/conversation-svc.js";
+-import { HarnessRegistryManager } from "./harness/registry.js";
++import { HarnessRegistryManager, type ToolPackDefinition } from "./harness/registry.js";
+ import {
+@@ -218,2 +218,9 @@ import { SqliteArtifactStore, SqliteMemoryService, SqliteTelemetryStore } from "
+ export type { EmbeddingProvider, Reranker } from "./contracts/app-capabilities.js";
++export {
++	customProviderModelSpec,
++	validateCustomProvider,
++	type CustomProviderConfig,
++} from "./runtime/custom-provider.js";
++export type { ToolPackDefinition } from "./harness/registry.js";
++export { createTenantScopedTool, defineToolPack } from "./tools/tool-pack.js";
+ export {
+@@ -375,4 +382,23 @@ import {
+ import { createHttpServer, type WebhookIngressOptions } from "./transport/http-server.js";
++import { registerCustomProvider, type CustomProviderConfig } from "./runtime/custom-provider.js";
+ 
+ export interface BootstrapHarnessOptions {
++	/**
++	 * Tool packs defined by the embedding application (for example tools the host executes itself). They are
++	 * registered after the built-in packs, enabled by default, and subject to the same guards, redaction and
++	 * output shaping as every built-in tool. A pack whose name equals a built-in pack replaces it.
++	 */
++	readonly extraToolPacks?: readonly ToolPackDefinition[];
++	/**
++	 * One model served by an endpoint the host already chose and authenticated. Registered alongside the
++	 * built-in providers; point `config.mainModel` / `config.fastModel` at `customProviderModelSpec(...)` to use it.
++	 */
++	readonly customProvider?: CustomProviderConfig;
++	/**
++	 * When true (local single-user desktop sidecar only), return secret-redacted failure details instead of
++	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP servers.
++	 */
++	readonly exposeFailureDetail?: boolean;
++	/** Whether this runtime can own detached subagents. Defaults to true for standalone runtimes. */
++	readonly allowBackgroundSubagents?: boolean;
+ 	/**
+@@ -544,2 +570,3 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 	if (options.mockMainHandler) catalog.testModel.setDefaultMainHandler(options.mockMainHandler);
++	if (options.customProvider) registerCustomProvider(catalog.models, options.customProvider);
+ 
+@@ -862,2 +889,3 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 				capabilities,
++				allowBackground: options.allowBackgroundSubagents ?? true,
+ 			}),
+@@ -867,2 +895,7 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 
++	// Last, so a host pack named like a built-in pack replaces it, as `extraToolPacks` documents.
++	for (const pack of options.extraToolPacks ?? []) {
++		registryManager.registerToolPack(pack, { enabled: true });
++	}
++
+ 	const wakeScheduler = options.wakeScheduler ?? new NodeWakeScheduler({ now });
+@@ -919,2 +952,3 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+ 		now,
++		...(options.exposeFailureDetail ? { exposeFailureDetail: true } : {}),
+ 		onClose: () => {
