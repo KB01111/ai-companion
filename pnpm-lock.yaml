@@ -18,6 +18,7 @@ packageExtensionsChecksum: sha256-jTqCEAvQFDzOW4zy2YsMOLTcqXdCqTsscUeSdV/JJOY=
 pnpmfileChecksum: sha256-8tEqEMZj24vtklO2uJkGII7gwMzf95W8nogfzPXhr7Q=
 
 patchedDependencies:
+  '@wdio/tauri-service@1.5.1': d9ace43787e84f953ad1b8bba0e295ba91ef56a214b6cdf76215b1f554657bdd
   react-textarea-autosize@8.5.9: b27a2e0684ceaf04d7fe62169e70e9dd3781634e31adb3fa2040d213dc45e5e0
 
 importers:
@@ -162,7 +163,7 @@ importers:
         version: 10.2.0
       '@wdio/tauri-service':
         specifier: ^1.5.1
-        version: 1.5.1(expect-webdriverio@8.1.0(@wdio/types@10.2.0)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0)))(supports-color@8.1.1)(tsx@4.23.15)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0))
+        version: 1.5.1(patch_hash=d9ace43787e84f953ad1b8bba0e295ba91ef56a214b6cdf76215b1f554657bdd)(expect-webdriverio@8.1.0(@wdio/types@10.2.0)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0)))(supports-color@8.1.1)(tsx@4.23.15)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0))
       '@webgpu/types':
         specifier: ^0.1.74
         version: 0.1.74
@@ -7698,7 +7699,7 @@ snapshots:
       easy-table: 1.2.0
       pretty-ms: 9.3.1
 
-  '@wdio/tauri-service@1.5.1(expect-webdriverio@8.1.0(@wdio/types@10.2.0)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0)))(supports-color@8.1.1)(tsx@4.23.15)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0))':
+  '@wdio/tauri-service@1.5.1(patch_hash=d9ace43787e84f953ad1b8bba0e295ba91ef56a214b6cdf76215b1f554657bdd)(expect-webdriverio@8.1.0(@wdio/types@10.2.0)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0)))(supports-color@8.1.1)(tsx@4.23.15)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0))':
     dependencies:
       '@wdio/globals': 9.31.3(expect-webdriverio@8.1.0(@wdio/types@10.2.0)(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0)))(webdriverio@10.2.0(supports-color@8.1.1)(yauzl@2.10.0))
       '@wdio/logger': 9.29.1

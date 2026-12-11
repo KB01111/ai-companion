@@ -49,4 +49,5 @@ auditConfig:
     - GHSA-6prh-2h8m-c8cw
     - GHSA-mrhx-c7xc-m3w5
 patchedDependencies:
+  "@wdio/tauri-service@1.5.1": patches/@wdio__tauri-service@1.5.1.patch
   react-textarea-autosize@8.5.9: patches/react-textarea-autosize@8.5.9.patch

@@ -27,7 +27,7 @@ Set up a runner:
 2. Register it with `config.cmd --url https://github.com/KB01111/ai-companion --token <registration token> --labels helios-local --work C:\gh`. A token comes from Settings > Actions > Runners > New runner, or from `gh api -X POST repos/KB01111/ai-companion/actions/runners/registration-token --jq .token`.
 3. Start `run.cmd` in your signed-in session, not as a service. The release desktop tests open real app windows. Start it from a shell whose `PATH` has Git Bash first. The runner passes its own environment to every job.
 
-Keep the work folder short (`C:\gh`). The installer tools (WiX and NSIS) cannot open bundled Prime files once their full path passes 260 characters.
+Keep the work folder short (`C:\gh`). WiX uses legacy Windows paths when it opens deeply nested installer resources. For a deep checkout, `HELIOS_PRIME_BUILD_RUNTIME` can point to a shorter verified Prime runtime directory on the same drive as the checkout.
 
 While a CI run executes:
 
