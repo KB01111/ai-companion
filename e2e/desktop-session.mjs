@@ -238,6 +238,17 @@ export async function openDesktopSession({ seed, evidence } = {}) {
         `!!document.querySelector("button[aria-label='Stop generating'], button[aria-label='Stop responding']")`,
       ),
 
+    async stop() {
+      await until("the Stop button", () =>
+        main.eval(`(() => {
+          const button = document.querySelector("button[aria-label='Stop generating'], button[aria-label='Stop responding']");
+          if (!button || button.disabled) return false;
+          button.click();
+          return true;
+        })()`),
+      );
+    },
+
     outsideInput: () => main.eval("(window.__acceptanceInput ?? []).filter((e) => e.trusted)"),
 
     async screenshot(name) {

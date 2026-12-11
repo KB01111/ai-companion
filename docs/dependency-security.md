@@ -84,7 +84,8 @@ signed release workflow still requires `pnpm notices:release` before bundling an
 notices alongside release distributions. Dependency licences remain separate from this application's MIT licence.
 
 `pnpm test:notices` checks missing text, cache integrity and release qualification. Before public
-distribution, `pnpm notices:release` must pass. It currently fails on two explicitly recorded upstream
-provenance gates: `react-remove-scroll-bar@2.3.8` has an unreachable published source revision, and
-`use-composed-ref@1.4.0` declares MIT without publishing a copyright notice. Internal notice generation
-includes pinned permission texts and visibly marks both limitations; it does not claim release qualification.
+distribution, `pnpm notices:release` must pass. The lockfile uses `react-remove-scroll-bar@2.3.9`
+with the upstream licence in its npm tarball. The version-pinned `react-textarea-autosize` patch
+uses the Radix ref helper already shipped by Helios, removing the dependency whose published
+package did not include a copyright notice. The composer test covers draft and ref behavior
+through the app's input component.

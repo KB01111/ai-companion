@@ -28,10 +28,17 @@ import { notify } from "@/features/notices/notice-store";
 import { updateSettings, useSettings } from "@/features/settings/settings-store";
 import { settingsPages, settingsSections } from "@/features/settings/settings-pages";
 import { PALETTE_SHORTCUT } from "@/features/shortcuts/shortcuts";
-import { closeSettings, openSettings } from "@/features/window-controls/window-state";
+import { openSettings } from "@/features/window-controls/window-state";
 import { windowRole } from "@/features/window-controls/window-role";
 import { useStore } from "@/lib/store";
 import { api, errorMessage } from "@/lib/tauri";
+
+import {
+  openWorkspacePage,
+  workspacePageIds,
+  workspacePages,
+  type WorkspacePage,
+} from "@/features/workspace/workspace-page";
 
 import { closePalette, openPalette, paletteStore, usePaletteOpen } from "./palette-store";
 
@@ -41,6 +48,8 @@ export interface PaletteActions {
   searchConversations: () => void;
   toggleSidebar: () => void;
   showShortcuts: () => void;
+  /** Main window only; the companion has no workspace pages. */
+  openPage?: (page: WorkspacePage) => void;
 }
 
 const THEMES: readonly { value: Theme; label: string; icon: ReactNode }[] = [
@@ -133,7 +142,7 @@ export function CommandPalette({ actions }: { actions: PaletteActions }) {
               report(
                 api.createTemporaryChat().then((conversation) => {
                   putConversation(conversation);
-                  closeSettings();
+                  openWorkspacePage("chat");
                   return aui.threads().switchToThread(conversation.id);
                 }),
               ),
@@ -164,7 +173,7 @@ export function CommandPalette({ actions }: { actions: PaletteActions }) {
                 key={conversation.id}
                 value={`${conversation.title} ${conversation.id}`}
                 onSelect={run(() => {
-                  closeSettings();
+                  openWorkspacePage("chat");
                   report(Promise.resolve(aui.threads().switchToThread(conversation.id)));
                 })}
               >
@@ -172,6 +181,30 @@ export function CommandPalette({ actions }: { actions: PaletteActions }) {
                 <span className="truncate">{conversation.title || "New conversation"}</span>
               </CommandItem>
             ))}
+          </CommandGroup>
+        )}
+        {!companion && actions.openPage && (
+          <CommandGroup heading="Pages">
+            {workspacePageIds.map((id) => {
+              const { label, icon: Icon } = workspacePages[id];
+              const open = actions.openPage;
+              return (
+                <CommandItem
+                  key={id}
+                  value={`Go to ${label}`}
+                  keywords={
+                    id === "chat" ? ["conversation"] : ["docker", "dokploy", "server", "vps"]
+                  }
+                  onSelect={run(() => open?.(id))}
+                >
+                  <Icon />
+                  <span>
+                    <span className="text-muted-foreground">Go to · </span>
+                    {label}
+                  </span>
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
         )}
         <CommandGroup heading="Settings">

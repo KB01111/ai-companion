@@ -6,9 +6,9 @@ use crate::{
     security::{redact::redact_with, secrets::SecretStore},
 };
 use async_trait::async_trait;
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, PaginatedRequestParams, Tool as RemoteToolDefinition};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -390,6 +390,41 @@ impl Registry {
         id: &str,
         cancel: &CancellationToken,
     ) -> AppResult<()> {
+        self.discover_catalog(db, secrets, id, None, cancel).await
+    }
+
+    pub async fn discover_dokploy(
+        self: &Arc<Self>,
+        db: &Db,
+        secrets: &dyn SecretStore,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> AppResult<()> {
+        // Dokploy exposes hundreds of procedures. Import only the tools behind the workspace pages.
+        const DOKPLOY_TOOLS: &[&str] = &[
+            "application-deploy",
+            "application-one",
+            "application-redeploy",
+            "compose-deploy",
+            "compose-redeploy",
+            "deployment-allCentralized",
+            "deployment-readLogs",
+            "domain-byApplicationId",
+            "project-all",
+            "server-all",
+            "server-getServerMetrics",
+        ];
+        self.discover_catalog(db, secrets, id, Some(DOKPLOY_TOOLS), cancel).await
+    }
+
+    async fn discover_catalog(
+        self: &Arc<Self>,
+        db: &Db,
+        secrets: &dyn SecretStore,
+        id: &str,
+        selected: Option<&[&str]>,
+        cancel: &CancellationToken,
+    ) -> AppResult<()> {
         let revision = get(db, id)?.revision;
         let (mut c, token, _active) = self.begin(db, id, revision, cancel)?;
         let key = credential(&c, secrets)?;
@@ -397,11 +432,17 @@ impl Registry {
             self.remember(k)
         }
         let mut session = connect(&c, key.as_deref(), &token).await?;
-        let result = tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),session.list_all_tools())=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))};
+        let result = tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(failed()),
+            result = tokio::time::timeout(Duration::from_secs(20), read_tool_catalog(&session, selected)) => {
+                result.map_err(|_| failed()).flatten()
+            }
+        };
         let _ = session.close_with_timeout(Duration::from_secs(2)).await;
         let remote = result?;
-        if remote.len() > 32 {
-            return Err(invalid());
+        if selected.is_some() && !remote.iter().any(|tool| tool.name == "deployment-allCentralized") {
+            return Err(AppError::InvalidInput("The MCP endpoint does not expose Dokploy deployment history.".into()));
         }
         c.tools = remote
             .into_iter()
@@ -433,6 +474,32 @@ impl Registry {
         store(db, &c)
     }
 }
+async fn read_tool_catalog(session: &Connection, selected: Option<&[&str]>) -> AppResult<Vec<RemoteToolDefinition>> {
+    let mut tools = Vec::new();
+    let mut cursor = None;
+    let mut seen = HashSet::new();
+    for _ in 0..128 {
+        let response = session
+            .list_tools(Some(PaginatedRequestParams::default().with_cursor(cursor)))
+            .await
+            .map_err(|_| failed())?;
+        tools.extend(
+            response.tools.into_iter().filter(|tool| selected.is_none_or(|names| names.contains(&tool.name.as_ref()))),
+        );
+        if tools.len() > 32 {
+            return Err(invalid());
+        }
+        let Some(next) = response.next_cursor else {
+            return Ok(tools);
+        };
+        if next.len() > 1024 || !seen.insert(next.clone()) {
+            return Err(invalid());
+        }
+        cursor = Some(next);
+    }
+    Err(invalid())
+}
+
 fn failed() -> AppError {
     AppError::InvalidInput(
         "MCP connection or request failed. Check connector setup; inspect the owning run before repeating an action."

@@ -1,0 +1,48 @@
+diff --git a/dist/cjs/index.js b/dist/cjs/index.js
+index 315a01dc38739e157ee4f79c5a3e88e0c9af128b..cbe1dce5fda5d352f49e93ad20d7ad73bf90909e 100644
+--- a/dist/cjs/index.js
++++ b/dist/cjs/index.js
+@@ -1764,8 +1764,17 @@ try {
+ 
+     Write-Host "Download successful, extracting..."
+ 
+-    # Extract
+-    Expand-Archive -Path $zipPath -DestinationPath $downloadDir -Force
++    # Windows PowerShell can resolve an Expand-Archive module that needs a newer .NET runtime.
++    # Read the expected executable directly with the .NET Framework ZIP API.
++    Add-Type -AssemblyName System.IO.Compression.FileSystem
++    $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
++    try {
++        $entry = $archive.GetEntry('msedgedriver.exe')
++        if ($null -eq $entry) { throw 'msedgedriver.exe missing from the driver archive' }
++        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $driverPath, $true)
++    } finally {
++        $archive.Dispose()
++    }
+     Remove-Item $zipPath -ErrorAction SilentlyContinue
+ 
+     # Verify extracted
+diff --git a/dist/esm/index.js b/dist/esm/index.js
+index 153082ae1ffab604c07955031a271189ecf87c55..e98c02e5e4d92bc39792398e04bfc7eb2a8487b7 100644
+--- a/dist/esm/index.js
++++ b/dist/esm/index.js
+@@ -1760,8 +1760,17 @@ try {
+ 
+     Write-Host "Download successful, extracting..."
+ 
+-    # Extract
+-    Expand-Archive -Path $zipPath -DestinationPath $downloadDir -Force
++    # Windows PowerShell can resolve an Expand-Archive module that needs a newer .NET runtime.
++    # Read the expected executable directly with the .NET Framework ZIP API.
++    Add-Type -AssemblyName System.IO.Compression.FileSystem
++    $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
++    try {
++        $entry = $archive.GetEntry('msedgedriver.exe')
++        if ($null -eq $entry) { throw 'msedgedriver.exe missing from the driver archive' }
++        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $driverPath, $true)
++    } finally {
++        $archive.Dispose()
++    }
+     Remove-Item $zipPath -ErrorAction SilentlyContinue
+ 
+     # Verify extracted

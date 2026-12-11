@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      github_hosted:
+        description: Use GitHub-hosted runners for this run
+        type: boolean
+        default: false
 
 # A newer push to the same branch makes the older run pointless.
 concurrency:
@@ -19,18 +24,17 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   # Lance/DataFusion code generation is memory-intensive on hosted Windows runners, so they always
-  # use 2. CARGO_BUILD_JOBS applies only while CI_RUNNER selects a self-hosted machine; deleting
-  # CI_RUNNER alone therefore restores the hosted limit.
-  CARGO_BUILD_JOBS: ${{ vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
+  # use 2. CARGO_BUILD_JOBS applies only when this run uses the repository's runner labels.
+  CARGO_BUILD_JOBS: ${{ !inputs.github_hosted && vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
 
 # Every job runs on GitHub-hosted runners unless the repository variable CI_RUNNER names other
 # runner labels as a JSON array, for example ["self-hosted","helios-local"] (a Windows machine
-# with PowerShell 7 and tauri-driver; see docs/ci.md). Clearing the variable switches back.
+# with PowerShell 7 and tauri-driver; see docs/ci.md). A manual run can override it for one run.
 
 jobs:
   update-gateway:
     name: Private update gateway
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -50,7 +54,7 @@ jobs:
         working-directory: services/update-gateway
   harness:
     name: Agent harness (types, tests, eval gate, build)
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -78,7 +82,7 @@ jobs:
       - run: npm audit --omit=dev
   frontend:
     name: Frontend (types, lint, format, unused code, tests, build)
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +116,7 @@ jobs:
 
   rust:
     name: Rust (format, clippy, tests, advisories, bindings)
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
     timeout-minutes: 120
     defaults:
       run:
@@ -168,7 +172,7 @@ jobs:
     needs: [frontend, rust, harness]
     # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
     # https://github.com/actions/runner-images/issues/14738
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

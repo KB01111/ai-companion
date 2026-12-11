@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { bootstrapHarness, type BootstrapHarnessOptions, type BootstrappedHarness } from "../index.js";
+import { AgentProfileRegistry, DEFAULT_AGENT_PROFILES } from "../harness/agent-profiles.js";
 import { customProviderModelSpec, validateCustomProvider } from "../runtime/custom-provider.js";
 import type { HarnessEvent } from "../contracts/harness-port.js";
 import { redactSecrets } from "../security/secret-redactor.js";
@@ -311,13 +312,24 @@ export async function runEmbeddedSession(options: EmbeddedSessionOptions): Promi
 		mkdirSync(artifactsDir, { recursive: true });
 
 		const subagentsEnabled = request.subagents ?? true;
+		const enabledToolPacks = [
+			...BUILT_IN_PACKS_BASE,
+			...(subagentsEnabled ? ["subagents"] : []),
+			...(request.tools.length > 0 ? [HOST_TOOL_PACK_NAME] : []),
+		];
+		const profileRegistry = new AgentProfileRegistry(
+			DEFAULT_AGENT_PROFILES
+				.filter((profile) => profile.name === "researcher" || profile.name === "reviewer")
+				.map((profile) => ({ ...profile, allowedToolPacks: enabledToolPacks, allowedMcpServers: [] })),
+		);
 		const { config: configOverride, ...overrides } = options.bootstrap ?? {};
 		runtime = await bootstrapHarness({
 			customProvider: provider,
 			extraToolPacks: [hostPack],
 			staticSystemPrompt: EMBEDDED_STATIC_SYSTEM_PROMPT,
 			exposeFailureDetail: true,
-			readOnlySubagents: true,
+			allowBackgroundSubagents: false,
+			profileRegistry,
 			// Exclude hostile or noisy background machinery: one short-lived run owns this process.
 			improvements: false,
 			sleepCycleScheduler: false,
@@ -335,6 +347,13 @@ export async function runEmbeddedSession(options: EmbeddedSessionOptions): Promi
 				skillsDir: options.skillsDir,
 				codemodeEnabled: false,
 				verifierEnabled: false,
+				personalToolsEnabled: false,
+				devopsAutoApprovalPolicy: false,
+				mcpServers: [],
+				dokployUrl: undefined,
+				dokployApiKey: undefined,
+				githubToken: undefined,
+				vpsSshHost: undefined,
 				sleepCycleSchedulerEnabled: false,
 				retentionEnabled: false,
 				subagentsEnabled,
@@ -349,17 +368,13 @@ export async function runEmbeddedSession(options: EmbeddedSessionOptions): Promi
 
 		const { harness } = runtime;
 		const model = runtime.config.mainModel;
-		const enabledToolPacks = [
-			...BUILT_IN_PACKS_BASE,
-			...(subagentsEnabled ? ["subagents"] : []),
-			...(request.tools.length > 0 ? [HOST_TOOL_PACK_NAME] : []),
-		];
 		const conversation = await harness.createConversation({
 			tenant: { ...TENANT, permissions: [...TENANT.permissions] },
 			model,
 			...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
 			...(request.instructions ? { instructions: request.instructions } : {}),
 			enabledToolPacks,
+			allowedMcpServers: [],
 			...(request.maxTurns ? { maxTurns: request.maxTurns } : {}),
 		});
 		abortHandler = () => {

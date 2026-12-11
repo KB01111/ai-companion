@@ -9,4 +9,7 @@ THIRD-PARTY-NOTICES.txt text eol=lf
 # Keep the pinned upstream export distinct from Helios adapters and integration patches.
 src-tauri/vendor/prime/** linguist-vendored
 tools/prime-compatibility/runtime-overlays.zip binary linguist-vendored
+# Unified diff context lines begin with a space, including blank lines and lines indented with tabs.
+src-tauri/harness-embed/*.patch whitespace=-blank-at-eol,-space-before-tab
+patches/*.patch whitespace=-blank-at-eol,-space-before-tab
 src/bindings.ts linguist-generated

@@ -71,7 +71,9 @@ export function primeBuildConfig(runtimeRoot = process.env.HELIOS_PRIME_BUILD_RU
   const target = join(repository, "src-tauri/target");
   const manifest = readFileSync(join(repository, "src-tauri/prime-runtime.lock.json"));
   const identity = createHash("sha256").update(manifest).digest("hex");
-  const prepared = join(target, "prime-build-assets-" + identity);
+  // WiX reads nested resource files through legacy Windows paths. Verify the complete manifest in
+  // primePreviewConfig while keeping its cache directory name short enough for installer builds.
+  const prepared = join(target, "prime-" + identity.slice(0, 16));
   if (!existsSync(prepared)) {
     const core = join(target, "prime-compatibility/runtime");
     if (!existsSync(core)) {

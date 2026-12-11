@@ -1,0 +1,312 @@
+diff --git a/dist/react-textarea-autosize.browser.cjs.js b/dist/react-textarea-autosize.browser.cjs.js
+index 7ce53869bb87bbb9dd4961363698673e63d29440..ba7066b973f9a04273fa86a0dbbc64e89ca36137 100644
+--- a/dist/react-textarea-autosize.browser.cjs.js
++++ b/dist/react-textarea-autosize.browser.cjs.js
+@@ -6,7 +6,7 @@ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+ var useLatest = require('use-latest');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -30,7 +30,6 @@ function _interopNamespace(e) {
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+ var useLatest__default = /*#__PURE__*/_interopDefault(useLatest);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var HIDDEN_TEXTAREA_STYLE = {
+   'min-height': '0',
+@@ -193,7 +192,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   var isControlled = props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React__namespace.useRef(0);
+   var measurementsCacheRef = React__namespace.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.browser.development.cjs.js b/dist/react-textarea-autosize.browser.development.cjs.js
+index 3a139922c1f113b4a3a216481dc0f99cb0b6c827..2e7b13d78076512f0d1e771951e2ef9fc35a1254 100644
+--- a/dist/react-textarea-autosize.browser.development.cjs.js
++++ b/dist/react-textarea-autosize.browser.development.cjs.js
+@@ -6,7 +6,7 @@ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+ var useLatest = require('use-latest');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -30,7 +30,6 @@ function _interopNamespace(e) {
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+ var useLatest__default = /*#__PURE__*/_interopDefault(useLatest);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var HIDDEN_TEXTAREA_STYLE = {
+   'min-height': '0',
+@@ -201,7 +200,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   var isControlled = props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React__namespace.useRef(0);
+   var measurementsCacheRef = React__namespace.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.browser.development.esm.js b/dist/react-textarea-autosize.browser.development.esm.js
+index 436a5cd4f44042c1a3de481b0d9ca00ecdf9f1dc..97131ffb9951f8ef821e7b13563d59937310a92d 100644
+--- a/dist/react-textarea-autosize.browser.development.esm.js
++++ b/dist/react-textarea-autosize.browser.development.esm.js
+@@ -2,7 +2,7 @@ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+ import useLatest from 'use-latest';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var HIDDEN_TEXTAREA_STYLE = {
+   'min-height': '0',
+@@ -173,7 +173,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   var isControlled = props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React.useRef(0);
+   var measurementsCacheRef = React.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.browser.esm.js b/dist/react-textarea-autosize.browser.esm.js
+index ac57e3bb5a011f032096dbdceae5845345a2e7dc..07aa59be37797ccb0e3fd444b9a590c8ef892227 100644
+--- a/dist/react-textarea-autosize.browser.esm.js
++++ b/dist/react-textarea-autosize.browser.esm.js
+@@ -2,7 +2,7 @@ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+ import useLatest from 'use-latest';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var HIDDEN_TEXTAREA_STYLE = {
+   'min-height': '0',
+@@ -165,7 +165,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   var isControlled = props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React.useRef(0);
+   var measurementsCacheRef = React.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.cjs.js b/dist/react-textarea-autosize.cjs.js
+index c74da476b03f966a1283c1749377f18ecc49bb9f..670f89965e33ecc04da79d307f10cf5c75d610f6 100644
+--- a/dist/react-textarea-autosize.cjs.js
++++ b/dist/react-textarea-autosize.cjs.js
+@@ -6,7 +6,7 @@ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+ var useLatest = require('use-latest');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -30,7 +30,6 @@ function _interopNamespace(e) {
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+ var useLatest__default = /*#__PURE__*/_interopDefault(useLatest);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var isBrowser = typeof document !== 'undefined';
+ 
+@@ -195,7 +194,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   var isControlled = props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React__namespace.useRef(0);
+   var measurementsCacheRef = React__namespace.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.development.cjs.js b/dist/react-textarea-autosize.development.cjs.js
+index 1359ed51c335e9c83e5599ac58026dfea61c9a8f..c19e1effc4eeae357dd0db2901dc9261be57dcd2 100644
+--- a/dist/react-textarea-autosize.development.cjs.js
++++ b/dist/react-textarea-autosize.development.cjs.js
+@@ -6,7 +6,7 @@ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+ var useLatest = require('use-latest');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -30,7 +30,6 @@ function _interopNamespace(e) {
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+ var useLatest__default = /*#__PURE__*/_interopDefault(useLatest);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var isBrowser = typeof document !== 'undefined';
+ 
+@@ -203,7 +202,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   var isControlled = props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React__namespace.useRef(0);
+   var measurementsCacheRef = React__namespace.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.development.edge-light.cjs.js b/dist/react-textarea-autosize.development.edge-light.cjs.js
+index 898da06fd6043b78fa99c11a51ea063368dda0e4..4980190c4a8f6dc0e8f9ca2649197030212f5994 100644
+--- a/dist/react-textarea-autosize.development.edge-light.cjs.js
++++ b/dist/react-textarea-autosize.development.edge-light.cjs.js
+@@ -5,7 +5,7 @@ Object.defineProperty(exports, '__esModule', { value: true });
+ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -28,7 +28,6 @@ function _interopNamespace(e) {
+ }
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var noop = function noop() {};
+ 
+@@ -51,7 +50,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   React__namespace.useRef(0);
+   React__namespace.useRef();
+   return /*#__PURE__*/React__namespace.createElement("textarea", _extends({}, props, {
+diff --git a/dist/react-textarea-autosize.development.edge-light.esm.js b/dist/react-textarea-autosize.development.edge-light.esm.js
+index 1e55aac0502d4f832a6d14825f36f3969e97682d..41d46f66b45c6ed88c9ee8d6159459a7cf69269d 100644
+--- a/dist/react-textarea-autosize.development.edge-light.esm.js
++++ b/dist/react-textarea-autosize.development.edge-light.esm.js
+@@ -1,7 +1,7 @@
+ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var noop = function noop() {};
+ 
+@@ -24,7 +24,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   React.useRef(0);
+   React.useRef();
+   return /*#__PURE__*/React.createElement("textarea", _extends({}, props, {
+diff --git a/dist/react-textarea-autosize.development.esm.js b/dist/react-textarea-autosize.development.esm.js
+index 4b2c6bd646450d167c7186fa556f6fdc91b4ef00..dd0ef202eaa6d4cab8751e13483f84f847670f62 100644
+--- a/dist/react-textarea-autosize.development.esm.js
++++ b/dist/react-textarea-autosize.development.esm.js
+@@ -2,7 +2,7 @@ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+ import useLatest from 'use-latest';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var isBrowser = typeof document !== 'undefined';
+ 
+@@ -175,7 +175,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+   }
+   var isControlled = props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React.useRef(0);
+   var measurementsCacheRef = React.useRef();
+   var resizeTextarea = function resizeTextarea() {
+diff --git a/dist/react-textarea-autosize.edge-light.cjs.js b/dist/react-textarea-autosize.edge-light.cjs.js
+index 9f6367d1b576f021ed1235eed407290ec219831c..3d005080cbd75658713fa856a15ca012398522df 100644
+--- a/dist/react-textarea-autosize.edge-light.cjs.js
++++ b/dist/react-textarea-autosize.edge-light.cjs.js
+@@ -5,7 +5,7 @@ Object.defineProperty(exports, '__esModule', { value: true });
+ var _extends = require('@babel/runtime/helpers/extends');
+ var _objectWithoutPropertiesLoose = require('@babel/runtime/helpers/objectWithoutPropertiesLoose');
+ var React = require('react');
+-var useComposedRef = require('use-composed-ref');
++var useComposedRefs = require('@radix-ui/react-compose-refs').useComposedRefs;
+ 
+ function _interopDefault (e) { return e && e.__esModule ? e : { 'default': e }; }
+ 
+@@ -28,7 +28,6 @@ function _interopNamespace(e) {
+ }
+ 
+ var React__namespace = /*#__PURE__*/_interopNamespace(React);
+-var useComposedRef__default = /*#__PURE__*/_interopDefault(useComposedRef);
+ 
+ var noop = function noop() {};
+ 
+@@ -43,7 +42,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     var props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   props.value !== undefined;
+   var libRef = React__namespace.useRef(null);
+-  var ref = useComposedRef__default["default"](libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   React__namespace.useRef(0);
+   React__namespace.useRef();
+   return /*#__PURE__*/React__namespace.createElement("textarea", _extends({}, props, {
+diff --git a/dist/react-textarea-autosize.edge-light.esm.js b/dist/react-textarea-autosize.edge-light.esm.js
+index f8c8a1e7ea09fe9b5542588a82d344810626e6e1..1a1c1dc43467618edb97ea01245657f8a41f0a0e 100644
+--- a/dist/react-textarea-autosize.edge-light.esm.js
++++ b/dist/react-textarea-autosize.edge-light.esm.js
+@@ -1,7 +1,7 @@
+ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var noop = function noop() {};
+ 
+@@ -16,7 +16,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     var props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   React.useRef(0);
+   React.useRef();
+   return /*#__PURE__*/React.createElement("textarea", _extends({}, props, {
+diff --git a/dist/react-textarea-autosize.esm.js b/dist/react-textarea-autosize.esm.js
+index 5511875abbbb7be0e545d2df7bb20277b5baa68e..d82dc80c5ebf43dc85fa7ed6f60bbf4b90e23cc9 100644
+--- a/dist/react-textarea-autosize.esm.js
++++ b/dist/react-textarea-autosize.esm.js
+@@ -2,7 +2,7 @@ import _extends from '@babel/runtime/helpers/esm/extends';
+ import _objectWithoutPropertiesLoose from '@babel/runtime/helpers/esm/objectWithoutPropertiesLoose';
+ import * as React from 'react';
+ import useLatest from 'use-latest';
+-import useComposedRef from 'use-composed-ref';
++import { useComposedRefs } from '@radix-ui/react-compose-refs';
+ 
+ var isBrowser = typeof document !== 'undefined';
+ 
+@@ -167,7 +167,7 @@ var TextareaAutosize = function TextareaAutosize(_ref, userRef) {
+     props = _objectWithoutPropertiesLoose(_ref, _excluded);
+   var isControlled = props.value !== undefined;
+   var libRef = React.useRef(null);
+-  var ref = useComposedRef(libRef, userRef);
++  var ref = useComposedRefs(libRef, userRef);
+   var heightRef = React.useRef(0);
+   var measurementsCacheRef = React.useRef();
+   var resizeTextarea = function resizeTextarea() {

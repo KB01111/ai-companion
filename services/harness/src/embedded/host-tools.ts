@@ -41,6 +41,8 @@ export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"skill_read",
 	"subagent_delegate",
 	"subagent_parallel",
+	"subagent_start",
+	"subagent_status",
 	"tool_search",
 ]);
 

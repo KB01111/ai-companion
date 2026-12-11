@@ -1,9 +1,9 @@
 {
-  "patch": "b3341f96d25fe9259f96331b7eb9487c0e8da9613d89881ee77c122edba8eb96",
+  "patch": "d545b7e5da118bcf97f75eb96764f2e3aea8529e6e381d0a3c6e868d2c3e1b9c",
   "hooked": {
-    "src/index.ts": "fc05a22c099a79c67bbc4ac4f6bae201778341642326e3b1c0bb936bc3c6e48d",
-    "src/contracts/harness-port.ts": "9d16dfe241b71026fd0fefd320eca942901939ac8e80153d2da8a89138bc2b66",
-    "src/harness/conversation-svc.ts": "5ae545065918da0566ae9140bc074dafa81424c4d71929e7271a28a134ac300c",
-    "src/tools/subagent.tools.ts": "4a90851d0c6e94702d67a4d16fc5be3f517688525cd4726e8e28822b686fd228"
+    "src/index.ts": "72ccf432f65fc9b0344f1764ea9f3674540d2064457b9c8549ed4a77286e8d0f",
+    "src/contracts/harness-port.ts": "cbf247dae257e870442352272c1608c588ca21f6f5109c022c7f5cd57b8e7c98",
+    "src/harness/conversation-svc.ts": "bd2e05065afba7e1f210ade21713de79d180a12e0ce427b19fdc6be8e8a51189",
+    "src/tools/subagent.tools.ts": "81fe4380edaf8dd8c54819f3346283634154ad6743585144e9b7babb2630b9b1"
   }
 }
