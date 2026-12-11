@@ -42,6 +42,10 @@ export function DokployConnectCard({
       setError(problem);
       return;
     }
+    if (!key.trim()) {
+      setError("Enter the API key created in Dokploy.");
+      return;
+    }
     setBusy(true);
     setError("");
     const config: Connector = {
@@ -55,11 +59,12 @@ export function DokployConnectCard({
       tools: [],
     };
     try {
-      await api.integrationAction({ type: "save", config, key: key.trim() || null });
+      await api.integrationAction({ type: "save", config, key: key.trim() });
       await api.integrationAction({ type: "discover", id: config.id });
       setKey("");
       await onChanged();
     } catch (e) {
+      setKey(""); // never leave a typed secret sitting in the form after a failed attempt
       setError(errorMessage(e));
       await onChanged();
     } finally {

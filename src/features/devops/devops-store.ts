@@ -8,6 +8,8 @@ export interface DevopsTask {
   label: string;
   /** Epoch ms the user started it; deployments older than this are not part of the run. */
   startedAt: number;
+  /** The service this run targets, when the user picked one; progress must not borrow another's. */
+  target?: { kind: "application" | "compose"; id: string };
 }
 
 export interface DevopsState {
@@ -32,6 +34,9 @@ function isRecord(value: unknown): value is DeploymentRecord {
     typeof row.id === "string" &&
     typeof row.title === "string" &&
     typeof row.createdAt === "string" &&
+    !Number.isNaN(Date.parse(row.createdAt)) &&
+    (row.finishedAt === undefined || typeof row.finishedAt === "string") &&
+    (row.error === undefined || typeof row.error === "string") &&
     STATUSES.includes(row.status) &&
     typeof target === "object" &&
     target !== null &&
@@ -48,7 +53,10 @@ function load(): Pick<DevopsState, "deployments" | "syncedAt"> {
     const parsed = JSON.parse(raw) as { deployments?: DeploymentRecord[]; syncedAt?: number };
     return {
       deployments: Array.isArray(parsed.deployments)
-        ? parsed.deployments.filter(isRecord).slice(0, MAX_KEPT)
+        ? parsed.deployments
+            .filter(isRecord)
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+            .slice(0, MAX_KEPT)
         : [],
       syncedAt: typeof parsed.syncedAt === "number" ? parsed.syncedAt : undefined,
     };

@@ -24,9 +24,11 @@ export function DeployTaskCard() {
   const progress = deployProgress({
     agentRunning: running,
     deployCall,
-    latest: latestSince(deployments, task.startedAt),
+    latest: latestSince(deployments, task.startedAt, task.target),
   });
-  const finished = !running && (task.kind !== "deploy" || progress.status !== "running");
+  // Once the assistant has stopped, the card is always dismissible; deployProgress is terminal
+  // in that state too, so the two never disagree about a wedged "running" spinner.
+  const finished = !running;
 
   return (
     <section
@@ -62,6 +64,7 @@ export function DeployTaskCard() {
       )}
       {task.kind === "deploy" && (
         <DeploymentProcess
+          key={task.startedAt}
           stages={[...DEPLOY_STAGES]}
           activeIndex={progress.activeIndex}
           status={progress.status}

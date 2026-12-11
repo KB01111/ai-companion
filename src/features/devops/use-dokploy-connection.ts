@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Connector, ConnectorView } from "@/bindings";
 import { useWindowVisible } from "@/features/window-controls/window-state";
@@ -23,14 +23,17 @@ export function useDokployConnection(): {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const visible = useWindowVisible();
+  const sequence = useRef(0);
   const refresh = useCallback(async () => {
+    const mine = (sequence.current += 1);
     try {
       const next = await api.integrationState();
+      if (sequence.current !== mine) return; // a newer refresh already landed; drop the stale one
       setViews(unchanged(next));
       setLoaded(true);
       setError("");
     } catch (e) {
-      setError(errorMessage(e));
+      if (sequence.current === mine) setError(errorMessage(e));
     }
   }, []);
   useEffect(() => {

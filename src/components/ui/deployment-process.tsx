@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * Adapted from `CoDesign-Spa27/skecher-ui`'s `deployment-process` registry component
+ * (added via `npx shadcn@latest add CoDesign-Spa27/skecher-ui/deployment-process`):
+ * nucleo icons swapped for Phosphor, `noUncheckedIndexedAccess` fixes, duplicate
+ * `export default` dropped. Upstream carries no licence file; confirm permission
+ * with upstream before any public/commercial redistribution of this app.
+ */
+
 import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { XIcon } from "@phosphor-icons/react/dist/csr/X";
 import { AnimatePresence, motion, useAnimate, useReducedMotion } from "motion/react";

@@ -31,6 +31,24 @@ it("drops rows from an older or damaged snapshot instead of crashing", async () 
   expect(devopsStore.get().deployments).toEqual([row]);
 });
 
+it("drops rows whose optional fields or dates are malformed, and restores newest first", async () => {
+  const older = { ...row, id: "d0", createdAt: "2026-12-06T10:00:00.000Z" };
+  window.localStorage.setItem(
+    KEY,
+    JSON.stringify({
+      deployments: [
+        older,
+        row,
+        { ...row, id: "bad-error", error: { message: "boom" } },
+        { ...row, id: "bad-date", createdAt: "not a date" },
+        { ...row, id: "bad-finished", finishedAt: 42 },
+      ],
+    }),
+  );
+  const { devopsStore } = await import("./devops-store");
+  expect(devopsStore.get().deployments.map((d) => d.id)).toEqual(["d1", "d0"]);
+});
+
 it("starts empty when the stored text is not JSON", async () => {
   window.localStorage.setItem(KEY, "{nope");
   const { devopsStore } = await import("./devops-store");

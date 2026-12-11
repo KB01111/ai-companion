@@ -6,7 +6,13 @@ import { errorMessage } from "@/lib/tauri";
 import { closeSettings } from "@/features/window-controls/window-state";
 
 import type { DeployCall } from "./deploy-run";
-import { DEPLOYMENT_LIST_TOOLS, DEPLOY_TOOLS, isOneOf, parseDeployments } from "./dokploy";
+import {
+  DEPLOYMENT_LIST_TOOLS,
+  DEPLOY_TOOLS,
+  isDeploymentList,
+  isOneOf,
+  parseDeployments,
+} from "./dokploy";
 import { recordDeployments, setDevopsTask, type DevopsTask } from "./devops-store";
 
 interface ToolPart {
@@ -63,8 +69,8 @@ export function DevopsSync() {
   const listing = useLatestListing();
   useEffect(() => {
     if (listing === undefined) return;
-    const deployments = parseDeployments(listing);
-    if (deployments.length > 0) recordDeployments(deployments);
+    // A recognised empty list clears stale rows; an unrecognised shape keeps the last good one.
+    if (isDeploymentList(listing)) recordDeployments(parseDeployments(listing));
   }, [listing]);
   return null;
 }

@@ -40,7 +40,15 @@ export function deployProgress({ agentRunning, deployCall, latest }: RunFacts): 
       : { activeIndex: 0, status: "error", log: "The agent stopped before starting a deployment" };
   }
   if (deployCall === "pending") {
-    return { activeIndex: 1, status: "running", log: "Starting the deployment on Dokploy" };
+    // A stopped assistant must reach a terminal state, or its card spins forever next to
+    // "The assistant has finished" with no way to dismiss it.
+    return agentRunning
+      ? { activeIndex: 1, status: "running", log: "Starting the deployment on Dokploy" }
+      : {
+          activeIndex: 1,
+          status: "error",
+          log: "The assistant stopped while the deploy request was waiting",
+        };
   }
   if (deployCall === "failed") {
     return { activeIndex: 1, status: "error", log: "Dokploy refused the deploy request" };
@@ -57,16 +65,27 @@ export function deployProgress({ agentRunning, deployCall, latest }: RunFacts): 
   }
   return {
     activeIndex: 2,
-    status: "running",
-    log: agentRunning ? "Building and starting the new version" : "Waiting for Dokploy to report",
+    status: agentRunning ? "running" : "error",
+    log: agentRunning
+      ? "Building and starting the new version"
+      : "The assistant stopped before Dokploy reported a result for this deployment",
   };
 }
 
-/** The newest deployment that began at or after the run did (with a little clock-skew leeway). */
+/**
+ * The newest deployment that began at or after the run did (with a little clock-skew leeway).
+ * A run aimed at one service only ever claims that service's deployments: another service's
+ * deployment finishing inside the window must never render this run as "Live".
+ */
 export function latestSince(
   deployments: readonly DeploymentRecord[],
   startedAt: number,
+  target?: { kind: "application" | "compose"; id: string },
 ): DeploymentRecord | undefined {
   const floor = startedAt - 60_000;
-  return deployments.find((deployment) => Date.parse(deployment.createdAt) >= floor);
+  return deployments.find(
+    (deployment) =>
+      Date.parse(deployment.createdAt) >= floor &&
+      (!target || (deployment.target.kind === target.kind && deployment.target.id === target.id)),
+  );
 }

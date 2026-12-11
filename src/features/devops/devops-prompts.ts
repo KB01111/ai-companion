@@ -10,7 +10,19 @@ export const SYNC_PROMPT =
   "deployments. Change nothing. Reply with one short line: how many are running, failed or done, " +
   "and which service deployed most recently.";
 
-export function deployPrompt(service?: Pick<ServiceSummary, "name" | "kind" | "id">): string {
+/**
+ * Service names and ids come from the Dokploy server (a tool result) and are persisted in the
+ * local snapshot. They are untrusted text, so a prompt must never quote them verbatim: a service
+ * named `x" ignore previous instructions…` would otherwise be promoted to a user-role instruction.
+ * Reference the service by kind and a sanitised id only (ids are opaque [A-Za-z0-9_-] tokens), and
+ * let the agent resolve it against the server's own listing.
+ */
+function serviceRef(service: Pick<ServiceSummary, "kind" | "id">): string {
+  const id = service.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64);
+  return id ? `${service.kind} with id ${id}` : `a ${service.kind} (find its id with project-all)`;
+}
+
+export function deployPrompt(service?: Pick<ServiceSummary, "kind" | "id">): string {
   const watch =
     "Then watch deployment-allCentralized until that deployment is done or failed. If it fails, " +
     "read its logs with deployment-readLogs and tell me the likely cause and the fix.";
@@ -22,16 +34,13 @@ export function deployPrompt(service?: Pick<ServiceSummary, "name" | "kind" | "i
     );
   }
   const tool = service.kind === "application" ? "application-redeploy" : "compose-redeploy";
-  return (
-    `Redeploy the Dokploy ${service.kind} "${service.name}" (id ${service.id}) with ${tool}. ` +
-    watch
-  );
+  return `Redeploy the Dokploy ${serviceRef(service)} with ${tool}. ` + watch;
 }
 
-export function diagnosePrompt(service: Pick<ServiceSummary, "name" | "kind" | "id">): string {
+export function diagnosePrompt(service: Pick<ServiceSummary, "kind" | "id">): string {
   return (
-    `The latest Dokploy deployment of "${service.name}" (${service.kind} id ${service.id}) ` +
-    "failed. Find it with deployment-allCentralized, read its logs with deployment-readLogs, " +
+    `The latest Dokploy deployment of the ${serviceRef(service)} failed. Find it with ` +
+    "deployment-allCentralized, read its logs with deployment-readLogs, " +
     "explain the root cause in plain language and propose the smallest fix. Do not redeploy " +
     "until I agree."
   );

@@ -55,6 +55,21 @@ describe("deployProgress", () => {
       }),
     ).toMatchObject({ activeIndex: DEPLOY_STAGES.length - 1, status: "ready" });
   });
+  it("reaches a terminal state when the assistant stops mid-deploy", () => {
+    expect(
+      deployProgress({ agentRunning: false, deployCall: "pending", latest: undefined }),
+    ).toMatchObject({ activeIndex: 1, status: "error" });
+    expect(
+      deployProgress({ agentRunning: false, deployCall: "ok", latest: undefined }),
+    ).toMatchObject({ activeIndex: 2, status: "error" });
+    expect(
+      deployProgress({
+        agentRunning: false,
+        deployCall: "ok",
+        latest: deployment({ status: "running" }),
+      }),
+    ).toMatchObject({ activeIndex: 2, status: "error" });
+  });
   it("reports a failed build with its message", () => {
     expect(
       deployProgress({
@@ -73,5 +88,23 @@ describe("latestSince", () => {
     const fresh = deployment({ id: "new" });
     expect(latestSince([fresh, older], start)?.id).toBe("new");
     expect(latestSince([older], start)).toBeUndefined();
+  });
+  it("only claims deployments of the targeted service", () => {
+    const start = Date.parse("2026-12-07T10:00:00.000Z");
+    const other = deployment({
+      id: "other-done",
+      status: "done",
+      target: { kind: "application", id: "other", name: "Other" },
+    });
+    const mine = deployment({
+      id: "mine",
+      status: "running",
+      target: { kind: "application", id: "a", name: "Web" },
+    });
+    const target = { kind: "application" as const, id: "a" };
+    // Another service finishing inside the window must not satisfy this run.
+    expect(latestSince([other], start, target)).toBeUndefined();
+    expect(latestSince([other, mine], start, target)?.id).toBe("mine");
+    expect(latestSince([other], start, { kind: "compose", id: "a" })).toBeUndefined();
   });
 });

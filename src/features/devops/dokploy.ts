@@ -45,7 +45,11 @@ export function findDokployConnector(views: readonly ConnectorView[]): Connector
   return views.find(
     ({ config }) =>
       config.enabled &&
-      SIGNATURE_TOOLS.every((native) => config.tools.some((tool) => tool.nativeName === native)),
+      // The backend only exposes tools the user left enabled, so a disabled signature tool
+      // must not light the pages up ready to launch a task that cannot run.
+      SIGNATURE_TOOLS.every((native) =>
+        config.tools.some((tool) => tool.nativeName === native && tool.enabled),
+      ),
   );
 }
 
@@ -130,6 +134,15 @@ function parseOne(value: unknown): DeploymentRecord | undefined {
       name: text(owner?.name) ?? text(owner?.appName) ?? "Unknown service",
     },
   };
+}
+
+/**
+ * Whether a result unwraps to a deployment list at all — including an empty one. Lets callers
+ * tell "the server says there are no deployments" (stale rows should clear) from "unrecognised
+ * shape" (keep the last good listing).
+ */
+export function isDeploymentList(result: unknown): boolean {
+  return Array.isArray(unwrap(result));
 }
 
 /** Reads a `deployment-allCentralized` result; anything unrecognised yields nothing. */

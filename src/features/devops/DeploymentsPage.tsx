@@ -146,13 +146,21 @@ export function DeploymentsPage() {
                   busy={busy}
                   onDeploy={() =>
                     launch(
-                      { kind: "deploy", label: `Redeploying ${service.name}` },
+                      {
+                        kind: "deploy",
+                        label: `Redeploying ${service.name}`,
+                        target: { kind: service.kind, id: service.id },
+                      },
                       deployPrompt(service),
                     )
                   }
                   onDiagnose={() =>
                     launch(
-                      { kind: "assist", label: `Diagnosing ${service.name}` },
+                      {
+                        kind: "assist",
+                        label: `Diagnosing ${service.name}`,
+                        target: { kind: service.kind, id: service.id },
+                      },
                       diagnosePrompt(service),
                     )
                   }

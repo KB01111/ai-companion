@@ -5,6 +5,7 @@ import type { ConnectorView, RemoteTool } from "@/bindings";
 import {
   findDokployConnector,
   findPendingDokployConnector,
+  isDeploymentList,
   isOneOf,
   isTool,
   parseDeployments,
@@ -96,6 +97,13 @@ describe("parseDeployments", () => {
     expect(parseDeployments("not json")).toEqual([]);
     expect(parseDeployments({ data: "nope" })).toEqual([]);
   });
+  it("distinguishes a recognised empty list from an unrecognised shape", () => {
+    expect(isDeploymentList([])).toBe(true);
+    expect(isDeploymentList({ data: [] })).toBe(true);
+    expect(isDeploymentList([record()])).toBe(true);
+    expect(isDeploymentList(undefined)).toBe(false);
+    expect(isDeploymentList({ data: "nope" })).toBe(false);
+  });
 });
 
 describe("tool matching", () => {
@@ -115,6 +123,13 @@ describe("connectors", () => {
     );
     expect(findDokployConnector([view("Dokploy", full, false)])).toBeUndefined();
     expect(findDokployConnector([view("Dokploy", [tool("application-deploy")])])).toBeUndefined();
+  });
+  it("does not count a signature tool the user disabled in Settings", () => {
+    const disabled = [
+      { ...tool("application-deploy"), enabled: false },
+      tool("deployment-allCentralized"),
+    ];
+    expect(findDokployConnector([view("Dokploy", disabled)])).toBeUndefined();
   });
   it("spots a Dokploy connector still waiting for tool discovery", () => {
     expect(findPendingDokployConnector([view("My Dokploy", [])])?.config.title).toBe("My Dokploy");
