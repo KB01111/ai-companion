@@ -1,0 +1,215 @@
+name: Release on merge
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump for this manual release
+        type: choice
+        options: [patch, minor, major, none]
+        default: patch
+
+# Merging to master releases exactly once: this workflow serializes runs (never
+# cancelling a build halfway) instead of racing. A re-run of a finished run is
+# made idempotent by scripts/bump-version.mjs (see docs/ci.md).
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Same expression as ci.yml: 2 on hosted runners, the repository variable on self-hosted ones.
+  CARGO_BUILD_JOBS: ${{ vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
+
+jobs:
+  version:
+    name: Resolve, bump and tag the release version
+    # Belt-and-braces: a push made with GITHUB_TOKEN (the bot bump below) does not
+    # trigger workflows anyway, but never release from a release commit twice.
+    # Branch-only: workflow_dispatch from a tag would tag from/tag onto a ref
+    # that is not a branch tip.
+    if: ${{ github.ref_type == 'branch' && (github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(release):')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      changed: ${{ steps.resolve.outputs.changed }}
+      alreadyReleased: ${{ steps.resolve.outputs.alreadyReleased }}
+      sha: ${{ steps.commit.outputs.sha || steps.tagonly.outputs.sha || steps.resolve.outputs.sha }}
+    steps:
+      # Credentials stay configured (the default) so the bot commit and tag can be pushed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Resolve the release version
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode=manual
+            kind="$INPUT_BUMP"
+          else
+            mode=auto
+            kind=patch
+          fi
+          out=$(node scripts/bump-version.mjs resolve --mode "$mode" --kind "$kind")
+          echo "$out"
+          version=$(printf '%s' "$out" | jq -r .version)
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "changed=$(printf '%s' "$out" | jq -r .changed)"
+            echo "alreadyReleased=$(printf '%s' "$out" | jq -r .alreadyReleased)"
+            echo "sha=$(printf '%s' "$out" | jq -r .sha)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Bump the version files, commit, tag and push
+        id: commit
+        if: ${{ steps.resolve.outputs.changed == 'true' }}
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          node scripts/bump-version.mjs apply "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "4189820+github-actions[bot]@users.noreply.github.com"
+          git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "chore(release): v$VERSION"
+          git tag -a "$TAG" -m "Helios AI $VERSION"
+          git push origin "HEAD:$REF_NAME"
+          git push origin "$TAG"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Tag the already-bumped version and push
+        id: tagonly
+        if: ${{ steps.resolve.outputs.changed != 'true' && steps.resolve.outputs.alreadyReleased != 'true' }}
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "4189820+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Helios AI $VERSION"
+          git push origin "$TAG"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build unsigned Windows installers
+    needs: version
+    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19
+          cache: pnpm
+      - run: rustup show active-toolchain
+        working-directory: src-tauri
+      - name: Protobuf compiler for LanceDB
+        shell: pwsh
+        run: ./scripts/setup-protoc.ps1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: "false"
+          cache-on-failure: "true"
+      - run: pnpm install --frozen-lockfile
+      - name: The version files match the release version
+        run: node scripts/bump-version.mjs check ${{ needs.version.outputs.version }}
+      # No signing key is configured here, so these installers are unsigned and Windows SmartScreen
+      # will warn about them. The updater is off in this build (see README, "Signed updates").
+      - run: pnpm tauri build
+      - name: The release build contains no development tooling
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'src-tauri/target/release/helios-ai.exe'
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($exe))
+          # A plugin that is compiled in leaves its crate path in the binary. The control proves the
+          # search can find such a string at all, so this check cannot pass by looking at nothing.
+          $control = 'tauri-plugin-autostart-'
+          if (-not $text.Contains($control)) { throw "control string '$control' not found: this check is not working" }
+          foreach ($marker in 'tauri-plugin-mcp-bridge-', 'tauri-plugin-devtools-', 'devtools.crabnebula.dev') {
+            if ($text.Contains($marker)) { throw "the release build contains '$marker'" }
+          }
+      - name: Stage the release assets and SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $outDir = 'release-assets'
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $exe = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe'
+          if (-not $exe) { throw 'no NSIS installer (.exe) was produced' }
+          $msi = Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi'
+          if (-not $msi) { throw 'no MSI installer (.msi) was produced' }
+          Copy-Item $exe.FullName $outDir
+          Copy-Item $msi.FullName $outDir
+          $lines = foreach ($file in (Get-ChildItem $outDir -File | Sort-Object Name)) {
+            $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToUpperInvariant()
+            "$hash  $($file.Name)"
+          }
+          Set-Content -Path (Join-Path $outDir 'SHA256SUMS.txt') -Value $lines -Encoding ascii
+          Get-ChildItem $outDir
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-installers-${{ needs.version.outputs.version }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the Private Preview pre-release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-installers-${{ needs.version.outputs.version }}
+          path: release-assets
+      - name: Create or update the GitHub pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          TITLE: Helios AI ${{ needs.version.outputs.version }} -- Private Preview
+          SHA: ${{ needs.version.outputs.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          {
+            echo "Unsigned preview build -- Windows SmartScreen will warn that this app is unrecognized because it has not been code-signed."
+            echo "Built automatically from commit $SHA on merge to master."
+            echo ""
+          } > notes.md
+          if generated=$(gh api -X POST "repos/$REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body 2>/dev/null); then
+            printf '%s\n' "$generated" >> notes.md
+          fi
+          ls -l release-assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --prerelease --title "$TITLE" --notes-file notes.md
+          else
+            gh release create "$TAG" release-assets/* --prerelease --title "$TITLE" --notes-file notes.md
+          fi
+      - name: Print the release URL
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release view "$TAG" --json url --jq .url
