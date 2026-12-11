@@ -14,6 +14,7 @@ import {
   closeSettings,
   useSettingsDialog,
 } from "@/features/window-controls/window-state";
+import { workspacePageStore } from "@/features/workspace/workspace-page";
 import { useProviders } from "@/features/settings/providers-store";
 import { useSettings } from "@/features/settings/settings-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -71,8 +72,10 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
               (e.target as HTMLElement).closest(
                 '[data-slot="aui_thread-list-item-trigger"],[data-slot="aui_thread-list-new"]',
               )
-            )
+            ) {
               closeSettings();
+              workspacePageStore.set("chat");
+            }
           }}
         >
           <ThreadList collapsed={collapsed} onExpand={onToggleCollapsed} />
