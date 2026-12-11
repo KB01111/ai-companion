@@ -67,9 +67,10 @@ The harness is the default engine (**Settings → Agent → Engine**). A chat ru
 
 - the harness runtime is not installed (neither downloaded nor shipped) or Node.js is older than 22.19 (the Settings page says so; this is also logged);
 - the message has attachments (the harness is text-only);
+- the Coding conversation has a repository selected, so edits run in its private checkout;
 - the chat is a voice session, a scheduled run, or started by another run (subagents).
 
-Choosing **Prime** or **Pi** in Settings changes the engine for new chats. An install that saved an engine choice keeps it; every other install gets the harness as its default.
+Choosing **Prime** or **Pi** in Settings changes the default engine for new chats. An install that saved an engine choice keeps it; every other install gets the harness as its default.
 
 ## Packaging
 
