@@ -254,29 +254,28 @@ async fn cancellation_drains_owned_stdio_descendant_tree() {
     registry.permission(&db, &c.id, &t.native_name, true).unwrap();
     let temp = tempfile::tempdir().unwrap();
     let pid_file = temp.path().join("owned-pid");
-    let file = pid_file.clone();
-    let stop = token.clone();
-    let child = tokio::spawn(async move {
-        tokio::time::timeout(Duration::from_secs(3), async {
-            while !file.is_file() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let pid = std::fs::read_to_string(file).unwrap().parse::<u32>().unwrap();
-        stop.cancel();
-        pid
-    });
     let tools = registry.tools(&db, secrets, "owned-tree-chat");
     let context = ToolContext { workspace: None };
     let prepared = tools[0].prepare(&serde_json::json!({"mode":"tree","pidFile":pid_file}), &context).await.unwrap();
-    assert!(tokio::time::timeout(Duration::from_secs(8), tools[0].execute(&prepared.params, &context, &token))
+    let running = tools[0].execute(&prepared.params, &context, &token);
+    tokio::pin!(running);
+    let ready = async {
+        while !pid_file.is_file() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        std::fs::read_to_string(&pid_file).unwrap().parse::<u32>().unwrap()
+    };
+    let pid = tokio::select! {
+        result = tokio::time::timeout(Duration::from_secs(30), ready) => result,
+        _ = &mut running => panic!("the fixture returned before creating its descendant"),
+    };
+    token.cancel();
+    assert!(tokio::time::timeout(Duration::from_secs(5), running)
         .await
-        .unwrap()
+        .expect("the cancelled tool did not finish in time")
         .is_err());
-    let pid = child.await.unwrap();
     registry.drain(Some("owned-tree-chat"), None).await.unwrap();
+    let pid = pid.expect("the fixture did not publish its descendant PID");
     use windows::Win32::{
         Foundation::CloseHandle,
         System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
