@@ -187,7 +187,13 @@ async function finished() {
   if (failure !== null) throw new Error(failure);
 }
 async function context() {
-  await $("button[aria-label='Chat context']").click();
+  // A temporary chat shows its context as an inline chip; otherwise it lives in the "+" menu.
+  const chip = $("button[aria-label='Chat context']");
+  if (await chip.isExisting()) await chip.click();
+  else {
+    await $("button[aria-label='Add files and tools']").click();
+    await $("button=Chat context and memory").click();
+  }
   return $("[role='dialog']");
 }
 async function closeContext() {

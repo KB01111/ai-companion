@@ -14,19 +14,24 @@ import { WebSearchToggle } from "./WebSearchToggle";
 import { MediaControls } from "@/features/media/MediaControls";
 import { PluginPresets } from "@/features/plugins/PluginPresets";
 
+/**
+ * The row under the message: the "+" menu (attachments and occasional tools), then what is set
+ * per conversation (model, profile, web search). Chips appear only for state worth seeing at a
+ * glance: a workspace folder, a temporary chat, a live voice session.
+ */
 function ComposerExtra() {
   return (
     <>
+      <ComposerMoreMenu>
+        <AttachButton />
+        <CapabilityActions />
+        <WorkspaceButton />
+        <MediaControls />
+        <ContextPanel />
+      </ComposerMoreMenu>
       <ModelSelector />
       <ProfileSelector />
-      <ContextPanel />
-      <WorkspaceButton />
-      <AttachButton />
       <WebSearchToggle />
-      <ComposerMoreMenu>
-        <CapabilityActions />
-        <MediaControls />
-      </ComposerMoreMenu>
       <PluginPresets />
     </>
   );

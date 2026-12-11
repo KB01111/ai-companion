@@ -5,7 +5,7 @@ import { XIcon as X } from "@phosphor-icons/react/dist/csr/X";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { ComposerTool } from "./ComposerMoreMenu";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
@@ -50,41 +50,57 @@ export function WorkspaceButton() {
     }
   }
 
+  // Without a folder this is an item in the "+" menu; once chosen, the folder stays visible as a
+  // chip in the composer, since it changes what the assistant may touch.
+  if (!path) {
+    return (
+      <ComposerTool
+        label="Choose workspace folder"
+        menuLabel="Use a folder…"
+        title="Choose a folder the assistant may read and, with your approval, write to"
+        disabled={busy}
+        icon={
+          busy ? (
+            <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
+          ) : (
+            <FolderOpen className="size-4" />
+          )
+        }
+        onClick={() => void pick()}
+      />
+    );
+  }
+
   return (
-    <span className="no-drag inline-flex items-center">
+    <span className="composer-chip no-drag inline-flex items-center rounded-full">
       <Button
         type="button"
         variant="ghost"
         size="sm"
-        className={cn(
-          "h-7 max-w-[10rem] gap-1.5 rounded-full text-xs font-normal text-muted-foreground hover:text-foreground",
-          path ? "px-2.5" : "w-7 p-0",
-        )}
-        title={path ?? "Choose a folder the assistant may read and, with your approval, write to"}
-        aria-label={path ? `Workspace folder: ${path}. Change` : "Choose workspace folder"}
+        className="h-7 max-w-[10rem] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+        title={path}
+        aria-label={`Workspace folder: ${path}. Change`}
         disabled={busy}
         onClick={() => void pick()}
       >
         {busy ? (
-          <Loader2 className="size-3.5 animate-spin" />
+          <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
         ) : (
           <FolderOpen className="size-3.5 shrink-0" />
         )}
-        {path && <span className="truncate">{folderName(path)}</span>}
+        <span className="truncate">{folderName(path)}</span>
       </Button>
-      {path && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="size-6 rounded-full text-muted-foreground"
-          aria-label="Remove workspace folder"
-          title="Remove workspace folder"
-          onClick={() => void clear()}
-        >
-          <X className="size-3" />
-        </Button>
-      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="size-6 rounded-full text-muted-foreground"
+        aria-label="Remove workspace folder"
+        title="Remove workspace folder"
+        onClick={() => void clear()}
+      >
+        <X className="size-3" />
+      </Button>
     </span>
   );
 }
