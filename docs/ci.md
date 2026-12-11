@@ -2,6 +2,8 @@
 
 `.github/workflows/ci.yml` runs the update gateway, harness (including eval and lexical memory benchmark gates), frontend and Rust gates, then the release desktop tests (`pnpm e2e` and default-engine `pnpm e2e:harness`). By default every job runs on GitHub-hosted runners.
 
+If the configured self-hosted runner is offline, select **Use GitHub-hosted runners for this run** in the CI workflow's **Run workflow** menu. This manual run leaves the repository runner labels intact. To validate a specific branch, select it in the menu or run `gh workflow run ci.yml --ref <branch> -F github_hosted=true`.
+
 ## Running CI on your own Windows machine
 
 When hosted runners are not available (for example while the account's Actions billing is blocked), the same workflow can run on a self-hosted runner. Two repository variables (Settings > Secrets and variables > Actions > Variables) switch it:
