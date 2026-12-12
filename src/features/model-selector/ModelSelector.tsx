@@ -38,6 +38,7 @@ import { api, errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
 import { modelPickerOpenStore as openStore } from "./picker-state";
+import { modelDisplayName } from "./model-name";
 
 interface LoadedModels {
   provider: ProviderId;
@@ -128,23 +129,18 @@ export function ModelSelector() {
     );
   }
 
+  const shown = model ? modelDisplayName(model) : label;
   const trigger = (
     <Button
       type="button"
       variant="ghost"
       size="sm"
-      className="group/model-trigger no-drag h-7 max-w-[min(34rem,70vw)] gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-accent-foreground"
+      className="group/model-trigger no-drag h-7 max-w-[min(20rem,50vw)] gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
       aria-label={`Model: ${label}. Change model`}
-      title={label}
+      title={provider ? `${label} · ${providerLabel(provider)}` : label}
     >
-      <Cpu className="size-3.5 shrink-0" />
-      <span className="min-w-0 truncate">{label}</span>
-      {provider && (
-        <span className="hidden shrink-0 text-muted-foreground/70 group-hover/model-trigger:text-accent-foreground sm:inline">
-          · {providerLabel(provider)}
-        </span>
-      )}
-      <ChevronDown className="size-3 shrink-0 opacity-60" />
+      <span className="min-w-0 truncate">{shown}</span>
+      <ChevronDown className="size-3 shrink-0 opacity-60 transition-transform duration-200 group-data-[state=open]/model-trigger:rotate-180 motion-reduce:transition-none" />
     </Button>
   );
 

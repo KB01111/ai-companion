@@ -133,11 +133,11 @@ describe("ModelSelector", () => {
       expect.objectContaining({ contextWindow: 8192 }),
     );
   });
-  it("shows the model the conversation uses and which provider it is from", () => {
+  it("shows the model the conversation uses by a readable name, with the id and provider on hover", () => {
     render(<ModelSelector />);
     const trigger = screen.getByRole("button", { name: "Model: gpt-test. Change model" });
-    expect(trigger).toHaveTextContent("gpt-test");
-    expect(trigger).toHaveTextContent("OpenAI");
+    expect(trigger).toHaveTextContent("GPT-test");
+    expect(trigger).toHaveAttribute("title", "gpt-test · OpenAI");
   });
 
   it("asks the user to choose when nothing is configured", () => {

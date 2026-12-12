@@ -582,6 +582,11 @@ html:not(.dark) .css-dot {
     var(--edge-light),
     0 0 0 4px color-mix(in oklch, var(--ring) 12%, transparent);
 }
+/* The companion's header has no bar of its own, so messages fade out under it instead of
+   running into the title and actions. */
+[data-window-role="companion"] [data-slot="aui_thread-viewport"] {
+  mask-image: linear-gradient(to bottom, transparent, #000 1.25rem);
+}
 [data-window-role="companion"] .aui-composer-input {
   font-size: var(--chat-text-size, 14px);
 }
@@ -643,20 +648,89 @@ html:not(.dark) .css-dot {
     flex-shrink: 0;
   }
 }
+/* "New conversation" is the sidebar's one raised control: a quiet field-coloured button with a
+   hairline, so it reads as the place to start without borrowing the action blue. */
 .workspace-sidebar [data-slot="aui_thread-list-new"] {
-  height: 2.5rem;
-  margin-bottom: 0.75rem;
+  height: 2.25rem;
+  gap: 0.5rem;
+  padding-inline: 0.625rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--background);
+  border-radius: 0.5rem;
+  background: var(--secondary);
+  box-shadow: var(--edge-light);
+  font-size: 0.8125rem;
   font-weight: 500;
+}
+.workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-new"] {
+  justify-content: center;
+  padding-inline: 0;
+}
+.workspace-sidebar [data-slot="aui_thread-list-new"]:hover {
+  background: var(--row-hover);
+}
+.workspace-sidebar [data-slot="aui_thread-list-new"] svg {
+  color: var(--link);
+}
+.workspace-sidebar [data-slot="aui_thread-list-search"] input {
+  border-color: transparent;
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+}
+.workspace-sidebar [data-slot="aui_thread-list-search"] input:hover {
+  background: color-mix(in oklch, var(--foreground) 7%, transparent);
+}
+/* Navigation rows and icon buttons share one 32px rhythm and one hover/selected vocabulary
+   with the conversation rows, so the column reads as a single list. */
+.workspace-sidebar .sidebar-row {
+  height: 2rem;
+  justify-content: flex-start;
+  gap: 0.625rem;
+  padding-inline: 0.625rem;
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.workspace-sidebar .sidebar-row svg,
+.workspace-sidebar .sidebar-icon svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+.workspace-sidebar .sidebar-icon {
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  border-radius: 0.5rem;
+  color: var(--muted-foreground);
+}
+.workspace-sidebar[data-collapsed="true"] .sidebar-icon,
+.workspace-sidebar[data-collapsed="true"] .sidebar-row {
+  width: 100%;
+  justify-content: center;
+  padding-inline: 0;
+}
+.workspace-sidebar[data-collapsed="true"] .sidebar-row .sidebar-label {
+  display: none;
+}
+.workspace-sidebar .sidebar-row:hover,
+.workspace-sidebar .sidebar-icon:hover {
+  background: var(--row-hover);
+  color: var(--foreground);
+}
+.workspace-sidebar .sidebar-row[aria-current="page"] {
+  background: var(--row-active);
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
+  color: var(--foreground);
+}
+.workspace-sidebar .sidebar-row[aria-current="page"] svg {
+  color: var(--link);
 }
 /* The active conversation is a whole tinted row with a fine accent edge: position and shape say
    "selected", not colour alone. Hover is a quieter wash of the same idea. */
 .workspace-sidebar [data-slot="aui_thread-list-item"] {
   position: relative;
-  height: 2.4rem;
-  border-radius: 0.625rem;
+  height: 2rem;
+  border-radius: 0.5rem;
   transition:
     background-color var(--duration-base) var(--ease-out),
     box-shadow var(--duration-base) var(--ease-out);
@@ -678,6 +752,16 @@ html:not(.dark) .css-dot {
 }
 .workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
   font-size: 13px;
+  color: color-mix(in oklch, var(--foreground) 88%, var(--muted-foreground));
+}
+.workspace-sidebar
+  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])
+  [data-slot="aui_thread-list-item-trigger"] {
+  color: var(--foreground);
+}
+.workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-item-trigger"] {
+  justify-content: center;
+  padding-inline: 0;
 }
 .workspace-sidebar .sidebar-label {
   opacity: 1;
@@ -699,10 +783,18 @@ html:not(.dark) .css-dot {
 .settings-page {
   background: color-mix(in oklch, var(--background) 94%, transparent);
 }
+.settings-rail {
+  background: var(--veil-side);
+}
+.settings-nav [role="tab"]:hover:not([data-state="active"]) {
+  background: var(--row-hover);
+  color: var(--foreground);
+}
 .settings-nav [role="tab"][data-state="active"] {
   background: var(--row-active);
   color: var(--foreground);
-  border-color: var(--row-active-edge);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
 }
 .settings-nav [role="tab"][data-state="active"] svg {
   color: var(--link);

@@ -503,7 +503,8 @@ export class GraphicsEngine {
         time: this.glyphTime,
         unit: this.dpr * scale,
         palette: config.palette,
-        opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
+        // Ambient, not a feature: the rain stays a texture at the edges of the window.
+        opacity: (config.light ? 0.24 : 0.28) + config.intensity * 0.28,
         // The bend follows the state's flow, so a waiting or failed run holds nearly straight.
         sway: config.reducedMotion ? 0 : Math.min(1, p.flow * (0.45 + config.intensity * 0.6)),
         colourFlow: 0.4 + config.intensity * 0.5,
@@ -520,7 +521,7 @@ export class GraphicsEngine {
               this.calmRect[3] * scale,
             ]
           : null,
-        calm: config.light ? 0.82 : 0.72,
+        calm: config.light ? 0.9 : 0.86,
         light: config.light,
         layers: this.tuner.current.rainLayers,
       },
