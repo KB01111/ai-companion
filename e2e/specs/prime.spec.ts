@@ -166,6 +166,12 @@ async function finished() {
   );
   if (failure !== null) throw new Error(failure);
 }
+
+const contextDialog = () =>
+  $(
+    "//*[@role='dialog' and @data-state='open'][.//*[@data-slot='dialog-title' and .='Chat context']]",
+  );
+
 async function context() {
   // A temporary chat shows its context as an inline chip; otherwise it lives in the "+" menu.
   const chip = $("button[aria-label='Chat context']");
@@ -174,10 +180,10 @@ async function context() {
     await $("button[aria-label='Add files and tools']").click();
     await $("button=Chat context and memory").click();
   }
-  return $("[role='dialog']");
+  return contextDialog();
 }
 async function closeContext() {
-  await $("[role='dialog'] [data-slot='dialog-close']").click();
+  await contextDialog().$("[data-slot='dialog-close']").click();
 }
 async function snapshot(name: string) {
   await mkdir(screenshots, { recursive: true });
