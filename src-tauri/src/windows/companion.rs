@@ -647,9 +647,9 @@ fn is_dot_size(size: tauri::PhysicalSize<u32>, edge: i32) -> bool {
 fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let scale = w.scale_factor().unwrap_or(1.0);
     let edge = (DOT_SIZE * scale).round() as i32;
-    // A window restored hidden at startup still holds the chat's size, so that counts too, unless
-    // the restored window is already dot-sized.
-    let dot_sized = w.outer_size().is_ok_and(|size| is_dot_size(size, edge));
+    // The window-state plugin restores the client size. Windows can add a resize frame to the
+    // restored dot, so the outer dimensions cannot identify it before we remove the frame.
+    let dot_sized = w.inner_size().is_ok_and(|size| is_dot_size(size, edge));
     if !ctl.docked.swap(true, Ordering::SeqCst)
         && !dot_sized
         && ctl.presentation() == Presentation::Panel
@@ -672,7 +672,7 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let remembered = *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // A restart restores the persisted geometry: a dot-sized window is already where the dot was.
     let restored = w
-        .outer_size()
+        .inner_size()
         .ok()
         .filter(|size| is_dot_size(*size, edge))
         .and_then(|_| w.outer_position().ok())
@@ -702,7 +702,7 @@ fn undock(app: &AppHandle, ctl: &WindowState, w: &WebviewWindow) -> bool {
     let edge = (DOT_SIZE * scale).round() as i32;
     // A restart can restore a dot-sized window before this process has recorded its dock state.
     let docked = ctl.docked.swap(false, Ordering::SeqCst);
-    if !docked && !w.outer_size().is_ok_and(|size| is_dot_size(size, edge)) {
+    if !docked && !w.inner_size().is_ok_and(|size| is_dot_size(size, edge)) {
         return false;
     }
     let settings = app.state::<Arc<SettingsStore>>().get();
