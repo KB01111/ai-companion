@@ -6,6 +6,7 @@ Never used by the shipped application. Does not execute downloaded code.
 import hashlib
 import json
 from pathlib import Path
+import stat
 import sys
 import urllib.request
 import zipfile
@@ -30,8 +31,10 @@ for wheel in sorted(downloads.glob("*.whl")):
         data = json.load(urllib.request.urlopen(f"https://pypi.org/pypi/{package}/{ver}/json"))
         release = next(f for f in data["urls"] if f["filename"] == wheel.name)
         actual = hashlib.sha256(wheel.read_bytes()).hexdigest()
-        assert actual == release["digests"]["sha256"], wheel.name
-        assert release["url"].startswith("https://files.pythonhosted.org/")
+        if actual != release["digests"]["sha256"]:
+            raise ValueError(f"PyPI SHA256 mismatch for {wheel.name}")
+        if not release["url"].startswith("https://files.pythonhosted.org/"):
+            raise ValueError(f"Unexpected PyPI download host for {wheel.name}")
         archives.append({"name": wheel.name, "url": release["url"], "sha256": actual,
                          "size": wheel.stat().st_size, "destination": "Lib", "package": f"{package}=={ver}"})
         notices.append(f"\n{'=' * 72}\n{package} {ver}\nhttps://pypi.org/project/{package}/{ver}/\n")
@@ -44,24 +47,30 @@ for archive in archives:
         for info in z.infolist():
             if info.is_dir():
                 continue
-            assert not (info.external_attr >> 16) & 0o170000 == 0o120000
-            assert not any(p in ("..", "") for p in info.filename.split("/"))
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise ValueError(f"Symbolic link in {archive['name']}: {info.filename}")
+            if any(part in ("..", "") for part in info.filename.split("/")):
+                raise ValueError(f"Invalid entry path in {archive['name']}: {info.filename}")
             path = (archive["destination"] + "/" + info.filename).lstrip("/")
             if path == "python313._pth":
                 continue
-            assert path.lower() not in (p.lower() for p in files), path
+            if path.lower() in (known_path.lower() for known_path in files):
+                raise ValueError(f"Duplicate runtime path: {path}")
             payload = z.read(info)
             files[path] = {"sha256": hashlib.sha256(payload).hexdigest(), "size": len(payload)}
 overlay_dir = Path("tools/analysis-headless")
 overlays = {}
 with zipfile.ZipFile(overlay_dir / "runtime-overlays.zip") as z:
     for entry in sorted(z.namelist()):
-        assert entry in files and entry not in overlays, entry
+        if entry not in files or entry in overlays:
+            raise ValueError(f"Unknown or duplicate headless extension: {entry}")
         payload = z.read(entry)
         digest = hashlib.sha256(payload).hexdigest()
-        assert digest != files[entry]["sha256"], entry
+        if digest == files[entry]["sha256"]:
+            raise ValueError(f"Headless extension matches the stock build: {entry}")
         overlays[entry] = {"sha256": digest, "size": len(payload)}
-assert overlays, "Missing headless runtime extensions"
+if not overlays:
+    raise ValueError("Missing headless runtime extensions")
 for filename, attribution in (
     ("pybind11-LICENSE.txt", "pybind11 3.0.1 (Matplotlib headless extension)\nhttps://github.com/pybind/pybind11/tree/v3.0.1"),
     ("raqm-LICENSE.txt", "Raqm bundled by Pillow 13.0.0 (Pillow headless extension)\nhttps://github.com/python-pillow/Pillow/tree/13.0.0/src/thirdparty/raqm"),
