@@ -4,6 +4,7 @@ import { readFile, readdir, mkdir, writeFile, realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path";
 import { PUBLIC_FIXTURE_KEY } from "../mock-provider";
 import { PRIVATE_PREFERENCE, primeProvider } from "../prime-provider";
+import { waitForDesktopWindows } from "../desktop-windows";
 
 const target = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target");
 const binary =
@@ -20,7 +21,7 @@ if (phase !== "prepare" && phase !== "verify" && phase !== "integrity")
 const restartIdentity = join(profile, "restart-identity.json");
 const screenshots = resolve("src-tauri/target/prime-desktop-evidence");
 const input = () => $("textarea[aria-label='Message input']");
-const handles = new Map<string, string>();
+let handles: Map<string, string>;
 const metrics: Record<string, unknown> = {};
 let sentAt = 0;
 type DesktopIdentity = { pid: number; started: string };
@@ -112,28 +113,7 @@ async function processSample() {
   ) as unknown;
 }
 async function windows() {
-  handles.clear();
-  await browser.waitUntil(async () => (await browser.getWindowHandles()).length === 2, {
-    timeout: 30_000,
-    timeoutMsg: "Both native window WebViews must be available",
-  });
-  for (const handle of await browser.getWindowHandles()) {
-    await browser.switchToWindow(handle);
-    await browser.waitUntil(async () =>
-      Boolean(
-        await browser.execute(() =>
-          document.querySelector("[data-window-role]")?.getAttribute("data-window-role"),
-        ),
-      ),
-    );
-    handles.set(
-      await browser.execute(() =>
-        document.querySelector("[data-window-role]")!.getAttribute("data-window-role")!,
-      ),
-      handle,
-    );
-  }
-  expect([...handles.keys()].sort()).toEqual(["companion", "main"]);
+  handles = await waitForDesktopWindows();
   await browser.switchToWindow(handles.get("main")!);
   await exec(binary, []);
 }
@@ -367,18 +347,21 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     ).toBe(true);
     await $("button[aria-label='Open companion']").click();
     await browser.switchToWindow(handles.get("companion")!);
-    await browser.waitUntil(async () =>
-      browser.execute(() => document.documentElement.dataset.windowVisible === "true"),
+    await browser.waitUntil(
+      async () =>
+        browser.execute(
+          () =>
+            document.documentElement.dataset.windowVisible === "true" &&
+            !window.matchMedia("(max-width: 96px) and (max-height: 96px)").matches,
+        ),
+      { timeoutMsg: "Open companion must reveal the chat after restarting with a docked window" },
     );
     const companionProfile = () => $("select[aria-label='Profile']");
     const expand = $("button.companion-bar-expand[aria-label='Expand companion']");
     // A resumed Companion can already show a thread. Switching profiles can return it to the bar.
     const openProfileSelector = async () => {
-      await input().click();
-      await browser.waitUntil(
-        async () => (await companionProfile().isDisplayed()) || (await expand.isDisplayed()),
-      );
       if (await expand.isDisplayed()) await expand.click();
+      if (!(await companionProfile().isDisplayed())) await input().click();
       await expect(companionProfile()).toBeDisplayed();
     };
     await openProfileSelector();

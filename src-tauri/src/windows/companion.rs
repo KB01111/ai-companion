@@ -355,13 +355,15 @@ pub fn hide_for(app: &AppHandle, label: &str) {
             }
         }
     }
-    // Blur- and close-hides arrive dozens of times per session; geometry only changes
-    // while a window is visible, so the last persisted state is stale by at most one
-    // interval and the quit path saves regardless.
-    let elapsed = ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map(|at| at.elapsed());
-    if state_save_due(elapsed) && app.save_window_state(STATE_FLAGS).is_ok() {
-        *ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
-    }
+    // Saving holds the window-state plugin's cache while querying native windows. A worker
+    // would wait on the UI thread, whose move and resize handlers also need that cache.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let elapsed = ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).map(|at| at.elapsed());
+        if state_save_due(elapsed) && handle.save_window_state(STATE_FLAGS).is_ok() {
+            *ctl.state_saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+        }
+    });
 }
 
 /// Global shortcut / tray behaviour: hidden Ã¢â€ â€™ reveal; visible and focused Ã¢â€ â€™ hide; visible but
@@ -637,14 +639,17 @@ fn dot_enabled(app: &AppHandle) -> bool {
     app.try_state::<Arc<SettingsStore>>().is_some_and(|s| s.get().companion_dot)
 }
 
+fn is_dot_size(size: tauri::PhysicalSize<u32>, edge: i32) -> bool {
+    (size.width as i32 - edge).abs() <= 2 && (size.height as i32 - edge).abs() <= 2
+}
+
 /// Shrink the companion to the dot and keep it on screen. Returns whether the dot is showing.
 fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let scale = w.scale_factor().unwrap_or(1.0);
     let edge = (DOT_SIZE * scale).round() as i32;
     // A window restored hidden at startup still holds the chat's size, so that counts too, unless
     // the restored window is already dot-sized.
-    let dot_sized =
-        w.outer_size().is_ok_and(|s| (s.width as i32 - edge).abs() <= 2 && (s.height as i32 - edge).abs() <= 2);
+    let dot_sized = w.outer_size().is_ok_and(|size| is_dot_size(size, edge));
     if !ctl.docked.swap(true, Ordering::SeqCst)
         && !dot_sized
         && ctl.presentation() == Presentation::Panel
@@ -669,7 +674,7 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     let restored = w
         .outer_size()
         .ok()
-        .filter(|s| (s.width as i32 - edge).abs() <= 2 && (s.height as i32 - edge).abs() <= 2)
+        .filter(|size| is_dot_size(*size, edge))
         .and_then(|_| w.outer_position().ok())
         .map(|p| (p.x, p.y));
     let _ = w.set_size(tauri::PhysicalSize::new(edge as u32, edge as u32));
@@ -691,14 +696,16 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
     w.show().is_ok()
 }
 
-/// Grow the dot back into the chat, anchored to the corner nearest the dot. Returns false when the
-/// window was not docked.
+/// Grow the dot back into the chat, anchored to the corner nearest the dot.
 fn undock(app: &AppHandle, ctl: &WindowState, w: &WebviewWindow) -> bool {
-    if !ctl.docked.swap(false, Ordering::SeqCst) {
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let edge = (DOT_SIZE * scale).round() as i32;
+    // A restart can restore a dot-sized window before this process has recorded its dock state.
+    let docked = ctl.docked.swap(false, Ordering::SeqCst);
+    if !docked && !w.outer_size().is_ok_and(|size| is_dot_size(size, edge)) {
         return false;
     }
     let settings = app.state::<Arc<SettingsStore>>().get();
-    let scale = w.scale_factor().unwrap_or(1.0);
     let bar = ctl.bar_height();
     ctl.in_bar.store(bar.is_some(), Ordering::SeqCst);
     let (width, height) = match ctl.presentation() {
@@ -713,7 +720,6 @@ fn undock(app: &AppHandle, ctl: &WindowState, w: &WebviewWindow) -> bool {
     };
     let size = ((width * scale).round() as i32, (height * scale).round() as i32);
     let dot = w.outer_position().ok().map(|p| (p.x, p.y));
-    let edge = (DOT_SIZE * scale).round() as i32;
     let areas = work_areas(w);
     if let Some((x, y)) = dot {
         *ctl.dot_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));

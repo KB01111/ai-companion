@@ -2,7 +2,7 @@
 //! conversation whose workspace holds a sensitive file, so a read of it needs exact approval.
 use helios_ai_lib::{
     security::secrets::KeyringStore,
-    storage::{conversations, Db},
+    storage::{agent_profiles::AgentProfileId, conversations, Db},
 };
 fn main() {
     let profile =
@@ -19,12 +19,13 @@ fn main() {
     std::fs::write(workspace.join(".env"), "SYNTHETIC_SECRET_MUST_NOT_LEAVE_TEST").unwrap();
     let db = Db::open(&profile.join("companion.db")).unwrap();
     db.with(|c| {
-        conversations::create(
+        conversations::create_for_profile(
             c,
             "e2e-harness",
             Some("openai"),
             Some("e2e-local-model"),
             Some(workspace.to_string_lossy().as_ref()),
+            AgentProfileId::Personal,
         )?;
         conversations::rename(c, "e2e-harness", "E2E harness fixture")?;
         conversations::set_model(

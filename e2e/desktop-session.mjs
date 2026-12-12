@@ -244,6 +244,11 @@ export async function openDesktopSession({ seed, evidence } = {}) {
         ),
       );
       await main.eval(`document.querySelector("button[aria-label='Send message']").click()`);
+      await until("the submitted user message", () =>
+        main.eval(`Array.from(document.querySelectorAll("[data-role='user']")).some(
+          (message) => message.textContent.includes(${JSON.stringify(text)})
+        )`),
+      );
     },
 
     assistantHas: (text) =>
