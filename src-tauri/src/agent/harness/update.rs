@@ -14,11 +14,11 @@
 //! 5. only then switch `current.json` over to it. A failed or cancelled install leaves the previous
 //!    runtime (or the bundled one) in place.
 //!
-//! The runtime lives in `<profile>/harness-runtime/<commit>/`; `locate.rs` verifies it against the
+//! Each build has its own directory in `<profile>/harness-runtime/`; `locate.rs` verifies it against the
 //! manifest digest recorded in `current.json` before it ever runs.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufReader, Read, Write},
     path::{Component, Path, PathBuf},
@@ -56,6 +56,7 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(90);
 const CURRENT_FILE: &str = "current.json";
 const MANIFEST_FILE: &str = "runtime-manifest.json";
 const COMMIT_DIR_LEN: usize = 12;
+const BUILD_SUFFIX_LEN: usize = 12;
 
 /// The Helios embedding layer: the sidecar entry point and its protocol, session and host-tool bridge. They are
 /// the vendored sources, so the installed build can never drift from what the tests exercise.
@@ -89,6 +90,9 @@ pub struct InstalledRuntime {
     pub manifest_sha256: String,
     /// Whether the Helios embedding layer was added to the upstream sources.
     pub embedded: bool,
+    /// Builds before this field was added used the short commit as their directory name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build_dir: Option<String>,
 }
 
 fn is_commit(text: &str) -> bool {
@@ -99,8 +103,13 @@ pub fn runtimes_dir(profile: &Path) -> PathBuf {
     profile.join("harness-runtime")
 }
 
-fn commit_dir(profile: &Path, commit: &str) -> PathBuf {
-    runtimes_dir(profile).join(&commit[..COMMIT_DIR_LEN])
+fn is_build_dir(name: &str) -> bool {
+    let (commit, suffix) = name.split_once('-').map_or((name, None), |(commit, suffix)| (commit, Some(suffix)));
+    commit.len() == COMMIT_DIR_LEN
+        && commit.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && suffix.is_none_or(|suffix| {
+            suffix.len() == BUILD_SUFFIX_LEN && suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
 }
 
 /// The active downloaded runtime: its directory and what `current.json` says about it. `None` when nothing has been
@@ -114,7 +123,12 @@ pub fn current(profile: &Path) -> Option<(PathBuf, InstalledRuntime)> {
     if !is_commit(&installed.commit) || installed.manifest_sha256.len() != 64 {
         return None;
     }
-    let root = commit_dir(profile, &installed.commit);
+    let prefix = &installed.commit[..COMMIT_DIR_LEN];
+    let directory = installed.build_dir.as_deref().unwrap_or(prefix);
+    if !directory.starts_with(prefix) || !is_build_dir(directory) {
+        return None;
+    }
+    let root = runtimes_dir(profile).join(directory);
     root.join("dist").join("sidecar.js").is_file().then_some((root, installed))
 }
 
@@ -886,7 +900,8 @@ fn write_manifest(stage: &Path, cancel: &CancellationToken) -> Step<String> {
 /// Start the staged sidecar once, under the same restrictions a real run uses, and require its `ready` line at this
 /// app's protocol version. A build that can't do that is never activated.
 async fn smoke_test(stage: &Path, node: &Path, scratch: &Path, cancel: &CancellationToken) -> Step<()> {
-    fs::create_dir_all(scratch)?;
+    fs::create_dir_all(scratch)
+        .map_err(|error| Stop::Failed(format!("Could not prepare the harness startup check: {error}")))?;
     let mut command = tokio::process::Command::new(node);
     command
         .arg("--permission")
@@ -977,7 +992,7 @@ async fn install_latest(
         }
     }
 
-    // Everything is built under `.work`; nothing is visible to the app until the very last step.
+    // Build the source under `.work`. Only `current.json` makes a verified runtime active.
     let base = runtimes_dir(profile);
     let work = base.join(".work").join(&commit[..COMMIT_DIR_LEN]);
     let _ = fs::remove_dir_all(&work);
@@ -1029,7 +1044,8 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
     }
 
     progress(InstallPhase::Staging, "Installing runtime dependencies…".into());
-    let stage = work.join("runtime");
+    let stage = RuntimeStage::new(profile, commit)?;
+    let root = stage.directory.as_path();
     let package: serde_json::Value = {
         let text = fs::read_to_string(src.join("package.json"))?;
         serde_json::from_str(&text).map_err(|_| "The harness's package.json is not valid.")?
@@ -1037,9 +1053,8 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
     let version =
         package["version"].as_str().unwrap_or("0.0.0").chars().filter(|c| !c.is_control()).take(40).collect::<String>();
     {
-        let (src, stage) = (src.clone(), stage.clone());
+        let (src, stage) = (src.clone(), root.to_path_buf());
         blocking(cancel, move |cancel| {
-            fs::create_dir_all(&stage)?;
             copy_tree(&src.join("dist"), &stage.join("dist"), cancel)?;
             if src.join("skills").is_dir() {
                 copy_tree(&src.join("skills"), &stage.join("skills"), cancel)?;
@@ -1058,7 +1073,7 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
     run_npm(
         &tools,
         &["ci", "--omit=dev", "--omit=optional", "--ignore-scripts"],
-        &stage,
+        root,
         "Installing the harness's runtime dependencies",
         cancel,
     )
@@ -1066,7 +1081,7 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
 
     progress(InstallPhase::Staging, "Packaging the runtime…".into());
     let manifest_sha256 = {
-        let (stage, node) = (stage.clone(), tools.node.clone());
+        let (stage, node) = (root.to_path_buf(), tools.node.clone());
         let (version, node_version, commit) = (version.clone(), tools.version.clone(), commit.to_string());
         blocking(cancel, move |cancel| {
             fs::copy(&node, stage.join(node_exe()))?;
@@ -1082,7 +1097,7 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
     };
 
     progress(InstallPhase::Verifying, "Checking that the new harness starts…".into());
-    smoke_test(&stage, &stage.join(node_exe()), &work.join("scratch"), cancel).await?;
+    smoke_test(root, &root.join(node_exe()), &work.join("scratch"), cancel).await?;
 
     check(cancel)?;
     let record = InstalledRuntime {
@@ -1091,53 +1106,75 @@ async fn build(profile: &Path, commit: &str, work: &Path, cancel: &CancellationT
         node: tools.version.clone(),
         manifest_sha256,
         embedded,
+        build_dir: None,
     };
     let profile = profile.to_path_buf();
-    blocking(cancel, move |_| activate(&profile, &stage, &record)).await
+    blocking(cancel, move |cancel| stage.activate(&profile, record, cancel)).await
 }
 
-/// Serializes changes to the build folders, so the launch sweep never removes a build while it is being activated.
-static BUILD_FOLDERS: Mutex<()> = Mutex::new(());
+/// Keep in-flight candidates out of the launch sweep until activation or cleanup.
+static BUILD_FOLDERS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
-/// Move the staged runtime into place and make it current. The very last write is `current.json`; until then the
-/// previous runtime is untouched, so a failure here still leaves a working app. The previous build is kept, because a
-/// chat may still be running from it; [`remove_stale_builds`] removes it at the next launch.
-fn activate(profile: &Path, stage: &Path, record: &InstalledRuntime) -> Step<()> {
-    let _folders = lock(&BUILD_FOLDERS);
-    let base = runtimes_dir(profile);
-    fs::create_dir_all(&base)?;
-    let destination = commit_dir(profile, &record.commit);
-    if destination.exists() {
-        // Reinstalling the same commit (a repair): the old copy may be damaged, or in use by a run that is still going.
-        fs::remove_dir_all(&destination).map_err(|_| {
-            Stop::Failed("The current harness is in use. Wait for running chats to finish, then try again.".into())
-        })?;
+struct RuntimeStage {
+    directory: PathBuf,
+    active: bool,
+}
+
+impl RuntimeStage {
+    fn new(profile: &Path, commit: &str) -> Step<Self> {
+        let mut builds = lock(&BUILD_FOLDERS);
+        let base = runtimes_dir(profile);
+        fs::create_dir_all(&base)?;
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let directory = base.join(format!("{}-{}", &commit[..COMMIT_DIR_LEN], &id[..BUILD_SUFFIX_LEN]));
+        fs::create_dir(&directory)?;
+        builds.insert(directory.clone());
+        Ok(Self { directory, active: false })
     }
-    fs::rename(stage, &destination)?;
-    // A failed check of an earlier build at this folder must not outlive the rebuild.
-    locate::forget_downloaded(&destination);
-    let pending = base.join(".current.json.tmp");
-    fs::write(&pending, serde_json::to_vec_pretty(record).map_err(|e| e.to_string())?)?;
-    fs::rename(&pending, base.join(CURRENT_FILE))?;
-    Ok(())
+
+    fn activate(mut self, profile: &Path, mut record: InstalledRuntime, cancel: &CancellationToken) -> Step<()> {
+        let _builds = lock(&BUILD_FOLDERS);
+        check(cancel)?;
+        let name = self.directory.file_name().and_then(|name| name.to_str()).ok_or("Invalid harness build name.")?;
+        record.build_dir = Some(name.to_string());
+        let bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
+        // The startup check already used this directory. Switch only the selection file so Windows can
+        // keep its executable handles and running chats can keep using the previous build.
+        crate::storage::recovery::atomic_write(&runtimes_dir(profile).join(CURRENT_FILE), &bytes)
+            .map_err(|error| Stop::Failed(format!("Could not activate the selected harness: {error}")))?;
+        self.active = true;
+        Ok(())
+    }
+}
+
+impl Drop for RuntimeStage {
+    fn drop(&mut self) {
+        if !self.active {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+        lock(&BUILD_FOLDERS).remove(&self.directory);
+    }
 }
 
 /// Removes the build folders that `current.json` does not point to: earlier installs, and builds that were replaced
 /// while a chat still ran from them. Run once at launch. A chat only ever uses the build `current.json` points to, and
 /// that one is never removed, so nothing that is running can lose its files.
 pub fn remove_stale_builds(profile: &Path) {
-    let _folders = lock(&BUILD_FOLDERS);
+    let building = lock(&BUILD_FOLDERS);
     let Ok(entries) = fs::read_dir(runtimes_dir(profile)) else {
         return;
     };
+    let active = current(profile).map(|(root, _)| root);
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        let build = entry.file_type().is_ok_and(|k| k.is_dir())
-            && name.len() == COMMIT_DIR_LEN
-            && name.bytes().all(|b| b.is_ascii_hexdigit());
-        if build && current(profile).is_none_or(|(root, _)| root != path) {
-            let _ = fs::remove_dir_all(path);
+        if entry.file_type().is_ok_and(|k| k.is_dir())
+            && is_build_dir(&name)
+            && active.as_ref() != Some(&path)
+            && !building.contains(&path)
+            && fs::remove_dir_all(&path).is_ok()
+        {
+            locate::forget_downloaded(&path);
         }
     }
 }
@@ -1392,53 +1429,98 @@ mod tests {
             node: "v22.23.5".into(),
             manifest_sha256: "a".repeat(64),
             embedded: true,
+            build_dir: None,
         }
     }
 
-    fn staged(dir: &Path, name: &str) -> PathBuf {
-        let stage = dir.join(name);
-        fs::create_dir_all(stage.join("dist")).unwrap();
-        fs::write(stage.join("dist").join("sidecar.js"), name).unwrap();
+    fn staged(profile: &Path, commit: &str, body: &str) -> RuntimeStage {
+        let stage = RuntimeStage::new(profile, commit).unwrap();
+        let root = &stage.directory;
+        fs::create_dir(root.join("dist")).unwrap();
+        fs::write(root.join("dist/sidecar.js"), body).unwrap();
         stage
+    }
+
+    fn activate_fixture(profile: &Path, commit: &str, body: &str) -> PathBuf {
+        let stage = staged(profile, commit, body);
+        let root = stage.directory.clone();
+        stage.activate(profile, record(commit), &CancellationToken::new()).unwrap();
+        root
     }
 
     #[test]
     fn activation_switches_current_and_keeps_the_previous_build() {
         let profile = tempfile::tempdir().unwrap();
-        let work = profile.path().join("work");
         let (first, second) = ("1".repeat(40), "2".repeat(40));
 
-        activate(profile.path(), &staged(&work, "one"), &record(&first)).unwrap();
+        let first_folder = activate_fixture(profile.path(), &first, "one");
         let (root, installed) = current(profile.path()).unwrap();
         assert_eq!(installed.commit, first);
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "one");
 
-        activate(profile.path(), &staged(&work, "two"), &record(&second)).unwrap();
+        activate_fixture(profile.path(), &second, "two");
         let (root, installed) = current(profile.path()).unwrap();
         assert_eq!(installed.commit, second);
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "two");
-        assert!(commit_dir(profile.path(), &first).exists(), "a chat may still be running from the previous build");
+        assert!(first_folder.exists(), "a chat may still be running from the previous build");
 
-        // A repair of the same commit replaces its files.
-        activate(profile.path(), &staged(&work, "three"), &record(&second)).unwrap();
+        // A repair can start while a chat still uses the previous copy of the same commit.
+        let previous = root;
+        activate_fixture(profile.path(), &second, "three");
         let (root, _) = current(profile.path()).unwrap();
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "three");
+        assert_ne!(root, previous);
+        assert_eq!(fs::read_to_string(previous.join("dist").join("sidecar.js")).unwrap(), "two");
     }
 
     #[test]
     fn launch_removes_the_builds_current_does_not_point_to() {
         let profile = tempfile::tempdir().unwrap();
-        let work = profile.path().join("work");
         let (first, second) = ("1".repeat(40), "2".repeat(40));
-        activate(profile.path(), &staged(&work, "one"), &record(&first)).unwrap();
-        activate(profile.path(), &staged(&work, "two"), &record(&second)).unwrap();
+        let old = activate_fixture(profile.path(), &first, "one");
+        activate_fixture(profile.path(), &second, "two");
+        let pending = staged(profile.path(), &second, "three");
 
         remove_stale_builds(profile.path());
 
-        assert!(!commit_dir(profile.path(), &first).exists());
+        assert!(!old.exists());
+        assert!(pending.directory.is_dir());
         let (root, installed) = current(profile.path()).unwrap();
         assert_eq!(installed.commit, second);
         assert_eq!(fs::read_to_string(root.join("dist").join("sidecar.js")).unwrap(), "two");
+    }
+
+    #[test]
+    fn legacy_downloaded_runtime_is_still_selected() {
+        let profile = tempfile::tempdir().unwrap();
+        let commit = "1".repeat(40);
+        let base = runtimes_dir(profile.path());
+        let old_root = base.join(&commit[..COMMIT_DIR_LEN]);
+        fs::create_dir_all(old_root.join("dist")).unwrap();
+        fs::write(old_root.join("dist/sidecar.js"), "previous runtime").unwrap();
+        fs::write(base.join(CURRENT_FILE), serde_json::to_vec(&record(&commit)).unwrap()).unwrap();
+
+        remove_stale_builds(profile.path());
+
+        assert_eq!(current(profile.path()).unwrap().0, old_root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_activation_leaves_the_previous_runtime_selected() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let profile = tempfile::tempdir().unwrap();
+        let commit = "1".repeat(40);
+        let previous = activate_fixture(profile.path(), &commit, "previous runtime");
+        let selection = runtimes_dir(profile.path()).join(CURRENT_FILE);
+        let _read_lease = fs::OpenOptions::new().read(true).share_mode(1).open(selection).unwrap();
+        let next = staged(profile.path(), &commit, "replacement");
+        let next_root = next.directory.clone();
+
+        assert!(next.activate(profile.path(), record(&commit), &CancellationToken::new()).is_err());
+        assert_eq!(current(profile.path()).unwrap().0, previous);
+        assert!(!next_root.exists());
     }
 
     #[test]

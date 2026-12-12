@@ -132,11 +132,17 @@ try {
   );
   if (downloadLatest) {
     await session.invoke("install_harness_runtime", { force: false });
+    let progress = "";
     const installed = await until(
       "the GitHub harness build to finish",
       async () => {
         const state = await session.invoke("get_harness_install_state");
-        return ["done", "failed", "cancelled"].includes(state.phase) ? state : null;
+        if (["done", "failed", "cancelled"].includes(state.phase)) return state;
+        if (state.message !== progress) {
+          progress = state.message;
+          console.log(`Harness installer ${state.phase} — ${progress}`);
+        }
+        return null;
       },
       420_000,
     );

@@ -367,17 +367,28 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
     ).toBe(true);
     await $("button[aria-label='Open companion']").click();
     await browser.switchToWindow(handles.get("companion")!);
-    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
+    await browser.waitUntil(async () =>
+      browser.execute(() => document.documentElement.dataset.windowVisible === "true"),
+    );
     const companionProfile = () => $("select[aria-label='Profile']");
-    await expect(companionProfile()).toBeDisplayed();
+    const expand = $("button.companion-bar-expand[aria-label='Expand companion']");
+    // A resumed Companion can already show a thread. Switching profiles can return it to the bar.
+    const openProfileSelector = async () => {
+      await input().click();
+      await browser.waitUntil(
+        async () => (await companionProfile().isDisplayed()) || (await expand.isDisplayed()),
+      );
+      if (await expand.isDisplayed()) await expand.click();
+      await expect(companionProfile()).toBeDisplayed();
+    };
+    await openProfileSelector();
     await expect(companionProfile()).toHaveValue("personal");
     await companionProfile().selectByAttribute("value", "coding");
     await expect(companionProfile()).toHaveValue("coding");
+    await openProfileSelector();
     await companionProfile().selectByAttribute("value", "personal");
     await expect(companionProfile()).toHaveValue("personal");
     await snapshot("companion-profile-selector");
-    await $(".app-titlebar button[aria-label='Restore compact companion']").click();
-    await expect($("button.companion-bar-expand")).toBeDisplayed();
     await browser.switchToWindow(handles.get("main")!);
     await expect($("select[aria-label='Profile']")).toHaveValue("coding");
   });

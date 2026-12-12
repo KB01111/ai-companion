@@ -290,8 +290,40 @@ describe("Helios AI (two persistent native windows)", () => {
     await visible(false);
     await select("main");
     await assistantContains("STREAM_ALPHA");
-    await stop();
-    await browser.waitUntil(() => fixture.state().streams[0]!.cancelled);
+    const passiveStop = $("button[aria-label='Stop responding']");
+    await expect(passiveStop).toBeDisplayed();
+    await browser.execute(() => {
+      document.querySelector("button[aria-label='Stop responding']")?.addEventListener(
+        "click",
+        () => {
+          document.documentElement.dataset.e2ePassiveStopClicked = "true";
+        },
+        { once: true },
+      );
+    });
+    try {
+      await passiveStop.click();
+      await browser.waitUntil(() => fixture.state().streams[0]!.cancelled);
+    } catch (error) {
+      const db = new DatabaseSync(join(process.env.HELIOS_AI_E2E_DIR!, "companion.db"), {
+        readOnly: true,
+      });
+      try {
+        const messages = db
+          .prepare(
+            "SELECT conversation_id, status, stop_reason FROM messages WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 2",
+          )
+          .all();
+        const clicked = await browser.execute(
+          () => document.documentElement.dataset.e2ePassiveStopClicked,
+        );
+        console.error("Passive Stop evidence", { clicked, messages, state: fixture.state() });
+        await capture("passive-stop-failed");
+      } finally {
+        db.close();
+      }
+      throw error;
+    }
     await expect($("button[aria-label='Stop responding']")).not.toExist();
     await select("companion");
     await expect($("button[aria-label='Stop generating']")).not.toExist();
