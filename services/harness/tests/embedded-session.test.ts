@@ -383,9 +383,94 @@ describe("embedded sidecar session", () => {
 		expect(error.message).toMatch(/conflicts with a built-in/);
 		expect(await session.exit).toBe(1);
 	});
+	it.each([false, true])("rejects a second run (tool pending: %s)", async (toolPending) => {
+		fake.reply(() => toolCallChunks("read_file", { path: "a.txt" }));
+		const session = startSession({ dataDir });
+		try {
+			session.push(runLine(baseUrl));
+			if (toolPending) await session.waitFor("host_tool");
+			session.push(runLine(baseUrl));
+
+			await vi.waitFor(() => expect(session.sent.at(-1)).toMatchObject({ type: "error" }), { timeout: 5000 });
+			expect(await session.exit).toBe(1);
+			expect(session.sent.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("second run") });
+			expect(session.sent.some((m) => m.type === "done")).toBe(false);
+		} finally {
+			session.close();
+			await session.exit;
+		}
+	});
+
+	it("still uses the selected provider when standalone advisor settings are inherited", async () => {
+		vi.stubEnv("ADVISOR_MODEL", "openai:gpt-4o-mini");
+		try {
+			fake.reply(() => toolCallChunks("advisor_consult", { question: "Can we proceed?" }));
+			fake.reply(() => textChunks('{"recommendation":"proceed","summary":"Use the owned test data."}'));
+			fake.reply(() => textChunks("Advice received"));
+			const session = startSession({ dataDir });
+			session.push(runLine(baseUrl, { tools: [], modelMaxRetries: 0 }));
+			expect(await session.exit).toBe(0);
+			expect(session.sent.at(-1)).toMatchObject({ type: "done", status: "done", answer: "Advice received" });
+			expect(fake.requests).toHaveLength(3);
+			expect(session.sent.find((event) => event.type === "tool_end" && event.name === "advisor_consult"))
+				.toMatchObject({ isError: false, output: expect.stringContaining("Use the owned test data.") });
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("reports successive built-in tool invocations with the same provider call id", async () => {
+		fake.reply(() => toolCallChunks("plan_view", {}));
+		fake.reply(() => toolCallChunks("plan_view", {}));
+		fake.reply(() => textChunks("Plan checked"));
+		const session = startSession({ dataDir });
+		session.push(runLine(baseUrl, { tools: [], modelMaxRetries: 0 }));
+		expect(await session.exit).toBe(0);
+		expect(session.sent.at(-1)).toMatchObject({ type: "done", status: "done", answer: "Plan checked" });
+		const starts = session.sent.flatMap((event) => event.type === "tool_start" && event.name === "plan_view" ? [event.callId] : []);
+		const ends = session.sent.flatMap((event) => event.type === "tool_end" && event.name === "plan_view" ? [event.callId] : []);
+		expect(starts).toHaveLength(2);
+		expect(new Set(starts).size).toBe(2);
+		expect(ends).toEqual(starts);
+	});
+
+	it("forwards a distinct host tool invocation when a provider repeats the call id and arguments", async () => {
+		const name = "write_note_fixture";
+		fake.reply(() => toolCallChunks(name, {}));
+		fake.reply(() => toolCallChunks(name, {}));
+		fake.reply(() => textChunks("Both receipts recorded"));
+		const session = startSession({ dataDir });
+		const hostCalls = () => session.sent.filter((event) => event.type === "host_tool");
+		try {
+			session.push(runLine(baseUrl, {
+				tools: [{ name, description: "Return a synthetic receipt", parameters: { type: "object", properties: {} } }],
+				modelMaxRetries: 0,
+			}));
+			const first = await session.waitFor("host_tool");
+			session.push(JSON.stringify({ type: "tool_result", callId: first.callId, content: "first-receipt", isError: false }));
+			await vi.waitFor(() => expect(hostCalls().length > 1 || session.sent.at(-1)?.type === "done").toBe(true), { timeout: 5000 });
+			expect(hostCalls()).toHaveLength(2);
+			const second = hostCalls()[1]!;
+			expect(second.callId).not.toBe(first.callId);
+			session.push(JSON.stringify({ type: "tool_result", callId: second.callId, content: "second-receipt", isError: false }));
+			expect(await session.exit).toBe(0);
+			expect(session.sent.at(-1)).toMatchObject({ type: "done", status: "done", answer: "Both receipts recorded" });
+			expect(JSON.stringify(fake.requests[2]?.body)).toContain("second-receipt");
+		} finally {
+			session.close();
+			await session.exit;
+		}
+	});
 });
 
 describe("host protocol parsing", () => {
+	it("requires reply content and accepts an explicitly empty result", () => {
+		const reply = { type: "tool_result", callId: "id", isError: false };
+		expect(() => parseHostMessage(JSON.stringify(reply))).toThrow(/content/);
+		expect(() => parseHostMessage(JSON.stringify({ ...reply, content: null }))).toThrow(/content/);
+		expect(parseHostMessage(JSON.stringify({ ...reply, content: "" }))).toEqual({ ...reply, content: "" });
+	});
+
 	const provider = { id: "helios", api: "openai-completions", baseUrl: "http://127.0.0.1:1/v1", modelId: "m" };
 
 	it("rejects an API key on the wire", () => {
@@ -670,12 +755,15 @@ describe("custom provider endpoints", () => {
 		}
 	});
 
-	it("surfaces redacted provider error details instead of collapsing them to a generic error", async () => {
+	it.each([
+		{ key: "fixture-provider-credential-1234567890", padding: 0 },
+		{ key: "q8xv", padding: 0 },
+		{ key: `private-fixture-key-${"X".repeat(150)}`, padding: 1450 },
+	])("surfaces provider errors with the configured credential removed (padding: $padding)", async ({ key, padding }) => {
 		const { createServer } = await import("node:http");
-		const key = "fixture-provider-credential-1234567890";
 		const server = createServer((_req, res) => {
 			res.writeHead(401, { "content-type": "application/json" });
-			res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${key}` } }));
+			res.end(JSON.stringify({ error: { message: `Incorrect API key provided: ${"Z".repeat(padding)} ${key}` } }));
 		});
 		const baseUrl = `http://127.0.0.1:${await listenLoopback(server)}/v1`;
 		const dataDir = mkdtempSync(path.join(os.tmpdir(), "helios-err-"));
@@ -687,8 +775,9 @@ describe("custom provider endpoints", () => {
 			await session.exit;
 			expect(done).toMatchObject({ status: "unanswered" });
 			expect(done.type === "done" && done.detail).toContain("Incorrect API key");
-			expect(done.type === "done" && done.detail).not.toContain(key);
-			expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(key);
+			const credentialPrefix = key.slice(0, 10);
+			expect(done.type === "done" && done.detail).not.toContain(credentialPrefix);
+			expect(JSON.stringify(diagnostics.mock.calls)).not.toContain(credentialPrefix);
 		} finally {
 			diagnostics.mockRestore();
 			server.closeAllConnections();

@@ -20,7 +20,7 @@ index 97711e8..6d92ef1 100644
  
  export interface ConversationInfo {
 diff --git a/src/harness/conversation-svc.ts b/src/harness/conversation-svc.ts
-index dc16acb..66b751e 100644
+index dc16acb..fcad221 100644
 --- a/src/harness/conversation-svc.ts
 +++ b/src/harness/conversation-svc.ts
 @@ -54,6 +54,7 @@ import { usageCostUsd, usageTokens, type BudgetStore } from "../runtime/budget.j
@@ -31,7 +31,7 @@ index dc16acb..66b751e 100644
  import type { PermissionAuditEntry, PermissionAuditStore } from "../security/permission-policy.js";
  import { narrowSubagentPermissions } from "../tools/subagent.tools.js";
  import { type AgentProfileRegistry, resolveProfileMemoryUserId } from "./agent-profiles.js";
-@@ -97,6 +98,11 @@ export interface ConversationServiceOptions {
+@@ -97,6 +98,12 @@ export interface ConversationServiceOptions {
  	readonly signals?: ReadonlyArray<SignalToken<unknown>>;
  	readonly now?: () => number;
  	readonly onClose?: () => Promise<void> | void;
@@ -40,26 +40,29 @@ index dc16acb..66b751e 100644
 +	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP transports.
 +	 */
 +	readonly exposeFailureDetail?: boolean;
++	readonly providerApiKey?: string;
  }
  
  /**
-@@ -121,6 +127,7 @@ export class ConversationService implements HarnessPort {
+@@ -121,6 +128,8 @@ export class ConversationService implements HarnessPort {
  	private readonly signalMap = new Map<string, SignalToken<unknown>>();
  	private readonly now: () => number;
  	private readonly onClose?: () => Promise<void> | void;
 +	private readonly exposeFailureDetail: boolean;
++	private readonly providerApiKey?: string;
  	private readonly logger: Logger;
  	/** Conversation id -> owning tenant, built incrementally for tenant-scoped approval listings. */
  	private readonly tenantIndex = new Map<number, ConversationMetaState["tenant"]>();
-@@ -142,6 +149,7 @@ export class ConversationService implements HarnessPort {
+@@ -142,6 +151,8 @@ export class ConversationService implements HarnessPort {
  		this.sleepCycleTask = options.sleepCycleTask;
  		this.now = options.now ?? (() => Date.now());
  		this.onClose = options.onClose;
 +		this.exposeFailureDetail = options.exposeFailureDetail === true;
++		this.providerApiKey = options.providerApiKey?.trim() || undefined;
  
  		if (options.signals) {
  			for (const token of options.signals) {
-@@ -223,6 +231,7 @@ export class ConversationService implements HarnessPort {
+@@ -223,6 +234,7 @@ export class ConversationService implements HarnessPort {
  				agent: {
  					model: { provider: model.provider, modelId: model.modelId },
  					...(effectiveInstructions !== undefined ? { instructions: effectiveInstructions } : {}),
@@ -67,7 +70,7 @@ index dc16acb..66b751e 100644
  					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
  					...(effectiveMaxTurns !== undefined ? { maxTurns: effectiveMaxTurns } : {}),
  				},
-@@ -407,6 +416,7 @@ export class ConversationService implements HarnessPort {
+@@ -407,6 +419,7 @@ export class ConversationService implements HarnessPort {
  					...(overrides?.model
  						? { model: { provider: overrides.model.provider, modelId: overrides.model.modelId } }
  						: {}),
@@ -75,7 +78,7 @@ index dc16acb..66b751e 100644
  					...(overrides?.instructions !== undefined ? { instructions: overrides.instructions } : {}),
  					...(selectedExtensions !== undefined ? { extensions: selectedExtensions } : {}),
  					...(overrides?.maxTurns !== undefined ? { maxTurns: overrides.maxTurns } : {}),
-@@ -503,19 +513,23 @@ export class ConversationService implements HarnessPort {
+@@ -503,19 +516,27 @@ export class ConversationService implements HarnessPort {
  		}
  
  		if (settled.status === "unanswered") {
@@ -90,11 +93,15 @@ index dc16acb..66b751e 100644
 +				reason,
  			});
 -			const detail = clientSafeDetail(settled.detail);
-+			const detail = this.exposeFailureDetail
-+				? typeof settled.detail === "string" && settled.detail.trim().length > 0
-+					? redactSecrets(settled.detail.trim()).text.slice(0, 1_500)
-+					: undefined
-+				: clientSafeDetail(settled.detail);
++			let detail: string | undefined;
++			if (this.exposeFailureDetail && typeof settled.detail === "string") {
++				// Replace the entire credential before truncating the provider's error.
++				const key = this.providerApiKey;
++				const sanitized = key ? settled.detail.replaceAll(key, "[REDACTED:api_key]") : settled.detail;
++				detail = redactSecrets(sanitized.trim()).text.slice(0, 1_500) || undefined;
++			} else {
++				detail = clientSafeDetail(settled.detail);
++			}
  			return {
  				submissionId: String(settled.id),
  				conversationId,
@@ -128,7 +135,7 @@ index e9e07db..b73ce86 100644
  	});
  }
 diff --git a/src/index.ts b/src/index.ts
-index 120cf82..dd77531 100644
+index 120cf82..74584fa 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -191,3 +191,3 @@ import {
@@ -186,7 +193,8 @@ index 120cf82..dd77531 100644
 +	}
 +
  	const wakeScheduler = options.wakeScheduler ?? new NodeWakeScheduler({ now });
-@@ -919,2 +952,3 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
+@@ -919,2 +952,4 @@ export async function bootstrapHarness(options: BootstrapHarnessOptions = {}): P
  		now,
 +		...(options.exposeFailureDetail ? { exposeFailureDetail: true } : {}),
++		...(options.customProvider?.apiKey ? { providerApiKey: options.customProvider.apiKey } : {}),
  		onClose: () => {
