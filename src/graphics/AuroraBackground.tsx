@@ -52,17 +52,20 @@ function CssBackdrop({
   animated,
   intensity,
   activity = "none",
+  rain = 1,
 }: {
   animated: boolean;
   intensity: number;
   activity?: VisualActivity;
+  /** How much of the rain the accent keeps (`--bg-rain`), so the fallback thins with it. */
+  rain?: number;
 }) {
   return (
     <div
       aria-hidden
       data-animated={animated || undefined}
       data-activity={activity}
-      style={{ opacity: intensity }}
+      style={{ opacity: intensity, "--backdrop-rain": rain } as React.CSSProperties}
       className="css-backdrop absolute inset-0 overflow-hidden"
     >
       <div
@@ -198,10 +201,11 @@ export function AuroraBackground() {
             animated={!reducedMotion && visible}
             activity={activity}
             intensity={settings.auroraIntensity}
+            rain={look.rain}
           />
         )}
         {!forcedColors && !settings.graphicsEnabled && (
-          <CssBackdrop animated={false} intensity={settings.auroraIntensity} />
+          <CssBackdrop animated={false} intensity={settings.auroraIntensity} rain={look.rain} />
         )}
         <PerfOverlay />
       </div>

@@ -559,7 +559,7 @@ it("passes the theme palette to both passes", async () => {
 
 it("eases a tool effect in, swaps it only after fading out, and passes the accent's look", async () => {
   const raf = installRaf();
-  const look = { curtain: 0.3 };
+  const look = { curtain: 0.3, rain: 1 };
   const engine = new GraphicsEngine({ metrics() {}, failed() {} });
   try {
     await engine.init(

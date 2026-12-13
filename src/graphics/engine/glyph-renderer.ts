@@ -13,6 +13,11 @@ export interface GlyphDrawParams {
   palette: Palette;
   /** 0..1, how visible the rain is. */
   opacity: number;
+  /**
+   * 0..1, how much of the accent's rain to draw: it thins the columns and lightens them together,
+   * so a preset that turns the artwork down gets a sparse drift rather than a dimmer full field.
+   */
+  rain: number;
   /** 0..1, how far the current bends the columns. */
   sway: number;
   /** 0..1, how far the trail colour drifts across the aurora trio. */
@@ -200,6 +205,7 @@ export class GlyphRenderer {
 
   draw(p: GlyphDrawParams, sharedEncoder?: GPUCommandEncoder): void {
     const u = this.uniforms;
+    const rain = Math.min(1, Math.max(0, p.rain));
     u[0] = p.width;
     u[1] = p.height;
     u[2] = p.time;
@@ -207,13 +213,14 @@ export class GlyphRenderer {
     u[4] = this.glyphCount;
     u[5] = this.glyphGrid;
     u[6] = SPEED;
-    u[7] = DENSITY;
+    // The accent's rain thins the columns; the glyphs themselves lighten with it below.
+    u[7] = DENSITY * rain;
     u[8] = TRAIL;
     u[9] = GLOW;
     u[10] = Math.min(3, Math.max(1, Math.round(p.layers)));
     u[11] = this.wakeTouched ? STIR : 0;
     u.set(p.palette[0], 12);
-    u[15] = p.opacity;
+    u[15] = p.opacity * rain;
     u.set(p.palette[1], 16);
     u[19] = p.sway;
     u.set(p.palette[2], 20);
@@ -243,6 +250,26 @@ export class GlyphRenderer {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, this.bindGroup);
     pass.draw(3);
+    pass.end();
+    if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
+  }
+
+  /**
+   * Wipe the rain canvas. Used once when the accent turns the rain off entirely, so nothing of the
+   * previous frame is left behind and the pass can then be skipped altogether.
+   */
+  clear(sharedEncoder?: GPUCommandEncoder): void {
+    const encoder = sharedEncoder ?? this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.context.getCurrentTexture().createView(),
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: "clear",
+          storeOp: "store",
+        },
+      ],
+    });
     pass.end();
     if (!sharedEncoder) this.device.queue.submit([encoder.finish()]);
   }

@@ -35,6 +35,10 @@ const PROBE_TICKS = 10;
 const POINTER_RATE = 9;
 /** How fast the pointer's influence fades in and out (per second). */
 const POINTER_FADE_RATE = 4;
+/** How fast the rain settles into, or out of, an idle window (per second): slow enough to be calm. */
+const SETTLE_RATE = 0.7;
+/** Below this share of rain, the glyph pass is skipped entirely instead of drawing nothing visible. */
+const RAIN_MIN_VISIBLE = 0.02;
 /** How fast an overlay region fades to its target strength (per second). */
 const REGION_RATE = 8;
 /** The overlay drops to this fraction of full resolution once auto-tuning has stepped down twice. */
@@ -107,6 +111,10 @@ export class GraphicsEngine {
   private glyphTime = 7.3;
   private pointerTarget: PointerState = { x: 0.5, y: 0.5, active: false };
   private pointer = { x: 0.5, y: 0.5, strength: 0 };
+  /** Eased share of the rain an idle window keeps (see `RendererConfig.settle`). */
+  private settle = 1;
+  /** True while the rain canvas has been wiped because the accent turned the rain off. */
+  private rainCleared = false;
 
   private frames = 0;
   private cpuMsTotal = 0;
@@ -381,6 +389,7 @@ export class GraphicsEngine {
       this.effect.step(0, false);
     }
     this.stepPointer(dt, moving);
+    this.stepSettle(config, dt, moving);
     // One command buffer for every pass. Three separate submits serialise the queue and let the
     // aurora, the glyphs and the overlay land in different frames.
     const encoder = this.gpu?.device.createCommandEncoder() ?? null;
@@ -462,6 +471,15 @@ export class GraphicsEngine {
   }
 
   /**
+   * Ease the rain into, or out of, a settled idle window. A still frame (reduced motion, a one-off
+   * redraw) jumps straight to the wanted value, so the drawn picture never depends on history.
+   */
+  private stepSettle(config: RendererConfig, dt: number, moving: boolean): void {
+    const wanted = Math.min(1, Math.max(0, config.settle));
+    this.settle = moving ? approach(this.settle, wanted, dt, SETTLE_RATE) : wanted;
+  }
+
+  /**
    * The glyph rain: a current that bends and drifts in colour, falls faster while the assistant
    * works, takes the state's tint and the running tool's effect, parts around the pointer, and
    * calms behind the reading column.
@@ -476,6 +494,16 @@ export class GraphicsEngine {
     const glyphs = this.glyphs;
     const canvas = this.glyphCanvas;
     if (!glyphs || !canvas) return;
+    // The accent can turn the rain down to nothing: wipe it once, then leave the pass out.
+    const rain = Math.min(1, Math.max(0, config.look.rain)) * this.settle;
+    if (rain < RAIN_MIN_VISIBLE) {
+      if (!this.rainCleared) {
+        glyphs.clear(encoder);
+        this.rainCleared = true;
+      }
+      return;
+    }
+    this.rainCleared = false;
     if (moving) {
       this.glyphTime += dt * p.rain;
       this.glyphStepDt += dt;
@@ -504,6 +532,7 @@ export class GraphicsEngine {
         unit: this.dpr * scale,
         palette: config.palette,
         opacity: (config.light ? 0.3 : 0.35) + config.intensity * 0.35,
+        rain,
         // The bend follows the state's flow, so a waiting or failed run holds nearly straight.
         sway: config.reducedMotion ? 0 : Math.min(1, p.flow * (0.45 + config.intensity * 0.6)),
         colourFlow: 0.4 + config.intensity * 0.5,

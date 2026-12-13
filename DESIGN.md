@@ -144,7 +144,7 @@ Helios is a console home screen at night: near-black navy panes, one vivid blue 
 
 The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. It behaves as a **current**: the glyph rain bends on a slow sway, its colour drifts across the aurora trio, and it calms behind the reading column. Two quiet threads tie the interface to it: a hairline under the titlebar that carries the same current while a run is live, and replies that condense out of a soft blur as they arrive. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
 
-Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below. In dark mode every preset sits on the same near-black, accent-tinted ground as Midnight (Graphite turns the tint down).
+Midnight is the brand personality and the one documented here. The system also ships six other accent presets selected in Settings → Appearance: **Clean** (the default for fresh settings: true neutral greys, monochrome actions, one quiet blue for links and focus), plus Ember, Forest, Rose and Graphite, and a full light theme built from the same tokens; they change hue and chroma, never the structure described below. In dark mode every preset sits on the same near-black, accent-tinted ground as Midnight (Graphite turns the tint down, and Clean removes it).
 
 **Key Characteristics:**
 
@@ -194,6 +194,20 @@ A cool navy ground with a single electric blue and a pale ice highlight; warm co
 **The Navy Tint Rule.** Neutrals are never grey: every surface and border carries the accent hue (262) at low chroma. Graphite is the only preset that turns the tint down, and it does so through the same token.
 
 **The Artwork Is Not UI Rule.** The aurora trio colours the background and brand gradient only. Controls and text use the interface colours above.
+
+## The Clean preset
+
+**Clean** is the plain-assistant look, and what fresh settings start on. It switches chroma off at the source — `--accent-k: 0` and `--tint-k: 0` — so no surface, border, hover wash or chrome tint carries a hue, then overrides the few tokens that must still say something:
+
+- **Surfaces:** true greys, a step lighter than the tinted presets in dark (`--surface-0` at L 0.245 against Midnight's 0.135). The light theme is near-white at 0.995.
+- **Actions:** monochrome. `--primary` is near-black in the light theme and near-white in the dark one, with `--primary-foreground` the inverse, so the send button is a black circle on a white page and a white circle on a dark one.
+- **One quiet blue:** `--link` and `--ring` keep a light-theme `oklch(0.48 0.16 255)` and a dark-theme `oklch(0.8 0.11 250)`, so links stay recognisable as links and focus reads the same on both grounds. Nothing else uses a hue.
+- **Selected rows:** neutral (`--row-active` from the foreground, not from the link), so a chosen conversation is position and a hairline rather than a blue tint.
+- **Rain and wash:** `--bg-rain: 0.4` and `--bg-curtain: 0.18`, so the glyph rain survives as a sparse grey drift under a soft wash rather than a coloured field.
+
+**The Monochrome Exception.** Clean deliberately breaks the One Blue Rule (its action is not a hue at all) and the Preset Parity Rule (near-black and near-white are its primaries, at L 0.24 and 0.96, not the shared 0.5). It also breaks the Navy Tint Rule by removing the tint instead of lowering it. These three exceptions belong to Clean alone: every other preset keeps its colours as they were, and a change that gives another preset a monochrome primary is wrong.
+
+**The Rain Rule.** The animated background is the product's signature, so a preset may thin it but may not remove it: `--bg-rain` (how much of the glyph rain) and `--bg-curtain` (how much curtain) are the only two knobs, and both are read by the render worker as numbers.
 
 ## Typography
 
@@ -291,9 +305,9 @@ Behind everything, a GPU-rendered layer of falling katakana and digit columns wi
 - **Tools:** web search sends sonar rings rippling through the glyphs, reading sweeps a band of light down the window, commands pack the columns denser, image work blooms.
 - **Pointer:** columns near the pointer are stirred and glow, then settle.
 
-Its pace is slow on purpose: a glyph swaps character every few seconds, the sway and colour drift take tens of seconds, and the curtains barely move at rest. It is also cheap: the curtains render below full resolution (they are soft gradients) and redraw at 30 Hz at rest, 60 Hz while a tool effect or the pointer is moving them; the rain and the overlay redraw at 60 Hz at full resolution, whatever the display rate. Auto-tuning drops the far rain layer first, then the soft near one.
+Its pace is slow on purpose: a glyph swaps character every few seconds, the sway and colour drift take tens of seconds, and the curtains barely move at rest. It is also cheap: the curtains render below full resolution (they are soft gradients) and redraw at 30 Hz at rest, 60 Hz while a tool effect or the pointer is moving them; the rain and the overlay redraw at 60 Hz at full resolution, whatever the display rate. Auto-tuning drops the far rain layer first, then the soft near one. A window nobody has touched for 30 seconds, with the assistant idle, lets the rain settle to about three quarters of its strength over roughly a second and a half, and the first pointer move or agent event brings it back; a preset that turns `--bg-rain` down far enough skips the pass altogether.
 
-It calms behind the reading column (see the Calm Column Rule) and falls back to a CSS scatter of falling light streaks that sway like the rain, or a still backdrop when effects are off or motion is reduced.
+It calms behind the reading column (see the Calm Column Rule) and falls back to a CSS scatter of falling light streaks that sway like the rain (`--backdrop-rain` thins them by the same share), or a still backdrop when effects are off or motion is reduced.
 
 ### Arrival (signature motion)
 

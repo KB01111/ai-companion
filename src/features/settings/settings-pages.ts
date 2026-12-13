@@ -60,7 +60,8 @@ export const settingsPages = {
     label: "Appearance",
     icon: Brush,
     description: "Choose your theme and background.",
-    keywords: "theme accent text size fps frame rate intensity effects quality midnight background",
+    keywords:
+      "theme accent look clean neutral midnight aurora ember forest rose graphite text size fps frame rate intensity effects quality background rain",
   },
   shortcuts: {
     label: "Shortcuts",

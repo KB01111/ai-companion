@@ -26,9 +26,13 @@ export const ACTIVITY_INDEX: Record<VisualActivity, number> = {
   image: 4,
 };
 
-/** How strongly an accent draws the aurora curtains (`--bg-curtain`), 0..1. */
+/**
+ * The look an accent gives the animated background: how strongly it draws the aurora curtains
+ * (`--bg-curtain`) and how much of the glyph rain it keeps (`--bg-rain`), both 0..1.
+ */
 export interface BackgroundLook {
   curtain: number;
+  rain: number;
 }
 
 export type GraphicsProfileName = "ultra" | "high" | "balanced" | "eco";
@@ -71,10 +75,15 @@ export interface PointerState {
 export interface RendererConfig {
   /** The accent's three background colours (`--aurora-1/2/3`). */
   palette: Palette;
-  /** How strongly the curtains are drawn for the current accent. */
+  /** How strongly the curtains are drawn for the current accent, and how much rain it keeps. */
   look: BackgroundLook;
   /** 0..1, how strong the effect is. */
   intensity: number;
+  /**
+   * 0..1, how far the rain settles while the window is idle and the assistant is not working: a
+   * left-alone window calms instead of humming, and the next input brings it back.
+   */
+  settle: number;
   /** Frame-rate cap in frames per second. */
   targetFps: number;
   /** Fraction of the CSS size the canvas is rendered at; the background is smooth, so < 1 is free quality. */

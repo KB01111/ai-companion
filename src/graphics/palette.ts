@@ -27,6 +27,7 @@ function resolveLook(root: Element = document.documentElement): BackgroundLook {
   };
   return {
     curtain: read("--bg-curtain", DEFAULT_LOOK.curtain),
+    rain: read("--bg-rain", DEFAULT_LOOK.rain),
   };
 }
 
@@ -49,7 +50,8 @@ function useThemeValue<T>(resolve: () => T, equal: (a: T, b: T) => boolean): T {
   return value;
 }
 
-const looksEqual = (a: BackgroundLook, b: BackgroundLook) => a.curtain === b.curtain;
+const looksEqual = (a: BackgroundLook, b: BackgroundLook) =>
+  a.curtain === b.curtain && a.rain === b.rain;
 const readPalette = () => resolveAuroraPalette();
 const readLook = () => resolveLook();
 
@@ -62,7 +64,7 @@ export function useAuroraPalette(): Palette {
   return useThemeValue(readPalette, palettesEqual);
 }
 
-/** How strongly the current accent draws the curtains (`--bg-curtain`). */
+/** How strongly the current accent draws the curtains and how much rain it keeps (`--bg-*`). */
 export function useBackgroundLook(): BackgroundLook {
   return useThemeValue(readLook, looksEqual);
 }

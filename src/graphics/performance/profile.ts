@@ -1,8 +1,14 @@
 import { DEFAULT_PALETTE } from "../../lib/color";
 import type { BackgroundLook, GraphicsProfileName, Palette, RendererConfig } from "../protocol";
 
-/** Midnight's mix, used when the caller does not pass the accent's look. */
-export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42 };
+/** Midnight's look, used when the caller does not pass the accent's own. */
+export const DEFAULT_LOOK: BackgroundLook = { curtain: 0.42, rain: 1 };
+
+/**
+ * How far the rain settles in a window nobody is touching and the assistant is not working in. It
+ * is a fraction, not a stop: the artwork stays, it just stops moving at full strength.
+ */
+export const IDLE_SETTLE = 0.75;
 
 /**
  * Frame-rate target and render scale per profile. Targets, not guarantees. The scale applies to
@@ -43,7 +49,7 @@ export function rendererConfig(args: {
   light: boolean;
   /** Theme colours; the built-in aurora ramp when omitted. */
   palette?: Palette;
-  /** The accent's curtain strength; Midnight's when omitted. */
+  /** The accent's background look; Midnight's when omitted. */
   look?: BackgroundLook;
 }): RendererConfig & { appliedProfile: GraphicsProfileName } {
   const appliedProfile = args.profile;
@@ -53,6 +59,8 @@ export function rendererConfig(args: {
     palette: args.palette ?? DEFAULT_PALETTE,
     look: args.look ?? DEFAULT_LOOK,
     intensity: Math.min(1, Math.max(0, args.intensity)),
+    // A still picture never settles: reduced motion shows one frame at full strength.
+    settle: args.idle && !args.reducedMotion ? IDLE_SETTLE : 1,
     targetFps: args.reducedMotion ? 1 : effectiveFps(fps, args.maxFps ?? 0, args.idle ?? false),
     resolutionScale: scale,
     reducedMotion: args.reducedMotion,

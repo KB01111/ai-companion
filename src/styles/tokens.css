@@ -26,9 +26,12 @@
   --logo-1: var(--aurora-1);
   --logo-2: var(--aurora-2);
   --logo-3: var(--aurora-3);
-  /* How strongly the aurora curtains are drawn behind the glyph rain, read by the render worker
-     as a number. Accents that turn them down get a soft wash from above instead. */
+  /* How strongly the aurora curtains are drawn behind the glyph rain, and how much of the rain
+     itself, both read by the render worker as numbers. Accents that turn the curtains down get a
+     soft wash from above instead; a preset that lowers the rain keeps the artwork as a sparse
+     drift rather than a full field. */
   --bg-curtain: 1;
+  --bg-rain: 1;
 
   /* Surfaces, light theme */
   --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
@@ -58,8 +61,8 @@
   --destructive-foreground: oklch(0.985 0 0);
   --success: oklch(0.5 0.12 160);
   --warning: oklch(0.5 0.1 75);
-  --border: oklch(0 0 0 / 9%);
-  --input: oklch(0 0 0 / 12%);
+  --border: oklch(0 0 0 / 11%);
+  --input: oklch(0 0 0 / 14%);
   --ring: oklch(0.55 calc(0.19 * var(--accent-k)) var(--accent-h));
 
   --shadow-color: oklch(0.2 0.02 260 / 18%);
@@ -230,7 +233,11 @@
   --logo-3: oklch(0.45 0.19 266);
   --bg-curtain: 0.42;
 }
-:root.dark[data-accent="midnight"] {
+/* Both selectors of each dark block carry the same values: the document root for the app itself,
+   and an element wearing that preset plus `data-look="dark"`, which is how Settings paints a
+   preset's preview in the current theme without making it the root. */
+:root.dark[data-accent="midnight"],
+[data-accent="midnight"][data-look="dark"] {
   --surface-0: oklch(0.135 0.032 262);
   --surface-1: oklch(0.168 0.036 262);
   --surface-2: oklch(0.208 0.04 262);
@@ -251,6 +258,57 @@
   --logo-1: oklch(0.9 0.05 232);
   --logo-2: oklch(0.64 0.19 256);
   --logo-3: oklch(0.48 0.2 266);
+}
+/* Clean: true neutral greys with monochrome actions (near-black on a light page, near-white on a
+   dark one), the closest the system comes to a plain assistant. Chroma is switched off at the
+   source (--accent-k and --tint-k), so no surface, border or hover wash carries a hue; one quiet
+   blue remains for links and focus. The glyph rain stays as the app's signature, thinned to a
+   sparse grey drift behind a soft wash. */
+[data-accent="clean"] {
+  --accent-h: 250;
+  --accent-k: 0;
+  --tint-k: 0;
+  --surface-0: oklch(0.995 0 0);
+  --surface-1: oklch(0.97 0 0);
+  --primary: oklch(0.24 0 0);
+  --primary-foreground: oklch(0.99 0 0);
+  --ring: oklch(0.52 0.16 255);
+  --link: oklch(0.48 0.16 255);
+  --aurora-1: oklch(0.58 0 0);
+  --aurora-2: oklch(0.82 0 0);
+  --aurora-3: oklch(0.7 0 0);
+  /* A dark mark on the near-white tile. */
+  --logo-1: oklch(0.62 0 0);
+  --logo-2: oklch(0.42 0 0);
+  --logo-3: oklch(0.26 0 0);
+  --bg-curtain: 0.18;
+  --bg-rain: 0.4;
+  /* The selected row is position and a hairline, not a blue tint. */
+  --row-active: color-mix(in oklch, var(--foreground) 9%, transparent);
+  --row-active-edge: color-mix(in oklch, var(--foreground) 22%, transparent);
+}
+:root.dark[data-accent="clean"],
+[data-accent="clean"][data-look="dark"] {
+  --surface-0: oklch(0.245 0 0);
+  --surface-1: oklch(0.278 0 0);
+  --surface-2: oklch(0.315 0 0);
+  --surface-3: oklch(0.365 0 0);
+  --popover: oklch(0.295 0 0);
+  --accent: oklch(0.34 0 0);
+  --chrome-background: oklch(0.27 0 0);
+  --primary: oklch(0.96 0 0);
+  --primary-foreground: oklch(0.2 0 0);
+  --ring: oklch(0.74 0.14 250);
+  --link: oklch(0.8 0.11 250);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  /* The grey rain may show through the thread pane; the sidebar stays nearly solid. */
+  --veil-main: color-mix(in oklch, var(--background) 68%, transparent);
+  --logo-1: oklch(0.96 0 0);
+  --logo-2: oklch(0.8 0 0);
+  --logo-3: oklch(0.6 0 0);
+  --row-active: color-mix(in oklch, var(--foreground) 9%, transparent);
+  --row-active-edge: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 [data-accent="ember"] {
   --accent-h: 55;
