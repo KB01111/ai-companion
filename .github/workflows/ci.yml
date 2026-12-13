@@ -144,7 +144,11 @@ jobs:
       - run: pnpm build
       - run: pnpm audit --prod
       - run: pnpm test:release
+      # pwsh explicitly: the frontend job has no default shell, so on the Linux
+      # self-hosted runner this ran under bash and failed exit 126 (Permission denied)
+      # in round-4 run 49052135793. Same pattern as the setup-protoc steps below.
       - name: Copilot key identity contract
+        shell: pwsh
         run: ./scripts/test-copilot-key.ps1
       - run: pnpm notices
       - run: pnpm test:notices
