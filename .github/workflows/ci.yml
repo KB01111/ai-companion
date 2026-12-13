@@ -88,7 +88,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # setup-node first WITHOUT cache: on a bare self-hosted runner pnpm/action-setup's
+      # installer needs npm on PATH, so node (which ships npm) must come before pnpm; but
+      # `cache: pnpm` makes setup-node locate the pnpm binary, which does not exist yet
+      # (round-1 run 49048681168: "Unable to locate executable file: pnpm"). The passing
+      # harness/update-gateway jobs use setup-node with cache:npm / no pnpm cache here.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # Now pnpm exists, so a second setup-node can enable its cache (pre-round-1 order).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -103,13 +112,43 @@ jobs:
       - run: pnpm test
       # scripts/generate-notices.mjs runs `cargo metadata` from the build. Hosted images have cargo on
       # PATH already; a self-hosted runner can start without it, so add rustup's bin folder explicitly.
+      # No rustup on the self-hosted runner at all (round-3 run 49051714521), so
+      # install the toolchain pinned in src-tauri/rust-toolchain.toml before the
+      # notices generator / build invoke cargo. Channel is read from that file;
+      # dtolnay/rust-toolchain has no toolchain-file input, hence the read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
       - name: Cargo on PATH for the notices generator
         shell: pwsh
-        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
+        # $env:USERPROFILE can be unset for the runner service account (round-1 run
+        # 49048681168: Join-Path "Cannot bind argument ... 'Path' because it is null"),
+        # so resolve via CARGO_HOME, then GetFolderPath('UserProfile'), then $HOME.
+        run: |
+          $cargoHome = $env:CARGO_HOME
+          if (-not $cargoHome) {
+            $userProfile = $env:USERPROFILE
+            if (-not $userProfile) { $userProfile = [Environment]::GetFolderPath('UserProfile') }
+            if (-not $userProfile) { $userProfile = $HOME }
+            if (-not $userProfile) { throw 'Cannot resolve user profile for .cargo\bin' }
+            $cargoHome = Join-Path $userProfile '.cargo'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
       - run: pnpm build
       - run: pnpm audit --prod
       - run: pnpm test:release
+      # pwsh explicitly: the frontend job has no default shell, so on the Linux
+      # self-hosted runner this ran under bash and failed exit 126 (Permission denied)
+      # in round-4 run 49052135793. Same pattern as the setup-protoc steps below.
       - name: Copilot key identity contract
+        shell: pwsh
         run: ./scripts/test-copilot-key.ps1
       - run: pnpm notices
       - run: pnpm test:notices
@@ -117,7 +156,9 @@ jobs:
   rust:
     name: Rust (format, clippy, tests, advisories, bindings)
     runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-latest' }}
-    timeout-minutes: 120
+    # A cold test build on the self-hosted machine (CARGO_BUILD_JOBS=2) ran past 120 minutes (run
+    # 49087020680). Partial builds are kept by cache-on-failure below, so later runs resume.
+    timeout-minutes: 180
     defaults:
       run:
         working-directory: src-tauri
@@ -125,17 +166,62 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first rustup/cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        # $env:USERPROFILE can be unset for the runner service account (round-1 run
+        # 49048681168: Join-Path "Cannot bind argument ... 'Path' because it is null"),
+        # so resolve via CARGO_HOME, then GetFolderPath('UserProfile'), then $HOME.
+        run: |
+          $cargoHome = $env:CARGO_HOME
+          if (-not $cargoHome) {
+            $userProfile = $env:USERPROFILE
+            if (-not $userProfile) { $userProfile = [Environment]::GetFolderPath('UserProfile') }
+            if (-not $userProfile) { $userProfile = $HOME }
+            if (-not $userProfile) { throw 'Cannot resolve user profile for .cargo\bin' }
+            $cargoHome = Join-Path $userProfile '.cargo'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      # The self-hosted runner has no rustup at all (round-3 run 49051714521:
+      # "rustup: command not found" even though the PATH step above succeeded), so
+      # PATH additions cannot fix it; install the pinned toolchain. The channel is
+      # read from src-tauri/rust-toolchain.toml, not hardcoded here.
+      # dtolnay/rust-toolchain takes toolchain/targets/components inputs only
+      # (no toolchain-file input), hence the read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
+          components: rustfmt, clippy
       - name: Rust toolchain (the version in src-tauri/rust-toolchain.toml)
         run: rustup show active-toolchain
       - name: Protobuf compiler for LanceDB
         shell: pwsh
         run: ../scripts/setup-protoc.ps1
+      # Linux self-hosted runner needs Tauri GUI system libs (plus ALSA for cpal's alsa-sys) to compile
+      # clippy/tests; skipped on Windows runners (docs/ci.md).
+      - name: Tauri Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          SUDO=
+          [ "$(id -u)" -ne 0 ] && SUDO=sudo
+          $SUDO apt-get update && $SUDO apt-get install -y libglib2.0-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev libasound2-dev
+          if ! $SUDO apt-get install -y libwebkit2gtk-4.1-dev; then $SUDO apt-get install -y libwebkit2gtk-4.0-dev; fi
       # cache-bin off: on a persistent self-hosted runner, the save step deletes the
       # pre-existing files in ~/.cargo/bin (rustup.exe included), breaking cargo for later jobs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           cache-bin: "false"
+          # Keep what a failed or timed-out run built, so the next run resumes instead of starting cold.
+          cache-on-failure: "true"
       - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
         with:
           tool: cargo-nextest,cargo-deny
@@ -167,22 +253,65 @@ jobs:
           path: src-tauri/target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  # Windows-only steps (helios-ai.exe scan, Tauri build, tauri-driver/WebView2 e2e):
+  # runs only with CI_WINDOWS_RUNNER configured or github_hosted dispatch, otherwise explicitly skipped (not passed).
   installers:
     name: Release desktop tests (local unsigned build, not distributable)
     needs: [frontend, rust, harness]
+    if: ${{ inputs.github_hosted || vars.CI_WINDOWS_RUNNER != '' }}
     # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
     # https://github.com/actions/runner-images/issues/14738
-    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_WINDOWS_RUNNER && fromJSON(vars.CI_WINDOWS_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # setup-node first WITHOUT cache: on a bare self-hosted runner pnpm/action-setup's
+      # installer needs npm on PATH, so node (which ships npm) must come before pnpm; but
+      # `cache: pnpm` makes setup-node locate the pnpm binary, which does not exist yet
+      # (round-1 run 49048681168: "Unable to locate executable file: pnpm"). The passing
+      # harness/update-gateway jobs use setup-node with cache:npm / no pnpm cache here.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # Now pnpm exists, so a second setup-node can enable its cache (pre-round-1 order).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.19
           cache: pnpm
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first rustup/cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        # $env:USERPROFILE can be unset for the runner service account (round-1 run
+        # 49048681168: Join-Path "Cannot bind argument ... 'Path' because it is null"),
+        # so resolve via CARGO_HOME, then GetFolderPath('UserProfile'), then $HOME.
+        run: |
+          $cargoHome = $env:CARGO_HOME
+          if (-not $cargoHome) {
+            $userProfile = $env:USERPROFILE
+            if (-not $userProfile) { $userProfile = [Environment]::GetFolderPath('UserProfile') }
+            if (-not $userProfile) { $userProfile = $HOME }
+            if (-not $userProfile) { throw 'Cannot resolve user profile for .cargo\bin' }
+            $cargoHome = Join-Path $userProfile '.cargo'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      # No rustup on the self-hosted runner at all (round-3 run 49051714521), so
+      # install the toolchain pinned in src-tauri/rust-toolchain.toml before the
+      # first rustup/cargo invocation. Channel is read from that file;
+      # dtolnay/rust-toolchain has no toolchain-file input, hence the read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
       - run: rustup show active-toolchain
         working-directory: src-tauri
       - name: Protobuf compiler for LanceDB

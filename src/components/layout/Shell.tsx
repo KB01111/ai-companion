@@ -24,11 +24,10 @@ import { errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { CapabilityJobs } from "@/runtime/CapabilityJobs";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
-import { CompanionBarGrip } from "./CompanionBar";
+import { CompanionBarGrip, CompanionPresentationButton } from "./CompanionBar";
 import { useCompanionBar } from "./use-companion-bar";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
-import { WorkspaceRail } from "./WorkspaceRail";
 import { DevopsSync } from "@/features/devops/use-devops-thread";
 import { WorkspacePageHost } from "@/features/workspace/WorkspacePageHost";
 import {
@@ -165,7 +164,12 @@ export function Shell() {
       <AgentStateMarker />
       {!companion && <DevopsSync />}
       {companion && <CompanionBarController />}
-      {companion && <CompanionBarGrip />}
+      {companion && (
+        <>
+          <CompanionBarGrip />
+          <CompanionPresentationButton className="companion-bar-expand" />
+        </>
+      )}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <Titlebar
           maximized={chrome.maximized}
@@ -180,14 +184,13 @@ export function Shell() {
           <ScheduledWork />
         </div>
         <div className="flex min-h-0 flex-1">
-          {!companion && <WorkspaceRail />}
           {!companion && (
             <div
               ref={sidebar}
               data-sidebar-collapsed={sidebarCollapsed}
               className={cn(
                 "workspace-sidebar-frame hidden shrink-0 overflow-hidden min-[960px]:block",
-                sidebarCollapsed ? "w-14" : "w-60",
+                sidebarCollapsed ? "w-14" : "w-64",
               )}
             >
               <WorkspaceSidebar collapsed={sidebarCollapsed} onToggleCollapsed={toggleSidebar} />

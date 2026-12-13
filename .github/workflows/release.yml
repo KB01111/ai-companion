@@ -103,10 +103,13 @@ jobs:
           git push origin "$TAG"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  # Windows-only steps (Tauri build, helios-ai.exe scan, msi/nsis staging):
+  # runs only with CI_WINDOWS_RUNNER configured, otherwise explicitly skipped (not passed).
   build:
     name: Build unsigned Windows installers
     needs: version
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    if: ${{ vars.CI_WINDOWS_RUNNER != '' }}
+    runs-on: ${{ vars.CI_WINDOWS_RUNNER && fromJSON(vars.CI_WINDOWS_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     permissions:
       contents: read
@@ -115,11 +118,52 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
+      # setup-node first WITHOUT cache: on a bare self-hosted runner pnpm/action-setup's
+      # installer needs npm on PATH, so node (which ships npm) must come before pnpm; but
+      # `cache: pnpm` makes setup-node locate the pnpm binary, which does not exist yet
+      # (round-1 run 49048681168: "Unable to locate executable file: pnpm"). The passing
+      # ci.yml harness/update-gateway jobs use setup-node with cache:npm / no pnpm cache,
+      # as does this workflow's own version job (setup-node, no cache).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.19
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # Now pnpm exists, so a second setup-node can enable its cache (pre-round-1 order).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.19
           cache: pnpm
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first rustup/cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        # $env:USERPROFILE can be unset for the runner service account (round-1 run
+        # 49048681168: Join-Path "Cannot bind argument ... 'Path' because it is null"),
+        # so resolve via CARGO_HOME, then GetFolderPath('UserProfile'), then $HOME.
+        run: |
+          $cargoHome = $env:CARGO_HOME
+          if (-not $cargoHome) {
+            $userProfile = $env:USERPROFILE
+            if (-not $userProfile) { $userProfile = [Environment]::GetFolderPath('UserProfile') }
+            if (-not $userProfile) { $userProfile = $HOME }
+            if (-not $userProfile) { throw 'Cannot resolve user profile for .cargo\bin' }
+            $cargoHome = Join-Path $userProfile '.cargo'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      # No rustup on the self-hosted runner at all (round-3 run 49051714521), so
+      # install the toolchain pinned in src-tauri/rust-toolchain.toml before the
+      # first rustup/cargo invocation. Channel is read from that file;
+      # dtolnay/rust-toolchain has no toolchain-file input, hence the read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
       - run: rustup show active-toolchain
         working-directory: src-tauri
       - name: Protobuf compiler for LanceDB

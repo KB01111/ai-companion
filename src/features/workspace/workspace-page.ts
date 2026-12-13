@@ -7,7 +7,7 @@ import { Store, useStore } from "@/lib/store";
 import { closeSettings } from "@/features/window-controls/window-state";
 
 /**
- * The workspace's top-level destinations, shown as the icon rail on the left of the main window.
+ * The workspace's top-level destinations, listed at the foot of the main window's sidebar.
  * `chat` is the conversation itself; every other page replaces the thread's view without
  * unmounting it, so a draft and a running reply survive a trip to another page.
  */

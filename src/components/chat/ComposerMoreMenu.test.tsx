@@ -38,7 +38,7 @@ it("lists tools in the menu only while it is open and keeps their state when it 
     </ComposerMoreMenu>,
   );
   expect(screen.queryByRole("button", { name: "Image studio" })).not.toBeInTheDocument();
-  const more = screen.getByRole("button", { name: "More tools" });
+  const more = screen.getByRole("button", { name: "Add files and tools" });
   fireEvent.click(more);
   fireEvent.click(await screen.findByRole("button", { name: "Image studio" }));
   expect(onOpen).toHaveBeenCalledOnce();

@@ -20,8 +20,11 @@ for line in sys.stdin:
         mode = request.get("params", {}).get("arguments", {}).get("mode")
         if mode == "tree":
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-            with open(request["params"]["arguments"]["pidFile"], "w", encoding="utf-8") as f:
+            pid_file = request["params"]["arguments"]["pidFile"]
+            pending_file = pid_file + ".pending"
+            with open(pending_file, "w", encoding="utf-8") as f:
                 f.write(str(child.pid))
+            os.replace(pending_file, pid_file)
         if mode in ("wait", "tree"):
             time.sleep(60)
         if mode == "flood":

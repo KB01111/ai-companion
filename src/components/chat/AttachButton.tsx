@@ -1,23 +1,22 @@
 import { useAui } from "@assistant-ui/react";
 import { PaperclipIcon } from "@phosphor-icons/react/dist/csr/Paperclip";
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { assetAttachment } from "@/runtime/asset-attachments";
 import { resolveThreadOwner } from "@/runtime/thread-owner";
+import { ComposerTool } from "./ComposerMoreMenu";
 
+/** Attaches a file from disk: the first item in the composer's "+" menu. */
 export function AttachButton() {
   const aui = useAui();
   const [busy, setBusy] = useState(false);
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="size-7 rounded-full p-0 text-muted-foreground"
+    <ComposerTool
+      label="Attach file"
+      menuLabel="Attach a file"
       disabled={busy}
-      aria-label="Attach file"
+      icon={<PaperclipIcon className="size-4" />}
       onClick={() => {
         setBusy(true);
         void (async () => {
@@ -32,9 +31,6 @@ export function AttachButton() {
           .catch((e) => notify("error", errorMessage(e)))
           .finally(() => setBusy(false));
       }}
-    >
-      <PaperclipIcon className="size-4" />
-      <span className="sr-only">Attach file</span>
-    </Button>
+    />
   );
 }

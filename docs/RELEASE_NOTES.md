@@ -28,8 +28,8 @@ Automation is explicitly targeted, typed, one-use approval-gated, cancellable an
 
 Data/vault/updater compatibility and the original MSI UpgradeCode are preserved. Restored backups clear existing authority, disable MCP and pause schedules; automation grants are never persisted. The helper shares the app's signing identity only when an owner-signed build exists. No signing or installed acceptance is claimed here.
 
-**Known failed:** full six-library Python analysis cannot import the required pandas `_ctypes`/OLE dependency in the strictly enforced native sandbox. Installation is not qualification; analysis and analysis schedules remain disabled. Strict native limits and the closed input namespace passed their independent qualification, which does not make the full package suite pass.
+The optional Python runtime uses rebuilt Windows extensions to load pandas, Matplotlib and Pillow in the strict native sandbox. The local qualification generated all eight required output formats. Existing users can install the new runtime and check compatibility from Analysis.
 
-**Public release gates:** two upstream notice-provenance failures; owner-provided Authenticode/updater keys and signed install/upgrade/rollback; current hosted CI, desktop/E2E/browser/UIA/visual/hardware checks; and actual configured provider/capability/MCP/OAuth service acceptance. Current work used code and owned non-GUI fixtures only. No current startup/hotkey/idle baseline comparison was fabricated. See [versioned verification](verification-2026-11-04.md) and [release qualification](release-qualification.md).
+Public release still requires owner-provided Authenticode and updater keys, signed installation, upgrade and rollback, hosted CI and acceptance of the configured providers, MCP, OAuth and native desktop integrations. See [historical verification](verification-2026-11-04.md) and [release qualification](release-qualification.md).
 
 No telemetry, analytics, hosted accounts, sync, billing or automatic remote uploads. Source commits, prepared packages and fixture passes do not authorize release publication or merging.

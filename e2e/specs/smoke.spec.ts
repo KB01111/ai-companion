@@ -5,14 +5,16 @@ import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { mockProvider, PUBLIC_FIXTURE_KEY } from "../mock-provider";
 import { closeEmulation, reducedMotion, viewport } from "../emulation";
+import { waitForDesktopWindows } from "../desktop-windows";
 
-const handles = new Map<string, string>();
+let handles: Map<string, string>;
 const input = () => $("textarea[aria-label='Message input']");
 const reply = () => $("[data-role='assistant']");
 const settings = () => $("section[aria-label='Settings']");
-const binary = resolve(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "release/helios-ai.exe");
+const binary = process.env.HELIOS_AI_E2E_APPLICATION!;
 const images = resolve(
-  process.env.HELIOS_AI_E2E_IMAGES ?? "docs/images/desktop-workspace-2026-11-02",
+  process.env.HELIOS_AI_E2E_IMAGES ??
+    join(process.env.CARGO_TARGET_DIR ?? "src-tauri/target", "desktop-e2e-evidence"),
 );
 
 async function select(role: "main" | "companion") {
@@ -93,21 +95,7 @@ describe("Helios AI (two persistent native windows)", () => {
   before(async () => {
     fixture = await mockProvider();
     // Explicit handles avoid the service's automatic active-window IPC (no test plugin ships).
-    for (const handle of await browser.getWindowHandles()) {
-      await browser.switchToWindow(handle);
-      await browser.waitUntil(async () =>
-        Boolean(
-          await browser.execute(() =>
-            document.querySelector("[data-window-role]")?.getAttribute("data-window-role"),
-          ),
-        ),
-      );
-      const role = await browser.execute(() =>
-        document.querySelector("[data-window-role]")!.getAttribute("data-window-role")!,
-      );
-      handles.set(role, handle);
-    }
-    expect([...handles.keys()].sort()).toEqual(["companion", "main"]);
+    handles = await waitForDesktopWindows();
     await select("main");
   });
   after(async () => {
@@ -156,12 +144,16 @@ describe("Helios AI (two persistent native windows)", () => {
     await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
+    const compactHeight = await browser.execute(() => innerHeight);
+    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
+    await expect($(".app-titlebar button[aria-label='Restore compact companion']")).toExist();
+    await browser.waitUntil(async () => (await browser.execute(() => innerHeight)) > compactHeight);
     await select("main");
     await $("button=Close window").click();
     await visible(false);
     await select("companion");
     await visible(true);
-    await $("button=Hide (keeps running in the tray)").click();
+    await $("button[aria-label='Collapse to the dot (Esc)']").click();
     await visible(false);
     await activate();
     await select("main");
@@ -283,12 +275,55 @@ describe("Helios AI (two persistent native windows)", () => {
     await capture("main-passive-stream-dark");
     await select("companion");
     await expect(input()).toHaveValue("COMPANION_STREAM_DRAFT");
-    await $("button=Hide (keeps running in the tray)").click();
+    await $("button[aria-label='Collapse to the dot (Esc)']").click();
     await visible(false);
     await select("main");
     await assistantContains("STREAM_ALPHA");
-    await stop();
-    await browser.waitUntil(() => fixture.state().streams[0]!.cancelled);
+    const passiveStop = $("button[aria-label='Stop responding']");
+    await expect(passiveStop).toBeDisplayed();
+    await browser.execute(() => {
+      document.querySelector("button[aria-label='Stop responding']")?.addEventListener(
+        "click",
+        () => {
+          document.documentElement.dataset.e2ePassiveStopClicked = "true";
+        },
+        { once: true },
+      );
+    });
+    try {
+      await passiveStop.click();
+      await browser.waitUntil(() => fixture.state().streams[0]!.cancelled);
+    } catch (error) {
+      const db = new DatabaseSync(join(process.env.HELIOS_AI_E2E_DIR!, "companion.db"), {
+        readOnly: true,
+      });
+      try {
+        const messages = db
+          .prepare(
+            "SELECT conversation_id, status, stop_reason FROM messages WHERE role = 'assistant' ORDER BY created_at DESC LIMIT 2",
+          )
+          .all();
+        const clicked = await browser.execute(
+          () => document.documentElement.dataset.e2ePassiveStopClicked,
+        );
+        const ipc = await browser.execute(async () => {
+          const native = (
+            window as typeof window & {
+              __TAURI_INTERNALS__: { invoke: (command: string) => Promise<unknown> };
+            }
+          ).__TAURI_INTERNALS__;
+          return Promise.race([
+            native.invoke("get_settings").then(() => "responsive", String),
+            new Promise((resolve) => setTimeout(() => resolve("timed out"), 2000)),
+          ]);
+        });
+        console.error("Passive Stop evidence", { clicked, ipc, messages, state: fixture.state() });
+        await capture("passive-stop-failed");
+      } finally {
+        db.close();
+      }
+      throw error;
+    }
     await expect($("button[aria-label='Stop responding']")).not.toExist();
     await select("companion");
     await expect($("button[aria-label='Stop generating']")).not.toExist();

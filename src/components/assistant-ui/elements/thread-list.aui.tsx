@@ -31,6 +31,8 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { MagnifyingGlassIcon as SearchIcon } from "@phosphor-icons/react/dist/csr/MagnifyingGlass";
 import { TrashIcon } from "@phosphor-icons/react/dist/csr/Trash";
 import { ChatCircleIcon } from "@phosphor-icons/react/dist/csr/ChatCircle";
+import { PushPinIcon } from "@phosphor-icons/react/dist/csr/PushPin";
+import { PushPinSlashIcon as PinSlashIcon } from "@phosphor-icons/react/dist/csr/PushPinSlash";
 import {
   forwardRef,
   createContext,
@@ -47,10 +49,12 @@ import {
 
 const CollapsedContext = createContext(false);
 
-export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
-  collapsed = false,
-  onExpand,
-}) => {
+export const ThreadList: FC<{
+  collapsed?: boolean;
+  onExpand?: () => void;
+  /** The workspace sidebar places "New conversation" in its own header row. */
+  hideNew?: boolean;
+}> = ({ collapsed = false, onExpand, hideNew = false }) => {
   const [search, setSearch] = useState("");
   const [newTooltipOpen, setNewTooltipOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -72,25 +76,27 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
     <CollapsedContext value={collapsed}>
       <TooltipProvider delayDuration={150}>
         <ThreadListRoot>
-          <Tooltip open={collapsed && newTooltipOpen} onOpenChange={setNewTooltipOpen}>
-            <TooltipTrigger asChild>
-              <ThreadListNew
-                aria-label="New conversation"
-                labelClassName="sidebar-label"
-                className="overflow-hidden motion-reduce:transition-none"
-              />
-            </TooltipTrigger>
-            {collapsed && (
-              <TooltipContent side="right" sideOffset={8} className="motion-reduce:animate-none">
-                New conversation
-              </TooltipContent>
-            )}
-          </Tooltip>
+          {!hideNew && (
+            <Tooltip open={collapsed && newTooltipOpen} onOpenChange={setNewTooltipOpen}>
+              <TooltipTrigger asChild>
+                <ThreadListNew
+                  aria-label="New conversation"
+                  labelClassName="sidebar-label"
+                  className="overflow-hidden motion-reduce:transition-none"
+                />
+              </TooltipTrigger>
+              {collapsed && (
+                <TooltipContent side="right" sideOffset={8} className="motion-reduce:animate-none">
+                  New conversation
+                </TooltipContent>
+              )}
+            </Tooltip>
+          )}
           {collapsed && (
             <TooltipIconButton
               tooltip="Search conversations"
               side="right"
-              className="h-8 w-full px-2.5 motion-reduce:transition-none"
+              className="sidebar-icon w-full motion-reduce:transition-none"
               onClick={() => {
                 pendingSearchFocus.current = true;
                 onExpand?.();
@@ -112,10 +118,7 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
               tooltip={archived ? "Back to conversations" : "Archived conversations"}
               side="bottom"
               aria-pressed={archived}
-              className={cn(
-                "text-muted-foreground hover:text-foreground size-8 shrink-0 rounded-md",
-                archived && "bg-muted text-foreground",
-              )}
+              className={cn("sidebar-icon shrink-0", archived && "bg-muted text-foreground")}
               onClick={() => {
                 setArchived((v) => !v);
                 setSearch("");
@@ -164,11 +167,11 @@ export const ThreadList: FC<{ collapsed?: boolean; onExpand?: () => void }> = ({
           {!archived && !search.trim() && !hasThreads && !loading && error == null && (
             <p
               className={cn(
-                "px-2.5 py-5 text-xs leading-5 text-muted-foreground",
+                "px-2.5 py-6 text-xs leading-5 text-muted-foreground",
                 collapsed && "sr-only",
               )}
             >
-              Your conversations will appear here.
+              Conversations you start are kept here, newest first.
             </p>
           )}
           {!archived && !search.trim() && <LoadMoreThreads />}
@@ -220,7 +223,7 @@ export const ThreadListSearch = forwardRef<
   }
 >(({ className, value, onValueChange, ...props }, ref) => {
   return (
-    <div data-slot="aui_thread-list-search" className="relative min-w-0 flex-1 px-0.5 py-1">
+    <div data-slot="aui_thread-list-search" className="relative min-w-0 flex-1">
       <SearchIcon
         data-slot="aui_thread-list-search-icon"
         className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"
@@ -231,8 +234,8 @@ export const ThreadListSearch = forwardRef<
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         aria-label="Search threads"
-        placeholder="Search threads"
-        className={cn("h-8 ps-8 text-sm", className)}
+        placeholder="Search conversations"
+        className={cn("sidebar-search h-8 ps-8 text-ui", className)}
         {...props}
       />
     </div>
@@ -389,7 +392,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
   if (query && filteredIndices.length === 0) {
     return (
       <div data-slot="aui_thread-list-empty" className="text-muted-foreground px-2.5 py-4 text-sm">
-        No threads found
+        No conversation titles match.
       </div>
     );
   }
@@ -409,7 +412,7 @@ const ThreadListItemGroups: FC<{ searchQuery?: string }> = ({ searchQuery = "" }
       <div
         data-slot="aui_thread-list-group-label"
         hidden={collapsed}
-        className="text-muted-foreground px-2.5 pt-3 pb-1 text-xs font-medium"
+        className="text-muted-foreground px-2.5 pt-3 pb-1 text-caption font-medium"
       >
         {group.label}
       </div>
@@ -648,7 +651,8 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
           Rename
         </ThreadListItemMorePrimitive.Item>
         <ThreadListItemMorePrimitive.Item
-          className="flex cursor-pointer rounded-lg px-2.5 py-1.5 text-sm hover:bg-accent focus:bg-accent"
+          data-slot="aui_thread-list-item-more-item"
+          className="hover:bg-accent focus:bg-accent flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
           onSelect={() => {
             if (!id || !conversation) return;
             void api
@@ -660,10 +664,19 @@ const ThreadListItemMore: FC<{ onRename: () => void }> = ({ onRename }) => {
               .catch((e: unknown) => notify("error", errorMessage(e)));
           }}
         >
+          {conversation?.pinned ? (
+            <PinSlashIcon className="size-4" />
+          ) : (
+            <PushPinIcon className="size-4" />
+          )}
           {conversation?.pinned ? "Unpin" : "Pin"}
         </ThreadListItemMorePrimitive.Item>
         <ThreadListItemPrimitive.Archive asChild>
-          <ThreadListItemMorePrimitive.Item className="flex cursor-pointer rounded-lg px-2.5 py-1.5 text-sm hover:bg-accent focus:bg-accent">
+          <ThreadListItemMorePrimitive.Item
+            data-slot="aui_thread-list-item-more-item"
+            className="hover:bg-accent focus:bg-accent flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm outline-none select-none"
+          >
+            <ArchiveIcon className="size-4" />
             Archive
           </ThreadListItemMorePrimitive.Item>
         </ThreadListItemPrimitive.Archive>

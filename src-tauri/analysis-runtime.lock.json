@@ -1,5 +1,5 @@
 {
-  "id": "cpython-3.13.17-win-amd64-analysis-1",
+  "id": "cpython-3.13.17-win-amd64-analysis-2",
   "pythonVersion": "3.13.17",
   "archives": [
     {
@@ -21543,6 +21543,24 @@
     "Lib/xlsxwriter-3.3.1.dist-info/RECORD": {
       "sha256": "a1341a06c5b85c32b518bd6807471b5c6f97bc7e9454fca891f06e860b94d141",
       "size": 3893
+    }
+  },
+  "overlays": {
+    "Lib/PIL/_imaging.cp313-win_amd64.pyd": {
+      "sha256": "6b3ea47ee56ff20e1c8acc8703cdb160852cc11f836c6a27bf1e3d52875c0c0c",
+      "size": 2482176
+    },
+    "Lib/PIL/_imagingcms.cp313-win_amd64.pyd": {
+      "sha256": "b3146b34aa31af9a95a415d36d6b9e905c2e4807dd4292a2db9a5bbdd68e2902",
+      "size": 274944
+    },
+    "Lib/matplotlib/_c_internal_utils.cp313-win_amd64.pyd": {
+      "sha256": "92a80bb6132aabd40a6a6b4529c0e019fe5d203b25397227057c7493996d2469",
+      "size": 439296
+    },
+    "_ctypes.pyd": {
+      "sha256": "f18525ff92ca2061cbe147678770885be55be20a21b5f3ffc2df574774f8dce1",
+      "size": 136704
     }
   }
 }

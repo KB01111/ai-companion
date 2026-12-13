@@ -5,7 +5,7 @@
 // without the file leaving the machine, that a streamed answer renders, that Stop disconnects the
 // sidecar from its provider, and that every run is audited as a harness run.
 //
-// Usage: pnpm tauri build, then pnpm e2e:harness [--keep-evidence]
+// Usage: pnpm tauri build, then pnpm e2e:harness [--keep-evidence] [--download-latest]
 // HELIOS_AI_E2E_APPROVAL_HOLD_MS sets how long the approval waits before the rejection (soak runs).
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -17,6 +17,7 @@ const KEY = "PUBLIC-E2E-LOCAL-PROVIDER-KEY";
 const SECRET = "SYNTHETIC_SECRET_MUST_NOT_LEAVE_TEST";
 const MODEL = "e2e-local-model";
 const hold = Number(process.env.HELIOS_AI_E2E_APPROVAL_HOLD_MS ?? 20_000);
+const downloadLatest = process.argv.includes("--download-latest");
 if (!(hold >= 0 && hold < 280_000))
   throw new Error("The approval hold must stay below five minutes");
 const evidence = process.argv.includes("--keep-evidence")
@@ -126,9 +127,32 @@ try {
   const status = await session.invoke("get_harness_status");
   checks.check(
     "the shipped harness runtime is found and verified",
-    status.found === true,
+    status.found === true && status.source === "bundled",
     status.detail,
   );
+  if (downloadLatest) {
+    await session.invoke("install_harness_runtime", { force: false });
+    let progress = "";
+    const installed = await until(
+      "the GitHub harness build to finish",
+      async () => {
+        const state = await session.invoke("get_harness_install_state");
+        if (["done", "failed", "cancelled"].includes(state.phase)) return state;
+        if (state.message !== progress) {
+          progress = state.message;
+          console.log(`Harness installer ${state.phase} — ${progress}`);
+        }
+        return null;
+      },
+      420_000,
+    );
+    if (installed.phase !== "done") throw new Error(installed.error ?? installed.message);
+    const active = await session.invoke("get_harness_status");
+    if (active.source !== "downloaded" || active.commit !== installed.commit) {
+      throw new Error(`The downloaded harness is not active: ${active.detail}`);
+    }
+    checks.check("the downloaded harness is verified and active", active.found, active.commit);
+  }
 
   // The same commands the Providers settings card uses.
   await session.invoke("set_provider_endpoint", { provider: "openai", endpoint });

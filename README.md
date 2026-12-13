@@ -4,7 +4,7 @@
 
 A local desktop AI workspace and separate **Alt+Space** companion for Windows 11. Both windows have independent chats and drafts, shared history and settings, and the existing aurora artwork with accessible dark blue controls.
 
-**This development build is not a qualified production release.** Current evidence and the remaining gates are in [verification](docs/verification-2026-11-04.md) and [release qualification](docs/release-qualification.md). Full six-library Python analysis is **known failed and disabled** under the required sandbox policy. Signing, installed upgrade/rollback, live services and current desktop acceptance remain separate owner gates.
+**This is a development build.** Release preparation still requires signing, installed upgrade and rollback, and live service acceptance. See [release qualification](docs/release-qualification.md) for the required checks.
 
 ## Use
 
@@ -40,7 +40,7 @@ Text entry rechecks the exact focused control after focus handlers run. Unexpect
 
 Workspace reads are confined and rechecked; sensitive filenames ask first. Writes always show a diff and are refused if the underlying file changes after preparation. Approved commands use Microsoft's process container: read-only granted input, private writable scratch, no network and a minimal environment. The optional isolation-session command backend has a different, explicitly disclosed networking policy; there is no unrestricted shell fallback.
 
-Python runtime installation and runtime usability are separate. Strict native memory/process/network/write limits and the closed 5,343-file analysis namespace were qualified in Task7. Stock CPython 3.13.17 with the required pandas dependency cannot load `_ctypes`/OLE under that policy. The complete pandas/NumPy/Matplotlib/SciPy/openpyxl/python-docx execution gate **failed**. Analysis imports all six before user code, remains unavailable, and schedules cannot reenable it based on installation alone. No security policy was relaxed to make it appear to work.
+The optional Python runtime runs in a strict Windows process container with memory, process, network and filesystem limits. Its compatibility check must pass before analysis and schedules can run. The signed release workflow runs a native test that generates all eight output formats. See [local analysis and artifact versions](docs/analysis-runtime.md).
 
 ## Code quality
 

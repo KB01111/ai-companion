@@ -11,16 +11,10 @@ import type {
 import { api, errorMessage } from "@/lib/tauri";
 import { SlidersHorizontalIcon } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ComposerTool } from "@/components/chat/ComposerMoreMenu";
 import { putConversation } from "./conversation-store";
 import { PROVIDER_ORDER } from "@/features/settings/providers-store";
 import { resolveThreadOwner } from "@/runtime/thread-owner";
@@ -130,21 +124,27 @@ function ContextEditor({ selected }: { selected: string | undefined }) {
   const project = data?.projects.find((p) => p.id === data.config.projectId);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
+      {/* A temporary chat says so in the composer; otherwise the panel lives in the "+" menu. */}
+      {temporary ? (
         <Button
           variant="ghost"
           size="sm"
-          className={cn(
-            "h-7 gap-1.5 rounded-full text-xs font-normal text-muted-foreground hover:text-foreground",
-            temporary ? "px-2.5" : "w-7 p-0",
-          )}
+          className="composer-chip h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
           aria-label="Chat context"
-          title="Chat context"
+          title="Temporary chat: not saved to history. Open chat context"
+          onClick={() => setOpen(true)}
         >
           <SlidersHorizontalIcon className="size-4" />
-          {temporary && <span>Temporary</span>}
+          <span>Temporary</span>
         </Button>
-      </DialogTrigger>
+      ) : (
+        <ComposerTool
+          label="Chat context"
+          menuLabel="Chat context and memory"
+          icon={<SlidersHorizontalIcon className="size-4" />}
+          onClick={() => setOpen(true)}
+        />
+      )}
       <DialogContent
         aria-describedby={undefined}
         className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
