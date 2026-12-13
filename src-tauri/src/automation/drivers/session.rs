@@ -2,7 +2,7 @@
 //! the run's tools are dropped.
 use super::*;
 use crate::{agent::tools::ToolError, integrations::transport::Connection};
-use rmcp::model::{CallToolRequestParams, CallToolResult, RawContent};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -261,14 +261,14 @@ pub(crate) fn convert(result: CallToolResult) -> Result<Value, ToolError> {
     let mut text = String::new();
     let mut images = Vec::new();
     for content in result.content {
-        match content.raw {
-            RawContent::Text(t) => {
+        match content {
+            ContentBlock::Text(t) => {
                 if !text.is_empty() {
                     text.push('\n');
                 }
                 text.push_str(&t.text);
             }
-            RawContent::Image(i) => images.push(json!({"mimeType": i.mime_type, "data": i.data})),
+            ContentBlock::Image(i) => images.push(json!({"mimeType": i.mime_type, "data": i.data})),
             _ => {}
         }
     }
@@ -292,22 +292,23 @@ pub(crate) fn convert(result: CallToolResult) -> Result<Value, ToolError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rmcp::model::Content;
+    use rmcp::model::ContentBlock;
 
     #[test]
     fn text_is_kept_images_are_set_aside_and_errors_explain_themselves() {
         let ok = CallToolResult::success(vec![
-            Content::text(r#"{"ok":true,"data":{"ref":"@s1:e2"}}"#),
-            Content::image("AAAA", "image/png"),
+            ContentBlock::text(r#"{"ok":true,"data":{"ref":"@s1:e2"}}"#),
+            ContentBlock::image("AAAA", "image/png"),
         ]);
         let value = convert(ok).unwrap();
         assert_eq!(value["result"]["data"]["ref"], "@s1:e2");
         assert_eq!(value[crate::agent::tools::model_images::MODEL_IMAGES_KEY][0]["mimeType"], "image/png");
 
-        let plain = convert(CallToolResult::success(vec![Content::text("Found 2 windows")])).unwrap();
+        let plain = convert(CallToolResult::success(vec![ContentBlock::text("Found 2 windows")])).unwrap();
         assert_eq!(plain, json!({"output":"Found 2 windows"}));
 
-        let error = convert(CallToolResult::error(vec![Content::text("STALE_REF: take a new snapshot")])).unwrap_err();
+        let error =
+            convert(CallToolResult::error(vec![ContentBlock::text("STALE_REF: take a new snapshot")])).unwrap_err();
         assert!(error.to_string().contains("STALE_REF"));
     }
 
@@ -336,7 +337,7 @@ mod tests {
     #[test]
     fn huge_text_is_truncated_on_a_character_boundary() {
         let big = "é".repeat(TEXT_LIMIT);
-        let value = convert(CallToolResult::success(vec![Content::text(big)])).unwrap();
+        let value = convert(CallToolResult::success(vec![ContentBlock::text(big)])).unwrap();
         let out = value["output"].as_str().unwrap();
         assert!(out.len() < TEXT_LIMIT + 200 && out.ends_with("app filter.]"));
     }

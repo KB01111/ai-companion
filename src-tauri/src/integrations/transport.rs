@@ -6,7 +6,7 @@ use rmcp::{
     model::{ClientJsonRpcMessage, ServerJsonRpcMessage},
     transport::streamable_http_client::{
         SseError, StreamableHttpClient, StreamableHttpClientTransportConfig, StreamableHttpError,
-        StreamableHttpPostResponse,
+        StreamableHttpPostResponse, StreamableHttpResponseLimits,
     },
 };
 use rmcp::{service::RunningService, RoleClient, ServiceExt};
@@ -126,7 +126,10 @@ pub(super) async fn connect(c: &Connector, key: Option<&str>, token: &Cancellati
             let client = builder.build().map_err(|_| failed())?;
             let transport = rmcp::transport::StreamableHttpClientTransport::with_client(
                 BoundedHttp(client),
-                StreamableHttpClientTransportConfig::with_uri(endpoint.clone()),
+                StreamableHttpClientTransportConfig::with_uri(endpoint.clone())
+                    .max_sse_event_size(WIRE_LIMIT)
+                    .max_json_response_size(WIRE_LIMIT)
+                    .max_error_response_size(WIRE_LIMIT),
             );
             tokio::select! {biased;_=token.cancelled()=>Err(failed()),r=tokio::time::timeout(Duration::from_secs(20),().serve(transport))=>r.map_err(|_|failed()).and_then(|r|r.map_err(|_|failed()))}
         }
@@ -165,12 +168,12 @@ impl reqwest::dns::Resolve for PublicOnly {
 }
 #[derive(Clone)]
 struct BoundedHttp(reqwest::Client);
-fn stream(response: reqwest::Response) -> BoxStream<'static, Result<Sse, SseError>> {
+fn stream(response: reqwest::Response, limit: usize) -> BoxStream<'static, Result<Sse, SseError>> {
     let mut count = 0usize;
     let bytes = response.bytes_stream().map(move |chunk| {
         let chunk = chunk.map_err(|_| bad())?;
         count = count.saturating_add(chunk.len());
-        if count > WIRE_LIMIT {
+        if count > limit {
             Err(bad())
         } else {
             Ok(chunk)
@@ -198,15 +201,15 @@ impl BoundedHttp {
         r
     }
 }
-impl StreamableHttpClient for BoundedHttp {
-    type Error = std::io::Error;
-    async fn post_message(
+impl BoundedHttp {
+    async fn post_bounded(
         &self,
         uri: Arc<str>,
         message: ClientJsonRpcMessage,
         session: Option<Arc<str>>,
-        _auth: Option<String>,
         headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+        sse_limit: usize,
+        json_limit: usize,
     ) -> Result<StreamableHttpPostResponse, WireError> {
         let mut response = self
             .request(reqwest::Method::POST, &uri, session.as_deref(), headers)
@@ -224,20 +227,84 @@ impl StreamableHttpClient for BoundedHttp {
         let session = response.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string);
         let content = response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("");
         if content.starts_with("text/event-stream") {
-            return Ok(StreamableHttpPostResponse::Sse(stream(response), session));
+            return Ok(StreamableHttpPostResponse::Sse(stream(response, sse_limit), session));
         }
         if !content.starts_with("application/json") {
             return Err(WireError::Client(bad()));
         }
         let mut body = vec![];
         while let Some(chunk) = response.chunk().await.map_err(|_| WireError::Client(bad()))? {
-            if body.len() + chunk.len() > WIRE_LIMIT {
+            if body.len() + chunk.len() > json_limit {
                 return Err(WireError::Client(bad()));
             }
             body.extend_from_slice(&chunk)
         }
         let message = serde_json::from_slice(&body).map_err(|_| WireError::Client(bad()))?;
         Ok(StreamableHttpPostResponse::Json(message, session))
+    }
+    async fn get_bounded(
+        &self,
+        uri: Arc<str>,
+        session: Option<Arc<str>>,
+        last: Option<String>,
+        headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+        sse_limit: usize,
+    ) -> Result<BoxStream<'static, Result<Sse, SseError>>, WireError> {
+        let mut r = self.request(reqwest::Method::GET, &uri, session.as_deref(), headers);
+        if let Some(last) = last {
+            r = r.header("last-event-id", last)
+        }
+        let response = r.send().await.map_err(|_| WireError::Client(bad()))?;
+        if response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
+            return Err(WireError::ServerDoesNotSupportSse);
+        }
+        if !response.status().is_success() {
+            return Err(WireError::Client(bad()));
+        }
+        Ok(stream(response, sse_limit))
+    }
+}
+impl StreamableHttpClient for BoundedHttp {
+    type Error = std::io::Error;
+    async fn post_message(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session: Option<Arc<str>>,
+        _auth: Option<String>,
+        headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+    ) -> Result<StreamableHttpPostResponse, WireError> {
+        self.post_bounded(uri, message, session, headers, WIRE_LIMIT, WIRE_LIMIT).await
+    }
+    async fn post_message_with_max_sse_event_size(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session: Option<Arc<str>>,
+        _auth: Option<String>,
+        headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+        max_sse_event_size: usize,
+    ) -> Result<StreamableHttpPostResponse, WireError> {
+        self.post_bounded(uri, message, session, headers, max_sse_event_size.min(WIRE_LIMIT), WIRE_LIMIT).await
+    }
+    async fn post_message_with_response_limits(
+        &self,
+        uri: Arc<str>,
+        message: ClientJsonRpcMessage,
+        session: Option<Arc<str>>,
+        _auth: Option<String>,
+        headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+        limits: StreamableHttpResponseLimits,
+    ) -> Result<StreamableHttpPostResponse, WireError> {
+        self.post_bounded(
+            uri,
+            message,
+            session,
+            headers,
+            limits.max_sse_event_size.min(WIRE_LIMIT),
+            limits.max_json_response_size.min(WIRE_LIMIT),
+        )
+        .await
     }
     async fn delete_session(
         &self,
@@ -260,22 +327,22 @@ impl StreamableHttpClient for BoundedHttp {
     async fn get_stream(
         &self,
         uri: Arc<str>,
-        session: Arc<str>,
+        session: Option<Arc<str>>,
         last: Option<String>,
         _auth: Option<String>,
         headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
     ) -> Result<BoxStream<'static, Result<Sse, SseError>>, WireError> {
-        let mut r = self.request(reqwest::Method::GET, &uri, Some(&session), headers);
-        if let Some(last) = last {
-            r = r.header("last-event-id", last)
-        }
-        let response = r.send().await.map_err(|_| WireError::Client(bad()))?;
-        if response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED {
-            return Err(WireError::ServerDoesNotSupportSse);
-        }
-        if !response.status().is_success() {
-            return Err(WireError::Client(bad()));
-        }
-        Ok(stream(response))
+        self.get_bounded(uri, session, last, headers, WIRE_LIMIT).await
+    }
+    async fn get_stream_with_max_sse_event_size(
+        &self,
+        uri: Arc<str>,
+        session: Option<Arc<str>>,
+        last: Option<String>,
+        _auth: Option<String>,
+        headers: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>,
+        max_sse_event_size: usize,
+    ) -> Result<BoxStream<'static, Result<Sse, SseError>>, WireError> {
+        self.get_bounded(uri, session, last, headers, max_sse_event_size.min(WIRE_LIMIT)).await
     }
 }
