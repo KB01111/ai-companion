@@ -42,6 +42,9 @@ specta-typescript = "=0.0.13"
 # the agent runtime all come from Rig; this app adds approvals, persistence and the UI protocol.
 # 0.44 is the newest release that builds on the pinned Rust 1.95 toolchain (0.45 needs 1.97.1).
 rig-core = { version = "0.44", default-features = false, features = ["reqwest", "rustls"] }
+# Direct dep so Command Code's Messages client can mount Rig transport middleware
+# (Bearer auth) on the same shared reqwest transport rig-core uses internally.
+rig-reqwest = { version = "0.44", default-features = false, features = ["rustls"] }
 http = "1"
 # Resilience primitives (circuit breaker, rate limiter) placed in front of LLM providers.
 tokio-prompt-orchestrator = { version = "2", default-features = false }

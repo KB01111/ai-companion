@@ -457,10 +457,16 @@ impl ProviderHandle {
     /// Command Code exposes Anthropic Messages at the same API root as its OpenAI-compatible
     /// endpoint. Rig's Messages client owns the wire format and appends `/v1/messages`, so its
     /// base must be the provider root rather than the saved `/v1` endpoint.
+    ///
+    /// Command Code documents Bearer authentication for this route, but Rig's Anthropic wire
+    /// sends the key only as `x-api-key`, and `AnthropicConfig` has no header/auth-mode option.
+    /// Rig's supported extension point is transport middleware, so the shared transport gets a
+    /// middleware that adds `Authorization: Bearer <key>` alongside Rig's `x-api-key`.
     fn command_code_messages_client(&self) -> Anthropic {
         let endpoint = self.endpoint.as_deref().unwrap_or_else(|| self.id.default_endpoint());
         let root = endpoint.trim_end_matches('/').trim_end_matches("/v1");
-        AnthropicConfig::new(self.api_key.clone()).with_base_url(root).client()
+        let http = rig_reqwest::shared().with_middleware(BearerAuthMiddleware(self.api_key.clone()));
+        AnthropicConfig::new(self.api_key.clone()).with_base_url(root).connect(http)
     }
 
     /// Both providers serve their catalog at `<base>/models`, the same root as Chat Completions.
@@ -647,6 +653,21 @@ fn is_claude_model(model: &str) -> bool {
     model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase().contains("claude")
 }
 
+/// Rig transport middleware that sends the API key as `Authorization: Bearer <key>` on every
+/// request, in addition to whatever credential header the provider wire already sets.
+struct BearerAuthMiddleware(String);
+
+impl rig_core::http_client::middleware::HttpMiddleware for BearerAuthMiddleware {
+    fn before_request_headers<'a>(
+        &'a self,
+        _method: &'a rig_core::http_client::Method,
+        _uri: &'a rig_core::http_client::Uri,
+        headers: &'a mut rig_core::http_client::HeaderMap,
+    ) -> rig_core::wasm_compat::WasmBoxedFuture<'a, rig_core::http_client::Result<()>> {
+        Box::pin(async move { rig_core::http_client::bearer_auth_header(headers, &self.0) })
+    }
+}
+
 /// Whether a provider's model list is narrowed to chat models: only OpenAI's own catalog, which
 /// is the one that mixes in other kinds. Any custom endpoint is shown as it lists itself.
 pub fn narrows_to_chat_models(provider: ProviderId, endpoint: Option<&str>) -> bool {
@@ -814,6 +835,54 @@ mod tests {
         assert!(is_claude_model("claude-opus-4-1"));
         assert!(!is_claude_model("deepseek-v4"));
         assert!(!is_claude_model("gpt-5"));
+    }
+
+    #[tokio::test]
+    async fn command_code_claude_requests_send_bearer_and_x_api_key() {
+        use futures_util::StreamExt;
+        use rig_core::completion::CompletionRequest;
+        use wiremock::{
+            matchers::{method, path},
+            Mock, MockServer, ResponseTemplate,
+        };
+        let server = MockServer::start().await;
+        let events: [(&str, Value); 7] = [
+            (
+                "message_start",
+                serde_json::json!({"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}),
+            ),
+            (
+                "content_block_start",
+                serde_json::json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            ),
+            ("ping", serde_json::json!({"type":"ping"})),
+            (
+                "content_block_delta",
+                serde_json::json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}),
+            ),
+            ("content_block_stop", serde_json::json!({"type":"content_block_stop","index":0})),
+            (
+                "message_delta",
+                serde_json::json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":6}}),
+            ),
+            ("message_stop", serde_json::json!({"type":"message_stop"})),
+        ];
+        let sse = events.iter().map(|(name, data)| format!("event: {name}\ndata: {data}\n\n")).collect::<String>();
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
+            .mount(&server)
+            .await;
+        let handle =
+            ProviderHandle::new(ProviderId::CommandCode, "cc-test-key", Some(&format!("{}/v1", server.uri()))).unwrap();
+        let model = handle.completion_model("claude-sonnet-4-5");
+        let mut stream = model.stream(CompletionRequest::new("hello")).unwrap();
+        while stream.next().await.is_some() {}
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let headers = &requests[0].headers;
+        assert_eq!(headers.get("authorization").unwrap().to_str().unwrap(), "Bearer cc-test-key");
+        assert_eq!(headers.get("x-api-key").unwrap().to_str().unwrap(), "cc-test-key");
     }
 
     #[tokio::test]
