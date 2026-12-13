@@ -135,6 +135,36 @@ describe("GraphicsController fallback", () => {
 });
 
 describe("GraphicsController worker messages", () => {
+  it.each(["constructor", "transfer", "postMessage"])(
+    "falls back after a synchronous %s failure",
+    async (stage) => {
+      setGpu({ requestAdapter: vi.fn().mockResolvedValue(null) });
+      const terminate = vi.fn();
+      vi.stubGlobal(
+        "Worker",
+        class {
+          constructor() {
+            if (stage === "constructor") throw new Error("worker unavailable");
+          }
+          postMessage() {
+            throw new Error("cannot clone");
+          }
+          terminate = terminate;
+        },
+      );
+      vi.stubGlobal("OffscreenCanvas", class {});
+      HTMLCanvasElement.prototype.transferControlToOffscreen = () => {
+        if (stage === "transfer") throw new Error("cannot transfer");
+        return {} as OffscreenCanvas;
+      };
+      const { controller, container, last } = harness();
+      await expect(controller.start()).resolves.toBeUndefined();
+      expect(last().mode).toBe("css-fallback");
+      expect(container.querySelector("canvas")).toBeNull();
+      if (stage === "postMessage") expect(terminate).toHaveBeenCalledOnce();
+      controller.destroy();
+    },
+  );
   class FakeWorker {
     static last: FakeWorker | undefined;
     /** Answer `init` with `ready` right away; tests set this false to deliver it by hand. */
@@ -211,6 +241,13 @@ describe("GraphicsController worker messages", () => {
 });
 
 describe("GraphicsController overlay, pointer and regions", () => {
+  let queued = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  const flushFrames = () => {
+    const callbacks = [...queued.values()];
+    queued.clear();
+    callbacks.forEach((cb) => cb(0));
+  };
   class RecordingWorker {
     static last: RecordingWorker | undefined;
     messages: { t: string; [key: string]: unknown }[] = [];
@@ -236,16 +273,18 @@ describe("GraphicsController overlay, pointer and regions", () => {
   }
 
   beforeEach(() => {
+    queued = new Map();
+    frameId = 0;
     RecordingWorker.last = undefined;
     setGpu({});
     vi.stubGlobal("Worker", RecordingWorker);
     vi.stubGlobal("OffscreenCanvas", class {});
     HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
-      cb(0);
-      return 1;
+      queued.set(++frameId, cb);
+      return frameId;
     });
-    vi.stubGlobal("cancelAnimationFrame", () => {});
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => queued.delete(id));
   });
 
   afterEach(() => {
@@ -303,6 +342,7 @@ describe("GraphicsController overlay, pointer and regions", () => {
     } as DOMRect);
     await controller.start();
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 250, clientY: 400 }));
+    flushFrames();
     expect(worker().of("pointer").at(-1)).toMatchObject({
       pointer: { x: 0.25, y: 0.8, active: true },
     });
@@ -323,6 +363,7 @@ describe("GraphicsController overlay, pointer and regions", () => {
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 100, clientY: 100 }));
     document.documentElement.dispatchEvent(new Event("pointerleave"));
     window.dispatchEvent(new PointerEvent("pointermove", { clientX: 500, clientY: 250 }));
+    flushFrames();
     const last = worker().of("pointer").at(-1) as unknown as {
       pointer: { x: number; active: boolean };
     };
@@ -407,13 +448,57 @@ describe("GraphicsController overlay, pointer and regions", () => {
     } as DOMRect);
     document.body.append(element);
     const id = fxRegistry.add({ kind: "rim", element, level: 0.5 });
+    flushFrames();
     const added = worker().of("regions").at(-1) as unknown as { regions: unknown[] };
     expect(added.regions).toMatchObject([
       { id, kind: "rim", x: 40, y: 60, width: 300, level: 0.5 },
     ]);
     fxRegistry.remove(id);
+    flushFrames();
     const removed = worker().of("regions").at(-1) as unknown as { regions: unknown[] };
     expect(removed.regions).toHaveLength(0);
     controller.destroy();
+  });
+
+  it("tracks streaming position changes, coalesces updates and stops while hidden", async () => {
+    const { controller, fxContainer, worker } = overlayHarness();
+    vi.spyOn(fxContainer, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    } as DOMRect);
+    const element = document.createElement("span");
+    document.body.append(element);
+    let top = 100;
+    vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+      () => ({ left: 10, top, width: 14, height: 14 }) as DOMRect,
+    );
+    const id = fxRegistry.add({ kind: "orb", element, level: 1 });
+    await controller.start();
+    flushFrames();
+    expect(worker().of("regions").at(-1)).toMatchObject({ regions: [{ y: 100 }] });
+    top = 200;
+    element.textContent = "streaming";
+    await Promise.resolve();
+    flushFrames();
+    expect(worker().of("regions").at(-1)).toMatchObject({ regions: [{ y: 200 }] });
+    const sent = worker().of("regions").length;
+    element.textContent = "unchanged geometry";
+    await Promise.resolve();
+    flushFrames();
+    expect(worker().of("regions")).toHaveLength(sent);
+    controller.setSuspended(true);
+    top = 300;
+    element.textContent = "hidden";
+    await Promise.resolve();
+    flushFrames();
+    expect(worker().of("regions")).toHaveLength(sent);
+    controller.setSuspended(false);
+    flushFrames();
+    expect(worker().of("regions").at(-1)).toMatchObject({ regions: [{ y: 300 }] });
+    controller.destroy();
+    fxRegistry.remove(id);
+    expect(queued.size).toBe(0);
   });
 });
