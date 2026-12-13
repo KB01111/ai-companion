@@ -88,11 +88,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # setup-node first: on a bare self-hosted runner pnpm/action-setup's installer needs
+      # npm on PATH, so node (which ships npm) must be installed before pnpm.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: pnpm
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - run: pnpm install --frozen-lockfile
       - name: Type-check (TypeScript 7, native)
         run: pnpm typecheck
@@ -125,6 +127,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first rustup/cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
       - name: Rust toolchain (the version in src-tauri/rust-toolchain.toml)
         run: rustup show active-toolchain
       - name: Protobuf compiler for LanceDB
@@ -178,11 +185,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # setup-node first: on a bare self-hosted runner pnpm/action-setup's installer needs
+      # npm on PATH, so node (which ships npm) must be installed before pnpm.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.19
           cache: pnpm
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first rustup/cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.cargo\bin')
       - run: rustup show active-toolchain
         working-directory: src-tauri
       - name: Protobuf compiler for LanceDB
