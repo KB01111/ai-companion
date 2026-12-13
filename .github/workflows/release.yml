@@ -147,6 +147,20 @@ jobs:
             $cargoHome = Join-Path $userProfile '.cargo'
           }
           Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      # No rustup on the self-hosted runner at all (round-3 run 49051714521), so
+      # install the toolchain pinned in src-tauri/rust-toolchain.toml before the
+      # first rustup/cargo invocation. Channel is read from that file;
+      # dtolnay/rust-toolchain has no toolchain-file input, hence the read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
       - run: rustup show active-toolchain
         working-directory: src-tauri
       - name: Protobuf compiler for LanceDB
