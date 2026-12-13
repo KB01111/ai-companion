@@ -203,6 +203,14 @@ jobs:
       - name: Protobuf compiler for LanceDB
         shell: pwsh
         run: ../scripts/setup-protoc.ps1
+      # Linux self-hosted runner needs Tauri GUI system libs to compile clippy/tests; skipped on Windows runners (docs/ci.md).
+      - name: Tauri Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          SUDO=
+          [ "$(id -u)" -ne 0 ] && SUDO=sudo
+          $SUDO apt-get update && $SUDO apt-get install -y libglib2.0-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev
+          if ! $SUDO apt-get install -y libwebkit2gtk-4.1-dev; then $SUDO apt-get install -y libwebkit2gtk-4.0-dev; fi
       # cache-bin off: on a persistent self-hosted runner, the save step deletes the
       # pre-existing files in ~/.cargo/bin (rustup.exe included), breaking cargo for later jobs.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
