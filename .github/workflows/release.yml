@@ -103,10 +103,13 @@ jobs:
           git push origin "$TAG"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  # Windows-only steps (Tauri build, helios-ai.exe scan, msi/nsis staging):
+  # runs only with CI_WINDOWS_RUNNER configured, otherwise explicitly skipped (not passed).
   build:
     name: Build unsigned Windows installers
     needs: version
-    runs-on: ${{ vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    if: ${{ vars.CI_WINDOWS_RUNNER != '' }}
+    runs-on: ${{ vars.CI_WINDOWS_RUNNER && fromJSON(vars.CI_WINDOWS_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     permissions:
       contents: read

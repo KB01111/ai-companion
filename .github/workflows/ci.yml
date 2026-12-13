@@ -240,12 +240,15 @@ jobs:
           path: src-tauri/target/nextest/ci/junit.xml
           if-no-files-found: ignore
 
+  # Windows-only steps (helios-ai.exe scan, Tauri build, tauri-driver/WebView2 e2e):
+  # runs only with CI_WINDOWS_RUNNER configured or github_hosted dispatch, otherwise explicitly skipped (not passed).
   installers:
     name: Release desktop tests (local unsigned build, not distributable)
     needs: [frontend, rust, harness]
+    if: ${{ inputs.github_hosted || vars.CI_WINDOWS_RUNNER != '' }}
     # WebView2 session startup fails on the Server 2025 image; keep the desktop suite blocking.
     # https://github.com/actions/runner-images/issues/14738
-    runs-on: ${{ !inputs.github_hosted && vars.CI_RUNNER && fromJSON(vars.CI_RUNNER) || 'windows-2022' }}
+    runs-on: ${{ !inputs.github_hosted && vars.CI_WINDOWS_RUNNER && fromJSON(vars.CI_WINDOWS_RUNNER) || 'windows-2022' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
