@@ -8,6 +8,8 @@ export class FrameLoop {
   private handle: number | undefined;
   private last = 0;
   private lastTick = 0;
+  private deadline = 0;
+  private interval = 0;
   private running = false;
 
   /**
@@ -29,6 +31,8 @@ export class FrameLoop {
     this.running = true;
     this.last = performance.now();
     this.lastTick = 0;
+    this.interval = 1000 / Math.max(1, this.targetFps());
+    this.deadline = this.last + this.interval;
     this.schedule();
   }
 
@@ -50,11 +54,18 @@ export class FrameLoop {
     if (this.lastTick > 0) this.onTick?.(now - this.lastTick);
     this.lastTick = now;
     const interval = 1000 / Math.max(1, this.targetFps());
-    // A millisecond of slack stops a 60 FPS cap from landing on every other 60 Hz tick.
-    if (now - this.last < interval - 1) return;
+    if (interval !== this.interval) {
+      this.interval = interval;
+      this.deadline = this.last + interval;
+    }
+    // Allow floating-point rounding at a deadline without drawing ahead of the cap.
+    if (now < this.deadline - 0.01) return;
     // Clamp so a long pause (backgrounded, debugger) does not become one huge animation step.
     const dt = Math.min((now - this.last) / 1000, 0.1);
     this.last = now;
+    // Preserve the fractional refresh remainder (e.g. 60 FPS on 144 Hz). Skip missed
+    // deadlines after a pause rather than producing a burst of catch-up frames.
+    this.deadline += Math.max(1, Math.floor((now - this.deadline) / interval) + 1) * interval;
     this.tick(dt);
   };
 }
