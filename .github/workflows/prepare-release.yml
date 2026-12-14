@@ -8,8 +8,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    # Owner provisions this Windows 11 machine with working execution containers,
-    # local model, timestamped Authenticode identity and the protected environment.
+    if: ${{ vars.WINDOWS_CERTIFICATE_THUMBPRINT != '' && vars.UPDATER_PUBLIC_KEY != '' }}
+    # Signed-release only, manual dispatch only. Owner provisions this Windows 11 machine with
+    # working execution containers, local model, timestamped Authenticode identity and the
+    # protected environment. The runner (if ever re-registered) must serve ONLY this workflow,
+    # never PR-triggered jobs; gated/skipped until signing vars are provisioned.
     runs-on: [self-hosted, Windows, X64, ai-companion-release]
     environment: release-preparation
     timeout-minutes: 240
