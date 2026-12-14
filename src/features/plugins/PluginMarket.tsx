@@ -17,6 +17,7 @@ import { SettingsGroup } from "@/features/settings/SettingsGroup";
 
 import { Chip, ComponentChips, Disclosure, PluginTile, Report, plural } from "./parts";
 import { SUGGESTED, repoPath, type Source } from "./sources";
+import { BouncyPanel } from "@/components/motion/bouncy-panel";
 
 /** Cards rendered at once; a large marketplace lists hundreds of plugins. */
 const PAGE = 24;
@@ -341,7 +342,12 @@ function Shelf({
             const open = expanded === plugin.name;
             const said = notes[plugin.name];
             return (
-              <li key={plugin.name} className="plugin-row" data-muted={!plugin.installable}>
+              <li
+                key={plugin.name}
+                className="plugin-row"
+                data-muted={!plugin.installable}
+                data-open={open || undefined}
+              >
                 <PluginTile name={plugin.name} />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex items-start gap-3">
@@ -404,14 +410,14 @@ function Shelf({
                           : "Why not"}
                     </Disclosure>
                   </div>
-                  {open && (
-                    <div className="plugin-panel animate-fade">
+                  <BouncyPanel open={open}>
+                    <div className="plugin-panel">
                       <Report components={plugin.components} warnings={plugin.warnings} />
                       <p className="mt-2 text-caption text-muted-foreground">
                         Source: {plugin.source}
                       </p>
                     </div>
-                  )}
+                  </BouncyPanel>
                   {said?.map((line) => (
                     <p key={line} role="status" className="text-xs text-muted-foreground">
                       {line}

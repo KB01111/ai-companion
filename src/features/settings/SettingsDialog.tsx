@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { settingsPages, settingsSections, isSettingsSection } from "./settings-pages";
 import type { SettingsSection } from "@/bindings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { BounceDot } from "@/components/motion/bounce-dot";
 import {
   closeSettings,
   openSettings,
@@ -97,6 +98,7 @@ class SettingsSectionErrorBoundary extends Component<
 export function SettingsDialog() {
   const { open, section } = useSettingsDialog();
   const back = useRef<HTMLButtonElement>(null);
+  const nav = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     back.current?.focus();
@@ -169,7 +171,16 @@ export function SettingsDialog() {
               </select>
             </div>
           </div>
-          <div className="hidden min-h-0 flex-1 overflow-y-auto px-2 pb-3 @min-[42rem]/settings:block">
+          <div
+            ref={nav}
+            className="relative hidden min-h-0 flex-1 overflow-y-auto ps-4 pe-2 pb-3 @min-[42rem]/settings:block"
+          >
+            <BounceDot
+              container={nav}
+              activeKey={section}
+              activeSelector='[role="tab"][data-state="active"]'
+              className="settings-nav-dot left-1.5"
+            />
             <TabsList
               aria-label="Settings sections"
               className="settings-nav h-fit w-full flex-col items-stretch gap-0.5 bg-transparent p-0"

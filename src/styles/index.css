@@ -5,6 +5,8 @@
 @import "tw-animate-css";
 @import "./tokens.css";
 @import "./motion-kit.css";
+@import "./beui-motion.css";
+@import "./snapshot.css";
 @import "tw-shimmer";
 
 @custom-variant dark (&:is(.dark, .dark *));

@@ -1,11 +1,13 @@
 import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+import { CameraIcon } from "@phosphor-icons/react/dist/csr/Camera";
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { OPEN_RECENT_CHATS } from "./use-companion-bar";
+import { OPEN_SNAPSHOT, SNAPSHOT_SHORTCUT } from "@/features/snapshot/SnapshotHost";
 import { useAgentVisual } from "@/graphics/agent-state";
 import { notify } from "@/features/notices/notice-store";
 import { useSettings } from "@/features/settings/settings-store";
@@ -60,7 +62,7 @@ function useGrowOrigin() {
 }
 
 /**
- * The pill: three icons in a 144px capsule. Like skecher-ui's "Expandable Mobile Nav"
+ * The pill: four icons in a 144px capsule. Like skecher-ui's "Expandable Mobile Nav"
  * (CoDesign-Spa27/skecher-ui), the one under the pointer or keyboard widens and its label rises
  * out of a blur while the others make room (styles in index.css).
  */
@@ -72,11 +74,12 @@ export function CompanionDot() {
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   useGrowOrigin();
 
-  const activate = async (action: "chat" | "recent" | "hide") => {
+  const activate = async (action: "chat" | "recent" | "snap" | "hide") => {
     try {
       if (action === "hide") return await api.hidePill();
       await api.showCompanion();
       if (action === "recent") window.dispatchEvent(new Event(OPEN_RECENT_CHATS));
+      if (action === "snap") window.dispatchEvent(new Event(OPEN_SNAPSHOT));
     } catch (error) {
       notify("error", errorMessage(error));
     }
@@ -129,6 +132,18 @@ export function CompanionDot() {
         <ClockCounterClockwiseIcon />
         <span className="companion-dot__label" aria-hidden>
           Recent
+        </span>
+      </button>
+      <button
+        type="button"
+        className="focus-ring"
+        aria-label="Snapshot"
+        title={`Capture the screen into the chat (${SNAPSHOT_SHORTCUT})`}
+        onClick={() => void activate("snap")}
+      >
+        <CameraIcon />
+        <span className="companion-dot__label" aria-hidden>
+          Snap
         </span>
       </button>
       <button

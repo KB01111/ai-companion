@@ -72,6 +72,8 @@ import { SquareIcon } from "@phosphor-icons/react/dist/csr/Square";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { ThumbsDownIcon } from "@phosphor-icons/react/dist/csr/ThumbsDown";
 import { ThumbsUpIcon } from "@phosphor-icons/react/dist/csr/ThumbsUp";
+import { MessageRail } from "@/components/chat/MessageRail";
+import { SnapshotHost } from "@/features/snapshot/SnapshotHost";
 import {
   createContext,
   useContext,
@@ -219,7 +221,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root @container flex h-full flex-col"
+      className="aui-root aui-thread-root @container relative flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: effectiveEmpty
           ? "45rem"
@@ -285,6 +287,9 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           )}
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>
+      {/* The companion stays a single quiet column; the rail belongs to the full window. */}
+      {!effectiveEmpty && windowRole() !== "companion" && <MessageRail />}
+      <SnapshotHost />
     </ThreadPrimitive.Root>
   );
 };
@@ -847,6 +852,7 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 
 const UserMessage: FC = () => {
   const content = useRef<HTMLDivElement>(null);
+  const messageId = useAuiState((s) => s.message.id);
   // A message the composer just sent grows out of it instead of rising in (see send-morph).
   useLayoutEffect(() => {
     const bubble = content.current;
@@ -863,6 +869,7 @@ const UserMessage: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
+      data-message-id={messageId}
       className="aui-arrive grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
       data-role="user"
     >
