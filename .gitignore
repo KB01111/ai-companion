@@ -27,6 +27,19 @@ e2e/logs/
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.cer
+*.crt
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+.envrc
+credentials.json
+token.json
+*.kdbx
+*.secret
 # Updater signing keys must never be committed (see README, "Signed updates")
 *.key.pub.secret
 
