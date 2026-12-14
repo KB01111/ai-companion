@@ -653,9 +653,14 @@ fn is_dock_size(size: tauri::PhysicalSize<u32>, scale: f64) -> bool {
 
 /// Keep the dock state so the shortcut still restores the chat at this position.
 pub fn hide_pill(app: &AppHandle) {
-    if let Some(w) = window(app).filter(|_| controller(app).is_some_and(|ctl| ctl.is_docked())) {
-        let _ = w.hide();
-    }
+    // Check and hide together on the UI thread: a shortcut that expands the chat in between must
+    // not have that chat hidden by this earlier, pill-only request.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(w) = window(&handle).filter(|_| controller(&handle).is_some_and(|ctl| ctl.is_docked())) {
+            let _ = w.hide();
+        }
+    });
 }
 
 /// Shrink the companion to the pill and keep it on screen. Returns whether the pill is showing.
@@ -692,6 +697,14 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
         .filter(|size| is_dock_size(*size, scale))
         .and_then(|_| w.outer_position().ok())
         .map(|p| (p.x, p.y));
+    // A legacy square dock may sit on another monitor than the pill's centre would suggest, so
+    // pick the monitor from the restored rectangle before applying the pill dimensions.
+    let restored_area = w
+        .inner_size()
+        .ok()
+        .filter(|size| is_dock_size(*size, scale))
+        .zip(restored)
+        .map(|(size, (x, y))| (x + size.width as i32 / 2, y + size.height as i32 / 2));
     let _ = w.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32));
     let areas = work_areas(w);
     let position = remembered.or(restored).or_else(|| {
@@ -703,7 +716,8 @@ fn dock(ctl: &WindowState, w: &WebviewWindow) -> bool {
         Some(default_pill(area, (pw, ph), (DOT_INSET * scale).round() as i32))
     });
     if let Some((x, y)) = position {
-        let area = areas.iter().copied().find(|a| a.contains(x + pw / 2, y + ph / 2)).or(areas.first().copied());
+        let (cx, cy) = restored_area.filter(|_| remembered.is_none()).unwrap_or((x + pw / 2, y + ph / 2));
+        let area = areas.iter().copied().find(|a| a.contains(cx, cy)).or(areas.first().copied());
         let (x, y) = area.map_or((x, y), |a| clamp_into(a, x, y, pw, ph));
         let _ = w.set_position(PhysicalPosition::new(x, y));
         *ctl.pill_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
@@ -735,11 +749,14 @@ fn undock(app: &AppHandle, ctl: &WindowState, w: &WebviewWindow) -> bool {
     };
     let size = ((width * scale).round() as i32, (height * scale).round() as i32);
     let dot = w.outer_position().ok().map(|p| (p.x, p.y));
+    // A legacy square dock is centred differently from the pill: select its monitor from the
+    // window's actual rectangle. A current pill-sized window uses the same centre either way.
+    let (cw0, ch0) = w.inner_size().map_or((pw, ph), |s| (s.width as i32, s.height as i32));
     let areas = work_areas(w);
     if let Some((x, y)) = dot {
         *ctl.pill_position.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((x, y));
         if let Some(area) =
-            areas.iter().copied().find(|a| a.contains(x + pw / 2, y + ph / 2)).or(areas.first().copied())
+            areas.iter().copied().find(|a| a.contains(x + cw0 / 2, y + ch0 / 2)).or(areas.first().copied())
         {
             let (cw, ch) = fit_size(area, size.0, size.1);
             let (ax, ay) = anchor_chat(area, Rect { x, y, w: pw, h: ph }, cw, ch);
