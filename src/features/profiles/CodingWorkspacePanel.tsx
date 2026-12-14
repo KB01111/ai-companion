@@ -6,6 +6,7 @@ import { useStoreSelector } from "@/lib/store";
 import { historyRevision } from "@/runtime/shared-state";
 import { useConversationRun } from "@/runtime/conversation-run";
 import { isUnresolvedCapabilityJob, useCapabilityJobs } from "@/runtime/capability-jobs";
+import { FileTree } from "@/components/motion/file-tree";
 
 export function CodingWorkspacePanel({ conversationId }: { conversationId: string }) {
   const revision = useStoreSelector(historyRevision, (value) => value);
@@ -79,6 +80,9 @@ export function CodingWorkspacePanel({ conversationId }: { conversationId: strin
   );
 }
 
+/** Each diff is reachable from the tree; every diff stays on the page so nothing applies unseen. */
+const patchFileId = (path: string) => `patch-file-${encodeURIComponent(path)}`;
+
 export function CodingWorkspaceReview({
   state,
   busy,
@@ -93,6 +97,7 @@ export function CodingWorkspaceReview({
   apply: (review: PatchReview) => Promise<unknown>;
 }) {
   const [review, setReview] = useState<PatchReview>();
+  const [shown, setShown] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string>();
   const current = state.workspaces.find((workspace) => workspace.id === state.currentId);
@@ -207,8 +212,27 @@ export function CodingWorkspaceReview({
         <div aria-label="Exact patch review" className="space-y-3">
           <p className="break-all">Apply to: {review.originalRepository}</p>
           {review.files.length === 0 && <p>No changed files.</p>}
+          {review.files.length > 1 && (
+            <FileTree
+              label="Changed files"
+              className="patch-file-tree"
+              paths={review.files.map((file) => file.path)}
+              value={shown}
+              onValueChange={(path) => {
+                setShown(path);
+                const article = document.getElementById(patchFileId(path));
+                article?.scrollIntoView({ block: "start", behavior: "smooth" });
+                article?.focus({ preventScroll: true });
+              }}
+            />
+          )}
           {review.files.map((file) => (
-            <article key={file.path} className="space-y-1">
+            <article
+              key={file.path}
+              id={patchFileId(file.path)}
+              tabIndex={-1}
+              className="scroll-mt-3 space-y-1 outline-none"
+            >
               <h4 className="break-all font-medium">{file.path}</h4>
               {file.originalDiverged && (
                 <p>
