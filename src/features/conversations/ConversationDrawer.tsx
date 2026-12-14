@@ -8,6 +8,7 @@ interface ConversationDrawerProps {
   open: boolean;
   onClose: () => void;
   focusSearch?: boolean;
+  returnToComposer?: boolean;
 }
 
 /** Conversation history as a slide-over, so the thread keeps the full width of a 620px window. */
@@ -15,6 +16,7 @@ export function ConversationDrawer({
   open,
   onClose,
   focusSearch = false,
+  returnToComposer = false,
 }: ConversationDrawerProps) {
   const content = useRef<HTMLDivElement>(null);
   // Picking (or creating) a conversation is the end of the task: close the drawer.
@@ -55,6 +57,14 @@ export function ConversationDrawer({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          // The pill disappears when it opens history. Continue directly in the draft.
+          if (returnToComposer) {
+            const input = document.querySelector<HTMLTextAreaElement>(".aui-composer-input");
+            if (input) {
+              input.focus();
+              return;
+            }
+          }
           document.querySelector<HTMLButtonElement>('button[aria-label="Conversations"]')?.focus();
         }}
       >

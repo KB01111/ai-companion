@@ -71,11 +71,11 @@ export function Shell() {
   const title = useAuiState((s) => s.threadListItem.title);
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [historySearch, setHistorySearch] = useState(false);
+  const [historyOrigin, setHistoryOrigin] = useState<"pill" | "search" | "toggle">("toggle");
   useEffect(() => {
     if (!companion) return;
     const showRecent = () => {
-      setHistorySearch(false);
+      setHistoryOrigin("pill");
       setHistoryOpen(true);
     };
     window.addEventListener(OPEN_RECENT_CHATS, showRecent);
@@ -110,7 +110,7 @@ export function Shell() {
     setHistoryOpen(false);
   }, [aui]);
   const toggleHistory = useCallback(() => {
-    setHistorySearch(false);
+    setHistoryOrigin("toggle");
     if (!companion && window.matchMedia("(min-width: 960px)").matches) toggleSidebar();
     else setHistoryOpen((v) => !v);
   }, [companion, toggleSidebar]);
@@ -121,7 +121,7 @@ export function Shell() {
         setSidebarCollapsed(false);
       } else focusSidebarSearch();
     } else {
-      setHistorySearch(true);
+      setHistoryOrigin("search");
       setHistoryOpen(true);
     }
   }, [companion, focusSidebarSearch, setSidebarCollapsed, sidebarCollapsed]);
@@ -221,7 +221,8 @@ export function Shell() {
       </div>
       <ConversationDrawer
         open={historyOpen}
-        focusSearch={historySearch}
+        focusSearch={historyOrigin === "search"}
+        returnToComposer={historyOrigin === "pill"}
         onClose={() => setHistoryOpen(false)}
       />
       <NoticeHost />
