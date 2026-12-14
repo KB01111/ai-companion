@@ -6,6 +6,7 @@ import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { ArrowClockwiseIcon as RefreshCw } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { SlidersHorizontalIcon as SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";
@@ -112,6 +113,7 @@ export function ModelSelector() {
   const conversation = useConversation(conversationId);
   const settings = useSettings();
   const open = useStore(openStore);
+  const reduceMotion = useReducedMotion();
 
   const provider = (conversation?.provider ?? settings.defaultProvider) as ProviderId | null;
   const model = conversation?.model ?? settings.defaultModel;
@@ -140,7 +142,21 @@ export function ModelSelector() {
       aria-label={`Model: ${label}. Change model`}
       title={provider ? `${label} · ${providerLabel(provider)}` : label}
     >
-      <span className="min-w-0 truncate">{shown}</span>
+      {/* The name rolls over when the model changes, as in skecher-ui's AI Chat Box. */}
+      <span className="relative grid min-w-0 overflow-hidden">
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.span
+            key={shown}
+            className="min-w-0 truncate"
+            initial={reduceMotion ? false : { opacity: 0, y: 8, filter: "blur(3px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, filter: "blur(3px)" }}
+            transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}
+          >
+            {shown}
+          </motion.span>
+        </AnimatePresence>
+      </span>
       <ChevronDown className="size-3 shrink-0 opacity-60 transition-transform duration-200 group-data-[state=open]/model-trigger:rotate-180 motion-reduce:transition-none" />
     </Button>
   );

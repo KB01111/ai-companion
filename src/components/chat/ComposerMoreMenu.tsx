@@ -21,8 +21,13 @@ interface MoreMenu {
 
 const MoreMenuContext = createContext<MoreMenu | null>(null);
 
+/** The "+" button's size: the panel opens over it and closes back into it. */
+const MORPH_TRIGGER_SIZE = 28;
+
 /**
- * The composer's "+" menu: attachments and the less frequent tools behind one button, so the
+ * The composer's "+" menu, as a morph menu after skecher-ui "Morph Menu" (CoDesign-Spa27/skecher-ui):
+ * the round button itself grows into the panel, anchored over it, and its "+" turns into the close
+ * "×" in the same spot (styles/motion-kit.css). The composer's "+" menu: attachments and the less frequent tools behind one button, so the
  * row under the message keeps only what is used on most messages. The tools themselves stay mounted
  * in the composer, so their dialogs, running work and state survive the menu closing; only their
  * triggers render inside the menu (see `ComposerTool`).
@@ -62,20 +67,35 @@ export function ComposerMoreMenu({ children }: { children: ReactNode }) {
         <PopoverContent
           side="top"
           align="start"
-          sideOffset={8}
-          className="w-60 rounded-xl p-1"
+          // Cover the button exactly: the panel's bottom-left corner is the button's.
+          sideOffset={-MORPH_TRIGGER_SIZE}
+          avoidCollisions={false}
+          className="composer-morph-menu w-64 rounded-2xl p-0"
           onCloseAutoFocus={(event) => {
             // The chosen item already placed focus; do not pull it back out of its dialog.
             if (choosing.current) event.preventDefault();
             choosing.current = false;
           }}
         >
-          <div
-            ref={setList}
-            role="group"
-            aria-label="Add files and tools"
-            className="flex flex-col"
-          />
+          <div className="composer-morph-menu__body">
+            <div
+              ref={setList}
+              role="group"
+              aria-label="Add files and tools"
+              className="flex flex-col p-1"
+            />
+          </div>
+          <div className="composer-morph-menu__footer">
+            <button
+              type="button"
+              className="composer-morph-menu__close focus-ring"
+              aria-label="Close menu"
+              onClick={() => setOpen(false)}
+            >
+              <PlusIcon weight="bold" className="size-4" />
+            </button>
+            <span className="composer-morph-menu__title">Add files and tools</span>
+          </div>
         </PopoverContent>
       </Popover>
       {children}

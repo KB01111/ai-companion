@@ -1,6 +1,7 @@
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { HeliosOrb } from "@/components/brand/HeliosOrb";
 import { Button } from "@/components/ui/button";
+import { TextReveal } from "@/components/ui/text-reveal";
 import {
   refreshProviders,
   useProviders,
@@ -31,7 +32,7 @@ export function Welcome() {
           compact ? "text-2xl" : "text-[2rem]",
         )}
       >
-        {compact ? "How can I help?" : greeting(new Date().getHours())}
+        <TextReveal text={compact ? "How can I help?" : greeting(new Date().getHours())} />
       </h2>
       {load.error ? (
         <>

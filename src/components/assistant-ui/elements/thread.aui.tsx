@@ -36,6 +36,7 @@ import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkingIndicator } from "@/components/chat/WorkingIndicator";
+import { armSendMorph, playSendMorph } from "@/components/chat/send-morph";
 import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -74,6 +75,8 @@ import { ThumbsUpIcon } from "@phosphor-icons/react/dist/csr/ThumbsUp";
 import {
   createContext,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentType,
   type FC,
@@ -466,6 +469,13 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
     kind: "rim",
     level: composerRimLevel(visual, focused),
   });
+  const shell = useRef<HTMLDivElement | null>(null);
+  // Remember where the message leaves from, so its bubble can grow out of the composer.
+  const arm = () => {
+    if (blocked) return;
+    const input = shell.current?.querySelector<HTMLTextAreaElement>(".aui-composer-input");
+    armSendMorph(shell.current, input?.value ?? "");
+  };
   return (
     <ComposerPrimitive.Root
       className="aui-composer-root relative flex w-full flex-col"
@@ -478,6 +488,16 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
     >
       <div
         {...rim}
+        ref={(node) => {
+          shell.current = node;
+          rim.ref(node);
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) arm();
+        }}
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest(".aui-composer-send")) arm();
+        }}
         data-slot="aui_composer-shell"
         onFocus={() => setFocused(true)}
         onBlur={(e) => {
@@ -826,6 +846,20 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 );
 
 const UserMessage: FC = () => {
+  const content = useRef<HTMLDivElement>(null);
+  // A message the composer just sent grows out of it instead of rising in (see send-morph).
+  useLayoutEffect(() => {
+    const bubble = content.current;
+    if (!bubble) return;
+    let stop: (() => void) | null = null;
+    const frame = requestAnimationFrame(() => {
+      stop = playSendMorph(bubble, bubble.textContent ?? "");
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stop?.();
+    };
+  }, []);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -835,7 +869,9 @@ const UserMessage: FC = () => {
       <OwnedUserAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
+        <div
+          ref={content}
+          className="aui-user-message-content peer text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
           <MessagePrimitive.Parts components={{ File: UserFilePart, Image: UserImagePart }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
