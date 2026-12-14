@@ -2447,16 +2447,17 @@ html[data-companion-bar="true"] .app-window[data-window-role="companion"] {
   --bar-action-size: 34px;
   --bar-inset: 10px;
   --bar-end: calc(var(--bar-inset) + 2 * var(--bar-action-size));
-  background: var(--popover);
-  box-shadow: var(--edge-light);
+  background: color-mix(in oklch, var(--popover) 88%, transparent);
 }
 html[data-companion-bar="true"] .app-window::after {
-  transition: border-color var(--duration-fast) var(--ease-out);
+  border: none;
 }
-html[data-companion-bar="true"] .app-window:has(.aui-composer-input:focus)::after {
-  border-color: color-mix(in oklch, var(--ring) 60%, var(--chrome-keyline));
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html[data-companion-bar="true"] .app-window[data-window-role="companion"] {
+    background: var(--popover);
+  }
 }
-html[data-companion-bar="true"] [data-slot="aui_composer-shell"] {
+html[data-companion-bar="true"] [data-window-role="companion"] [data-slot="aui_composer-shell"] {
   flex-flow: row wrap;
   align-items: center;
   gap: 6px;

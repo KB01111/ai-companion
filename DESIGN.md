@@ -223,7 +223,7 @@ Segoe UI Variable Text keeps the chat and Windows chrome visually related. Fall 
 
 The native window fits a 144 × 48 logical pixel pill with three equal action areas and two short separators. The left button opens the current chat, the middle opens recent chats and the chevron hides the pill until the next summon. Drag from any of the three areas. Keep the saved floating preference unchanged when hiding it once.
 
-An empty compact chat opens as a 56px-high bar with 28px corners. Use the Helios mark as a drag handle and “Ask Helios…” as the prompt. A short divider separates the draft from Expand and Collapse. Keep both controls in place as the 32px Send button appears for text or attachments. Use a fine accent outline on focus. Let the bar grow vertically as the draft wraps.
+An empty compact chat opens as a 56px-high bar with 28px corners. Use the Helios mark as a drag handle and “Ask Helios…” as the prompt. A short divider separates the draft from Expand and Collapse. Keep both controls in place as the 32px Send button appears for text or attachments. Use an 88% opaque surface without a frame or focus glow. Keep the text caret and keyboard focus on controls visible. Use a solid surface with reduced transparency or forced colours. Let the bar grow vertically as the draft wraps.
 
 The first message or a dialog opens room for the conversation. The default panel is 420 × 600, with a 320 × 360 minimum where the work area permits. Anchor the reveal to the pill and keep it inside the monitor work area.
 
