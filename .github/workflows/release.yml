@@ -175,6 +175,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: The version files match the release version
         run: node scripts/bump-version.mjs check ${{ needs.version.outputs.version }}
+      - run: pnpm notices:release
       # No signing key is configured here, so these installers are unsigned and Windows SmartScreen
       # will warn about them. The updater is off in this build (see README, "Signed updates").
       - run: pnpm tauri build
