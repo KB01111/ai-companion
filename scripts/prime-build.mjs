@@ -66,6 +66,12 @@ export function verifyBuildPython(root, lock) {
   return join(root, "python.exe");
 }
 
+// Only the interpreter proves the probe runtime exists. A bare or partial folder (for example one
+// restored from a build cache after the probe failed) must be prepared again, not verified as-is.
+export function primeProbeNeeded(core) {
+  return !existsSync(join(core, "python.exe"));
+}
+
 export function primeBuildConfig(runtimeRoot = process.env.HELIOS_PRIME_BUILD_RUNTIME) {
   if (runtimeRoot) return primePreviewConfig(runtimeRoot);
   const target = join(repository, "src-tauri/target");
@@ -76,7 +82,7 @@ export function primeBuildConfig(runtimeRoot = process.env.HELIOS_PRIME_BUILD_RU
   const prepared = join(target, "prime-" + identity.slice(0, 16));
   if (!existsSync(prepared)) {
     const core = join(target, "prime-compatibility/runtime");
-    if (!existsSync(core)) {
+    if (primeProbeNeeded(core)) {
       execFileSync(
         "powershell.exe",
         [

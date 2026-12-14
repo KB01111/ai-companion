@@ -4745,8 +4745,8 @@
       "size": 1028
     },
     "licenses/git-build/src-tauri/analysis-runtime.lock.json": {
-      "sha256": "f71f421d371b8b0d1dd7ab87b69e362737d4316d12badbebafde9be5fe178a99",
-      "size": 852058
+      "sha256": "cfc437baaab2ac47c5f00ce603aca6070953cd49340bcc3daf782e5a0bfa4398",
+      "size": 852705
     },
     "licenses/git-build/tools/git-headless/README.md": {
       "sha256": "a2f163ab5bde0f2276337c984b7e61f292da8be205153faa6d22311bdd43a166",
@@ -4765,8 +4765,8 @@
       "size": 8544
     },
     "licenses/git-build/tools/powershell-headless/release.py": {
-      "sha256": "7257d406e4765bd97c47fe8ca3a1cfbf7826ccf5997b9b3566f838ce1fd8fc21",
-      "size": 8689
+      "sha256": "ecf1ca97402f9ed03db3703add8e0f79ec18c581f154a39e163fb4e7931d23b6",
+      "size": 9766
     },
     "licenses/git-source.tar.gz": {
       "sha256": "9b6d89e8aa700eb66fc2b10a6e0d66f626f5f7ee91b7e79cd894223b53d2c9ad",

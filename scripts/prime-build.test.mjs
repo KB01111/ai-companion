@@ -4,7 +4,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { configuredPrimeRuntime, needsPrimeAssets, verifyBuildPython } from "./prime-build.mjs";
+import {
+  configuredPrimeRuntime,
+  needsPrimeAssets,
+  primeProbeNeeded,
+  verifyBuildPython,
+} from "./prime-build.mjs";
 
 test("every Windows desktop build path prepares assets, while help and other platforms stay read-only", () => {
   for (const command of ["dev", "build", "bundle"]) {
@@ -35,6 +40,18 @@ test("build preparation rejects a changed interpreter or library before executin
       () => verifyBuildPython(root, { files: { "../python.exe": files["python.exe"] } }),
       /interpreter pin/,
     );
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("a probe runtime folder without its interpreter is prepared again instead of being verified", () => {
+  const root = mkdtempSync(join(tmpdir(), "helios-prime-probe-test-"));
+  try {
+    // A folder left behind by an earlier failed probe or a restored build cache holds no python.exe.
+    assert.equal(primeProbeNeeded(root), true);
+    writeFileSync(join(root, "python.exe"), "interpreter");
+    assert.equal(primeProbeNeeded(root), false);
   } finally {
     rmSync(root, { recursive: true });
   }
