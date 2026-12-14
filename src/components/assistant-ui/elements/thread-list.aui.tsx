@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { EmptyChats } from "@/components/illustrations/EmptyChats";
 import { ConversationSearch } from "@/features/conversations/ConversationSearch";
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
@@ -165,14 +166,12 @@ export const ThreadList: FC<{
             <ThreadListItems searchQuery={collapsed ? "" : search} />
           )}
           {!archived && !search.trim() && !hasThreads && !loading && error == null && (
-            <p
-              className={cn(
-                "px-2.5 py-6 text-xs leading-5 text-muted-foreground",
-                collapsed && "sr-only",
-              )}
-            >
-              Conversations you start are kept here, newest first.
-            </p>
+            <div className={cn("px-2.5 py-6", collapsed && "sr-only")}>
+              {!collapsed && <EmptyChats />}
+              <p className="text-center text-xs leading-5 text-muted-foreground">
+                Conversations you start are kept here, newest first.
+              </p>
+            </div>
           )}
           {!archived && !search.trim() && <LoadMoreThreads />}
         </ThreadListRoot>

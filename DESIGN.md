@@ -9,13 +9,13 @@ colors:
   glow-blue: "oklch(0.62 0.19 258)"
   glow-ice: "oklch(0.88 0.06 230)"
   glow-indigo: "oklch(0.54 0.18 282)"
-  night-base: "oklch(0.208 0.006 262)"
-  night-chrome: "oklch(0.181 0.006 262)"
-  night-panel: "oklch(0.181 0.006 262)"
-  night-popover: "oklch(0.253 0.008 262)"
-  night-raised: "oklch(0.269 0.009 262)"
-  night-lifted: "oklch(0.312 0.011 262)"
-  hover-wash: "oklch(0.296 0.012 262)"
+  night-base: "oklch(0.205 0.011 262)"
+  night-chrome: "oklch(0.178 0.01 262)"
+  night-panel: "oklch(0.178 0.01 262)"
+  night-popover: "oklch(0.25 0.013 262)"
+  night-raised: "oklch(0.265 0.014 262)"
+  night-lifted: "oklch(0.31 0.016 262)"
+  hover-wash: "oklch(0.29 0.02 262)"
   paper: "oklch(0.992 0.002 258)"
   paper-panel: "oklch(0.967 0.004 258)"
   ink: "oklch(0.2 0.01 260)"
@@ -257,7 +257,7 @@ Give the composer 10px padding. Start its tool row with Add files and tools, fol
 
 On an empty workspace, place the compact orb above a time-aware greeting. The companion uses a single question. Starter prompts below the composer fill the draft and leave it ready for editing. A missing provider calls for a setup action. A failed provider load calls for Retry.
 
-Align user messages to the right in a lightly tinted bubble. Let assistant text sit directly on the reading surface. Keep message actions near the relevant reply. Retain the accessible run status and approval controls when a conversation opens in both windows.
+Align user messages to the right in a bubble tinted with the accent (`--user-bubble`, 7% of primary in light, 14% in dark, with a matching hairline edge); it stays a muted step, never a second solid blue. Send carries the primary lift: a lit top edge and a glow in its own colour. Let assistant text sit directly on the reading surface. Keep message actions near the relevant reply. Retain the accessible run status and approval controls when a conversation opens in both windows.
 
 ### Controls and navigation
 
@@ -272,6 +272,8 @@ Lead with the section icon, a 24px title, one line of guidance and a divider. Us
 ### Brand, motion and accessibility
 
 Use the shared geometry in `src/components/brand/mark-geometry.mjs` for the mark. Let the main workspace background respond to agent activity and the user's graphics preferences. Use the CSS fallback when the GPU renderer is unavailable.
+
+A sent message grows out of the composer: the composer's surface carries the text into the new bubble over 340ms with `--ease-flow`, then the real bubble takes over. The composer's "+" opens as a morph menu, its clip growing from the button's circle into the panel while the "+" turns into the close "×" in the same spot. The pill's item under the pointer or focus widens and shows its label. Greetings arrive word by word out of a soft blur, and the model name rolls over when the model changes. These pieces live in `src/styles/motion-kit.css`, adapted from skecher-ui and affectUI.
 
 Reveal the chat by clipping its final layout from the previous window bounds over 180ms with `--ease-flow`. Avoid resizing the native window on every frame. Message arrivals also take 180ms. Use 120ms for pointer feedback and 260ms for longer panel transitions. Disable animation under reduced motion and forced colours. Hidden views pause their effects.
 

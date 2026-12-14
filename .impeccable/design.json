@@ -97,7 +97,7 @@
       "night-base": {
         "role": "neutral",
         "displayName": "Night Base",
-        "canonical": "oklch(0.208 0.006 262)",
+        "canonical": "oklch(0.205 0.011 262)",
         "tonalRamp": [
           "oklch(0.15 0.006 262)",
           "oklch(0.27 0.006 262)",
@@ -112,7 +112,7 @@
       "night-panel": {
         "role": "neutral",
         "displayName": "Night Panel",
-        "canonical": "oklch(0.181 0.006 262)",
+        "canonical": "oklch(0.178 0.01 262)",
         "tonalRamp": [
           "oklch(0.15 0.006 262)",
           "oklch(0.27 0.006 262)",
@@ -127,7 +127,7 @@
       "night-raised": {
         "role": "neutral",
         "displayName": "Night Raised",
-        "canonical": "oklch(0.269 0.009 262)",
+        "canonical": "oklch(0.265 0.014 262)",
         "tonalRamp": [
           "oklch(0.15 0.006 262)",
           "oklch(0.27 0.006 262)",
@@ -304,7 +304,7 @@
       "refersTo": "button-secondary",
       "description": "A quiet alternative action on the raised surface.",
       "html": "<button class=\"ds-btn ds-btn-secondary\">Cancel</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 180ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-secondary{background:oklch(0.269 0.009 262);color:oklch(0.9 0.004 270)}.ds-btn-secondary:hover{background:oklch(.208 .04 262 / 80%)}"
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 180ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-secondary{background:oklch(0.265 0.014 262);color:oklch(0.9 0.004 270)}.ds-btn-secondary:hover{background:oklch(.208 .04 262 / 80%)}"
     },
     {
       "name": "Ghost Button",
@@ -328,7 +328,7 @@
       "refersTo": "composer-shell",
       "description": "A 20px radius writing surface with the action row under the draft.",
       "html": "<div class=\"ds-composer\"><div class=\"ds-composer-input\" contenteditable=\"true\" data-placeholder=\"Message Helios\"></div><div class=\"ds-composer-row\"><span class=\"ds-chip\">Web search</span><button class=\"ds-send\" aria-label=\"Send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M8 13V3m0 0-4 4m4-4 4 4\"/></svg></button></div></div>",
-      "css": ".ds-composer{width:340px;display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid oklch(.955 .003 270 / 10%);border-radius:20px;background:oklch(0.269 0.009 262 / 92%);box-shadow:0 1px 2px oklch(0 0 0 / 45%),0 8px 24px -8px oklch(0 0 0 / 45%);transition:border-color 180ms,box-shadow 260ms}.ds-composer:focus-within{border-color:oklch(.955 .003 270 / 25%)}.ds-composer-input{min-height:44px;padding:6px 8px;color:oklch(0.955 0.003 270);font:15px/1.7 \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none}.ds-composer-input:empty::before{content:attr(data-placeholder);color:oklch(0.72 0.01 270)}.ds-composer-row{display:flex;align-items:center;justify-content:space-between}.ds-chip{padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;color:oklch(0.72 0.01 270);font:500 12px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-send{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:9999px;background:oklch(0.56 0.2 258);color:oklch(.985 0 0);cursor:default;transition:transform 120ms}.ds-send:active{transform:scale(.97)}.ds-send:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}"
+      "css": ".ds-composer{width:340px;display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid oklch(.955 .003 270 / 10%);border-radius:20px;background:oklch(0.265 0.014 262 / 92%);box-shadow:0 1px 2px oklch(0 0 0 / 45%),0 8px 24px -8px oklch(0 0 0 / 45%);transition:border-color 180ms,box-shadow 260ms}.ds-composer:focus-within{border-color:oklch(.955 .003 270 / 25%)}.ds-composer-input{min-height:44px;padding:6px 8px;color:oklch(0.955 0.003 270);font:15px/1.7 \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none}.ds-composer-input:empty::before{content:attr(data-placeholder);color:oklch(0.72 0.01 270)}.ds-composer-row{display:flex;align-items:center;justify-content:space-between}.ds-chip{padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;color:oklch(0.72 0.01 270);font:500 12px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-send{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:9999px;background:oklch(0.56 0.2 258);color:oklch(.985 0 0);cursor:default;transition:transform 120ms}.ds-send:active{transform:scale(.97)}.ds-send:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}"
     },
     {
       "name": "Titlebar",
@@ -336,7 +336,7 @@
       "refersTo": "titlebar",
       "description": "Solid chrome with identity, centred title and Windows-style captions.",
       "html": "<header class=\"ds-titlebar\"><span class=\"ds-wordmark\">Helios AI</span><span class=\"ds-title\">Planning the week</span><div class=\"ds-captions\"><button class=\"ds-cap\" aria-label=\"Minimize\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><path d=\"M1 6.5h10\"/></svg></button><button class=\"ds-cap\" aria-label=\"Maximize\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><rect x=\"1.5\" y=\"1.5\" width=\"9\" height=\"9\"/></svg></button><button class=\"ds-cap ds-cap-close\" aria-label=\"Close\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><path d=\"m1.5 1.5 9 9m0-9-9 9\"/></svg></button></div></header>",
-      "css": ".ds-titlebar{display:grid;grid-template-columns:1fr 2fr auto;align-items:center;width:420px;height:48px;padding-left:12px;border-bottom:1px solid oklch(.9 .006 265 / 7%);background:oklch(0.181 0.006 262);color:oklch(0.9 0.006 265);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-wordmark{font-size:.8125rem;font-weight:600;letter-spacing:-.015em}.ds-title{overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem;color:oklch(0.72 0.01 265)}.ds-captions{display:flex;align-self:stretch;border-left:1px solid oklch(.9 .006 265 / 7%)}.ds-cap{display:grid;place-items:center;width:46px;border:0;border-radius:0;background:transparent;color:inherit;cursor:default;transition:background-color 120ms,color 120ms}.ds-cap:hover{background:oklch(.9 .006 265 / 8%)}.ds-cap:active{background:oklch(.9 .006 265 / 13%)}.ds-cap-close:hover{background:oklch(.55 .21 25);color:oklch(.985 .003 25)}.ds-cap:focus-visible{outline:2px solid oklch(0.72 0.15 258);outline-offset:-3px}"
+      "css": ".ds-titlebar{display:grid;grid-template-columns:1fr 2fr auto;align-items:center;width:420px;height:48px;padding-left:12px;border-bottom:1px solid oklch(.9 .006 265 / 7%);background:oklch(0.178 0.01 262);color:oklch(0.9 0.006 265);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-wordmark{font-size:.8125rem;font-weight:600;letter-spacing:-.015em}.ds-title{overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem;color:oklch(0.72 0.01 265)}.ds-captions{display:flex;align-self:stretch;border-left:1px solid oklch(.9 .006 265 / 7%)}.ds-cap{display:grid;place-items:center;width:46px;border:0;border-radius:0;background:transparent;color:inherit;cursor:default;transition:background-color 120ms,color 120ms}.ds-cap:hover{background:oklch(.9 .006 265 / 8%)}.ds-cap:active{background:oklch(.9 .006 265 / 13%)}.ds-cap-close:hover{background:oklch(.55 .21 25);color:oklch(.985 .003 25)}.ds-cap:focus-visible{outline:2px solid oklch(0.72 0.15 258);outline-offset:-3px}"
     },
     {
       "name": "Sidebar Item",
@@ -344,7 +344,7 @@
       "refersTo": "sidebar-item",
       "description": "A 36px history row with a tinted selection.",
       "html": "<div class=\"ds-side\"><div class=\"ds-side-item\" data-active>Planning the week</div><div class=\"ds-side-item\">Rust borrow errors</div></div>",
-      "css": ".ds-side{width:240px;display:flex;flex-direction:column;gap:4px;padding:8px;background:oklch(0.181 0.006 262);font:14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;color:oklch(0.955 0.003 270)}.ds-side-item{position:relative;display:flex;align-items:center;height:36px;padding:0 12px;border-radius:10px;cursor:default;transition:background-color 180ms}.ds-side-item:hover{background:oklch(0.269 0.009 262)}.ds-side-item[data-active]{background:oklch(.82 .1 240 / 11%);font-weight:600}"
+      "css": ".ds-side{width:240px;display:flex;flex-direction:column;gap:4px;padding:8px;background:oklch(0.178 0.01 262);font:14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;color:oklch(0.955 0.003 270)}.ds-side-item{position:relative;display:flex;align-items:center;height:36px;padding:0 12px;border-radius:10px;cursor:default;transition:background-color 180ms}.ds-side-item:hover{background:oklch(0.265 0.014 262)}.ds-side-item[data-active]{background:oklch(.82 .1 240 / 11%);font-weight:600}"
     },
     {
       "name": "Setting Value",
@@ -352,7 +352,7 @@
       "refersTo": "setting-value",
       "description": "Pill showing a current numeric or enum setting value.",
       "html": "<span class=\"ds-value\">120%</span>",
-      "css": ".ds-value{display:inline-block;min-width:2.25rem;padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;background:oklch(0.208 0.006 262);color:oklch(0.955 0.003 270);font:500 .75rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}"
+      "css": ".ds-value{display:inline-block;min-width:2.25rem;padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;background:oklch(0.205 0.011 262);color:oklch(0.955 0.003 270);font:500 .75rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}"
     },
     {
       "name": "Floating pill",

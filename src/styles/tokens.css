@@ -56,8 +56,9 @@
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.55 0.2 25);
   --destructive-foreground: oklch(0.985 0 0);
-  --success: oklch(0.5 0.12 160);
-  --warning: oklch(0.5 0.1 75);
+  --success: oklch(0.52 0.13 160);
+  /* Amber, not olive: a warning should read as one at a glance on paper too. */
+  --warning: oklch(0.56 0.13 70);
   --border: oklch(0 0 0 / 9%);
   --input: oklch(0 0 0 / 12%);
   --ring: oklch(0.55 calc(0.19 * var(--accent-k)) var(--accent-h));
@@ -73,6 +74,14 @@
   --veil-main: color-mix(in oklch, var(--background) 90%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
   --composer-surface: color-mix(in oklch, var(--popover) 94%, transparent);
+  /* Your own messages: the muted step with a breath of the accent, so they read as yours without
+     becoming a second blue (the One Blue Rule keeps solid blue for the primary action). */
+  --user-bubble: color-mix(in oklch, var(--primary) 7%, var(--surface-2));
+  --user-bubble-edge: color-mix(in oklch, var(--primary) 12%, transparent);
+  /* The primary action's lift: a lit top edge and a glow in its own colour. */
+  --primary-lift:
+    inset 0 1px 0 oklch(1 0 0 / 22%),
+    0 4px 12px -4px color-mix(in oklch, var(--primary) 65%, transparent);
   --code-number: oklch(0.52 0.13 55);
 
   /* One focus treatment everywhere: a crisp ring and a soft glow in the same colour. */
@@ -190,6 +199,8 @@
   --veil-main: color-mix(in oklch, var(--background) 88%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
   --composer-surface: color-mix(in oklch, var(--surface-2) 92%, transparent);
+  --user-bubble: color-mix(in oklch, var(--primary) 14%, var(--surface-2));
+  --user-bubble-edge: color-mix(in oklch, var(--link) 14%, transparent);
   --code-number: oklch(0.82 0.11 75);
 }
 
@@ -231,12 +242,14 @@
   --bg-curtain: 0.42;
 }
 :root.dark[data-accent="midnight"] {
-  --surface-0: oklch(0.208 0.006 262);
-  --surface-1: oklch(0.181 0.006 262);
-  --surface-2: oklch(0.269 0.009 262);
-  --surface-3: oklch(0.312 0.011 262);
-  --popover: oklch(0.253 0.008 262);
-  --accent: oklch(0.296 0.012 262);
+  /* Graphite with a blue soul: neutral enough to read as charcoal, tinted enough that the layers
+     belong to the same night as the blue action instead of a flat grey. */
+  --surface-0: oklch(0.205 0.011 262);
+  --surface-1: oklch(0.178 0.01 262);
+  --surface-2: oklch(0.265 0.014 262);
+  --surface-3: oklch(0.31 0.016 262);
+  --popover: oklch(0.25 0.013 262);
+  --accent: oklch(0.29 0.02 262);
   --chrome-background: var(--surface-1);
   --primary: oklch(0.56 0.2 258);
   --ring: oklch(0.76 0.13 245);

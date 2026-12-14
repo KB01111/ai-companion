@@ -59,6 +59,11 @@ function useGrowOrigin() {
   }, []);
 }
 
+/**
+ * The pill: three icons in a 144px capsule. Like skecher-ui's "Expandable Mobile Nav"
+ * (CoDesign-Spa27/skecher-ui), the one under the pointer or keyboard widens and its label rises
+ * out of a blur while the others make room (styles in index.css).
+ */
 export function CompanionDot() {
   const { shortcut } = useSettings();
   const agent = useAgentVisual();
@@ -110,6 +115,9 @@ export function CompanionDot() {
         onClick={() => void activate("chat")}
       >
         {attention ? <WarningCircleIcon weight="fill" /> : <NotePencilIcon />}
+        <span className="companion-dot__label" aria-hidden>
+          {attention ? "Open" : "Chat"}
+        </span>
       </button>
       <button
         type="button"
@@ -119,6 +127,9 @@ export function CompanionDot() {
         onClick={() => void activate("recent")}
       >
         <ClockCounterClockwiseIcon />
+        <span className="companion-dot__label" aria-hidden>
+          Recent
+        </span>
       </button>
       <button
         type="button"
@@ -128,6 +139,9 @@ export function CompanionDot() {
         onClick={() => void activate("hide")}
       >
         <CaretDownIcon />
+        <span className="companion-dot__label" aria-hidden>
+          Hide
+        </span>
       </button>
       <span className="sr-only" role="status">
         {attention}

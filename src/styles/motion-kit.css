@@ -1,0 +1,304 @@
+/*
+ * Motion kit: the pieces adapted from skecher-ui (AI Chat Box, Morph Menu) and affectUI (Text
+ * Reveal, Ghosted Chat), restyled onto Helios' tokens. Every colour comes from tokens.css, so the
+ * accent presets and both themes restyle them; every duration is a token, so reduced motion
+ * (0ms) turns them off without separate rules where possible.
+ */
+
+/* ==== Text reveal (affectUI) ======================================================
+   Words rise out of a soft blur one after another. */
+.text-reveal__word {
+  display: inline-block;
+  animation: text-reveal-in var(--duration-slower) var(--ease-flow) both;
+  animation-delay: calc(var(--text-reveal-delay, 0ms) + var(--i, 0) * var(--text-reveal-stagger));
+}
+@keyframes text-reveal-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(0.3em);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .text-reveal__word {
+    animation: none;
+  }
+}
+
+/* ==== Send morph (skecher-ui AI Chat Box) =========================================
+   The detached surface that carries a sent message from the composer into its bubble. While it
+   flies, the real bubble holds its place invisibly and takes over when it lands. */
+.send-morph {
+  position: fixed;
+  z-index: 60;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: var(--foreground);
+  pointer-events: none;
+  box-shadow: 0 8px 24px -12px var(--shadow-color);
+  will-change: left, top, width, height;
+}
+.send-morph__text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-slot="aui_user-message-root"]:has(> * > [data-morphing]) {
+  animation: none;
+}
+.aui-user-message-content[data-morphing] {
+  visibility: hidden;
+}
+
+/* ==== Morph menu (skecher-ui Morph Menu) ==========================================
+   The composer's "+" grows into its menu: the panel opens over the button, its clip growing out
+   of the button's circle, and the "+" in the same spot turns into the close "×". */
+.composer-morph-menu {
+  --morph-size: 28px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  background: var(--popover);
+  box-shadow:
+    0 0 0 1px var(--border),
+    var(--shadow-pop);
+  transform-origin: 0 100%;
+}
+.composer-morph-menu[data-state="open"] {
+  animation: morph-open var(--duration-slow) var(--ease-flow) both;
+}
+.composer-morph-menu[data-state="closed"] {
+  animation: morph-close var(--duration-base) var(--ease-in-out) both;
+}
+@keyframes morph-open {
+  from {
+    clip-path: inset(calc(100% - var(--morph-size)) calc(100% - var(--morph-size)) 0 0 round 999px);
+  }
+  to {
+    clip-path: inset(0 round 1rem);
+  }
+}
+@keyframes morph-close {
+  from {
+    clip-path: inset(0 round 1rem);
+  }
+  to {
+    clip-path: inset(calc(100% - var(--morph-size)) calc(100% - var(--morph-size)) 0 0 round 999px);
+  }
+}
+.composer-morph-menu__body {
+  animation: morph-content-in var(--duration-slow) var(--ease-flow) both;
+  animation-delay: 40ms;
+}
+.composer-morph-menu[data-state="closed"] .composer-morph-menu__body {
+  animation: morph-content-out var(--duration-fast) var(--ease-out) both;
+}
+@keyframes morph-content-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+    transform: none;
+  }
+}
+@keyframes morph-content-out {
+  to {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(4px);
+  }
+}
+.composer-morph-menu__footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: var(--morph-size);
+  border-top: 1px solid var(--border);
+  background: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+.composer-morph-menu__close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--morph-size);
+  height: var(--morph-size);
+  border-radius: 999px;
+  color: var(--foreground);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.composer-morph-menu__close:hover {
+  background: var(--chrome-hover);
+}
+.composer-morph-menu__close svg {
+  rotate: 45deg;
+  animation: morph-plus-turn var(--duration-slow) var(--ease-spring) both;
+}
+@keyframes morph-plus-turn {
+  from {
+    rotate: 0deg;
+  }
+}
+.composer-morph-menu__title {
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* ==== Empty conversations (affectUI Ghosted Chat) =================================
+   Questions arrive one by one; the last carries the brand glow and a sweep of light; on hover
+   Helios starts to answer. */
+.empty-chats {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.375rem;
+  width: 100%;
+  max-width: 15rem;
+  margin-inline: auto;
+  padding: 0.75rem 0.5rem 2.5rem;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  user-select: none;
+}
+.empty-chats__bubbles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.375rem;
+  width: 100%;
+  transition: transform var(--duration-slow) var(--ease-out);
+}
+.empty-chats__bubble {
+  position: relative;
+  isolation: isolate;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem 0.875rem 0.25rem 0.875rem;
+  background: var(--user-bubble);
+  box-shadow: var(--shadow-soft);
+  color: color-mix(in oklch, var(--foreground) 82%, transparent);
+  font-weight: 500;
+  transform-origin: 100% 100%;
+  animation: empty-chats-arrive var(--duration-slower) var(--ease-flow) both;
+}
+.empty-chats__bubble:nth-child(1) {
+  animation-delay: 120ms;
+}
+.empty-chats__bubble:nth-child(2) {
+  animation-delay: 420ms;
+}
+.empty-chats__bubble:nth-child(3) {
+  animation-delay: 760ms;
+}
+@keyframes empty-chats-arrive {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(8px) scale(0.92);
+  }
+}
+.empty-chats__bubble--last::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 -6px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gradient-brand);
+  opacity: 0.5;
+  filter: blur(12px);
+}
+.empty-chats__shine {
+  background: linear-gradient(
+      90deg,
+      var(--foreground) 0%,
+      var(--foreground) 38%,
+      var(--aurora-2) 50%,
+      var(--foreground) 62%,
+      var(--foreground) 100%
+    )
+    100% 0 / 300% 100% no-repeat;
+  background-clip: text;
+  color: transparent;
+  animation: empty-chats-shine 4.5s ease-in-out 1.2s infinite;
+}
+@keyframes empty-chats-shine {
+  0% {
+    background-position: 100% 0;
+  }
+  35%,
+  100% {
+    background-position: 0% 0;
+  }
+}
+.empty-chats__reply {
+  position: absolute;
+  bottom: 0.375rem;
+  left: 0.5rem;
+  display: flex;
+  gap: 3px;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
+  background: var(--primary);
+  box-shadow: 0 6px 16px -6px color-mix(in oklch, var(--primary) 60%, transparent);
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+  transform-origin: 0 100%;
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-slow) var(--ease-spring);
+}
+.empty-chats__dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary-foreground);
+  animation: empty-chats-typing 1.2s ease-in-out infinite;
+}
+.empty-chats__dot:nth-child(2) {
+  animation-delay: 150ms;
+}
+.empty-chats__dot:nth-child(3) {
+  animation-delay: 300ms;
+}
+@keyframes empty-chats-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.45;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.empty-chats:hover .empty-chats__bubbles {
+  transform: translateY(-0.5rem);
+}
+.empty-chats:hover .empty-chats__reply {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .empty-chats__bubble,
+  .empty-chats__shine,
+  .empty-chats__dot {
+    animation: none;
+  }
+  .empty-chats__shine {
+    background: none;
+    color: inherit;
+  }
+}
