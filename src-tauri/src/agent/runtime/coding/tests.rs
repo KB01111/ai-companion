@@ -14,6 +14,8 @@ fn fixture_with_runtime(
     let source = directory.path().join("source");
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("file.txt"), "base\n").unwrap();
+    // CI temp dirs use 8.3 short names; the code under test compares canonical paths.
+    let source = dunce::canonicalize(&source).unwrap();
     let db = Db::open(&profile.join("helios.sqlite")).unwrap();
     let reservation = db
         .with(|conn| {
