@@ -144,8 +144,17 @@ describe("Helios AI (two persistent native windows)", () => {
     await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
+    const expand = $("button.companion-bar-expand[aria-label='Expand companion']");
+    await expand.waitForDisplayed();
+    const send = $("button[aria-label='Send message']");
+    await expect(send).not.toBeDisplayed();
+    await capture("companion-quick-ask");
+    await input().setValue("Quick question");
+    await expect(send).toBeDisplayed();
+    await input().clearValue();
+    await expect(send).not.toBeDisplayed();
     const compactHeight = await browser.execute(() => innerHeight);
-    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
+    await expand.click();
     await $("button[aria-label='Companion options']").click();
     await expect($("button=Restore compact companion")).toBeDisplayed();
     await browser.keys("Escape");

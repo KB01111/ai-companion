@@ -493,7 +493,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
               e.stopPropagation();
             }
           }}
-          placeholder={windowRole() === "companion" ? "Ask Helios anything…" : "Message Helios…"}
+          placeholder={windowRole() === "companion" ? "Ask Helios…" : "Message Helios…"}
           className="aui-composer-input caret-primary placeholder:text-muted-foreground max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={autoFocus}

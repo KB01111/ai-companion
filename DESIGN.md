@@ -121,6 +121,12 @@ components:
     height: "48px"
     rounded: "{rounded.pill}"
     padding: "4px"
+  companion-bar:
+    backgroundColor: "{colors.night-popover}"
+    textColor: "{colors.text}"
+    height: "56px"
+    rounded: "28px"
+    padding: "8px 90px 8px 54px"
   composer-shell:
     backgroundColor: "{colors.night-raised}"
     textColor: "{colors.text}"
@@ -217,7 +223,9 @@ Segoe UI Variable Text keeps the chat and Windows chrome visually related. Fall 
 
 The native window fits a 144 × 48 logical pixel pill with three equal action areas and two short separators. The left button opens the current chat, the middle opens recent chats and the chevron hides the pill until the next summon. Drag from any of the three areas. Keep the saved floating preference unchanged when hiding it once.
 
-An empty compact chat starts as a single row with a drag handle, input, Send, Expand and Collapse. Size the window to the draft as it wraps. The first message or a dialog opens room for the conversation. The default panel is 420 × 600, with a 320 × 360 minimum where the work area permits. Anchor the reveal to the pill and keep it inside the monitor work area.
+An empty compact chat opens as a 56px-high bar with 28px corners. Use the Helios mark as a drag handle and “Ask Helios…” as the prompt. A short divider separates the draft from Expand and Collapse. Keep both controls in place as the 32px Send button appears for text or attachments. Use a fine accent outline on focus. Let the bar grow vertically as the draft wraps.
+
+The first message or a dialog opens room for the conversation. The default panel is 420 × 600, with a 320 × 360 minimum where the work area permits. Anchor the reveal to the pill and keep it inside the monitor work area.
 
 The 44px chat header keeps history, new conversation, title, Open in app, options and collapse visible. The options menu contains expansion, pinning and settings. Escape dismisses an open menu or dialog first, then returns the chat to the pill. With the floating preference off, it hides the companion. The default shortcut is Alt+Space.
 

@@ -361,6 +361,14 @@
       "description": "Open chat, browse recent chats or hide the floating companion.",
       "html": "<div class=\"ds-pill\"><button aria-label=\"Open chat\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M13 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6 M8 16l1-4L18 3l3 3-9 9z\"/></svg></button><button aria-label=\"Recent chats\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M3 5v5h5 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2\"/></svg></button><button aria-label=\"Hide pill\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M5 9l7 7 7-7\"/></svg></button></div>",
       "css": ".ds-pill{box-sizing:border-box;display:flex;align-items:center;width:144px;height:48px;padding:4px;background:oklch(.253 .008 262);color:oklch(.955 .003 270);border:1px solid oklch(.955 .003 270 / 18%);border-radius:999px}.ds-pill button{flex:1;display:grid;place-items:center;background:transparent;color:inherit;border:0}.ds-pill button+button{border-left:1px solid #ffffff24}.ds-pill button:hover{color:oklch(.82 .1 240)}"
+    },
+    {
+      "name": "Quick question",
+      "kind": "custom",
+      "refersTo": "companion-bar",
+      "description": "The compact composer grows with the draft. Send appears for text or attachments.",
+      "html": "<div class=\"ds-ask\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#54adff\" stroke-width=\"2.6\"><path d=\"M21 11a9 9 0 1 1-7-8\" stroke-linecap=\"round\"/><circle cx=\"12\" cy=\"12\" r=\"3\" fill=\"#2684fa\"/></svg><span>Ask Helios…</span><svg width=\"68\" height=\"18\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 14l10-10m-4 0h4v4m-10 2v4h4 M46 7l5 5 5-5\"/></svg></div>",
+      "css": ".ds-ask{box-sizing:border-box;display:flex;align-items:center;width:min(420px,100%);height:56px;padding:0 10px 0 16px;border:1px solid oklch(.76 .13 245 / 60%);border-radius:28px;background:oklch(.253 .008 262);color:oklch(.78 .01 270);font:16px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-ask span{flex:1;padding-left:14px}.ds-ask svg:last-child{border-left:1px solid #ffffff20}"
     }
   ],
   "narrative": {

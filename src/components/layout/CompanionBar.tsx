@@ -1,5 +1,5 @@
 import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
-import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
+import { ArrowsOutSimpleIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple";
 import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { Logo } from "@/components/brand/Logo";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
@@ -28,7 +28,7 @@ export function CompanionPresentationButton({ className }: { className?: string 
         void togglePresentation().catch((error: unknown) => notify("error", errorMessage(error)))
       }
     >
-      {expanded ? <ArrowsInIcon /> : <ArrowsOutIcon />}
+      {expanded ? <ArrowsInIcon /> : <ArrowsOutSimpleIcon />}
     </TooltipIconButton>
   );
 }
