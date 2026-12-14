@@ -1,107 +1,137 @@
 import { useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { Logo } from "@/components/brand/Logo";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
+import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
+import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
+import { OPEN_RECENT_CHATS } from "./use-companion-bar";
+import { useAgentVisual } from "@/graphics/agent-state";
+import { notify } from "@/features/notices/notice-store";
 import { useSettings } from "@/features/settings/settings-store";
-import { api } from "@/lib/tauri";
+import { api, errorMessage } from "@/lib/tauri";
 
-/** The docked companion is a square this small; CSS shows the dot (and hides the chat) below it. */
-const DOCKED_QUERY = "(max-width: 96px) and (max-height: 96px)";
+// Leave room for rounding on fractional scale displays. A composer is at least 320px wide.
+const DOCKED_QUERY = "(max-width: 180px) and (max-height: 96px)";
 
-/** A press that travels further than this (CSS px) moves the dot instead of opening the chat. */
-const DRAG_SLOP = 3;
-
-/**
- * Where the chat should appear to grow from: the dot's screen centre, measured while docked and
- * applied (as `--grow-x/--grow-y` on the root) when the window opens into the chat.
- */
+/** Clip from the previous native bounds, including when a one-line question becomes a thread. */
 function useGrowOrigin() {
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const query = window.matchMedia(DOCKED_QUERY);
     const root = document.documentElement;
-    let dot: { x: number; y: number } | null = null;
-    let frame = 0;
+    let previous: DOMRect | undefined;
     const measure = () => {
-      dot = {
-        x: window.screenX + window.innerWidth / 2,
-        y: window.screenY + window.innerHeight / 2,
-      };
+      previous = new DOMRect(window.screenX, window.screenY, window.innerWidth, window.innerHeight);
     };
-    const onChange = () => {
-      cancelAnimationFrame(frame);
+    const resize = () => {
+      const from = previous;
+      measure();
       if (query.matches) {
         root.dataset.companionDocked = "true";
         delete root.dataset.companionOpening;
-        // The native move lands after the resize; read the position once it has settled.
-        frame = requestAnimationFrame(measure);
         return;
       }
+      const docked = root.dataset.companionDocked === "true";
       delete root.dataset.companionDocked;
-      if (!dot) return;
-      const from = dot;
-      frame = requestAnimationFrame(() => {
-        root.style.setProperty("--grow-x", `${Math.round(from.x - window.screenX)}px`);
-        root.style.setProperty("--grow-y", `${Math.round(from.y - window.screenY)}px`);
-        root.dataset.companionOpening = "true";
-      });
+      if (!from) return;
+      // Ignore ordinary manual resizing and line wrapping in a draft.
+      if (!docked && !(from.height <= 320 && window.innerHeight >= 360)) return;
+      const left = Math.max(0, Math.min(from.x - window.screenX, window.innerWidth - from.width));
+      const top = Math.max(0, Math.min(from.y - window.screenY, window.innerHeight - from.height));
+      const right = Math.max(0, window.innerWidth - left - from.width);
+      const bottom = Math.max(0, window.innerHeight - top - from.height);
+      root.style.setProperty("--opening-inset", `${top}px ${right}px ${bottom}px ${left}px`);
+      root.dataset.companionOpening = docked ? "pill" : "bar";
     };
-    onChange();
-    query.addEventListener("change", onChange);
-    window.addEventListener("pointerdown", measure, { capture: true });
+    resize();
+    window.addEventListener("resize", resize);
+    window.addEventListener("pointerdown", measure, true);
+    window.addEventListener("keydown", measure, true);
     return () => {
-      cancelAnimationFrame(frame);
-      query.removeEventListener("change", onChange);
-      window.removeEventListener("pointerdown", measure, { capture: true });
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("pointerdown", measure, true);
+      window.removeEventListener("keydown", measure, true);
       delete root.dataset.companionDocked;
       delete root.dataset.companionOpening;
+      root.style.removeProperty("--opening-inset");
     };
   }, []);
 }
 
-/**
- * Helios at rest: the mark in a small glass pebble that stays on top of the desktop while the
- * chat is closed. Clicking it (or the shortcut) opens the chat; dragging it moves it. It mirrors
- * the agent through the mark's own motion and turns amber while a step waits for approval.
- */
 export function CompanionDot() {
   const { shortcut } = useSettings();
+  const agent = useAgentVisual();
+  const attention =
+    agent === "awaiting-approval" ? "Waiting for you" : agent === "error" ? "Run failed" : null;
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   useGrowOrigin();
 
-  const open = () => void api.showCompanion();
+  const activate = async (action: "chat" | "recent" | "hide") => {
+    try {
+      if (action === "hide") return await api.hidePill();
+      await api.showCompanion();
+      if (action === "recent") window.dispatchEvent(new Event(OPEN_RECENT_CHATS));
+    } catch (error) {
+      notify("error", errorMessage(error));
+    }
+  };
 
   return (
-    <div className="companion-dot">
+    <div
+      className="companion-dot"
+      role="group"
+      aria-label="Helios companion"
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        press.current = { x: event.screenX, y: event.screenY, dragged: false };
+      }}
+      onPointerMove={(event) => {
+        const start = press.current;
+        if (!start || start.dragged || (event.buttons & 1) === 0) return;
+        if (Math.hypot(event.screenX - start.x, event.screenY - start.y) < 3) return;
+        start.dragged = true;
+        void getCurrentWindow()
+          .startDragging()
+          .catch(() => {
+            if (press.current === start) press.current = null;
+          });
+      }}
+      onClickCapture={(event) => {
+        if (event.detail && press.current?.dragged) event.stopPropagation();
+        press.current = null;
+      }}
+    >
       <button
         type="button"
-        className="companion-dot__pebble focus-ring"
-        aria-label={`Open Helios (${shortcut})`}
-        title={`Helios · ${shortcut}`}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          press.current = { x: event.screenX, y: event.screenY, dragged: false };
-        }}
-        onPointerMove={(event) => {
-          const start = press.current;
-          if (!start || start.dragged || (event.buttons & 1) === 0) return;
-          if (Math.hypot(event.screenX - start.x, event.screenY - start.y) < DRAG_SLOP) return;
-          start.dragged = true;
-          void getCurrentWindow()
-            .startDragging()
-            .catch(() => {
-              // The drag never started, so this press is a click: let it open the chat.
-              if (press.current === start) press.current = null;
-            });
-        }}
-        onClick={() => {
-          const dragged = press.current?.dragged ?? false;
-          press.current = null;
-          if (!dragged) open();
-        }}
+        className="focus-ring"
+        aria-label={attention ? `Open chat · ${attention}` : "Open chat"}
+        title={`Open chat (${shortcut}) · Drag to move`}
+        onClick={() => void activate("chat")}
       >
-        <Logo variant="small" className="companion-dot__mark" />
+        {attention ? <WarningCircleIcon weight="fill" /> : <NotePencilIcon />}
       </button>
+      <button
+        type="button"
+        className="focus-ring"
+        aria-label="Recent chats"
+        title="Recent chats"
+        onClick={() => void activate("recent")}
+      >
+        <ClockCounterClockwiseIcon />
+      </button>
+      <button
+        type="button"
+        className="focus-ring"
+        aria-label="Hide pill"
+        title={`Hide until you press ${shortcut}`}
+        onClick={() => void activate("hide")}
+      >
+        <CaretDownIcon />
+      </button>
+      <span className="sr-only" role="status">
+        {attention}
+      </span>
     </div>
   );
 }

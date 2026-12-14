@@ -4,13 +4,19 @@ import { useEffect, useState } from "react";
 import { useSettings } from "@/features/settings/settings-store";
 import { api } from "@/lib/tauri";
 
+/** The pill lives beside the runtime so it can also reopen a failed startup. */
+export const OPEN_RECENT_CHATS = "helios:open-recent-chats";
+
 /** Overlays that need the window's room (and handle Escape themselves). */
 export const OVERLAY_SELECTOR =
   '[role="dialog"], [role="menu"], [role="listbox"], [role="alertdialog"]';
 
 /** An overlay someone can use; inert ones (such as development tools at rest) do not count. */
 export const hasOpenOverlay = (): boolean =>
-  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some((el) => !el.closest("[inert]"));
+  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+    // An overlay in its exit animation is still mounted but no longer in the way.
+    (el) => !el.closest("[inert]") && el.getAttribute("data-state") !== "closed",
+  );
 
 function useOverlayOpen() {
   const [open, setOpen] = useState(false);

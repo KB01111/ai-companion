@@ -30,15 +30,12 @@ export function DevOpsPage() {
         </p>
       )}
       <DeployTaskCard />
-      <ul aria-label="DevOps actions" className="grid gap-3 @min-[42rem]/page:grid-cols-2">
+      <ul aria-label="DevOps actions" className="divide-y">
         {ASSIST_ACTIONS.map((action) => (
-          <li
-            key={action.id}
-            className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-4"
-          >
-            <div className="space-y-1">
+          <li key={action.id} className="flex flex-wrap items-center justify-between gap-3 py-4">
+            <div className="min-w-[min(100%,16rem)] flex-1 space-y-1">
               <h2 className="text-sm font-semibold">{action.title}</h2>
-              <p className="text-xs leading-5 text-muted-foreground">{action.description}</p>
+              <p className="text-ui leading-5 text-muted-foreground">{action.description}</p>
             </div>
             <div>
               <Button

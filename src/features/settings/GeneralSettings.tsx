@@ -114,13 +114,20 @@ export function GeneralSettings() {
 
   return (
     <div className="space-y-6 pb-4">
-      <SettingsGroup title="Companion">
+      <SettingsGroup
+        title="Companion"
+        aside={
+          <Button size="sm" variant="outline" onClick={() => void safe(api.showCompanion())}>
+            Show companion
+          </Button>
+        }
+      >
         <ShortcutField />
 
         <Field
           id="companion-dot"
-          label="Keep the Helios dot on screen"
-          hint="When the companion is closed it shrinks to a small dot. Click the dot or press the shortcut to open the chat; drag the dot to move it."
+          label="Keep the floating pill on screen"
+          hint="Drag the pill to move it. Open chat or recent conversations, or hide the pill until you use the shortcut again."
           control={
             <Switch
               id="companion-dot"

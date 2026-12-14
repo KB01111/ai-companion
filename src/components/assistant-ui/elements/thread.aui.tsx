@@ -126,6 +126,7 @@ export type ThreadComponents = {
   ToolGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
+  StarterPrompts?: ComponentType | undefined;
   ComposerExtra?: ComponentType | undefined;
 };
 
@@ -207,7 +208,7 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFoc
 };
 
 const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
-  const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
+  const { Welcome = ThreadWelcome, StarterPrompts } = useContext(ThreadComponentsContext);
   const visible = useWindowVisible();
   const observedRun = useDisplayedConversationRun();
   const hasRemoteSnapshot = Boolean(observedRun?.snapshot);
@@ -218,11 +219,11 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
       className="aui-root aui-thread-root @container flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: effectiveEmpty
-          ? "46rem"
+          ? "45rem"
           : "var(--workspace-thread-width, 44rem)",
         ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
-        ["--composer-radius" as string]: "1rem",
-        ["--composer-padding" as string]: "8px",
+        ["--composer-radius" as string]: "1.25rem",
+        ["--composer-padding" as string]: "10px",
       }}
     >
       <ThreadPrimitive.Viewport
@@ -275,6 +276,7 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           <Composer autoFocus={autoFocus} />
           {!hasRemoteSnapshot && (
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+              {StarterPrompts && <StarterPrompts />}
               <ThreadSuggestions />
             </AuiIf>
           )}
@@ -419,7 +421,7 @@ const ThreadWelcome: FC = () => {
 
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-col">
+    <div className="aui-thread-welcome-suggestions flex w-full flex-col empty:hidden">
       <ThreadPrimitive.Suggestions>{() => <ThreadSuggestionItem />}</ThreadPrimitive.Suggestions>
     </div>
   );
@@ -491,7 +493,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
               e.stopPropagation();
             }
           }}
-          placeholder={windowRole() === "companion" ? "Ask Helios anything…" : "Message Helios…"}
+          placeholder={windowRole() === "companion" ? "Ask Helios…" : "Message Helios…"}
           className="aui-composer-input caret-primary placeholder:text-muted-foreground max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={autoFocus}

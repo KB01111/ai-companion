@@ -148,7 +148,7 @@ pub struct AppSettings {
     pub aurora_intensity: f32,
     pub always_on_top: bool,
     pub hide_on_blur: bool,
-    /// Whether the closed companion stays on screen as a small Helios dot that opens the chat.
+    /// Whether the closed companion stays on screen as a floating pill for chat and history.
     pub companion_dot: bool,
     pub shortcut: String,
     pub notifications: bool,

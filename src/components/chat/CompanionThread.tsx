@@ -5,6 +5,7 @@ import { ContextPanel } from "@/features/conversations/ContextPanel";
 
 import { ToolCard } from "./ToolCard";
 import { ToolGroup } from "./ToolGroup";
+import { StarterPrompts } from "./StarterPrompts";
 import { Welcome } from "./Welcome";
 import { WorkspaceButton } from "./WorkspaceButton";
 import { AttachButton } from "./AttachButton";
@@ -40,6 +41,7 @@ function ComposerExtra() {
 // Stable identity: the thread re-renders every part when this object changes.
 const components: ThreadComponents = {
   Welcome,
+  StarterPrompts,
   ComposerExtra,
   ToolFallback: ToolCard,
   ToolGroup,

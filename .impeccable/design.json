@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-19T00:42:36.378Z",
+  "generatedAt": "2026-12-13T20:55:57.494Z",
   "title": "Design System: Helios AI",
   "extensions": {
     "colorMeta": {
@@ -97,46 +97,46 @@
       "night-base": {
         "role": "neutral",
         "displayName": "Night Base",
-        "canonical": "oklch(0.135 0.032 262)",
+        "canonical": "oklch(0.208 0.006 262)",
         "tonalRamp": [
-          "oklch(0.15 0.025 262)",
-          "oklch(0.27 0.040 262)",
-          "oklch(0.39 0.040 262)",
-          "oklch(0.5 0.040 262)",
-          "oklch(0.62 0.040 262)",
-          "oklch(0.74 0.040 262)",
-          "oklch(0.85 0.025 262)",
-          "oklch(0.95 0.009 262)"
+          "oklch(0.15 0.006 262)",
+          "oklch(0.27 0.006 262)",
+          "oklch(0.39 0.006 262)",
+          "oklch(0.5 0.006 262)",
+          "oklch(0.62 0.006 262)",
+          "oklch(0.74 0.006 262)",
+          "oklch(0.85 0.006 262)",
+          "oklch(0.95 0.006 262)"
         ]
       },
       "night-panel": {
         "role": "neutral",
         "displayName": "Night Panel",
-        "canonical": "oklch(0.168 0.036 262)",
+        "canonical": "oklch(0.181 0.006 262)",
         "tonalRamp": [
-          "oklch(0.15 0.025 262)",
-          "oklch(0.27 0.040 262)",
-          "oklch(0.39 0.040 262)",
-          "oklch(0.5 0.040 262)",
-          "oklch(0.62 0.040 262)",
-          "oklch(0.74 0.040 262)",
-          "oklch(0.85 0.025 262)",
-          "oklch(0.95 0.009 262)"
+          "oklch(0.15 0.006 262)",
+          "oklch(0.27 0.006 262)",
+          "oklch(0.39 0.006 262)",
+          "oklch(0.5 0.006 262)",
+          "oklch(0.62 0.006 262)",
+          "oklch(0.74 0.006 262)",
+          "oklch(0.85 0.006 262)",
+          "oklch(0.95 0.006 262)"
         ]
       },
       "night-raised": {
         "role": "neutral",
         "displayName": "Night Raised",
-        "canonical": "oklch(0.208 0.04 262)",
+        "canonical": "oklch(0.269 0.009 262)",
         "tonalRamp": [
-          "oklch(0.15 0.029 262)",
-          "oklch(0.27 0.045 262)",
-          "oklch(0.39 0.045 262)",
-          "oklch(0.5 0.045 262)",
-          "oklch(0.62 0.045 262)",
-          "oklch(0.74 0.045 262)",
-          "oklch(0.85 0.029 262)",
-          "oklch(0.95 0.010 262)"
+          "oklch(0.15 0.006 262)",
+          "oklch(0.27 0.006 262)",
+          "oklch(0.39 0.006 262)",
+          "oklch(0.5 0.006 262)",
+          "oklch(0.62 0.006 262)",
+          "oklch(0.74 0.006 262)",
+          "oklch(0.85 0.006 262)",
+          "oklch(0.95 0.006 262)"
         ]
       },
       "text": {
@@ -205,6 +205,14 @@
       "code": {
         "displayName": "Code",
         "purpose": "Tool output and code blocks."
+      },
+      "greeting": {
+        "displayName": "Greeting",
+        "purpose": "Centred workspace greeting."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Page headings and companion welcome."
       }
     },
     "shadows": [
@@ -247,18 +255,23 @@
       },
       {
         "name": "duration-base",
-        "value": "200ms",
+        "value": "180ms",
         "purpose": "Most state transitions."
       },
       {
         "name": "duration-slow",
-        "value": "360ms",
+        "value": "260ms",
         "purpose": "Panels and slides."
       },
       {
         "name": "duration-slower",
         "value": "560ms",
         "purpose": "Theme cross-fade. All durations are 0ms under reduced motion."
+      },
+      {
+        "name": "ease-flow",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Pill expansion and message arrivals."
       }
     ],
     "breakpoints": [
@@ -269,6 +282,10 @@
       {
         "name": "companion-composer",
         "value": "40rem (container)"
+      },
+      {
+        "name": "settings-rail",
+        "value": "42rem (container)"
       }
     ]
   },
@@ -279,7 +296,7 @@
       "refersTo": "button-primary",
       "description": "The one filled action on a screen.",
       "html": "<button class=\"ds-btn ds-btn-primary\">Send</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 200ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-primary{background:oklch(0.56 0.2 258);color:oklch(.985 0 0)}.ds-btn-primary:hover{background:oklch(.56 .2 258 / 90%)}"
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 180ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-primary{background:oklch(0.56 0.2 258);color:oklch(.985 0 0)}.ds-btn-primary:hover{background:oklch(.56 .2 258 / 90%)}"
     },
     {
       "name": "Secondary Button",
@@ -287,7 +304,7 @@
       "refersTo": "button-secondary",
       "description": "A quiet alternative action on the raised surface.",
       "html": "<button class=\"ds-btn ds-btn-secondary\">Cancel</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 200ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-secondary{background:oklch(0.208 0.04 262);color:oklch(0.9 0.004 270)}.ds-btn-secondary:hover{background:oklch(.208 .04 262 / 80%)}"
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 180ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-secondary{background:oklch(0.269 0.009 262);color:oklch(0.9 0.004 270)}.ds-btn-secondary:hover{background:oklch(.208 .04 262 / 80%)}"
     },
     {
       "name": "Ghost Button",
@@ -295,7 +312,7 @@
       "refersTo": "button-ghost",
       "description": "Low-emphasis action that shows an accent wash on hover.",
       "html": "<button class=\"ds-btn ds-btn-ghost\">Details</button>",
-      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 200ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-ghost{background:transparent;color:oklch(0.955 0.003 270)}.ds-btn-ghost:hover{background:oklch(.424 .199 258 / 50%)}"
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:8px 16px;border:1px solid transparent;border-radius:8px;font:500 14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;cursor:default;transition:background-color 180ms cubic-bezier(.22,1,.36,1),transform 120ms}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}.ds-btn-ghost{background:transparent;color:oklch(0.955 0.003 270)}.ds-btn-ghost:hover{background:oklch(.424 .199 258 / 50%)}"
     },
     {
       "name": "Text Input",
@@ -303,15 +320,15 @@
       "refersTo": "input",
       "description": "Translucent field with a Focus Ice border on focus.",
       "html": "<input class=\"ds-input\" placeholder=\"Search conversations\" />",
-      "css": ".ds-input{height:36px;width:240px;padding:4px 12px;border:1px solid oklch(.85 .04 250 / 12%);border-radius:8px;background:oklch(.85 .04 250 / 11%);color:oklch(0.955 0.003 270);font:14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none;transition:border-color 200ms,box-shadow 200ms}.ds-input::placeholder{color:oklch(0.72 0.01 270)}.ds-input:focus-visible{border-color:oklch(0.76 0.13 245);box-shadow:0 0 0 3px oklch(.76 .13 245 / 40%)}"
+      "css": ".ds-input{height:36px;width:240px;padding:4px 12px;border:1px solid oklch(.85 .04 250 / 12%);border-radius:8px;background:oklch(.85 .04 250 / 11%);color:oklch(0.955 0.003 270);font:14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none;transition:border-color 180ms,box-shadow 180ms}.ds-input::placeholder{color:oklch(0.72 0.01 270)}.ds-input:focus-visible{border-color:oklch(0.76 0.13 245);box-shadow:0 0 0 3px oklch(.76 .13 245 / 40%)}"
     },
     {
       "name": "Composer",
       "kind": "custom",
       "refersTo": "composer-shell",
-      "description": "The message box: a 16px translucent panel that firms its edge on focus.",
+      "description": "A 20px radius writing surface with the action row under the draft.",
       "html": "<div class=\"ds-composer\"><div class=\"ds-composer-input\" contenteditable=\"true\" data-placeholder=\"Message Helios\"></div><div class=\"ds-composer-row\"><span class=\"ds-chip\">Web search</span><button class=\"ds-send\" aria-label=\"Send\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><path d=\"M8 13V3m0 0-4 4m4-4 4 4\"/></svg></button></div></div>",
-      "css": ".ds-composer{width:340px;display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid oklch(.955 .003 270 / 10%);border-radius:16px;background:oklch(0.168 0.036 262);box-shadow:0 1px 2px oklch(0 0 0 / 45%),0 8px 24px -8px oklch(0 0 0 / 45%);transition:border-color 200ms,box-shadow 360ms}.ds-composer:focus-within{border-color:oklch(.955 .003 270 / 25%)}.ds-composer-input{min-height:44px;padding:6px 8px;color:oklch(0.955 0.003 270);font:15px/1.7 \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none}.ds-composer-input:empty::before{content:attr(data-placeholder);color:oklch(0.72 0.01 270)}.ds-composer-row{display:flex;align-items:center;justify-content:space-between}.ds-chip{padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;color:oklch(0.72 0.01 270);font:500 12px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-send{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:9999px;background:oklch(0.56 0.2 258);color:oklch(.985 0 0);cursor:default;transition:transform 120ms}.ds-send:active{transform:scale(.97)}.ds-send:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}"
+      "css": ".ds-composer{width:340px;display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid oklch(.955 .003 270 / 10%);border-radius:20px;background:oklch(0.269 0.009 262 / 92%);box-shadow:0 1px 2px oklch(0 0 0 / 45%),0 8px 24px -8px oklch(0 0 0 / 45%);transition:border-color 180ms,box-shadow 260ms}.ds-composer:focus-within{border-color:oklch(.955 .003 270 / 25%)}.ds-composer-input{min-height:44px;padding:6px 8px;color:oklch(0.955 0.003 270);font:15px/1.7 \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;outline:none}.ds-composer-input:empty::before{content:attr(data-placeholder);color:oklch(0.72 0.01 270)}.ds-composer-row{display:flex;align-items:center;justify-content:space-between}.ds-chip{padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;color:oklch(0.72 0.01 270);font:500 12px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-send{display:grid;place-items:center;width:32px;height:32px;border:0;border-radius:9999px;background:oklch(0.56 0.2 258);color:oklch(.985 0 0);cursor:default;transition:transform 120ms}.ds-send:active{transform:scale(.97)}.ds-send:focus-visible{outline:none;box-shadow:0 0 0 2px oklch(0.76 0.13 245),0 0 0 5px oklch(0.76 0.13 245 / 22%)}"
     },
     {
       "name": "Titlebar",
@@ -319,15 +336,15 @@
       "refersTo": "titlebar",
       "description": "Solid chrome with identity, centred title and Windows-style captions.",
       "html": "<header class=\"ds-titlebar\"><span class=\"ds-wordmark\">Helios AI</span><span class=\"ds-title\">Planning the week</span><div class=\"ds-captions\"><button class=\"ds-cap\" aria-label=\"Minimize\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><path d=\"M1 6.5h10\"/></svg></button><button class=\"ds-cap\" aria-label=\"Maximize\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><rect x=\"1.5\" y=\"1.5\" width=\"9\" height=\"9\"/></svg></button><button class=\"ds-cap ds-cap-close\" aria-label=\"Close\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\"><path d=\"m1.5 1.5 9 9m0-9-9 9\"/></svg></button></div></header>",
-      "css": ".ds-titlebar{display:grid;grid-template-columns:1fr 2fr auto;align-items:center;width:420px;height:48px;padding-left:12px;border-bottom:1px solid oklch(.9 .006 265 / 7%);background:oklch(0.15 0.034 262);color:oklch(0.9 0.006 265);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-wordmark{font-size:.8125rem;font-weight:600;letter-spacing:-.015em}.ds-title{overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem;color:oklch(0.72 0.01 265)}.ds-captions{display:flex;align-self:stretch;border-left:1px solid oklch(.9 .006 265 / 7%)}.ds-cap{display:grid;place-items:center;width:46px;border:0;border-radius:0;background:transparent;color:inherit;cursor:default;transition:background-color 120ms,color 120ms}.ds-cap:hover{background:oklch(.9 .006 265 / 8%)}.ds-cap:active{background:oklch(.9 .006 265 / 13%)}.ds-cap-close:hover{background:oklch(.55 .21 25);color:oklch(.985 .003 25)}.ds-cap:focus-visible{outline:2px solid oklch(0.72 0.15 258);outline-offset:-3px}"
+      "css": ".ds-titlebar{display:grid;grid-template-columns:1fr 2fr auto;align-items:center;width:420px;height:48px;padding-left:12px;border-bottom:1px solid oklch(.9 .006 265 / 7%);background:oklch(0.181 0.006 262);color:oklch(0.9 0.006 265);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-wordmark{font-size:.8125rem;font-weight:600;letter-spacing:-.015em}.ds-title{overflow:hidden;text-align:center;text-overflow:ellipsis;white-space:nowrap;font-size:.75rem;color:oklch(0.72 0.01 265)}.ds-captions{display:flex;align-self:stretch;border-left:1px solid oklch(.9 .006 265 / 7%)}.ds-cap{display:grid;place-items:center;width:46px;border:0;border-radius:0;background:transparent;color:inherit;cursor:default;transition:background-color 120ms,color 120ms}.ds-cap:hover{background:oklch(.9 .006 265 / 8%)}.ds-cap:active{background:oklch(.9 .006 265 / 13%)}.ds-cap-close:hover{background:oklch(.55 .21 25);color:oklch(.985 .003 25)}.ds-cap:focus-visible{outline:2px solid oklch(0.72 0.15 258);outline-offset:-3px}"
     },
     {
       "name": "Sidebar Item",
       "kind": "nav",
       "refersTo": "sidebar-item",
-      "description": "Conversation row; the active one carries the brand-gradient bar.",
+      "description": "A 36px history row with a tinted selection.",
       "html": "<div class=\"ds-side\"><div class=\"ds-side-item\" data-active>Planning the week</div><div class=\"ds-side-item\">Rust borrow errors</div></div>",
-      "css": ".ds-side{width:240px;display:flex;flex-direction:column;gap:4px;padding:8px;background:oklch(0.168 0.036 262);font:13px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;color:oklch(0.955 0.003 270)}.ds-side-item{position:relative;display:flex;align-items:center;height:38px;padding:0 12px;border-radius:10px;cursor:default;transition:background-color 200ms}.ds-side-item:hover{background:oklch(0.208 0.04 262)}.ds-side-item::before{content:\"\";position:absolute;inset-block:26%;inset-inline-start:0;width:3px;border-radius:2px;background:linear-gradient(135deg,oklch(0.62 0.19 258),oklch(0.88 0.06 230) 55%,oklch(0.54 0.18 282));transform:scaleY(0);transition:transform 200ms cubic-bezier(.22,1,.36,1)}.ds-side-item[data-active]{background:oklch(0.208 0.04 262)}.ds-side-item[data-active]::before{transform:scaleY(1)}"
+      "css": ".ds-side{width:240px;display:flex;flex-direction:column;gap:4px;padding:8px;background:oklch(0.181 0.006 262);font:14px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;color:oklch(0.955 0.003 270)}.ds-side-item{position:relative;display:flex;align-items:center;height:36px;padding:0 12px;border-radius:10px;cursor:default;transition:background-color 180ms}.ds-side-item:hover{background:oklch(0.269 0.009 262)}.ds-side-item[data-active]{background:oklch(.82 .1 240 / 11%);font-weight:600}"
     },
     {
       "name": "Setting Value",
@@ -335,71 +352,62 @@
       "refersTo": "setting-value",
       "description": "Pill showing a current numeric or enum setting value.",
       "html": "<span class=\"ds-value\">120%</span>",
-      "css": ".ds-value{display:inline-block;min-width:2.25rem;padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;background:oklch(0.135 0.032 262);color:oklch(0.955 0.003 270);font:500 .75rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}"
+      "css": ".ds-value{display:inline-block;min-width:2.25rem;padding:1px 8px;border:1px solid oklch(.85 .04 250 / 9%);border-radius:9999px;background:oklch(0.208 0.006 262);color:oklch(0.955 0.003 270);font:500 .75rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:center}"
+    },
+    {
+      "name": "Floating pill",
+      "kind": "custom",
+      "refersTo": "companion-pill",
+      "description": "Open chat, browse recent chats or hide the floating companion.",
+      "html": "<div class=\"ds-pill\"><button aria-label=\"Open chat\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M13 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6 M8 16l1-4L18 3l3 3-9 9z\"/></svg></button><button aria-label=\"Recent chats\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M3 5v5h5 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2\"/></svg></button><button aria-label=\"Hide pill\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M5 9l7 7 7-7\"/></svg></button></div>",
+      "css": ".ds-pill{box-sizing:border-box;display:flex;align-items:center;width:144px;height:48px;padding:4px;background:oklch(.253 .008 262);color:oklch(.955 .003 270);border:1px solid oklch(.955 .003 270 / 18%);border-radius:999px}.ds-pill button{flex:1;display:grid;place-items:center;background:transparent;color:inherit;border:0}.ds-pill button+button{border-left:1px solid #ffffff24}.ds-pill button:hover{color:oklch(.82 .1 240)}"
+    },
+    {
+      "name": "Quick question",
+      "kind": "custom",
+      "refersTo": "companion-bar",
+      "description": "The compact composer grows with the draft. Send appears for text or attachments.",
+      "html": "<div class=\"ds-ask\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#54adff\" stroke-width=\"2.6\"><path d=\"M21 11a9 9 0 1 1-7-8\" stroke-linecap=\"round\"/><circle cx=\"12\" cy=\"12\" r=\"3\" fill=\"#2684fa\"/></svg><span>Ask Helios…</span><svg width=\"68\" height=\"18\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 14l10-10m-4 0h4v4m-10 2v4h4 M46 7l5 5 5-5\"/></svg></div>",
+      "css": ".ds-ask{box-sizing:border-box;display:flex;align-items:center;width:min(420px,100%);height:56px;padding:0 10px 0 16px;border-radius:28px;background:oklch(.253 .008 262 / 88%);color:oklch(.78 .01 270);font:16px \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-ask span{flex:1;padding-left:14px}.ds-ask svg:last-child{border-left:1px solid #ffffff20}"
     }
   ],
   "narrative": {
-    "northStar": "The Night Console",
-    "overview": "Helios is a console home screen at night: near-black navy panes, one vivid blue reserved for actions, and a slow-moving background that shows at the edges and between surfaces. It is a dependable daily tool for one person, so the system is quiet, compact and Windows-native in its chrome. Conversation content owns the screen; chrome orients and stays out of the way.",
+    "northStar": "Chat beside your work",
+    "overview": "Helios keeps a conversation within reach while the owner works in another Windows app. A small pill opens the current draft or recent chats. The companion handles a quick exchange. The main workspace gives longer replies, tools and settings more room.",
     "keyCharacteristics": [
-      "Navy-tinted dark surfaces in four tonal steps; one saturated blue, used sparingly.",
-      "Mostly opaque panes over an animated WebGPU background (falling glyph columns plus soft colour curtains), with a CSS dot backdrop when the GPU is unavailable or effects are off.",
-      "Native Windows typography (Segoe UI Variable) and familiar caption controls.",
-      "Depth by tonal layering and translucent veils; soft shadows only where something truly floats.",
-      "One focus treatment everywhere: a crisp ring plus a soft glow in the same colour."
+      "Keep the message field and the current conversation easy to find at every size.",
+      "Group secondary controls behind a single menu when space is tight.",
+      "Use graphite in the dark theme and cool paper in the light theme. Let the chosen accent identify actions and focus.",
+      "Keep the editor mounted when the window changes shape. The two windows retain independent drafts."
     ],
     "rules": [
       {
-        "name": "The One Blue Rule",
-        "body": "Console Blue fills the primary action and little else. If two blue fills compete on one screen, one of them is wrong.",
+        "name": "One primary action",
+        "body": "Use a single strong fill in each group of related actions.",
         "section": "colors"
       },
       {
-        "name": "The Navy Tint Rule",
-        "body": "Neutrals are never grey: every surface and border carries the accent hue (262) at low chroma.",
-        "section": "colors"
-      },
-      {
-        "name": "The Artwork Is Not UI Rule",
-        "body": "The aurora trio colours the background and brand gradient only. Controls and text use the interface colours.",
-        "section": "colors"
-      },
-      {
-        "name": "The Platform Face Rule",
-        "body": "Window chrome and UI text stay in the native Windows stack. Do not introduce a brand display typeface.",
+        "name": "Selectable content",
+        "body": "Keep messages, code and input text selectable. Restrict drag regions to chrome and handles.",
         "section": "typography"
       },
       {
-        "name": "The Selectable Content Rule",
-        "body": "Chrome is not selectable; message text, code and inputs always are.",
-        "section": "typography"
-      },
-      {
-        "name": "The Quiet Glow Rule",
-        "body": "Glow belongs to the background and to focus. Resting controls never glow.",
-        "section": "elevation"
-      },
-      {
-        "name": "The Transparent Footer Rule",
-        "body": "The thread's sticky footer draws no surface, border or blur; only the composer box itself does.",
+        "name": "Transparent footer",
+        "body": "Keep the sticky footer clear. Only the composer draws a surface over the thread.",
         "section": "elevation"
       }
     ],
     "dos": [
-      "Do keep panes mostly opaque so text reads first; let the background show at edges and between surfaces.",
-      "Do use Console Blue for the primary action only, and the shared focus ring + halo for every focus state.",
-      "Do keep window controls familiar, legible and visibly distinct from application actions.",
-      "Do keep motion soft and slow, with 120 / 200 / 360 / 560ms durations and the ease-out curve, and honour reduced motion (durations become 0ms).",
-      "Do support light and dark themes and forced-colors mode from the same tokens; never hard-code a colour outside tokens.css.",
-      "Do preserve dragging, resizing, keyboard focus and the user's draft through any visual change."
+      "Do keep the pill movable and all three actions reachable by keyboard.",
+      "Do check the 320px companion, narrow workspace, both themes and custom text sizes.",
+      "Do keep drafts and active runs intact when changing presentation.",
+      "Do use the same accessible labels for shared actions in both windows."
     ],
     "donts": [
-      "Don't use busy gradients or oversized branding; keep the Helios mark compact.",
-      "Don't add glow, shadow or blur to resting controls, or a surface to the thread's sticky footer.",
-      "Don't introduce a display typeface or replace the native Windows stack in chrome.",
-      "Don't use Sony/PlayStation names, logos or face-button symbols.",
-      "Don't let background artwork sit behind body text at a strength that competes with reading.",
-      "Don't express state by colour alone; pair it with shape, position or text."
+      "Don't leave a full-size transparent window over the user's work when docked.",
+      "Don't auto-send starter prompts or start recording from the floating control.",
+      "Don't put artwork behind companion text or hide essential actions until hover.",
+      "Don't use colour or animation as the only indication that a run needs attention."
     ]
   }
 }

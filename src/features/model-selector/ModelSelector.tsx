@@ -23,6 +23,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
+import { windowRole } from "@/features/window-controls/window-role";
 import { openSettings } from "@/features/window-controls/window-state";
 import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import {
@@ -129,13 +130,13 @@ export function ModelSelector() {
     );
   }
 
-  const shown = model ? modelDisplayName(model) : label;
+  const shown = model ? modelDisplayName(model) : windowRole() === "companion" ? "Model" : label;
   const trigger = (
     <Button
       type="button"
       variant="ghost"
       size="sm"
-      className="group/model-trigger no-drag h-7 max-w-[min(20rem,50vw)] gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+      className="model-picker group/model-trigger no-drag h-7 max-w-[min(20rem,50vw)] gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
       aria-label={`Model: ${label}. Change model`}
       title={provider ? `${label} · ${providerLabel(provider)}` : label}
     >
