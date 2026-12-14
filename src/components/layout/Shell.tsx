@@ -24,8 +24,8 @@ import { errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
 import { CapabilityJobs } from "@/runtime/CapabilityJobs";
 import { ScheduledWork } from "@/runtime/ScheduledWork";
-import { CompanionBarGrip, CompanionPresentationButton } from "./CompanionBar";
-import { useCompanionBar } from "./use-companion-bar";
+import { CompanionBarDismiss, CompanionBarGrip, CompanionPresentationButton } from "./CompanionBar";
+import { OPEN_RECENT_CHATS, useCompanionBar } from "./use-companion-bar";
 import { Titlebar } from "./Titlebar";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import { DevopsSync } from "@/features/devops/use-devops-thread";
@@ -72,6 +72,15 @@ export function Shell() {
   const remoteId = useAuiState((s) => s.threadListItem.remoteId);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historySearch, setHistorySearch] = useState(false);
+  useEffect(() => {
+    if (!companion) return;
+    const showRecent = () => {
+      setHistorySearch(false);
+      setHistoryOpen(true);
+    };
+    window.addEventListener(OPEN_RECENT_CHATS, showRecent);
+    return () => window.removeEventListener(OPEN_RECENT_CHATS, showRecent);
+  }, [companion]);
   const sidebar = useRef<HTMLDivElement>(null);
   const pendingSidebarSearchFocus = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -168,6 +177,7 @@ export function Shell() {
         <>
           <CompanionBarGrip />
           <CompanionPresentationButton className="companion-bar-expand" />
+          <CompanionBarDismiss />
         </>
       )}
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">

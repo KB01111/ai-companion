@@ -109,6 +109,7 @@ export function Companion() {
   useEffect(() => {
     if (!visible) return;
     const frame = requestAnimationFrame(() => {
+      if (hasOpenOverlay()) return;
       document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
     });
     return () => cancelAnimationFrame(frame);

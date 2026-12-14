@@ -31,8 +31,8 @@
   --bg-curtain: 1;
 
   /* Surfaces, light theme */
-  --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
-  --surface-1: oklch(0.97 calc(0.006 * var(--tint-k)) var(--accent-h));
+  --surface-0: oklch(0.992 calc(0.002 * var(--tint-k)) var(--accent-h));
+  --surface-1: oklch(0.967 calc(0.004 * var(--tint-k)) var(--accent-h));
   --surface-2: oklch(0.94 calc(0.009 * var(--tint-k)) var(--accent-h));
   --surface-3: oklch(0.91 calc(0.012 * var(--tint-k)) var(--accent-h));
 
@@ -70,7 +70,7 @@
 
   /* The panes over the animated background: mostly opaque so text stays easy to read, with
      enough of the background showing through that the window feels alive. */
-  --veil-main: color-mix(in oklch, var(--background) 76%, transparent);
+  --veil-main: color-mix(in oklch, var(--background) 90%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
   --composer-surface: color-mix(in oklch, var(--popover) 94%, transparent);
   --code-number: oklch(0.52 0.13 55);
@@ -86,8 +86,8 @@
   /* The current: a long, confident deceleration for things that arrive out of the rain. */
   --ease-flow: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 120ms;
-  --duration-base: 200ms;
-  --duration-slow: 360ms;
+  --duration-base: 180ms;
+  --duration-slow: 260ms;
   --duration-slower: 560ms;
   /* One loop of the activity current under the titlebar. */
   --duration-current: 2.8s;
@@ -187,7 +187,7 @@
   --row-active: color-mix(in oklch, var(--link) 11%, transparent);
   --row-active-edge: color-mix(in oklch, var(--link) 20%, transparent);
 
-  --veil-main: color-mix(in oklch, var(--background) 66%, transparent);
+  --veil-main: color-mix(in oklch, var(--background) 88%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
   --composer-surface: color-mix(in oklch, var(--surface-2) 92%, transparent);
   --code-number: oklch(0.82 0.11 75);
@@ -231,13 +231,13 @@
   --bg-curtain: 0.42;
 }
 :root.dark[data-accent="midnight"] {
-  --surface-0: oklch(0.135 0.032 262);
-  --surface-1: oklch(0.168 0.036 262);
-  --surface-2: oklch(0.208 0.04 262);
-  --surface-3: oklch(0.258 0.044 262);
-  --popover: oklch(0.19 0.038 262);
-  --accent: oklch(0.25 0.05 262);
-  --chrome-background: oklch(0.15 0.034 262);
+  --surface-0: oklch(0.208 0.006 262);
+  --surface-1: oklch(0.181 0.006 262);
+  --surface-2: oklch(0.269 0.009 262);
+  --surface-3: oklch(0.312 0.011 262);
+  --popover: oklch(0.253 0.008 262);
+  --accent: oklch(0.296 0.012 262);
+  --chrome-background: var(--surface-1);
   --primary: oklch(0.56 0.2 258);
   --ring: oklch(0.76 0.13 245);
   --link: oklch(0.82 0.1 240);
@@ -246,7 +246,7 @@
   /* The thread pane is a veil the rain shows through softly (the Calm Column Rule quiets it
      further behind the reading column). The sidebar is all text, so it stays nearly opaque:
      glyph columns running through conversation titles hurt legibility. */
-  --veil-main: color-mix(in oklch, var(--background) 62%, transparent);
+  --veil-main: color-mix(in oklch, var(--background) 90%, transparent);
   /* The brand mark: ice to Midnight blue to deep blue (mark-geometry.mjs keeps the hex in step). */
   --logo-1: oklch(0.9 0.05 232);
   --logo-2: oklch(0.64 0.19 256);

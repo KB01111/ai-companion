@@ -180,7 +180,7 @@ export function SettingsDialog() {
                   <TabsTrigger
                     key={id}
                     value={id}
-                    className="h-8 flex-none justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground"
+                    className="h-9 flex-none justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground"
                   >
                     <Icon className="size-4" />
                     {label}
@@ -195,11 +195,11 @@ export function SettingsDialog() {
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-8 @min-[42rem]/settings:px-8"
         >
           <div className="mx-auto w-full max-w-3xl">
-            <header className="animate-enter mb-6 flex items-start gap-3">
+            <header className="mb-7 flex items-start gap-3 border-b pb-5">
               <CurrentIcon aria-hidden className="settings-heading-icon mt-1.5 size-5 shrink-0" />
               <div className="min-w-0">
-                <h2 className="text-xl leading-8 font-semibold tracking-tight">{current.label}</h2>
-                <p className="text-sm text-muted-foreground">{current.description}</p>
+                <h2 className="text-2xl leading-8 font-semibold tracking-tight">{current.label}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{current.description}</p>
               </div>
             </header>
             <TabsContent value={section} aria-label={current.label}>

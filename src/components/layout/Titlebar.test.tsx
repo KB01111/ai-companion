@@ -82,7 +82,10 @@ it("keeps companion navigation, pin feedback, settings and tray hiding accessibl
   fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   expect(props.onToggleHistory).toHaveBeenCalledOnce();
   expect(props.onNewConversation).toHaveBeenCalledOnce();
+  const options = screen.getByRole("button", { name: "Companion options" });
+  fireEvent.click(options);
   fireEvent.click(screen.getByRole("button", { name: "Expand companion" }));
+  fireEvent.click(options);
   expect(h.resize).toHaveBeenCalledOnce();
   const pin = screen.getByRole("button", { name: "Keep on top" });
   expect(pin).toHaveAttribute("aria-pressed", "false");
@@ -100,11 +103,11 @@ it("keeps companion navigation, pin feedback, settings and tray hiding accessibl
   expect(h.hide).toHaveBeenCalledOnce();
 });
 
-it("collapses the companion to the dot instead of hiding it when the dot is on", () => {
+it("collapses the companion to the pill instead of hiding it when the pill is on", () => {
   h.role = "companion";
   render(<Titlebar title="Quick chat" onToggleHistory={() => {}} onNewConversation={() => {}} />);
   expect(screen.queryByRole("button", { name: "Hide (keeps running in the tray)" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Collapse to the dot (Esc)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Collapse to the pill (Esc)" }));
   expect(h.hide).toHaveBeenCalledOnce();
   expect(screen.getByRole("banner").querySelector(".helios-logo")).toBeNull();
 });
@@ -193,7 +196,7 @@ it("opens a persisted companion conversation in main, leaving an unpersisted dra
   fireEvent.click(screen.getByRole("button", { name: "Open in app" }));
   expect(h.showMain).toHaveBeenLastCalledWith({ target: "conversation", id: "saved-chat" });
   expect(screen.queryByRole("button", { name: "Minimize" })).not.toBeInTheDocument();
-  // The companion's mark is the dot itself; its header does not repeat it.
+  // The companion's mark is the pill itself; its header does not repeat it.
   expect(screen.getByRole("banner").querySelector(".helios-logo")).toBeNull();
   rerender(<Titlebar {...props} />);
   fireEvent.click(screen.getByRole("button", { name: "Open in app" }));

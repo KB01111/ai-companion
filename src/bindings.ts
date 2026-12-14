@@ -108,7 +108,7 @@ export const commands = {
 	setShortcut: (accelerator: string) => typedError<ShortcutStatus, CommandError>(__TAURI_INVOKE("set_shortcut", { accelerator })),
 	setPresentation: (mode: Presentation) => typedError<null, CommandError>(__TAURI_INVOKE("set_presentation", { mode })),
 	showCompanion: () => __TAURI_INVOKE<void>("show_companion"),
-	hideCompanion: () => __TAURI_INVOKE<void>("hide_companion"),
+	hideCompanion: (pillOnly: boolean | null) => __TAURI_INVOKE<void>("hide_companion", { pillOnly }),
 	/**  The empty companion asks to be a bar of this logical height; `None` asks for the full chat. */
 	fitCompanion: (height: number | null) => __TAURI_INVOKE<void>("fit_companion", { height }),
 	showMain: (navigation: Navigate | null) => typedError<null, CommandError>(__TAURI_INVOKE("show_main", { navigation })),
@@ -352,7 +352,7 @@ export type AppSettings = {
 	auroraIntensity?: number | null,
 	alwaysOnTop?: boolean,
 	hideOnBlur?: boolean,
-	/**  Whether the closed companion stays on screen as a small Helios dot that opens the chat. */
+	/**  Whether the closed companion stays on screen as a floating pill for chat and history. */
 	companionDot?: boolean,
 	shortcut?: string,
 	notifications?: boolean,

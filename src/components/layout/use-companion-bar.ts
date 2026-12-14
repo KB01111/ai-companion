@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { useSettings } from "@/features/settings/settings-store";
 import { api } from "@/lib/tauri";
 
+/** The pill lives beside the runtime so it can also reopen a failed startup. */
+export const OPEN_RECENT_CHATS = "helios:open-recent-chats";
+
 /** Overlays that need the window's room (and handle Escape themselves). */
 export const OVERLAY_SELECTOR =
   '[role="dialog"], [role="menu"], [role="listbox"], [role="alertdialog"]';

@@ -1,6 +1,6 @@
 ---
 name: Helios AI
-description: A calm, near-black navy console for a personal Windows 11 AI assistant, with one vivid blue and a slow living background.
+description: A Windows chat workspace with a floating companion, graphite and paper surfaces, and a single action accent.
 colors:
   primary: "oklch(0.56 0.2 258)"
   on-primary: "oklch(0.985 0 0)"
@@ -9,13 +9,16 @@ colors:
   glow-blue: "oklch(0.62 0.19 258)"
   glow-ice: "oklch(0.88 0.06 230)"
   glow-indigo: "oklch(0.54 0.18 282)"
-  night-base: "oklch(0.135 0.032 262)"
-  night-chrome: "oklch(0.15 0.034 262)"
-  night-panel: "oklch(0.168 0.036 262)"
-  night-popover: "oklch(0.19 0.038 262)"
-  night-raised: "oklch(0.208 0.04 262)"
-  night-lifted: "oklch(0.258 0.044 262)"
-  hover-wash: "oklch(0.25 0.05 262)"
+  night-base: "oklch(0.208 0.006 262)"
+  night-chrome: "oklch(0.181 0.006 262)"
+  night-panel: "oklch(0.181 0.006 262)"
+  night-popover: "oklch(0.253 0.008 262)"
+  night-raised: "oklch(0.269 0.009 262)"
+  night-lifted: "oklch(0.312 0.011 262)"
+  hover-wash: "oklch(0.296 0.012 262)"
+  paper: "oklch(0.992 0.002 258)"
+  paper-panel: "oklch(0.967 0.004 258)"
+  ink: "oklch(0.2 0.01 260)"
   text: "oklch(0.955 0.003 270)"
   text-muted: "oklch(0.72 0.01 270)"
   hairline: "oklch(0.85 0.04 250 / 9%)"
@@ -25,6 +28,16 @@ colors:
   success: "oklch(0.74 0.14 160)"
   warning: "oklch(0.8 0.14 80)"
 typography:
+  greeting:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "2rem"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.03em"
+  heading:
+    fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
+    fontSize: "1.5rem"
+    fontWeight: 600
   thread:
     fontFamily: "Segoe UI Variable Text, Segoe UI Variable, Segoe UI, system-ui, sans-serif"
     fontSize: "15px"
@@ -55,7 +68,9 @@ rounded:
   lg: "12px"
   xl: "18px"
   2xl: "24px"
-  composer: "16px"
+  row: "10px"
+  companion: "16px"
+  composer: "20px"
   pill: "9999px"
 spacing:
   chrome-tight: "4px"
@@ -99,11 +114,18 @@ components:
     rounded: "{rounded.md}"
     padding: "4px 12px"
     height: "36px"
+  companion-pill:
+    backgroundColor: "{colors.night-popover}"
+    textColor: "{colors.text}"
+    width: "144px"
+    height: "48px"
+    rounded: "{rounded.pill}"
+    padding: "4px"
   composer-shell:
-    backgroundColor: "{colors.night-panel}"
+    backgroundColor: "{colors.night-raised}"
     textColor: "{colors.text}"
     rounded: "{rounded.composer}"
-    padding: "8px"
+    padding: "10px"
   titlebar:
     backgroundColor: "{colors.night-chrome}"
     textColor: "{colors.text}"
@@ -124,8 +146,8 @@ components:
   sidebar-item:
     backgroundColor: "transparent"
     textColor: "{colors.text}"
-    rounded: "8px"
-    height: "32px"
+    rounded: "{rounded.row}"
+    height: "36px"
   setting-value:
     backgroundColor: "{colors.night-base}"
     textColor: "{colors.text}"
@@ -138,184 +160,125 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Night Console"**
+**Creative North Star: Chat beside your work**
 
-Helios is a console home screen at night: near-black navy panes, one vivid blue reserved for actions, and a slow-moving background that shows at the edges and between surfaces. It is a dependable daily tool for one person, so the system is quiet, compact and Windows-native in its chrome. Conversation content owns the screen; chrome orients and stays out of the way.
+Helios keeps a conversation within reach while the owner works in another Windows app. A small pill opens the current draft or recent chats. The companion handles a quick exchange. The main workspace gives longer replies, tools and settings more room.
 
-The background is the only part of the system that is allowed to be spectacular, and it earns that by reflecting real assistant activity (reading, searching, running commands) rather than decorating. It behaves as a **current**: the glyph rain bends on a slow sway, its colour drifts across the aurora trio, and it calms behind the reading column. Two quiet threads tie the interface to it: a hairline under the titlebar that carries the same current while a run is live, and replies that condense out of a soft blur as they arrive. Everything in front of it stays restrained: panes are mostly opaque so text reads first, glow belongs to the background and to focus, and motion is soft and slow. The main workspace and the Alt+Space companion share one visual language and differ only in density.
-
-Midnight is the default personality and the one documented here. The system also ships four other accent presets (Ember, Forest, Rose, Graphite) and a full light theme built from the same tokens; they change hue and chroma, never the structure described below. In dark mode every preset sits on the same near-black, accent-tinted ground as Midnight (Graphite turns the tint down).
-
-**Key Characteristics:**
-
-- Navy-tinted dark surfaces in four tonal steps; one saturated blue, used sparingly.
-- Mostly opaque panes over an animated WebGPU background (a swaying glyph-rain current plus soft colour curtains), with a CSS backdrop of falling light streaks when the GPU is unavailable or effects are off.
-- Panes read as layers through a faint lit top edge (`--edge-light`), not heavier borders.
-- Native Windows typography (Segoe UI Variable) and familiar caption controls.
-- Depth by tonal layering and translucent veils; soft shadows only where something truly floats.
-- One focus treatment everywhere: a crisp ring plus a soft glow in the same colour.
+- Keep the message field and the current conversation easy to find at every size.
+- Group secondary controls behind a single menu when space is tight.
+- Use graphite in the dark theme and cool paper in the light theme. Let the chosen accent identify actions and focus.
+- Keep the editor mounted when the window changes shape. The two windows retain independent drafts.
 
 ## Colors
 
-A cool navy ground with a single electric blue and a pale ice highlight; warm colours appear only as status.
+The values above describe the default Midnight preset. Use semantic variables from `src/styles/tokens.css` for every component. Switching presets changes the accent, mark and background artwork together.
 
-### Primary
+### Primary and secondary
 
-- **Console Blue** (`oklch(0.56 0.2 258)`): the primary action fill (send, confirm), and nothing else on a typical screen. Text on it is **On-Primary White** (`oklch(0.985 0 0)`).
-- **Focus Ice** (`oklch(0.76 0.13 245)`): focus rings, text selection tint and active outlines. Lighter than the fill so it stays visible on navy.
-- **Link Ice** (`oklch(0.82 0.1 240)`): links, selected-section icons and the active nav accent.
-
-### Secondary
-
-- **Glow Blue** (`oklch(0.62 0.19 258)`), **Glow Ice** (`oklch(0.88 0.06 230)`) and **Glow Indigo** (`oklch(0.54 0.18 282)`): the aurora trio that tints the background and the brand gradient. They are artwork colours, not interface colours; do not use them for text or controls.
+Use Primary for Send and the main action in a dialog. Use the higher-lightness Link and Focus Ice tokens for small marks, links and focus in the dark theme. The light theme supplies darker equivalents. The Aurora trio belongs to the background artwork and activity line. The sun, orbit and spark in the Helios mark use their own three logo tokens.
 
 ### Neutral
 
-- **Night Base** (`oklch(0.135 0.032 262)`): the window ground and the page background.
-- **Night Chrome** (`oklch(0.15 0.034 262)`): the solid titlebar.
-- **Night Panel** (`oklch(0.168 0.036 262)`): cards, sidebar and the composer.
-- **Night Popover** (`oklch(0.19 0.038 262)`): menus, dialogs and tooltips.
-- **Night Raised** (`oklch(0.208 0.04 262)`): secondary buttons, inputs, hovered rows.
-- **Night Lifted** (`oklch(0.258 0.044 262)`): the highest tonal step, for pressed or selected surfaces.
-- **Hover Wash** (`oklch(0.25 0.05 262)`, the `--accent` token): the hover and highlighted state of menu items, command rows, ghost and outline buttons, and the composer's drag-over. It is a quiet, accent-tinted step above the popover, and text on it stays Text. It is never a blue fill.
-- **Text** (`oklch(0.955 0.003 270)`) and **Text Muted** (`oklch(0.72 0.01 270)`): primary and secondary copy.
-- **Hairline** (`oklch(0.85 0.04 250 / 9%)`) and **Field Edge** (`oklch(0.85 0.04 250 / 12%)`): borders and input outlines, both translucent so they pick up the surface beneath.
+| Surface                   | Dark                        | Light                  |
+| ------------------------- | --------------------------- | ---------------------- |
+| Reading area              | Night Base                  | Paper                  |
+| Sidebar and settings rail | Night Panel                 | Paper Panel            |
+| Composer                  | Night Raised at 92% opacity | Popover at 94% opacity |
+| Floating controls         | Night Popover               | Light popover          |
+| Body text                 | Text                        | Ink                    |
+
+A subtle hairline separates regions. Active rows use a full-width tint and stronger type. Use the quieter hover wash for the row under the pointer. Disabled controls retain their shape and lose emphasis.
 
 ### Status
 
-- **Danger** (`oklch(0.7 0.17 22)`), **Success** (`oklch(0.74 0.14 160)`), **Warning** (`oklch(0.8 0.14 80)`) and **Caption Close** (`oklch(0.55 0.21 25)`, the window-close hover only).
+Pair Warning with an approval icon and “Waiting for you”. Pair Danger with an error message and recovery action. Reserve Success for a completed action. The one-pixel line under the titlebar follows real agent events. It disappears at rest.
 
-### Named Rules
-
-**The One Blue Rule.** Console Blue fills the primary action and little else. If two blue fills compete on one screen, one of them is wrong. shadcn's `accent` token is the Hover Wash, not a second blue: hovering a menu must never flood it with the action colour.
-
-**The Preset Parity Rule.** Every accent preset keeps its primary at about Midnight's lightness (L 0.54 in dark, 0.5 in light), with white text at 4.5:1 or better. Hues that drift toward a status colour at that lightness are nudged: Ember sits at hue 55 so its action reads amber-orange rather than danger red, and Forest's primary drops to `oklch(0.52 0.15 155)` because green is too luminous for white text at the shared value.
-
-**The Navy Tint Rule.** Neutrals are never grey: every surface and border carries the accent hue (262) at low chroma. Graphite is the only preset that turns the tint down, and it does so through the same token.
-
-**The Artwork Is Not UI Rule.** The aurora trio colours the background and brand gradient only. Controls and text use the interface colours above.
+**One primary action.** Use a single strong fill in each group of related actions.
 
 ## Typography
 
-**UI Font:** Segoe UI Variable Text (with Segoe UI Variable, Segoe UI, system-ui, sans-serif)
-**Code Font:** Cascadia Code (with Cascadia Mono, Consolas, monospace)
+Segoe UI Variable Text keeps the chat and Windows chrome visually related. Fall back through Segoe UI Variable, Segoe UI and the system stack. Use Cascadia Code or Consolas for code and command output.
 
-**Character:** The platform's own face, so the app reads as part of Windows 11 rather than a web page inside it. Hierarchy comes from size, weight and tight tracking on small titles, not from a second typeface.
+| Role                                        | Size | Treatment                         |
+| ------------------------------------------- | ---- | --------------------------------- |
+| Main greeting                               | 32px | Centred, semibold, balanced lines |
+| Companion greeting and page headings        | 24px | Semibold, tight tracking          |
+| Workspace conversation                      | 15px | 1.7 line height, user-adjustable  |
+| Body and conversation titles in the sidebar | 14px | Regular                           |
+| Companion title and navigation              | 13px | Medium or regular                 |
+| Captions and model controls                 | 12px | Medium, muted                     |
+| Code labels                                 | 11px | Monospace                         |
 
-### Hierarchy
-
-- **Thread** (400, 15px, 1.7): conversation text in the main workspace; the size is user-adjustable. Message content is selectable.
-- **Body** (400, 14px, 24px): default UI text.
-- **Title** (600, 13px / 0.8125rem, -0.015em): the Helios wordmark and compact headings.
-- **Label** (500, 12px / 0.75rem, 1.25rem): setting values, captions, window title text; tabular numerals for numeric values.
-- **Code** (Cascadia, 11px, -0.025em tracking): tool output, inline and block code, with syntax colours drawn from the same tokens.
-- **Small steps:** below the scale above, use the named sizes `text-ui` (13px), `text-caption` (11px) and `text-2xs` (10px) rather than `text-[13px]`-style arbitrary values. They are registered with tailwind-merge in `lib/utils.ts`, which would otherwise drop them next to a text colour.
-
-### Named Rules
-
-**The Platform Face Rule.** Window chrome and UI text stay in the native Windows stack. Do not introduce a brand display typeface.
-
-**The Selectable Content Rule.** Chrome is not selectable; message text, code and inputs always are.
+**Selectable content.** Keep messages, code and input text selectable. Restrict drag regions to chrome and handles.
 
 ## Layout
 
-A frameless window: a 48px titlebar (44px in the companion) over a body that holds one collapsible sidebar and the thread. The sidebar is the only navigation column: a header row with New conversation and the collapse toggle, then search and the conversation list, and at its foot the secondary pages (Deployments, DevOps), Plugins, and a Settings row beside the companion and command-palette shortcuts. There is no separate icon rail. The thread column is capped at 50rem and centred, with generous vertical rhythm (line-height 1.7, 1.5rem top padding). Below 960px the sidebar collapses behind a history button and Settings moves into the titlebar.
+### Floating companion
 
-The companion rests as the **Helios dot**: the small mark in a 32px glass pebble, always on top in a corner of the desktop, moving only when the assistant works and ringed amber when a step waits for approval (red after a failure). Clicking it or pressing the shortcut opens a single launcher-style bar (the mark as a drag handle, "Ask Helios anything…", send), sized natively to the message box; it grows into the chat only after the first message, and Esc shrinks it back to the dot. The chat is one translucent glass surface over the desktop (no aurora, no titlebar bar), with secondary header actions shown on hover or focus and a flat message box whose extra controls surface while it is in use. It is the same system at lower density: a narrower column, the same tokens, and a composer whose extras sit behind the "+" menu (see Composer) so its action row fits on one line. Controls follow a 24 / 32 / 36 / 40px height scale, with 4 / 8 / 12px steps inside chrome. Settings is a dedicated view with one left column (Back to chat, the Settings heading and the section list; a section dropdown when narrow) and staggered content panels under a plain icon-and-heading header.
+The native window fits a 144 × 48 logical pixel pill with three equal action areas and two short separators. The left button opens the current chat, the middle opens recent chats and the chevron hides the pill until the next summon. Drag from any of the three areas. Keep the saved floating preference unchanged when hiding it once.
+
+An empty compact chat starts as a single row with a drag handle, input, Send, Expand and Collapse. Size the window to the draft as it wraps. The first message or a dialog opens room for the conversation. The default panel is 420 × 600, with a 320 × 360 minimum where the work area permits. Anchor the reveal to the pill and keep it inside the monitor work area.
+
+The 44px chat header keeps history, new conversation, title, Open in app, options and collapse visible. The options menu contains expansion, pinning and settings. Escape dismisses an open menu or dialog first, then returns the chat to the pill. With the floating preference off, it hides the companion. The default shortcut is Alt+Space.
+
+### Workspace
+
+The main window starts at 1180 × 800. A 48px titlebar holds the Helios mark and wordmark, conversation title and standard Windows caption buttons. Keep the 46px-wide captions square and full height. Dim inactive chrome. Preserve Snap Layouts, the close hover colour and a usable drag region.
+
+At 960px and above, the sidebar occupies 256px or collapses to 56px. Below that, history opens in a drawer and settings stays in the titlebar. Centre the welcome and composer in a 45rem column. Conversations use up to 48rem. The latest message stays clear of the sticky composer.
 
 ## Elevation & Depth
 
-Depth is mostly tonal. Four navy surface steps stack from Night Base to Night Lifted, and the main panes are translucent veils over the animated background. In Midnight the thread pane is a light veil (about 62% opaque, so the rain reads as a soft movement behind the conversation rather than competing with it), while the sidebar is nearly opaque (about 74%): it is all text, and glyph columns running through conversation titles hurt legibility. Shadows are ambient and rare: they exist for things that genuinely float.
+Use a darker rail than the reading surface in Midnight. The main reading layer covers 90% of the background in this preset. The sidebar covers 94%. Keep the animated artwork faint behind text. The companion uses a 97% opaque surface and omits the workspace artwork.
 
-### Shadow Vocabulary
+- **Soft** gives the main composer a slight lift.
+- **Pop** separates menus and dialogs from the content they cover.
+- **Focus** combines a 2px ring with an outer tint. Keep a visible system outline in forced colours.
 
-- **Soft** (`0 1px 2px shadow, 0 8px 24px -8px shadow`): the main-window composer.
-- **Pop** (`0 2px 4px shadow, 0 16px 40px -12px shadow`): menus, popovers and dialogs. In dark themes the shadow colour is black at 45%.
-- **Focus** (`0 0 0 2px ring, 0 0 0 5px ring at 22%`): the one focus treatment: a crisp ring with a soft halo of the same colour. In markup it is the `focus-ring` utility, drawn through Tailwind's ring slot so it composes with shadow utilities; window chrome keeps its inset outline.
-
-### Named Rules
-
-**The Quiet Glow Rule.** Glow belongs to the background and to focus. Resting controls never glow.
-
-**The Transparent Footer Rule.** The thread's sticky footer draws no surface, border or blur; only the composer box itself does. This prevents a visible halo block against the background.
-
-**The Calm Column Rule.** Wherever there is text to read, the background steps back: the GPU rain fades to about a seventh of its strength behind the reading column (marked `data-rain-calm`, feathered at its edges), and the CSS streaks through the middle of the window stay faint. Blur is used only where it has a job: the titlebar and composer soften the moving rain behind their text, and a modal's overlay blurs what it covers.
+**Transparent footer.** Keep the sticky footer clear. Only the composer draws a surface over the thread.
 
 ## Shapes
 
-Gently rounded and consistent. The base radius is 12px, derived into a 6 / 8 / 12 / 18 / 24px scale. Controls use 8px, the composer 16px, sidebar rows 8px, and small value badges are pills. Titlebar caption buttons are the one deliberate exception: square and full-height, to match Windows 11. The active conversation and active settings section are a whole tinted row (`--row-active`) with a fine inset accent edge (`--row-active-edge`); hover is a quieter wash (`--row-hover`). One-sided accent bars are not used.
+Use 6px corners on compact chrome buttons, 8px on standard buttons, 10px on conversation rows and 12px on menus. The companion frame has 16px corners. Use 20px on the composer and outgoing messages, with a 6px lower-right corner on the latter. Fully round the floating pill, send control and small value badges.
 
 ## Components
 
-All controls are compact, native-Windows-feeling and refined: the accent appears on the primary action and on focus, and every state (hover, pressed, selected, disabled, focus-visible) is legible without relying on colour alone.
+### Composer and messages
 
-### Buttons
+Give the composer 10px padding. Start its tool row with Add files and tools, followed by model, profile and web search. Attachments, voice, images and context remain available through the tools menu. Keep the send or stop button at the trailing edge. In a narrow window, shorten the model label and let extra controls scroll horizontally.
 
-- **Shape:** gently curved (8px), 36px default height; 24 / 32 / 40px sizes and square icon variants.
-- **Primary:** Console Blue fill, white text, 8px × 16px padding; hover drops the fill to 90% opacity.
-- **Secondary / Ghost / Outline:** secondary uses Night Raised; ghost is transparent and gains the Hover Wash on hover; outline adds a Field Edge border over the base surface.
-- **Pressed:** scales to 0.97 (disabled under reduced motion). **Focus:** the shared ring + halo.
+On an empty workspace, place the compact orb above a time-aware greeting. The companion uses a single question. Starter prompts below the composer fill the draft and leave it ready for editing. A missing provider calls for a setup action. A failed provider load calls for Retry.
 
-### Inputs / Fields
+Align user messages to the right in a lightly tinted bubble. Let assistant text sit directly on the reading surface. Keep message actions near the relevant reply. Retain the accessible run status and approval controls when a conversation opens in both windows.
 
-- **Style:** translucent Night Raised fill, 1px Field Edge, 8px radius, 36px height, shadow-xs.
-- **Focus:** border shifts to Focus Ice and the shared ring + halo appears.
-- **Error:** Danger border with a faint Danger ring. **Disabled:** 50% opacity, no pointer events.
+### Controls and navigation
 
-### Composer (signature)
+Use 24, 32, 36 and 40px controls with 4, 8 and 12px gaps. Give icon-only buttons accessible action names and visible focus. Use muted Phosphor icons for navigation. Keep an active selection recognizable without colour.
 
-The message box is the product's centre of gravity: a 16px-radius panel (Night Panel at ~85%, with a light blur so the rain behind it is a soft movement) with 8px internal padding, a faint Hairline border that strengthens on focus-within, the lit top edge, and the Soft shadow in the main window. A drag-over state turns the border dashed with an accent wash. Its action row stays short: a "+" button (it turns to × while open) holds attach, screenshot, research, workspace folder, voice and chat context, followed by the model picker showing a readable model name ("Claude Sonnet 5.5", not the raw id; the id and provider live in its tooltip), the profile, web search and send. Things that are on show as small inline chips beside the "+": the chosen folder, a temporary chat, a live voice session.
+The sidebar begins with New conversation and search. Group history by recency, with pinned conversations first. Keep Deployments, DevOps, Plugins and Settings near the bottom, alongside shortcuts to the companion and commands. Conversation rows are 36px tall. Collapsed controls keep their names in tooltips.
 
-### Helios mark
+### Settings and workspace pages
 
-Three round shapes: a sun core, an orbit ring and a companion spark in the ring's gap at the upper right. It is inked in one Midnight blue gradient lit from the top, ice (`oklch(0.9 0.05 232)`) to blue (`oklch(0.64 0.19 256)`) to deep blue (`oklch(0.48 0.2 266)`), so the spark is its brightest point. The fill is flat, with no gloss or hot centre. The light theme starts the gradient at sky blue so the light end stays visible, and the other accent presets recolour the mark through the `--logo-1/2/3` tokens. The app icon puts it on a Night navy tile with one soft blue glow. `src/components/brand/mark-geometry.mjs` is the single source of geometry and colour for the in-app mark, the favicon, the raster icons (`pnpm icons`) and the vector files in `docs/brand/`.
+Lead with the section icon, a 24px title, one line of guidance and a divider. Use a left navigation list where the settings container has 42rem of space. Use the section selector below that width. Separate related fields with hairlines, align controls to the right and allow them to wrap below their labels. General settings includes Show companion beside the group heading. DevOps actions follow the same labelled row pattern.
 
-### Titlebar and window captions
+### Brand, motion and accessibility
 
-A nearly solid Night Chrome bar (86%, blurred) with a 1px divider, the Helios mark, wordmark and centred conversation title. Under the divider runs **the current**: a 1px line that is invisible at rest, carries the moving aurora trio while the assistant thinks, streams or runs a tool, holds Warning amber while it waits for approval, and flashes Success or Danger when a run ends. It follows the real agent state (`data-agent` on the root), the same events the rain answers; under reduced motion it holds still but keeps its colour. Chrome buttons are 32px with 6px radius; hover and pressed use low-alpha foreground washes; pressed-state toggles (Keep on top, open history) use a faint accent tint. Minimise / maximise / close are 46px-wide, full-height, square; close turns Caption Close red on hover. An inactive window dims its text and keyline. Forced-colors mode maps everything to system colours.
+Use the shared geometry in `src/components/brand/mark-geometry.mjs` for the mark. Let the main workspace background respond to agent activity and the user's graphics preferences. Use the CSS fallback when the GPU renderer is unavailable.
 
-### Badges
-
-One pill (`components/ui/badge.tsx`) for labels, counts and states. A label badge is quiet muted text whose tone (`ok`, `warn`, `accent`) colours its text and edge; a state badge leads with a 7px dot whose tone colours the dot only. Only `live` animates (the dot pings) and it means work happening now; a feature that is merely on or available is `ready`, a still green dot.
-
-### Navigation (sidebar)
-
-Conversation and page rows share a 32px rhythm with 8px radius and 13px text; titles are muted until hovered or active. The New conversation button heads the column beside the collapse toggle: 36px, Night Raised filled with the lit top edge and a Console Blue icon. Secondary pages, Plugins and Settings sit at the foot of the same column; when collapsed, every row becomes a centred icon with a tooltip. The active row is a tinted row with a fine accent edge. Labels fade and slide out when the sidebar collapses, on the same clock as the width animation.
-
-### Background (signature)
-
-Behind everything, a GPU-rendered layer of falling katakana and digit columns with gentle colour curtains, tinted from the aurora trio. It has depth: a crisp middle layer, a larger defocused near layer that falls faster and bends further, and (when the GPU has headroom) a small dim far layer. Each falling head carries a soft bloom, each glyph slowly swaps to another character, and the trail cools from the head colour toward aurora-3 as it ages. The rain is a current: the field bends on a slow, height-dependent sway and the trail colour drifts from aurora-1 toward aurora-3 across the window. On the light theme the heads take the deep accent and the trail darkens and saturates, so the rain reads as colour rather than grey. It answers only real agent events:
-
-- **Pace:** resting pace when idle, quicker while streaming or running tools, nearly still while waiting for approval, slowed on error.
-- **Tint and breath:** each state leans the rain toward its tint (amber for approval, teal for tools, green on completion, red on error); thinking adds a slow breath.
-- **Tools:** web search sends sonar rings rippling through the glyphs, reading sweeps a band of light down the window, commands pack the columns denser, image work blooms.
-- **Pointer:** columns near the pointer are stirred and glow, then settle.
-
-Its pace is slow on purpose: a glyph swaps character every few seconds, the sway and colour drift take tens of seconds, and the curtains barely move at rest. It is also cheap: the curtains render below full resolution (they are soft gradients) and redraw at 30 Hz at rest, 60 Hz while a tool effect or the pointer is moving them; the rain and the overlay redraw at 60 Hz at full resolution, whatever the display rate. Auto-tuning drops the far rain layer first, then the soft near one.
-
-It calms behind the reading column (see the Calm Column Rule) and falls back to a CSS scatter of falling light streaks that sway like the rain, or a still backdrop when effects are off or motion is reduced.
-
-### Arrival (signature motion)
-
-The thread's one authored moment: an assistant reply condenses out of the current, settling from a 6px blur and a short fall into sharp text over 560ms on `--ease-flow`; your own message rises in from the composer over 360ms. Under reduced motion both simply appear.
+Reveal the chat by clipping its final layout from the previous window bounds over 180ms with `--ease-flow`. Avoid resizing the native window on every frame. Message arrivals also take 180ms. Use 120ms for pointer feedback and 260ms for longer panel transitions. Disable animation under reduced motion and forced colours. Hidden views pause their effects.
 
 ## Do's and Don'ts
 
 ### Do:
 
-- **Do** keep panes mostly opaque so text reads first; let the background show at edges and between surfaces.
-- **Do** use Console Blue for the primary action only, and the shared focus ring + halo for every focus state.
-- **Do** keep window controls familiar, legible and visibly distinct from application actions.
-- **Do** keep motion soft and slow, with 120 / 200 / 360 / 560ms durations, the `ease-out` curve for feedback and `ease-flow` for arrivals, and honour reduced motion (durations become 0ms).
-- **Do** reserve the flow gradient (`--flow-gradient`) for live work: the run line under the titlebar. Resting UI never carries it.
-- **Do** support light and dark themes and forced-colors mode from the same tokens; never hard-code a colour outside `tokens.css`.
-- **Do** preserve dragging, resizing, keyboard focus and the user's draft through any visual change.
+- Do keep the pill movable and all three actions reachable by keyboard.
+- Do check the 320px companion, narrow workspace, both themes and custom text sizes.
+- Do keep drafts and active runs intact when changing presentation.
+- Do use the same accessible labels for shared actions in both windows.
 
 ### Don't:
 
-- **Don't** use busy gradients or oversized branding; keep the Helios mark compact.
-- **Don't** add glow, shadow or blur to resting controls, or a surface to the thread's sticky footer.
-- **Don't** introduce a display typeface or replace the native Windows stack in chrome.
-- **Don't** use Sony/PlayStation names, logos or face-button symbols.
-- **Don't** let background artwork sit behind body text at a strength that competes with reading.
-- **Don't** express state by colour alone; pair it with shape, position or text.
+- Don't leave a full-size transparent window over the user's work when docked.
+- Don't auto-send starter prompts or start recording from the floating control.
+- Don't put artwork behind companion text or hide essential actions until hover.
+- Don't use colour or animation as the only indication that a run needs attention.
