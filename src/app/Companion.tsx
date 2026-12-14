@@ -108,11 +108,21 @@ export function Companion() {
   // Summoning the window from anywhere should land the cursor in the composer.
   useEffect(() => {
     if (!visible) return;
-    const frame = requestAnimationFrame(() => {
+    const focusComposer = () => {
       if (hasOpenOverlay()) return;
       document.querySelector<HTMLTextAreaElement>(".aui-composer-input")?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
+    };
+    const frame = requestAnimationFrame(focusComposer);
+    // A closing popover hands focus back to its (possibly hidden) trigger once it unmounts, so
+    // claim it again if it was dropped onto the page.
+    const settle = window.setTimeout(() => {
+      if (document.activeElement === document.body || document.activeElement === null)
+        focusComposer();
+    }, 350);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(settle);
+    };
   }, [visible, settings.presentation, remoteId]);
 
   const controls = useMemo<AppControls>(

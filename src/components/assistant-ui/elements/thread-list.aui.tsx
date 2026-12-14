@@ -556,7 +556,7 @@ export const ThreadListItem: FC = () => {
             <ThreadListItemPrimitive.Trigger
               ref={triggerRef}
               aria-label={title}
-              aria-keyshortcuts="F2"
+              aria-keyshortcuts={collapsed ? undefined : "F2"}
               data-slot="aui_thread-list-item-trigger"
               onDoubleClick={() => {
                 if (!collapsed) setIsRenaming(true);
