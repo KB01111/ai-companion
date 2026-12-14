@@ -25,7 +25,7 @@ export function PreviewRail({
   onSelect,
   label,
   side = "before",
-  itemSize = 14,
+  itemSize = 24,
   className,
 }: {
   items: readonly PreviewRailItem[];

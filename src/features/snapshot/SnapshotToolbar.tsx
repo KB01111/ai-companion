@@ -130,12 +130,13 @@ export function SnapshotToolbar({
     remembered.options = options;
   }, [mode, options]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode replays the cleanup, so mark the toolbar alive again on every setup.
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   useEffect(() => () => void (thumb && URL.revokeObjectURL(thumb)), [thumb]);
 
   // The pill sits under the chosen mode; the first placement does not animate.
