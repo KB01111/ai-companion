@@ -3,7 +3,9 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
 import stat
 import subprocess
 import zipfile
@@ -11,7 +13,38 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "src-tauri/target/prime-powershell-release"
 BASE = WORK / "base"
-CACHE = Path("C:/Users/kevin/.cache/codex-runtimes/codex-primary-runtime/dependencies/native/powershell")
+
+
+def _powershell_cache_dir(candidate):
+    """Return the directory holding pwsh for an executable or directory candidate."""
+    path = Path(candidate).expanduser()
+    if path.is_dir():
+        return path
+    return path.parent
+
+
+def _resolve_powershell_cache():
+    """Resolve the local PowerShell install/cache directory portably.
+
+    Order: POWERSHELL_PATH override, then pwsh/powershell on PATH, then a
+    pwsh.exe discovered under ~/.cache/codex-runtimes (the original layout).
+    """
+    override = os.environ.get("POWERSHELL_PATH")
+    if override:
+        return _powershell_cache_dir(override)
+    for name in ("pwsh", "powershell"):
+        found = shutil.which(name)
+        if found:
+            return _powershell_cache_dir(found)
+    runtimes = Path.home() / ".cache" / "codex-runtimes"
+    candidates = sorted(runtimes.rglob("pwsh.exe")) if runtimes.is_dir() else []
+    if candidates:
+        preferred = [path for path in candidates if path.parent.name == "powershell"]
+        return (preferred or candidates)[0].parent
+    return runtimes / "codex-primary-runtime/dependencies/native/powershell"
+
+
+CACHE = _resolve_powershell_cache()
 REPO = "PowerShell/PowerShell"
 TAG = "v7.6.9"
 ARCHIVE = "PowerShell-7.6.9-win-x64.zip"

@@ -21,8 +21,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # Same expression as ci.yml: 2 on hosted runners, the repository variable on self-hosted ones.
-  CARGO_BUILD_JOBS: ${{ vars.CI_RUNNER && vars.CARGO_BUILD_JOBS || '2' }}
+  CARGO_BUILD_JOBS: "2"
 
 jobs:
   version:
@@ -104,12 +103,11 @@ jobs:
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   # Windows-only steps (Tauri build, helios-ai.exe scan, msi/nsis staging):
-  # runs only with CI_WINDOWS_RUNNER configured, otherwise explicitly skipped (not passed).
+  # unconditional on GitHub-hosted windows-2022; publish needs this job.
   build:
     name: Build unsigned Windows installers
     needs: version
-    if: ${{ vars.CI_WINDOWS_RUNNER != '' }}
-    runs-on: ${{ vars.CI_WINDOWS_RUNNER && fromJSON(vars.CI_WINDOWS_RUNNER) || 'windows-2022' }}
+    runs-on: windows-2022
     timeout-minutes: 180
     permissions:
       contents: read
@@ -177,6 +175,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: The version files match the release version
         run: node scripts/bump-version.mjs check ${{ needs.version.outputs.version }}
+      - run: pnpm notices:release
       # No signing key is configured here, so these installers are unsigned and Windows SmartScreen
       # will warn about them. The updater is off in this build (see README, "Signed updates").
       - run: pnpm tauri build
@@ -216,7 +215,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish the Private Preview pre-release
+    name: Publish the Preview pre-release
     needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -232,7 +231,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.version.outputs.tag }}
-          TITLE: Helios AI ${{ needs.version.outputs.version }} -- Private Preview
+          TITLE: Helios AI ${{ needs.version.outputs.version }} -- Preview
           SHA: ${{ needs.version.outputs.sha }}
           REPOSITORY: ${{ github.repository }}
         run: |
