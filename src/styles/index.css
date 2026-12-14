@@ -761,6 +761,66 @@ html:not(.dark) .css-dot {
   justify-content: center;
   padding-inline: 0;
 }
+/* A fine accent edge on the active row springs in from its centre (beui AI Sidebar's selection). */
+.workspace-sidebar [data-slot="aui_thread-list-item"]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.5rem;
+  left: 0;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--link);
+  scale: 1 0;
+  opacity: 0;
+  transition:
+    scale var(--duration-slow) var(--ease-spring),
+    opacity var(--duration-base) var(--ease-out);
+}
+.workspace-sidebar
+  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])::before {
+  scale: 1 1;
+  opacity: 1;
+}
+.workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-item"]::before {
+  display: none;
+}
+/* Long titles glide sideways on hover instead of ending in an ellipsis (measured in thread-list). */
+.workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] {
+  text-overflow: clip;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 0.5rem,
+    #000 calc(100% - 0.75rem),
+    transparent
+  );
+}
+.workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] .thread-title-marquee {
+  display: inline-block;
+  animation: title-marquee var(--marquee-duration, 4s) var(--ease-in-out) 0.4s infinite alternate;
+}
+@keyframes title-marquee {
+  0%,
+  15% {
+    transform: none;
+  }
+  85%,
+  100% {
+    transform: translateX(var(--marquee-distance, 0));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-sidebar
+    [data-slot="aui_thread-list-item"]:hover
+    [data-overflow]
+    .thread-title-marquee {
+    animation: none;
+  }
+  .workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] {
+    text-overflow: ellipsis;
+    mask-image: none;
+  }
+}
 .workspace-sidebar .sidebar-label {
   opacity: 1;
   transform: translateX(0);
