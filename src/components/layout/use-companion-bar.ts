@@ -13,7 +13,10 @@ export const OVERLAY_SELECTOR =
 
 /** An overlay someone can use; inert ones (such as development tools at rest) do not count. */
 export const hasOpenOverlay = (): boolean =>
-  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some((el) => !el.closest("[inert]"));
+  Array.from(document.querySelectorAll(OVERLAY_SELECTOR)).some(
+    // An overlay in its exit animation is still mounted but no longer in the way.
+    (el) => !el.closest("[inert]") && el.getAttribute("data-state") !== "closed",
+  );
 
 function useOverlayOpen() {
   const [open, setOpen] = useState(false);
