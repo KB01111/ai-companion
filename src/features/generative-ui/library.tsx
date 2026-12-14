@@ -34,8 +34,8 @@ function useActions() {
 const GAPS = { s: "gap-1.5", m: "gap-3", l: "gap-5" } as const;
 const TONES = {
   info: "border-link/40 bg-link/10",
-  success: "border-emerald-500/40 bg-emerald-500/10",
-  warning: "border-amber-500/40 bg-amber-500/10",
+  success: "border-success/40 bg-success/10",
+  warning: "border-warning/40 bg-warning/10",
   error: "border-destructive/40 bg-destructive/10",
 } as const;
 
