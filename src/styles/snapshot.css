@@ -82,7 +82,6 @@
   background: var(--stage-surface);
   color: var(--stage-fg);
   box-shadow: var(--stage-shadow);
-  cursor: pointer;
   --press-scale: 0.95;
   transition:
     transform var(--press-dur) var(--ease-smooth-out),
@@ -173,7 +172,6 @@
   font: inherit;
   font-size: 13px;
   line-height: 20px;
-  cursor: pointer;
   transition:
     transform var(--press-dur) var(--ease-smooth-out),
     background-color var(--press-dur) var(--ease-smooth-out),

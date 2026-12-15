@@ -588,14 +588,15 @@ const ComposerAction: FC = () => {
             !shouldShowComposerResume(s)
           }
         >
-          <ComposerPrimitive.Send asChild>
+          {/* The primitive disables itself while the composer is empty; a `disabled` on the
+              child would override that through Slot, so the extra condition goes here. */}
+          <ComposerPrimitive.Send asChild disabled={blocked}>
             <TooltipIconButton
               tooltip="Send message"
               side="bottom"
               type="button"
               variant="default"
               size="icon"
-              disabled={blocked}
               className="aui-composer-send size-7 rounded-full"
               aria-label="Send message"
             >
