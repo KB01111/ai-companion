@@ -194,7 +194,7 @@ export function ManagedAccounts() {
                     void run(
                       service.id,
                       { type: "signIn", service: service.id },
-                      `Signed in to ${service.label}. Choose Test and choose model to see its models.`,
+                      `Signed in to ${service.label}. Choose Test and Save to see its models.`,
                     )
                   }
                 >

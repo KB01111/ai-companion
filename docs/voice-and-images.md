@@ -1,6 +1,6 @@
 # Voice and images
 
-Configure the separate OpenAI key in **Settings → Providers → Capability services**. Chat-provider keys do not enable these features. The media key is sent only to OpenAI's official API, even when chat uses Anthropic, OpenRouter or a local endpoint. Missing setup disables the relevant media actions with guidance; ordinary chat remains available.
+Configure the separate OpenAI key in **Settings → Agent → Capability services**. Chat-provider keys do not enable these features. The media key is sent only to OpenAI's official API, even when chat uses Anthropic, OpenRouter or a local endpoint. Missing setup disables the relevant media actions with guidance; ordinary chat remains available.
 
 ## Dictation and voice
 

@@ -27,8 +27,8 @@ requested. A wrong or oversized download is deleted. Free disk space is checked 
 Studio is a Python application (Python 3.11–3.13, Git), needs an interactive first-run password and API keys created
 in its UI, and its UI is AGPL-3.0. None of that can be pinned and verified the way this app's other optional runtimes
 are. The models and the engine are the same, so the app installs those directly. If you already run Studio (or any
-other OpenAI-compatible server), use **Use Unsloth Studio or another server instead** on the card: set the endpoint
-(Studio listens on `http://127.0.0.1:8888/v1`), enter its API key, then **Test and choose model**.
+other OpenAI-compatible server), use **Use Unsloth Studio or another server instead** in its provider row: set the endpoint
+(Studio listens on `http://127.0.0.1:8888/v1`), enter its API key, then choose **Save** and pick a model.
 
 ## Behaviour worth knowing
 
