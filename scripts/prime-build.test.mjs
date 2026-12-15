@@ -48,9 +48,12 @@ test("build preparation rejects a changed interpreter or library before executin
 test("a probe runtime folder without its interpreter is prepared again instead of being verified", () => {
   const root = mkdtempSync(join(tmpdir(), "helios-prime-probe-test-"));
   try {
-    // A folder left behind by an earlier failed probe or a restored build cache holds no python.exe.
+    // A folder left behind by an interrupted probe (python.exe may exist before manifest.json) or a
+    // restored build cache is incomplete until the probe writes its final manifest.
     assert.equal(primeProbeNeeded(root), true);
     writeFileSync(join(root, "python.exe"), "interpreter");
+    assert.equal(primeProbeNeeded(root), true);
+    writeFileSync(join(root, "manifest.json"), "{}");
     assert.equal(primeProbeNeeded(root), false);
   } finally {
     rmSync(root, { recursive: true });

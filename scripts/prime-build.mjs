@@ -66,10 +66,11 @@ export function verifyBuildPython(root, lock) {
   return join(root, "python.exe");
 }
 
-// Only the interpreter proves the probe runtime exists. A bare or partial folder (for example one
-// restored from a build cache after the probe failed) must be prepared again, not verified as-is.
+// The probe writes manifest.json only after every locked file is copied, so it marks a complete
+// runtime. A bare, partial or interrupted folder (for example one restored from a build cache) is
+// prepared again, not verified as-is.
 export function primeProbeNeeded(core) {
-  return !existsSync(join(core, "python.exe"));
+  return !existsSync(join(core, "manifest.json"));
 }
 
 export function primeBuildConfig(runtimeRoot = process.env.HELIOS_PRIME_BUILD_RUNTIME) {
