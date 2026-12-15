@@ -574,7 +574,10 @@ export const ThreadListItem: FC = () => {
               )}
             >
               {collapsed && !isRunning && (
-                <ChatCircleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <ChatCircleIcon
+                  className="size-4 shrink-0 text-muted-foreground group-data-active:text-foreground"
+                  aria-hidden
+                />
               )}
               {isRunning && (
                 <Loader2Icon

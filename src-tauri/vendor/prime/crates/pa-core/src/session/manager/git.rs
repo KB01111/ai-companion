@@ -21,15 +21,18 @@ pub fn capture_git_context(cwd: &Path) -> Option<GitContext> {
     ];
     // Spawn every probe before waiting on any.
     let children = probes.map(|args| {
-        std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .arg("--no-optional-locks")
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()
+            .stderr(Stdio::null());
+        // The desktop host has no console, so a bare `git.exe` spawn flashes a fresh console
+        // window at every run boundary (the probes run at both `AgentStart` and `AgentEnd`).
+        crate::platform::process::set_no_window(&mut command);
+        command.spawn().ok()
     });
     let [commit, branch, remote] = children.map(|child| {
         child?

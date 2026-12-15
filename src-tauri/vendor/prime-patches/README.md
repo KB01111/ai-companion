@@ -108,6 +108,11 @@ Integration patches live here. Helios adapters belong outside the vendor tree.
   dependencies (`allow-wildcard-paths`) between unpublished crates. Metadata only;
   no code, dependency or feature changes.
 
+- `0018-hide-git-context-console.patch` spawns the session git-context probes
+  (`rev-parse`, `branch`, `remote`, run at every `AgentStart` and `AgentEnd`) with
+  `CREATE_NO_WINDOW`. The desktop host has no console, so each bare `git.exe` spawn
+  flashed a console window on every prompt. Windows process flags only.
+
 The production MXC adapter, immutable assets/authority, trusted stdin release gate,
 and pinned CPython 3.13.17 Event/IOCP adapter live in
 `src-tauri/src/agent/prime`, outside upstream. `prime-runtime-preview` opts the
