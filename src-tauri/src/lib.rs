@@ -831,6 +831,13 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
                 }
             }
         }
+        WindowEvent::Focused(focused) if window.label() == MAIN => {
+            companion::yield_pill(app, *focused);
+            if *focused {
+                companion::reconcile_geometry_for(app, window.label());
+                companion::sync_visibility(app, window.label());
+            }
+        }
         WindowEvent::Focused(true) | WindowEvent::ScaleFactorChanged { .. } => {
             companion::reconcile_geometry_for(app, window.label());
             companion::sync_visibility(app, window.label());

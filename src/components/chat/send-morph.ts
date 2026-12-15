@@ -6,6 +6,8 @@
  * plays a FLIP from that snapshot with one detached surface (styles/motion-kit.css).
  */
 
+import { cssEase, EASE_FLOW } from "@/components/motion/springs";
+
 interface Snapshot {
   /** The composer shell in screen coordinates, so a window that grows meanwhile still lines up. */
   left: number;
@@ -21,7 +23,7 @@ interface Snapshot {
 /** Long enough for the runtime to append the message; short enough that nothing else claims it. */
 const MAX_AGE_MS = 1200;
 const DURATION_MS = 340;
-const EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
+const EASE = cssEase(EASE_FLOW);
 
 let armed: Snapshot | null = null;
 

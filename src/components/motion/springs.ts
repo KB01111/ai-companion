@@ -2,8 +2,20 @@
 // (https://beui.dev, MIT, github.com/starc007/ui-components). Kept in one place
 // so the rail, tree, dot and panels move on the same family of curves.
 
-/** Fast start, long settle: entrances and small fades. */
-export const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+// The curves and durations mirror the CSS tokens in styles/tokens.css, so motion driven from
+// JS and from CSS moves alike. Change them together.
+
+/** `--ease-flow`: fast start, long settle. Entrances and small fades. */
+export const EASE_FLOW = [0.16, 1, 0.3, 1] as const;
+
+/** `--ease-out`: the everyday deceleration for state changes. */
+export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+
+/** `--duration-fast`, `--duration-base` and `--duration-slow`, in seconds. */
+export const DURATION = { fast: 0.12, base: 0.18, slow: 0.26 } as const;
+
+/** A cubic-bezier() string for the Web Animations API and inline styles. */
+export const cssEase = (curve: readonly number[]) => `cubic-bezier(${curve.join(", ")})`;
 
 /** Shared-layout glides: indicators and cards moving between positions. */
 export const SPRING_LAYOUT = { type: "spring", stiffness: 360, damping: 32, mass: 0.6 } as const;
