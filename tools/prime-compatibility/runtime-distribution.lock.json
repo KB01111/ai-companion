@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "manifestSha256": "78c0ae4d4c6bacf867da23103992cbac1752bba35d18800375b8df9d7a6a203b",
+  "manifestSha256": "c6bd1570e948a43f514eabb1129fc95842642b7a21b32fe85d615edb394833ed",
   "archives": [
     {
       "url": "https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip",
