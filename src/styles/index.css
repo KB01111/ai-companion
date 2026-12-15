@@ -709,6 +709,11 @@ html:not(.dark) .css-dot {
   justify-content: center;
   padding-inline: 0;
 }
+/* Collapsed, every control in the rail (toggle, new, search, conversations, pages, footer) is the
+   same 36px row, so the icons sit on one even rhythm instead of alternating 32px and 36px. */
+.workspace-sidebar[data-collapsed="true"] .sidebar-icon {
+  height: 2.25rem;
+}
 .workspace-sidebar[data-collapsed="true"] .sidebar-row .sidebar-label {
   display: none;
 }
