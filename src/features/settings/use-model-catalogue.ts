@@ -9,53 +9,56 @@ interface ProviderModels {
   error?: string;
 }
 
-type ModelCatalogue = Partial<Record<string, ProviderModels>>;
+export interface ModelCatalogueController {
+  catalogue: Partial<Record<ProviderId, ProviderModels>>;
+  load: (id: ProviderId, refresh?: boolean) => Promise<void>;
+}
 
-/**
- * The model list of every provider in `ids`, fetched in parallel while `open`. Each provider keeps
- * its own state, so one unreachable service never blanks the others. A provider with no entry yet
- * is still loading; a list already fetched is reused until `refresh` bypasses the backend's cache.
- */
-export function useModelCatalogue(ids: readonly ProviderId[], open: boolean) {
-  const [catalogue, setCatalogue] = useState<ModelCatalogue>({});
-  const inFlight = useRef(new Set<string>());
-  const key = ids.join(",");
+/** One list per provider, shared by the settings header and both picker entry points. */
+export function useModelCatalogue(revision: number): ModelCatalogueController {
+  const [catalogue, setCatalogue] = useState<ModelCatalogueController["catalogue"]>({});
+  const requests = useRef(new Map<ProviderId, { pending: boolean; queued: boolean }>());
+  const seenRevision = useRef(revision);
 
-  const load = useCallback(async (id: string, refresh: boolean) => {
-    if (inFlight.current.has(id)) return;
-    inFlight.current.add(id);
-    try {
-      const models = await api.listModels(id as ProviderId, refresh);
-      setCatalogue((prev) => ({ ...prev, [id]: { models, loading: false } }));
-    } catch (error) {
-      setCatalogue((prev) => ({
-        ...prev,
-        [id]: { models: [], loading: false, error: errorMessage(error) },
-      }));
-    } finally {
-      inFlight.current.delete(id);
+  const load = useCallback(async (id: ProviderId, refresh = false) => {
+    const existing = requests.current.get(id);
+    if (existing && !refresh) return;
+    if (existing?.pending) {
+      existing.queued = true;
+      return;
     }
+
+    const request = { pending: true, queued: false };
+    requests.current.set(id, request);
+    setCatalogue((prev) => ({
+      ...prev,
+      [id]: { models: prev[id]?.models ?? [], loading: true },
+    }));
+    do {
+      request.queued = false;
+      let result: ProviderModels;
+      try {
+        result = { models: await api.listModels(id, refresh), loading: false };
+      } catch (error) {
+        result = { models: [], loading: false, error: errorMessage(error) };
+      }
+      if (!request.queued) {
+        request.pending = false;
+        setCatalogue((prev) => ({ ...prev, [id]: result }));
+        return;
+      }
+      refresh = true;
+    } while (request.queued);
   }, []);
 
   useEffect(() => {
-    if (!open) return;
-    for (const id of key.split(",")) if (id && catalogue[id] === undefined) void load(id, false);
-  }, [open, key, catalogue, load]);
+    if (seenRevision.current === revision) return;
+    seenRevision.current = revision;
+    // The native provider change event covers endpoint edits, credential replacement and sign-in.
+    for (const id of requests.current.keys()) void load(id, true);
+  }, [load, revision]);
 
-  const refresh = useCallback(() => {
-    for (const id of key.split(",")) {
-      if (!id) continue;
-      setCatalogue((prev) => ({
-        ...prev,
-        [id]: { models: prev[id]?.models ?? [], loading: true },
-      }));
-      void load(id, true);
-    }
-  }, [key, load]);
-
-  const retry = useCallback((id: ProviderId) => void load(id, true), [load]);
-
-  return { catalogue, refresh, retry };
+  return { catalogue, load };
 }
 
 /** "128k context", "1M context", or nothing when the provider did not say. */

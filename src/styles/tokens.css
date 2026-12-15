@@ -11,6 +11,15 @@
  * even.
  */
 
+/* Resolve these colours against the accent on the root or on each preview. */
+:root,
+:where(.look-preview) {
+  --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
+  --surface-1: oklch(0.97 calc(0.006 * var(--tint-k)) var(--accent-h));
+  --primary: oklch(0.5 calc(0.2 * var(--accent-k)) var(--accent-h));
+  --link: oklch(0.45 calc(0.19 * var(--accent-k)) var(--accent-h));
+}
+
 :root {
   --radius: 0.75rem;
 
@@ -34,8 +43,6 @@
   --bg-rain: 1;
 
   /* Surfaces, light theme */
-  --surface-0: oklch(0.985 calc(0.004 * var(--tint-k)) var(--accent-h));
-  --surface-1: oklch(0.97 calc(0.006 * var(--tint-k)) var(--accent-h));
   --surface-2: oklch(0.94 calc(0.009 * var(--tint-k)) var(--accent-h));
   --surface-3: oklch(0.91 calc(0.012 * var(--tint-k)) var(--accent-h));
 
@@ -45,9 +52,7 @@
   --card-foreground: var(--foreground);
   --popover: oklch(0.995 calc(0.003 * var(--tint-k)) var(--accent-h));
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.5 calc(0.2 * var(--accent-k)) var(--accent-h));
   --primary-foreground: oklch(0.985 0 0);
-  --link: oklch(0.45 calc(0.19 * var(--accent-k)) var(--accent-h));
   --secondary: var(--surface-2);
   --secondary-foreground: oklch(0.28 0.01 260);
   --muted: var(--surface-2);
@@ -141,6 +146,14 @@
   --orb-surface: oklch(0.16 calc(0.035 * var(--tint-k)) var(--accent-h));
 }
 
+.dark,
+:where(.look-preview[data-look="dark"]) {
+  --surface-0: oklch(0.15 calc(0.016 * var(--tint-k)) var(--accent-h));
+  --surface-1: oklch(0.18 calc(0.019 * var(--tint-k)) var(--accent-h));
+  --primary: oklch(0.54 calc(0.19 * var(--accent-k)) var(--accent-h));
+  --link: oklch(0.8 calc(0.1 * var(--accent-k)) var(--accent-h));
+}
+
 .dark {
   --chrome-background: oklch(0.168 calc(0.018 * var(--tint-k)) var(--accent-h));
   --chrome-foreground: oklch(0.9 0.006 265);
@@ -155,8 +168,6 @@
   --chrome-selected-foreground: oklch(0.82 calc(0.09 * var(--accent-k)) var(--accent-h));
   /* A step deeper and a little more tinted than a neutral charcoal, so every preset shares
      Midnight's console ground; graphite's low --tint-k keeps it neutral. */
-  --surface-0: oklch(0.15 calc(0.016 * var(--tint-k)) var(--accent-h));
-  --surface-1: oklch(0.18 calc(0.019 * var(--tint-k)) var(--accent-h));
   --surface-2: oklch(0.22 calc(0.022 * var(--tint-k)) var(--accent-h));
   --surface-3: oklch(0.27 calc(0.026 * var(--tint-k)) var(--accent-h));
 
@@ -166,9 +177,7 @@
   --card-foreground: var(--foreground);
   --popover: oklch(0.2 calc(0.021 * var(--tint-k)) var(--accent-h));
   --popover-foreground: var(--foreground);
-  --primary: oklch(0.54 calc(0.19 * var(--accent-k)) var(--accent-h));
   --primary-foreground: oklch(0.985 0 0);
-  --link: oklch(0.8 calc(0.1 * var(--accent-k)) var(--accent-h));
   --secondary: var(--surface-2);
   --secondary-foreground: oklch(0.9 0.004 270);
   --muted: var(--surface-2);

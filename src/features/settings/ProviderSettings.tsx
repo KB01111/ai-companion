@@ -3,7 +3,7 @@ import { EyeIcon as Eye } from "@phosphor-icons/react/dist/csr/Eye";
 import { EyeSlashIcon as EyeSlash } from "@phosphor-icons/react/dist/csr/EyeSlash";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { TrashIcon as Trash2 } from "@phosphor-icons/react/dist/csr/Trash";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 
 import type { ProviderId, ProviderStatus } from "@/bindings";
@@ -12,18 +12,39 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { notify } from "@/features/notices/notice-store";
 import { api, errorMessage } from "@/lib/tauri";
+import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
 import { ManagedAccounts } from "./ManagedAccounts";
 import { ManagedLocalAi } from "./ManagedLocalAi";
 import { ModelPicker } from "./ModelPicker";
 import { SettingsGroup } from "./SettingsGroup";
-import { formatContext, useModelCatalogue } from "./use-model-catalogue";
-import { refreshProviders, useProviders, useProviderLoadState } from "./providers-store";
+import {
+  formatContext,
+  useModelCatalogue,
+  type ModelCatalogueController,
+} from "./use-model-catalogue";
+import {
+  providerMetadataRevision,
+  refreshProviders,
+  useProviders,
+  useProviderLoadState,
+} from "./providers-store";
 import { updateSettings, useSettings } from "./settings-store";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 
-type Outcome = { kind: "ok" | "error"; text: string } | null;
+type Outcome =
+  | { kind: "ok" | "error"; text: string }
+  | { kind: "unsupported"; text: string; endpoint: string }
+  | null;
+
+function verificationUnsupported(error: unknown): boolean {
+  // These prefixes come from ProviderError::from_status, before any server-supplied message.
+  if (!(error instanceof Error) || !("code" in error) || error.code !== "provider") return false;
+  return /^(?:Model or endpoint not found|The provider rejected the request \(405\)|The provider had a server error \(501\))(?::|$)/.test(
+    error.message,
+  );
+}
 
 const KEY_HELP: Record<ProviderId, string> = {
   openai: "Create a key in your OpenAI dashboard.",
@@ -58,7 +79,8 @@ function LocalAiGuide() {
             <span className="font-mono select-all">http://127.0.0.1:8888/v1</span>).
           </li>
           <li>
-            Enter its API key (in Unsloth Studio: Settings, then API), then choose Test and Save.
+            Enter its API key (in Unsloth Studio: Settings, then API), then click Save and choose a
+            model.
           </li>
         </ol>
       </details>
@@ -92,7 +114,7 @@ function AccountsGuide() {
             Sign in to each account you want to use, following{" "}
             <span className="font-mono select-all">help.router-for.me</span>, then start the server.
           </li>
-          <li>Enter that client key here, then choose Test and Save.</li>
+          <li>Enter that client key here, then click Save and choose a model.</li>
         </ol>
       </details>
       <p className="rounded-lg bg-warning/10 p-2 text-xs text-muted-foreground">
@@ -118,12 +140,16 @@ function ProviderRow({
   open,
   onToggle,
   onChoose,
+  onNeedKey,
+  models,
 }: {
   provider: ProviderStatus;
   providers: readonly ProviderStatus[];
   value: { provider: ProviderId | null; model: string | null };
   open: boolean;
   onToggle: () => void;
+  onNeedKey: (provider: ProviderId) => void;
+  models: ModelCatalogueController;
   onChoose: (provider: ProviderId, model: string) => Promise<void>;
 }) {
   const [key, setKey] = useState("");
@@ -161,6 +187,38 @@ function ProviderRow({
     }
   }
 
+  function save(verify: boolean) {
+    const credential = key.trim();
+    void run(
+      "save",
+      async (): Promise<Outcome> => {
+        if (verify) {
+          try {
+            await api.testProvider(provider.id, credential);
+          } catch (error) {
+            if (
+              !provider.customEndpoint ||
+              provider.id === "anthropic" ||
+              !verificationUnsupported(error)
+            ) {
+              throw error;
+            }
+            return {
+              kind: "unsupported",
+              text: "This endpoint does not support the key check. You can save the key without verifying it.",
+              endpoint: provider.endpoint,
+            };
+          }
+        }
+        await api.saveApiKey(provider.id, credential);
+        setKey("");
+        await refreshProviders();
+        return { kind: "ok", text: "Saved to Windows Credential Manager." };
+      },
+      (result) => result,
+    );
+  }
+
   return (
     <section aria-label={provider.label} className="py-1">
       <button
@@ -190,8 +248,8 @@ function ProviderRow({
         />
       </button>
 
-      {open && (
-        <div className="space-y-3 pb-4">
+      {(open || accounts) && (
+        <div hidden={!open} className="space-y-3 pb-4">
           <p className="text-xs text-muted-foreground">{KEY_HELP[provider.id]}</p>
           {accounts && <AccountsGuide />}
           {localAi && <LocalAiGuide />}
@@ -203,7 +261,11 @@ function ProviderRow({
                 autoComplete="off"
                 spellCheck={false}
                 value={key}
-                onChange={(e) => setKey(e.target.value)}
+                disabled={busy !== null}
+                onChange={(e) => {
+                  setKey(e.target.value);
+                  if (outcome?.kind === "unsupported") setOutcome(null);
+                }}
                 placeholder={
                   provider.hasKey
                     ? "Enter a new key to replace the saved one"
@@ -239,23 +301,7 @@ function ProviderRow({
             >
               {busy === "test" && <Loader2 className="animate-spin" />} Test
             </Button>
-            <Button
-              size="sm"
-              disabled={busy !== null || !key.trim()}
-              onClick={() =>
-                void run(
-                  "save",
-                  async () => {
-                    // The key is stored only once the provider has accepted it.
-                    await api.testProvider(provider.id, key.trim());
-                    await api.saveApiKey(provider.id, key.trim());
-                    setKey("");
-                    await refreshProviders();
-                  },
-                  () => ({ kind: "ok", text: "Saved to Windows Credential Manager." }),
-                )
-              }
-            >
+            <Button size="sm" disabled={busy !== null || !key.trim()} onClick={() => save(true)}>
               {busy === "save" && <Loader2 className="animate-spin" />} Save
             </Button>
             {provider.hasKey && (
@@ -281,19 +327,37 @@ function ProviderRow({
             )}
           </div>
 
-          {outcome && (
-            <p
-              role={outcome.kind === "error" ? "alert" : "status"}
-              className={cn(
-                "text-xs",
-                outcome.kind === "error" ? "text-destructive" : "text-success",
-              )}
-            >
-              {outcome.text}
-            </p>
-          )}
+          {outcome &&
+            (outcome.kind !== "unsupported" || outcome.endpoint === provider.endpoint) && (
+              <p
+                role={outcome.kind === "ok" ? "status" : "alert"}
+                className={cn(
+                  "text-xs",
+                  outcome.kind === "error"
+                    ? "text-destructive"
+                    : outcome.kind === "unsupported"
+                      ? "text-muted-foreground"
+                      : "text-success",
+                )}
+              >
+                {outcome.text}
+              </p>
+            )}
 
-          {provider.hasKey && (
+          {outcome?.kind === "unsupported" &&
+            provider.customEndpoint &&
+            outcome.endpoint === provider.endpoint && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy !== null || !key.trim()}
+                onClick={() => save(false)}
+              >
+                Save without verification
+              </Button>
+            )}
+
+          {open && provider.hasKey && (
             <ModelPicker
               providers={providers}
               value={value}
@@ -304,7 +368,8 @@ function ProviderRow({
                 </Button>
               }
               onChoose={onChoose}
-              onNeedKey={() => undefined}
+              onNeedKey={onNeedKey}
+              models={models}
             />
           )}
 
@@ -355,19 +420,6 @@ function ProviderRow({
   );
 }
 
-/**
- * The context window of the model in use. The settings page reads it from the provider's own list
- * when that list has already been fetched, and shows no badge rather than guessing.
- */
-function useContextWindow(provider: ProviderId | null, model: string | null) {
-  const { catalogue } = useModelCatalogue(provider ? [provider] : [], Boolean(provider && model));
-  const models = (provider && catalogue[provider]?.models) || [];
-  return useMemo(
-    () => models.find((entry) => entry.id === model)?.contextWindow ?? null,
-    [models, model],
-  );
-}
-
 export function ProviderSettings() {
   const providers = useProviders();
   const load = useProviderLoadState();
@@ -383,10 +435,25 @@ export function ProviderSettings() {
   const provider = (conversation?.provider ?? settings.defaultProvider) as ProviderId | null;
   const model = conversation?.model ?? settings.defaultModel;
   const modelSettings = conversation?.modelSettings;
-  const contextWindow = useContextWindow(provider, model);
+  const models = useModelCatalogue(useStore(providerMetadataRevision));
+  const { catalogue, load: loadModels } = models;
+  const hasKey = providers.some((p) => p.id === provider && p.hasKey);
+
+  useEffect(() => {
+    if (provider && model && hasKey) void loadModels(provider);
+  }, [provider, model, hasKey, loadModels]);
+
+  const contextWindow =
+    provider && hasKey
+      ? catalogue[provider]?.models.find((entry) => entry.id === model)?.contextWindow
+      : null;
   const contextLabel = formatContext(contextWindow);
 
   async function choose(nextProvider: ProviderId, nextModel: string) {
+    nextModel = nextModel.trim();
+    if (!nextModel || [...nextModel].length > 200 || /\p{Cc}/u.test(nextModel)) {
+      throw new Error("The model identifier must be 1–200 printable characters.");
+    }
     // Both the default for new chats and the open chat follow this choice.
     if (conversationId) {
       const sameModel =
@@ -429,6 +496,7 @@ export function ProviderSettings() {
             trigger={<Button size="sm">{model ? "Change model" : "Choose a model"}</Button>}
             onChoose={choose}
             onNeedKey={setExpanded}
+            models={models}
           />
         </div>
       </SettingsGroup>
@@ -463,6 +531,8 @@ export function ProviderSettings() {
             open={expanded === p.id}
             onToggle={() => setExpanded((current) => (current === p.id ? null : p.id))}
             onChoose={choose}
+            onNeedKey={setExpanded}
+            models={models}
           />
         ))}
       </SettingsGroup>

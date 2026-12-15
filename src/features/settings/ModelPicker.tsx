@@ -1,7 +1,7 @@
 import { CheckIcon as Check } from "@phosphor-icons/react/dist/csr/Check";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { ArrowClockwiseIcon as RefreshCw } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { ModelInfo, ProviderId, ProviderStatus } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PROVIDER_ORDER } from "@/features/settings/providers-store";
 import { cn } from "@/lib/utils";
 
-import { formatContext, useModelCatalogue } from "./use-model-catalogue";
+import { formatContext, type ModelCatalogueController } from "./use-model-catalogue";
 
 const ALL = "all";
 
@@ -29,6 +29,7 @@ interface ModelPickerProps {
   /** Open on this provider's models; null starts on every connected provider. */
   initialProvider?: ProviderId | null;
   trigger: ReactNode;
+  models: ModelCatalogueController;
   onChoose: (provider: ProviderId, model: string) => Promise<void>;
   /** A provider with no key is one click from the row that fixes it. */
   onNeedKey: (provider: ProviderId) => void;
@@ -44,29 +45,48 @@ export function ModelPicker({
   value,
   initialProvider = null,
   trigger,
+  models,
   onChoose,
   onNeedKey,
 }: ModelPickerProps) {
-  const [open, setOpen] = useState(false);
+  const [session, setSession] = useState({ open: false, id: 0 });
+  const content = useRef<HTMLDivElement>(null);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={session.open}
+      onOpenChange={(open) => setSession((current) => ({ open, id: current.id + Number(open) }))}
+    >
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="end"
         className="max-h-[calc(100vh-2rem)] w-[30rem] max-w-[calc(100vw-1rem)] overflow-y-auto p-0"
-        onOpenAutoFocus={(event) => event.preventDefault()}
+        ref={content}
+        onOpenAutoFocus={(event) => {
+          const target =
+            content.current?.querySelector<HTMLElement>('input[role="combobox"]') ??
+            content.current?.querySelector<HTMLElement>('button[aria-pressed="true"]') ??
+            content.current?.querySelector<HTMLElement>("button");
+          if (target) {
+            event.preventDefault();
+            target.focus();
+          }
+        }}
       >
-        {/* Mounted only while open, so its search text and scope start fresh every time. */}
+        {/* The key resets scope and search even if Radix is still animating a previous close. */}
         <PickerBody
+          key={session.id}
+          models={models}
           providers={providers}
           value={value}
           initialProvider={initialProvider}
           onChoose={async (provider, model) => {
             await onChoose(provider, model);
-            setOpen(false);
+            setSession((current) =>
+              current.id === session.id ? { ...current, open: false } : current,
+            );
           }}
           onNeedKey={(provider) => {
-            setOpen(false);
+            setSession((current) => ({ ...current, open: false }));
             onNeedKey(provider);
           }}
         />
@@ -77,6 +97,7 @@ export function ModelPicker({
 
 function PickerBody({
   providers,
+  models: { catalogue, load },
   value,
   initialProvider,
   onChoose,
@@ -96,18 +117,19 @@ function PickerBody({
 
   const scoped = scope === ALL ? connected : connected.filter((provider) => provider.id === scope);
   const scopedWithKey = scoped.filter((provider) => provider.hasKey);
-  const { catalogue, refresh, retry } = useModelCatalogue(
-    scopedWithKey.map((provider) => provider.id),
-    true,
-  );
+  useEffect(() => {
+    for (const provider of connected) {
+      if ((scope === ALL || provider.id === scope) && provider.hasKey) {
+        void load(provider.id);
+      }
+    }
+  }, [connected, scope, load]);
 
   const total = scopedWithKey.reduce(
     (count, provider) => count + (catalogue[provider.id]?.models.length ?? 0),
     0,
   );
-  const loading = scopedWithKey.some(
-    (provider) => !catalogue[provider.id] || catalogue[provider.id].loading,
-  );
+  const loading = scopedWithKey.some((provider) => catalogue[provider.id]?.loading ?? true);
   const trimmed = typed.trim();
   const known = scopedWithKey.some((provider) =>
     catalogue[provider.id]?.models.some((model) => model.id === trimmed),
@@ -181,9 +203,9 @@ function PickerBody({
               : `${scoped[0]?.label ?? "This provider"} has no key yet, so there are no models to list.`}
           </p>
           <p className="text-xs text-muted-foreground">
-            Add its key in the provider list below, then come back here.
+            Add its key in the provider list, then come back here.
           </p>
-          <Button size="sm" onClick={() => onNeedKey((scoped[0]?.id ?? "openai") as ProviderId)}>
+          <Button size="sm" onClick={() => onNeedKey(scoped[0]?.id ?? "openai")}>
             Add a key
           </Button>
         </div>
@@ -202,23 +224,7 @@ function PickerBody({
             )}
             <CommandEmpty>No matching models.</CommandEmpty>
             {scopedWithKey.map((provider) => (
-              <CommandGroup
-                key={provider.id}
-                heading={scopedWithKey.length === 1 ? provider.label : undefined}
-              >
-                {catalogue[provider.id]?.error && (
-                  <div className="flex items-center justify-between gap-2 p-2 text-xs text-destructive">
-                    <span>{catalogue[provider.id]?.error}</span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-2 text-caption"
-                      onClick={() => retry(provider.id)}
-                    >
-                      Retry
-                    </Button>
-                  </div>
-                )}
+              <CommandGroup key={provider.id} heading={provider.label}>
                 {catalogue[provider.id]?.models.map((model) => (
                   <ModelRow
                     key={`${provider.id}:${model.id}`}
@@ -247,6 +253,29 @@ function PickerBody({
               </CommandGroup>
             )}
           </CommandList>
+          {scopedWithKey.map(({ id, label }) => {
+            const failure = catalogue[id]?.error;
+            if (!failure) return null;
+            return (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-2 border-t p-2 text-xs"
+              >
+                <span role="alert" className="text-destructive">
+                  {label}: {failure}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-caption"
+                  aria-label={`Retry ${label}`}
+                  onClick={() => void load(id, true)}
+                >
+                  Retry
+                </Button>
+              </div>
+            );
+          })}
           <div className="flex items-center justify-between border-t px-2 py-1">
             <span className="text-caption text-muted-foreground">
               {total} {total === 1 ? "model" : "models"}
@@ -255,7 +284,9 @@ function PickerBody({
               size="sm"
               variant="ghost"
               className="h-6 gap-1 px-2 text-caption"
-              onClick={refresh}
+              onClick={() => {
+                for (const provider of scopedWithKey) void load(provider.id, true);
+              }}
             >
               <RefreshCw className="size-3" /> Refresh
             </Button>

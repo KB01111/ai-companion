@@ -314,7 +314,7 @@ export function AgentSettings() {
         <Field
           id="web-search-enabled"
           label="Allow web search"
-          hint="Lets the assistant ask to search the web or read a public page. You approve every request, and private or local addresses are always blocked. Needs the Tavily key below."
+          hint="Lets the assistant ask to search the web or read a public page. You approve every request, and private or local addresses are always blocked. Needs the Tavily key in Capability services."
           control={
             <Switch
               id="web-search-enabled"
