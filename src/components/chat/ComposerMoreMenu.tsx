@@ -86,14 +86,16 @@ export function ComposerMoreMenu({ children }: { children: ReactNode }) {
             />
           </div>
           <div className="composer-morph-menu__footer">
-            <button
+            <Button
               type="button"
-              className="composer-morph-menu__close focus-ring"
+              variant="ghost"
+              size="sm"
+              className="composer-morph-menu__close focus-ring size-7 rounded-full p-0 has-[>svg]:px-0 hover:bg-transparent hover:text-foreground active:scale-100"
               aria-label="Close menu"
               onClick={() => setOpen(false)}
             >
               <PlusIcon weight="bold" className="size-4" />
-            </button>
+            </Button>
             <span className="composer-morph-menu__title">Add files and tools</span>
           </div>
         </PopoverContent>
@@ -145,11 +147,13 @@ export function ComposerTool({
   }
   if (!menu.target) return null;
   return createPortal(
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="sm"
       disabled={disabled}
       title={title}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-ring disabled:opacity-50 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-foreground outline-none transition-colors hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06] focus-ring disabled:opacity-50 motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground justify-start h-auto font-normal whitespace-normal transition-colors hover:text-foreground active:scale-100"
       onClick={() => {
         menu.chosen();
         onClick();
@@ -157,7 +161,7 @@ export function ComposerTool({
     >
       {icon}
       {menuLabel ?? label}
-    </button>,
+    </Button>,
     menu.target,
   );
 }

@@ -7,6 +7,7 @@ import { ClockCounterClockwiseIcon } from "@phosphor-icons/react/dist/csr/ClockC
 import { NotePencilIcon } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { WarningCircleIcon } from "@phosphor-icons/react/dist/csr/WarningCircle";
 import { OPEN_RECENT_CHATS } from "./use-companion-bar";
+import { Button } from "@/components/ui/button";
 import { OPEN_SNAPSHOT, SNAPSHOT_SHORTCUT } from "@/features/snapshot/SnapshotHost";
 import { useAgentVisual } from "@/graphics/agent-state";
 import { notify } from "@/features/notices/notice-store";
@@ -110,9 +111,11 @@ export function CompanionDot() {
         press.current = null;
       }}
     >
-      <button
+      <Button
         type="button"
-        className="focus-ring"
+        variant="ghost"
+        size="sm"
+        className="focus-ring h-full min-w-0 flex-1 gap-0 rounded-full px-0 py-0 has-[>svg]:px-0 active:scale-100 hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
         aria-label={attention ? `Open chat · ${attention}` : "Open chat"}
         title={`Open chat (${shortcut}) · Drag to move`}
         onClick={() => void activate("chat")}
@@ -121,10 +124,12 @@ export function CompanionDot() {
         <span className="companion-dot__label" aria-hidden>
           {attention ? "Open" : "Chat"}
         </span>
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="focus-ring"
+        variant="ghost"
+        size="sm"
+        className="focus-ring h-full min-w-0 flex-1 gap-0 rounded-full px-0 py-0 has-[>svg]:px-0 active:scale-100 hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
         aria-label="Recent chats"
         title="Recent chats"
         onClick={() => void activate("recent")}
@@ -133,10 +138,12 @@ export function CompanionDot() {
         <span className="companion-dot__label" aria-hidden>
           Recent
         </span>
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="focus-ring"
+        variant="ghost"
+        size="sm"
+        className="focus-ring h-full min-w-0 flex-1 gap-0 rounded-full px-0 py-0 has-[>svg]:px-0 active:scale-100 hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
         aria-label="Snapshot"
         title={`Capture the screen into the chat (${SNAPSHOT_SHORTCUT})`}
         onClick={() => void activate("snap")}
@@ -145,10 +152,12 @@ export function CompanionDot() {
         <span className="companion-dot__label" aria-hidden>
           Snap
         </span>
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
-        className="focus-ring"
+        variant="ghost"
+        size="sm"
+        className="focus-ring h-full min-w-0 flex-1 gap-0 rounded-full px-0 py-0 has-[>svg]:px-0 active:scale-100 hover:bg-transparent hover:text-inherit dark:hover:bg-transparent"
         aria-label="Hide pill"
         title={`Hide until you press ${shortcut}`}
         onClick={() => void activate("hide")}
@@ -157,7 +166,7 @@ export function CompanionDot() {
         <span className="companion-dot__label" aria-hidden>
           Hide
         </span>
-      </button>
+      </Button>
       <span className="sr-only" role="status">
         {attention}
       </span>
