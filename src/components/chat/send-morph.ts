@@ -94,6 +94,9 @@ export function playSendMorph(bubble: HTMLElement, text: string): (() => void) |
   ghost.append(words);
   document.body.append(ghost);
 
+  // Keep the ordinary arrival suppressed after the bubble becomes visible again.
+  const row = bubble.closest<HTMLElement>('[data-slot="aui_user-message-root"]');
+  if (row) row.dataset.morphed = "true";
   bubble.dataset.morphing = "true";
   const frames: Keyframe[] = [
     {

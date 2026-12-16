@@ -50,7 +50,8 @@
 }
 /* `.aui-arrive` raises specificity above the rise-in rule in index.css, which comes later. */
 [data-slot="aui_user-message-root"]:has(> * > [data-morphing]),
-[data-slot="aui_user-message-root"].aui-arrive:has(> * > [data-morphing]) {
+[data-slot="aui_user-message-root"].aui-arrive:has(> * > [data-morphing]),
+[data-slot="aui_user-message-root"].aui-arrive[data-morphed] {
   animation: none;
 }
 .aui-user-message-content[data-morphing] {
