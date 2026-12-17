@@ -1,5 +1,5 @@
 import { $, $$, browser, expect } from "@wdio/globals";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -27,6 +27,22 @@ async function visible(value: boolean) {
       (await browser.execute(() => document.documentElement.dataset.windowVisible)) ===
       String(value),
   );
+}
+// WebView2 can keep document.visibilityState visible after the host HWND is hidden.
+// With the workspace closed, the visible window changes from the companion to
+// Tauri's single-instance message window when the user hides the pill.
+function companionIsVisible() {
+  const title = execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "$app = Get-Process -Name helios-ai | Where-Object { $_.Path -eq $env:HELIOS_AI_E2E_APPLICATION }; if (@($app).Count -ne 1) { exit 1 }; $app.MainWindowTitle",
+    ],
+    { windowsHide: true, encoding: "utf8", timeout: 10000 },
+  );
+  return /^Helios AI.*companion$/i.test(title.trim());
 }
 async function activate(args: string[] = []) {
   await new Promise<void>((done, reject) =>
@@ -144,17 +160,50 @@ describe("Helios AI (two persistent native windows)", () => {
     await $("button[aria-label='Open companion']").click();
     await select("companion");
     await visible(true);
+    const expand = $("button.companion-bar-expand[aria-label='Expand companion']");
+    await expand.waitForDisplayed();
+    const send = $("button[aria-label='Send message']");
+    await expect(send).not.toBeDisplayed();
+    await capture("companion-quick-ask");
+    await input().setValue("Quick question");
+    await expect(send).toBeDisplayed();
+    // Generate a real input event so the controlled draft clears in WebView2.
+    await input().click();
+    await browser.keys(["Control", "a"]);
+    await browser.keys("Backspace");
+    await expect(input()).toHaveValue("");
+    await expect(send).not.toBeDisplayed();
     const compactHeight = await browser.execute(() => innerHeight);
-    await $("button.companion-bar-expand[aria-label='Expand companion']").click();
-    await expect($(".app-titlebar button[aria-label='Restore compact companion']")).toExist();
+    await expand.click();
+    await $("button[aria-label='Companion options']").click();
+    const options = $("[role='dialog'][aria-label='Companion options']");
+    await expect(options.$("button=Restore compact companion")).toBeDisplayed();
+    await browser.keys("Escape");
     await browser.waitUntil(async () => (await browser.execute(() => innerHeight)) > compactHeight);
     await select("main");
     await $("button=Close window").click();
     await visible(false);
     await select("companion");
     await visible(true);
-    await $("button[aria-label='Collapse to the dot (Esc)']").click();
+    await $("button[aria-label='Collapse to the pill (Esc)']").click();
     await visible(false);
+    const pill = $("button[aria-label='Recent chats']");
+    await pill.waitForDisplayed();
+    await capture("companion-pill");
+    await pill.click();
+    await visible(true);
+    await $("[role='dialog']").waitForDisplayed();
+    await browser.keys("Escape");
+    // The drawer owns Escape until the exit animation unmounts its dialog.
+    await $("[role='dialog']").waitForExist({ reverse: true });
+    await expect(input()).toBeFocused();
+    await visible(true);
+    await browser.keys("Escape");
+    await visible(false);
+    await $("button[aria-label='Hide pill']").waitForDisplayed();
+    expect(companionIsVisible()).toBe(true);
+    await $("button[aria-label='Hide pill']").click();
+    await browser.waitUntil(() => !companionIsVisible());
     await activate();
     await select("main");
     await visible(true);
@@ -275,7 +324,7 @@ describe("Helios AI (two persistent native windows)", () => {
     await capture("main-passive-stream-dark");
     await select("companion");
     await expect(input()).toHaveValue("COMPANION_STREAM_DRAFT");
-    await $("button[aria-label='Collapse to the dot (Esc)']").click();
+    await $("button[aria-label='Collapse to the pill (Esc)']").click();
     await visible(false);
     await select("main");
     await assistantContains("STREAM_ALPHA");

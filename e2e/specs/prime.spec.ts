@@ -364,7 +364,7 @@ describe("Prime native acceptance in an isolated Windows profile", () => {
         browser.execute(
           () =>
             document.documentElement.dataset.windowVisible === "true" &&
-            !window.matchMedia("(max-width: 96px) and (max-height: 96px)").matches,
+            !window.matchMedia("(max-width: 180px) and (max-height: 96px)").matches,
         ),
       { timeoutMsg: "Open companion must reveal the chat after restarting with a docked window" },
     );

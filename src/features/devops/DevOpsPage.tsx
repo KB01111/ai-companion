@@ -109,7 +109,7 @@ export function DevOpsPage() {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">{action.title}</p>
-                    <p className="text-xs leading-5 text-muted-foreground">{action.description}</p>
+                    <p className="text-ui leading-5 text-muted-foreground">{action.description}</p>
                   </div>
                   <Button
                     size="sm"

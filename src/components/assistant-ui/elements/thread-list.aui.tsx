@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { EmptyChats } from "@/components/illustrations/EmptyChats";
 import { ConversationSearch } from "@/features/conversations/ConversationSearch";
 import { api, errorMessage } from "@/lib/tauri";
 import { notify } from "@/features/notices/notice-store";
@@ -45,6 +46,7 @@ import {
   useSyncExternalStore,
   type ComponentPropsWithoutRef,
   type FC,
+  type KeyboardEvent,
 } from "react";
 
 const CollapsedContext = createContext(false);
@@ -165,14 +167,12 @@ export const ThreadList: FC<{
             <ThreadListItems searchQuery={collapsed ? "" : search} />
           )}
           {!archived && !search.trim() && !hasThreads && !loading && error == null && (
-            <p
-              className={cn(
-                "px-2.5 py-6 text-xs leading-5 text-muted-foreground",
-                collapsed && "sr-only",
-              )}
-            >
-              Conversations you start are kept here, newest first.
-            </p>
+            <div className={cn("px-2.5 py-6", collapsed && "sr-only")}>
+              {!collapsed && <EmptyChats />}
+              <p className="text-center text-xs leading-5 text-muted-foreground">
+                Conversations you start are kept here, newest first.
+              </p>
+            </div>
           )}
           {!archived && !search.trim() && <LoadMoreThreads />}
         </ThreadListRoot>
@@ -257,6 +257,47 @@ export const ThreadListRoot: FC<ComponentPropsWithoutRef<typeof ThreadListPrimit
   );
 };
 
+const ROW_TRIGGER = '[data-slot="aui_thread-list-item-trigger"]';
+
+/** Arrow keys walk the conversation rows like a tree (after beui's AI Sidebar); Home/End jump. */
+function moveBetweenRows(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+  const current = (event.target as Element).closest(ROW_TRIGGER);
+  if (!current) return;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(ROW_TRIGGER));
+  const at = rows.indexOf(current as HTMLElement);
+  const next =
+    event.key === "ArrowDown"
+      ? rows[at + 1]
+      : event.key === "ArrowUp"
+        ? rows[at - 1]
+        : event.key === "Home"
+          ? rows[0]
+          : event.key === "End"
+            ? rows[rows.length - 1]
+            : undefined;
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
+/**
+ * A long title glides sideways while its row is hovered, so it can be read without a tooltip
+ * (after beui's AI Sidebar marquee label). Measured on entry, so nothing observes idle rows.
+ */
+function measureMarquee(row: HTMLElement) {
+  requestAnimationFrame(() => {
+    const title = row.querySelector<HTMLElement>('[data-slot="aui_thread-list-item-title"]');
+    if (!title) return;
+    const distance = title.scrollWidth - title.clientWidth;
+    if (distance > 1) {
+      title.dataset.overflow = "true";
+      title.style.setProperty("--marquee-distance", `${-distance - 8}px`);
+      title.style.setProperty("--marquee-duration", `${Math.max(2, distance / 40) + 1.6}s`);
+    } else delete title.dataset.overflow;
+  });
+}
+
 export const ThreadListItems: FC<ComponentPropsWithoutRef<"div"> & { searchQuery?: string }> = ({
   className,
   searchQuery = "",
@@ -266,6 +307,7 @@ export const ThreadListItems: FC<ComponentPropsWithoutRef<"div"> & { searchQuery
     <div
       data-slot="aui_thread-list-items"
       className={cn("flex flex-col gap-0.5", className)}
+      onKeyDown={moveBetweenRows}
       {...props}
     >
       <AuiIf condition={(s) => s.threads.isLoading}>
@@ -496,6 +538,9 @@ export const ThreadListItem: FC = () => {
   return (
     <ThreadListItemPrimitive.Root
       data-slot="aui_thread-list-item"
+      onPointerEnter={(event) => {
+        if (!collapsed && !isRenaming) measureMarquee(event.currentTarget);
+      }}
       className="group hover:bg-muted focus-visible:bg-muted data-active:bg-muted has-focus-visible:bg-muted has-data-[state=open]:bg-muted relative flex h-8 items-center rounded-md transition-colors motion-reduce:transition-none focus-visible:outline-none"
     >
       {isRenaming ? (
@@ -511,7 +556,17 @@ export const ThreadListItem: FC = () => {
             <ThreadListItemPrimitive.Trigger
               ref={triggerRef}
               aria-label={title}
+              aria-keyshortcuts={collapsed ? undefined : "F2"}
               data-slot="aui_thread-list-item-trigger"
+              onDoubleClick={() => {
+                if (!collapsed) setIsRenaming(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "F2" && !collapsed) {
+                  event.preventDefault();
+                  setIsRenaming(true);
+                }
+              }}
               className={cn(
                 "focus-ring flex h-full min-w-0 flex-1 items-center overflow-hidden rounded-md px-2.5 text-start text-sm outline-none",
                 !collapsed &&
@@ -519,7 +574,10 @@ export const ThreadListItem: FC = () => {
               )}
             >
               {collapsed && !isRunning && (
-                <ChatCircleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <ChatCircleIcon
+                  className="size-4 shrink-0 text-muted-foreground group-data-active:text-foreground"
+                  aria-hidden
+                />
               )}
               {isRunning && (
                 <Loader2Icon
@@ -536,7 +594,9 @@ export const ThreadListItem: FC = () => {
                 data-slot="aui_thread-list-item-title"
                 className="sidebar-label min-w-0 flex-1 truncate"
               >
-                <ThreadListItemPrimitive.Title fallback="New Chat" />
+                <span className="thread-title-marquee">
+                  <ThreadListItemPrimitive.Title fallback="New Chat" />
+                </span>
               </span>
               {isRunning && <span className="sr-only">Running</span>}
             </ThreadListItemPrimitive.Trigger>

@@ -27,6 +27,7 @@ export const SHORTCUT_GROUPS: readonly { title: string; items: readonly Shortcut
     title: "App",
     items: [
       { keys: PALETTE_SHORTCUT, label: "Command palette" },
+      { keys: "Ctrl+Shift+S", label: "Snapshot: capture the screen into the chat" },
       { keys: "Ctrl+/", label: "Shortcut help" },
       { keys: "Esc", label: "Back to chat, or hide the companion" },
     ],

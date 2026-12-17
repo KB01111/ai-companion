@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { settingsPages, settingsSections, isSettingsSection } from "./settings-pages";
 import type { SettingsSection } from "@/bindings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { BounceDot } from "@/components/motion/bounce-dot";
 import {
   closeSettings,
   openSettings,
@@ -97,6 +98,7 @@ class SettingsSectionErrorBoundary extends Component<
 export function SettingsDialog() {
   const { open, section } = useSettingsDialog();
   const back = useRef<HTMLButtonElement>(null);
+  const nav = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     back.current?.focus();
@@ -169,7 +171,16 @@ export function SettingsDialog() {
               </select>
             </div>
           </div>
-          <div className="hidden min-h-0 flex-1 overflow-y-auto px-2 pb-3 @min-[42rem]/settings:block">
+          <div
+            ref={nav}
+            className="relative hidden min-h-0 flex-1 overflow-y-auto ps-4 pe-2 pb-3 @min-[42rem]/settings:block"
+          >
+            <BounceDot
+              container={nav}
+              activeKey={section}
+              activeSelector='[role="tab"][data-state="active"]'
+              className="settings-nav-dot left-1.5"
+            />
             <TabsList
               aria-label="Settings sections"
               className="settings-nav h-fit w-full flex-col items-stretch gap-0.5 bg-transparent p-0"
@@ -180,7 +191,7 @@ export function SettingsDialog() {
                   <TabsTrigger
                     key={id}
                     value={id}
-                    className="h-8 flex-none justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground"
+                    className="h-9 flex-none justify-start gap-2.5 rounded-lg px-2.5 text-ui font-normal text-muted-foreground"
                   >
                     <Icon className="size-4" />
                     {label}
@@ -195,11 +206,11 @@ export function SettingsDialog() {
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-8 @min-[42rem]/settings:px-8"
         >
           <div className="mx-auto w-full max-w-3xl">
-            <header className="animate-enter mb-6 flex items-start gap-3">
+            <header className="mb-7 flex items-start gap-3 border-b pb-5">
               <CurrentIcon aria-hidden className="settings-heading-icon mt-1.5 size-5 shrink-0" />
               <div className="min-w-0">
-                <h2 className="text-xl leading-8 font-semibold tracking-tight">{current.label}</h2>
-                <p className="text-sm text-muted-foreground">{current.description}</p>
+                <h2 className="text-2xl leading-8 font-semibold tracking-tight">{current.label}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{current.description}</p>
               </div>
             </header>
             <TabsContent value={section} aria-label={current.label}>

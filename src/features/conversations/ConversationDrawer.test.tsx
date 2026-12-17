@@ -8,17 +8,25 @@ vi.mock("@/components/assistant-ui/elements/thread-list.aui", () => ({
   ThreadList: () => <input aria-label="Search threads" />,
 }));
 
-function Harness() {
+function Harness({ fromPill = false }: { fromPill?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <TooltipIconButton tooltip="Conversations" onClick={() => setOpen(true)}>
         <svg aria-hidden="true" />
       </TooltipIconButton>
-      <ConversationDrawer open={open} onClose={() => setOpen(false)} />
+      <textarea className="aui-composer-input" aria-label="Draft" />
+      <ConversationDrawer open={open} onClose={() => setOpen(false)} returnToComposer={fromPill} />
     </>
   );
 }
+it("returns to the draft when the pill that opened history is no longer visible", async () => {
+  render(<Harness fromPill />);
+  fireEvent.click(screen.getByRole("button", { name: "Conversations" }));
+  fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(screen.getByLabelText("Draft")).toHaveFocus());
+});
+
 it("returns keyboard focus to the history control after Escape closes the drawer", async () => {
   render(<Harness />);
   const trigger = screen.getByRole("button", { name: "Conversations" });

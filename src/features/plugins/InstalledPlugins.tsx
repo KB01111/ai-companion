@@ -8,6 +8,7 @@ import { SettingsGroup } from "@/features/settings/SettingsGroup";
 
 import { Chip, Disclosure, PluginTile, Report, plural } from "./parts";
 import { repoPath } from "./sources";
+import { BouncyPanel } from "@/components/motion/bouncy-panel";
 
 interface InstalledPluginsProps {
   plugins: InstalledPlugin[] | null;
@@ -155,7 +156,7 @@ function Details({
   onUninstall,
 }: Pick<InstalledPluginsProps, "busy" | "onUninstall"> & { plugin: InstalledPlugin }) {
   return (
-    <div className="plugin-panel animate-fade space-y-3">
+    <div className="plugin-panel space-y-3">
       <Skills plugin={plugin} />
       <Prompts plugin={plugin} />
       <Connectors plugin={plugin} />
@@ -194,7 +195,7 @@ function Row({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="plugin-row" data-muted={!plugin.enabled}>
+    <li className="plugin-row" data-muted={!plugin.enabled} data-open={open || undefined}>
       <PluginTile name={plugin.name} />
       <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex items-start gap-3">
@@ -233,7 +234,9 @@ function Row({
             Details
           </Disclosure>
         </div>
-        {open && <Details plugin={plugin} busy={busy} onUninstall={onUninstall} />}
+        <BouncyPanel open={open}>
+          <Details plugin={plugin} busy={busy} onUninstall={onUninstall} />
+        </BouncyPanel>
       </div>
     </li>
   );

@@ -2,7 +2,7 @@
 
 # Helios AI
 
-A local desktop AI workspace and separate **Alt+Space** companion for Windows 11. Both windows have independent chats and drafts, shared history and settings, and the existing aurora artwork with accessible dark blue controls.
+Helios AI pairs a desktop workspace with a floating **Alt+Space** companion for Windows 11. Keep separate chats and drafts open in each window while sharing history and settings.
 
 **This is a development build.** Release preparation still requires signing, installed upgrade and rollback, and live service acceptance. See [release qualification](docs/release-qualification.md) for the required checks.
 
@@ -13,7 +13,17 @@ A local desktop AI workspace and separate **Alt+Space** companion for Windows 11
 3. Use the workspace, or press **Alt+Space** for the companion. A conflicting shortcut falls back to **Ctrl+Shift+Space** with guidance. **Open in app** follows the same active conversation without restarting work. Both windows can Stop or resolve the exact same approval; a conversation admits one operation at a time.
 4. Optionally select a workspace folder, attach owned files, capture a screenshot explicitly, search/extract, dictate, start voice, or generate/edit an image. Workspace grants, provider credentials, knowledge sources and automation target grants are separate permissions.
 
-Closing a window hides that window; tray **Quit Helios AI** exits. Main and companion drafts remain independent. Hidden native work continues unless its explicit stop-on-hide option applies. Temporary chats are removed only after their work, voice, external sessions and automation resources have stopped. Settings is a dedicated workspace view; **Back to chat** or Escape restores the draft.
+### Using the floating companion
+
+![Floating pill with Open chat, Recent chats and Hide pill controls](docs/images/companion-overlay/pill.png)
+
+Drag the pill anywhere on screen. The left button opens your chat. A new chat starts as a single line and expands when you send a message. The middle button opens **Recent chats** so you can pick up an earlier conversation. **Esc** closes an open menu or drawer first, then returns the chat to the pill.
+
+Use the right button to hide the pill until you next open the companion. Press **Alt+Space** or choose **Open companion** in the workspace to bring it back. To skip the pill on dismissal, turn off **Keep the floating pill on screen** in **Settings → General**.
+
+Preview the [single-line composer](docs/images/companion-overlay/bar.png), [expanded chat](docs/images/companion-overlay/conversation.png) and [full workspace](docs/images/companion-overlay/main.png). All four images in this section were captured in Chrome with simulated desktop commands and sample conversations.
+
+Closing the workspace hides it. Choose **Quit Helios AI** from the tray to exit. Hidden native work continues unless its explicit stop-on-hide option applies. Temporary chats are removed only after their work, voice, external sessions and automation resources have stopped. In Settings, **Back to chat** or Escape restores the draft.
 
 ## Capabilities
 
@@ -89,4 +99,4 @@ Set `HELIOS_AI_DATA_DIR` to an absolute isolated profile for experiments. Creden
 
 No telemetry, analytics, billing or automatic conversation uploads are added. The optional [vector store](docs/vector-storage.md) and the opt-in [knowledge base](docs/knowledge-base.md) built on it keep embeddings locally and syncs only explicitly submitted vector records when Qdrant Cloud is configured. The approved Google account authorizes private update downloads only. Explicit configured services and approved connectors/actions can contact their configured destinations. Keys, OAuth refresh credentials and verifiers remain in the native backend and profile-scoped credential storage; external tool results remain untrusted.
 
-The [signed preparation workflow](.github/workflows/prepare-release.yml) requires real Authenticode/updater signing material and private update configuration, and uploads prepared artifacts without publishing. Do not invent keys or treat an unsigned package as signed acceptance. Public distribution requires verified attribution from `pnpm notices:release`. See [dependency security](docs/dependency-security.md) and [release notes](docs/RELEASE_NOTES.md). Merging to `master` automatically patch-bumps the version, tags it, builds the installers and publishes a Private Preview pre-release (see [automatic releases on merge](docs/ci.md#automatic-releases-on-merge-githubworkflowsreleaseyml)).
+The [signed preparation workflow](.github/workflows/prepare-release.yml) requires real Authenticode/updater signing material and private update configuration, and uploads prepared artifacts without publishing. Do not invent keys or treat an unsigned package as signed acceptance. Public distribution requires verified attribution from `pnpm notices:release`. See [dependency security](docs/dependency-security.md) and [release notes](docs/RELEASE_NOTES.md). Merging to `master` automatically patch-bumps the version, tags it, builds the installers and publishes a Preview pre-release (see [automatic releases on merge](docs/ci.md#automatic-releases-on-merge-githubworkflowsreleaseyml)).

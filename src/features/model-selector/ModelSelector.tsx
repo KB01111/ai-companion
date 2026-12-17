@@ -6,6 +6,7 @@ import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
 import { ArrowClockwiseIcon as RefreshCw } from "@phosphor-icons/react/dist/csr/ArrowClockwise";
 import { SlidersHorizontalIcon as SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ModelInfo, ModelSettings, ProviderId } from "@/bindings";
@@ -23,6 +24,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
+import { windowRole } from "@/features/window-controls/window-role";
 import { openSettings } from "@/features/window-controls/window-state";
 import { loadSettings, useSettings } from "@/features/settings/settings-store";
 import {
@@ -111,6 +113,7 @@ export function ModelSelector() {
   const conversation = useConversation(conversationId);
   const settings = useSettings();
   const open = useStore(openStore);
+  const reduceMotion = useReducedMotion();
 
   const provider = (conversation?.provider ?? settings.defaultProvider) as ProviderId | null;
   const model = conversation?.model ?? settings.defaultModel;
@@ -129,17 +132,31 @@ export function ModelSelector() {
     );
   }
 
-  const shown = model ? modelDisplayName(model) : label;
+  const shown = model ? modelDisplayName(model) : windowRole() === "companion" ? "Model" : label;
   const trigger = (
     <Button
       type="button"
       variant="ghost"
       size="sm"
-      className="group/model-trigger no-drag h-7 max-w-[min(20rem,50vw)] gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+      className="model-picker group/model-trigger no-drag h-7 max-w-[min(20rem,50vw)] gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
       aria-label={`Model: ${label}. Change model`}
       title={provider ? `${label} · ${providerLabel(provider)}` : label}
     >
-      <span className="min-w-0 truncate">{shown}</span>
+      {/* The name rolls over when the model changes, as in skecher-ui's AI Chat Box. */}
+      <span className="relative grid min-w-0 overflow-hidden">
+        <AnimatePresence initial={false} mode="popLayout">
+          <motion.span
+            key={shown}
+            className="min-w-0 truncate"
+            initial={reduceMotion ? false : { opacity: 0, y: 8, filter: "blur(3px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, filter: "blur(3px)" }}
+            transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}
+          >
+            {shown}
+          </motion.span>
+        </AnimatePresence>
+      </span>
       <ChevronDown className="size-3 shrink-0 opacity-60 transition-transform duration-200 group-data-[state=open]/model-trigger:rotate-180 motion-reduce:transition-none" />
     </Button>
   );

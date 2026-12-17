@@ -1,7 +1,7 @@
 import { KeyIcon as KeyRound } from "@phosphor-icons/react/dist/csr/Key";
 import { HeliosOrb } from "@/components/brand/HeliosOrb";
 import { Button } from "@/components/ui/button";
-import { BlurredText } from "@/components/ui/streaming-text";
+import { TextReveal } from "@/components/ui/text-reveal";
 import {
   refreshProviders,
   useProviders,
@@ -12,32 +12,28 @@ import { windowRole } from "@/features/window-controls/window-role";
 import { cn } from "@/lib/utils";
 
 import { greeting } from "./greeting";
-import { StarterPrompts } from "./StarterPrompts";
 
 export function Welcome() {
   const providers = useProviders();
   const load = useProviderLoadState();
   const ready = providers.some((p) => p.hasKey);
-  // The companion is a quick question, not a home screen: the dot already is the mascot, so the
-  // welcome is just the greeting, the question and the starters.
   const compact = windowRole() === "companion";
   return (
-    <div className={cn("stagger flex w-full flex-col items-start", compact ? "gap-3" : "gap-5")}>
-      {!compact && <HeliosOrb className="w-14" />}
-      <div className="flex flex-col gap-1">
-        <p className="text-sm font-medium text-muted-foreground">
-          {greeting(new Date().getHours())}
-        </p>
-        <BlurredText
-          as="h2"
-          text="How can I help?"
-          delayChildren={0.12}
-          className={cn(
-            "leading-[1.15] font-semibold tracking-[-0.035em]",
-            compact ? "text-[1.625rem]" : "text-[2.25rem]",
-          )}
-        />
-      </div>
+    <div
+      className={cn(
+        "flex w-full flex-col items-center text-center",
+        compact ? "gap-3" : "gap-4 pb-2",
+      )}
+    >
+      {!compact && <HeliosOrb className="w-16" />}
+      <h2
+        className={cn(
+          "text-balance leading-tight font-semibold tracking-[-0.03em]",
+          compact ? "text-2xl" : "text-[2rem]",
+        )}
+      >
+        <TextReveal text={compact ? "How can I help?" : greeting(new Date().getHours())} />
+      </h2>
       {load.error ? (
         <>
           <p role="alert" className="text-sm text-destructive">
@@ -55,9 +51,7 @@ export function Welcome() {
         <p role="status" className="text-sm text-muted-foreground">
           Loading your providers…
         </p>
-      ) : ready ? (
-        <StarterPrompts />
-      ) : (
+      ) : ready ? null : (
         <>
           <p className="max-w-md text-sm leading-6 text-muted-foreground">
             Connect an AI provider to begin. Choose your own model and keep your conversations on

@@ -15,6 +15,7 @@ import { unchanged } from "@/lib/unchanged";
 
 import { Segmented } from "./Segmented";
 import { SettingsGroup } from "./SettingsGroup";
+import { BouncyPanel } from "@/components/motion/bouncy-panel";
 
 const blank = (): Connector => ({
   id: crypto.randomUUID(),
@@ -118,7 +119,12 @@ export function IntegrationSettings() {
             const on = c.tools.filter((tool) => tool.enabled).length;
             const open = expanded === c.id;
             return (
-              <li key={c.id} className="plugin-row" data-muted={!c.enabled}>
+              <li
+                key={c.id}
+                className="plugin-row"
+                data-muted={!c.enabled}
+                data-open={open || undefined}
+              >
                 <span aria-hidden className="market-source-icon mt-0.5">
                   <Plugs className="size-4" />
                 </span>
@@ -186,8 +192,8 @@ export function IntegrationSettings() {
                       {on} of {c.tools.length} tools on
                     </Disclosure>
                   )}
-                  {open && (
-                    <ul className="plugin-panel animate-fade space-y-2.5">
+                  <BouncyPanel open={open}>
+                    <ul className="plugin-panel space-y-2.5">
                       {c.tools.map((tool) => (
                         <li key={tool.nativeName} className="flex items-start gap-3">
                           <div className="min-w-0 flex-1 text-xs">
@@ -211,7 +217,7 @@ export function IntegrationSettings() {
                         </li>
                       ))}
                     </ul>
-                  )}
+                  </BouncyPanel>
                 </div>
               </li>
             );

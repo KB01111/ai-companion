@@ -30,6 +30,7 @@ vi.mock("./Titlebar", () => ({
 }));
 vi.mock("@/features/notices/NoticeHost", () => ({ NoticeHost: () => null }));
 vi.mock("@/features/settings/SettingsDialog", () => ({ SettingsDialog: () => null }));
+import { CompanionDot } from "./CompanionDot";
 import { Shell } from "./Shell";
 function Harness() {
   const runtime = useLocalRuntime({ run: vi.fn() });
@@ -188,4 +189,59 @@ it("opens directly into chat and preserves the composer node when expanding and 
   act(() => settingsDialogStore.set({ open: false, section: "general" }));
   expect(screen.getByRole("textbox", { name: "draft" })).toBe(draft);
   expect(draft).toHaveValue("keep me");
+});
+
+it("opens recent chats from the pill without replacing the current draft", async () => {
+  vi.mocked(windowRole).mockReturnValue("companion");
+  const show = vi.spyOn(api, "showCompanion").mockResolvedValue(undefined);
+  const hide = vi.spyOn(api, "hidePill").mockResolvedValue(undefined);
+  const view = render(
+    <>
+      <CompanionDot />
+      <Harness />
+    </>,
+  );
+  const draft = screen.getByLabelText("draft");
+  fireEvent.click(screen.getByRole("button", { name: "Hide pill" }));
+  expect(hide).toHaveBeenCalledOnce();
+  expect(show).not.toHaveBeenCalled();
+  expect(api.updateSettings).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
+  expect(show).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Recent chats" }));
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  expect(show).toHaveBeenCalledTimes(2);
+  expect(draft).toHaveValue("keep me");
+  view.unmount();
+  render(<Harness />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("expands from the previous pill bounds on a monitor left of the primary display", () => {
+  const size = (x: number, y: number, width: number, height: number) => {
+    vi.stubGlobal("screenX", x);
+    vi.stubGlobal("screenY", y);
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", height);
+  };
+  try {
+    size(-164, 1116, 144, 48);
+    vi.spyOn(window, "matchMedia").mockReturnValue({
+      get matches() {
+        return window.innerWidth <= 180;
+      },
+    } as MediaQueryList);
+    const view = render(<CompanionDot />);
+    const root = document.documentElement;
+    expect(root.dataset.companionDocked).toBe("true");
+    size(-440, 564, 420, 600);
+    fireEvent(window, new Event("resize"));
+    expect(root.dataset.companionOpening).toBe("pill");
+    expect(root.style.getPropertyValue("--opening-inset")).toBe("552px 0px 0px 276px");
+    view.unmount();
+    expect(root.dataset.companionOpening).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -439,7 +439,11 @@ pub fn show_companion(app: AppHandle) {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn hide_companion(app: AppHandle) {
+pub async fn hide_companion(app: AppHandle, pill_only: Option<bool>) {
+    if pill_only == Some(true) {
+        companion::hide_pill(&app);
+        return;
+    }
     if app.state::<Arc<WindowController>>().state(companion::COMPANION).dialog_open() {
         return;
     }

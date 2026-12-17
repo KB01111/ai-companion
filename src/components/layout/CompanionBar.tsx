@@ -1,10 +1,11 @@
-import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { ArrowsOutSimpleIcon } from "@phosphor-icons/react/dist/csr/ArrowsOutSimple";
 import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { Logo } from "@/components/brand/Logo";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { notify } from "@/features/notices/notice-store";
 import { useSettings } from "@/features/settings/settings-store";
-import { togglePresentation } from "@/features/window-controls/window-state";
+import { hideCurrentWindow, togglePresentation } from "@/features/window-controls/window-state";
 import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +28,22 @@ export function CompanionPresentationButton({ className }: { className?: string 
         void togglePresentation().catch((error: unknown) => notify("error", errorMessage(error)))
       }
     >
-      {expanded ? <ArrowsInIcon /> : <ArrowsOutIcon />}
+      {expanded ? <ArrowsInIcon /> : <ArrowsOutSimpleIcon />}
+    </TooltipIconButton>
+  );
+}
+
+export function CompanionBarDismiss() {
+  const { companionDot } = useSettings();
+  return (
+    <TooltipIconButton
+      tooltip={companionDot ? "Return to pill (Esc)" : "Hide companion (Esc)"}
+      className="no-drag chrome-button companion-bar-dismiss"
+      onClick={() =>
+        void hideCurrentWindow().catch((error: unknown) => notify("error", errorMessage(error)))
+      }
+    >
+      <CaretDownIcon />
     </TooltipIconButton>
   );
 }
