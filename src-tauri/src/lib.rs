@@ -36,6 +36,7 @@ pub mod commands;
 pub mod documents;
 pub mod environment;
 pub mod error;
+pub mod github_update;
 pub mod localai;
 pub mod media_audio;
 pub mod media_http;
@@ -182,6 +183,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             open_external,
             quit_app,
             check_for_updates,
+            check_github_update,
+            install_github_update,
             get_update_auth,
             sign_in_for_updates,
             sign_out_for_updates,

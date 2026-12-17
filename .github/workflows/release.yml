@@ -200,11 +200,13 @@ jobs:
           if (-not $exe) { throw 'no NSIS installer (.exe) was produced' }
           $msi = Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi'
           if (-not $msi) { throw 'no MSI installer (.msi) was produced' }
-          Copy-Item $exe.FullName $outDir
-          Copy-Item $msi.FullName $outDir
-          $lines = foreach ($file in (Get-ChildItem $outDir -File | Sort-Object Name)) {
-            $hash = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToUpperInvariant()
-            "$hash  $($file.Name)"
+          # Stage under the published names so GitHub does not rename the installers on upload.
+          $lines = foreach ($file in @($exe, $msi)) {
+            $name = $file.Name.Replace(' ', '.')
+            $destination = Join-Path $outDir $name
+            Copy-Item -LiteralPath $file.FullName -Destination $destination
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $destination).Hash.ToUpperInvariant()
+            "$hash  $name"
           }
           Set-Content -Path (Join-Path $outDir 'SHA256SUMS.txt') -Value $lines -Encoding ascii
           Get-ChildItem $outDir

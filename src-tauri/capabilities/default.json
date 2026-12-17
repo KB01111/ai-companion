@@ -98,6 +98,8 @@
     "allow-set-overlay-open",
     "allow-quit-app",
     "allow-check-for-updates",
+    "allow-check-github-update",
+    "allow-install-github-update",
     "allow-get-update-auth",
     "allow-sign-in-for-updates",
     "allow-sign-out-for-updates",

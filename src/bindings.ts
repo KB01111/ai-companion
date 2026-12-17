@@ -118,6 +118,11 @@ export const commands = {
 	openExternal: (url: string) => typedError<null, CommandError>(__TAURI_INVOKE("open_external", { url })),
 	quitApp: () => __TAURI_INVOKE<void>("quit_app"),
 	checkForUpdates: (install: boolean) => typedError<UpdateStatus, CommandError>(__TAURI_INVOKE("check_for_updates", { install })),
+	/**  Looks for a newer GitHub release (Preview pre-releases included). Read-only. */
+	checkGithubUpdate: () => typedError<GithubUpdateStatus, CommandError>(__TAURI_INVOKE("check_github_update")),
+	/**  Downloads, verifies and installs the reviewed GitHub release, then restarts the app. The
+	 * interface only calls this after the user confirms. */
+	installGithubUpdate: (releaseIdentity: string) => typedError<null, CommandError>(__TAURI_INVOKE("install_github_update", { releaseIdentity })),
 	getUpdateAuth: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("get_update_auth")),
 	signInForUpdates: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("sign_in_for_updates")),
 	signOutForUpdates: () => typedError<UpdateAuthStatus, CommandError>(__TAURI_INVOKE("sign_out_for_updates")),
@@ -1407,6 +1412,14 @@ export type UnsavedRun = {
 	runId: string,
 	message: StoredMessage,
 	error: string,
+};
+
+export type GithubUpdateStatus = {
+	available: boolean,
+	releaseIdentity: string | null,
+	version: string | null,
+	notes: string | null,
+	message: string,
 };
 
 export type UpdateAuthStatus = {

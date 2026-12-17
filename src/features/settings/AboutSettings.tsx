@@ -8,6 +8,7 @@ import { api, errorMessage } from "@/lib/tauri";
 
 import { SettingsGroup } from "./SettingsGroup";
 import { Field } from "./Field";
+import { GithubUpdater } from "./GithubUpdater";
 
 export function AboutSettings() {
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -210,6 +211,7 @@ export function AboutSettings() {
           )}
         </Field>
       </SettingsGroup>
+      <GithubUpdater />
       <SettingsGroup title="Application">
         <Field
           id="quit"
