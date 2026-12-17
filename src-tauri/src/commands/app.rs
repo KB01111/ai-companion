@@ -68,6 +68,19 @@ fn maybe_check_for_updates(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        match crate::github_update::check().await {
+            Ok(status) if status.available => {
+                let version = status.version.clone().unwrap_or_default();
+                let _ = crate::announce_toast(
+                    &app,
+                    "Helios AI update available",
+                    &format!("Version {version} is available. Open Settings → About to install it."),
+                );
+                return;
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!("startup GitHub update check failed: {error}"),
+        }
         match updates::check(&app, false).await {
             Ok(status) if status.available => {
                 let version = status.version.clone().unwrap_or_default();
@@ -474,6 +487,22 @@ pub async fn check_for_updates(app: AppHandle, install: bool) -> CmdResult<Updat
         app.state::<crate::agent::runtime::AgentRuntime>().ensure_saved()?;
     }
     Ok(updates::check(&app, install).await?)
+}
+
+/// Looks for a newer GitHub release (Preview pre-releases included). Read-only.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_github_update() -> CmdResult<crate::github_update::GithubUpdateStatus> {
+    Ok(crate::github_update::check().await?)
+}
+
+/// Downloads, verifies and installs the newest GitHub release, then restarts the app. The
+/// interface only calls this after the user confirms.
+#[tauri::command]
+#[specta::specta]
+pub async fn install_github_update(app: AppHandle) -> CmdResult<()> {
+    app.state::<crate::agent::runtime::AgentRuntime>().ensure_saved()?;
+    Ok(crate::github_update::install(&app).await?)
 }
 
 #[tauri::command]

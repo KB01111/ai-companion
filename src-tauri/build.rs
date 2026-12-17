@@ -88,6 +88,8 @@ const COMMANDS: &[&str] = &[
     "set_overlay_open",
     "quit_app",
     "check_for_updates",
+    "check_github_update",
+    "install_github_update",
     "get_update_auth",
     "sign_in_for_updates",
     "sign_out_for_updates",
