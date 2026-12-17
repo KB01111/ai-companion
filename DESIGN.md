@@ -177,7 +177,7 @@ Helios keeps a conversation within reach while the owner works in another Window
 
 ## Colors
 
-The values above describe the default Midnight preset. Use semantic variables from `src/styles/tokens.css` for every component. Switching presets changes the accent, mark and background artwork together.
+The values above describe the Midnight preset. Fresh settings start on **Clean**: true neutral greys, monochrome actions and one quiet blue for links and focus. Use semantic variables from `src/styles/tokens.css` for every component. Switching presets changes the accent, mark and background artwork together.
 
 ### Primary and secondary
 
@@ -200,6 +200,20 @@ A subtle hairline separates regions. Active rows use a full-width tint and stron
 Pair Warning with an approval icon and “Waiting for you”. Pair Danger with an error message and recovery action. Reserve Success for a completed action. The one-pixel line under the titlebar follows real agent events. It disappears at rest.
 
 **One primary action.** Use a single strong fill in each group of related actions.
+
+## The Clean preset
+
+**Clean** is the plain-assistant look, and what fresh settings start on. It switches chroma off at the source — `--accent-k: 0` and `--tint-k: 0` — so no surface, border, hover wash or chrome tint carries a hue, then overrides the few tokens that must still say something:
+
+- **Surfaces:** true greys, a step lighter than the tinted presets in dark (`--surface-0` at L 0.245 against Midnight's 0.135). The light theme is near-white at 0.995.
+- **Actions:** monochrome. `--primary` is near-black in the light theme and near-white in the dark one, with `--primary-foreground` the inverse, so the send button is a black circle on a white page and a white circle on a dark one.
+- **One quiet blue:** `--link` and `--ring` keep a light-theme `oklch(0.48 0.16 255)` and a dark-theme `oklch(0.8 0.11 250)`, so links stay recognisable as links and focus reads the same on both grounds. Nothing else uses a hue.
+- **Selected rows:** neutral (`--row-active` from the foreground, not from the link), so a chosen conversation is position and a hairline rather than a blue tint.
+- **Rain and wash:** `--bg-rain: 0.4` and `--bg-curtain: 0.18`, so the glyph rain survives as a sparse grey drift under a soft wash rather than a coloured field.
+
+**The Monochrome Exception.** Clean deliberately breaks the One Blue Rule (its action is not a hue at all) and the Preset Parity Rule (near-black and near-white are its primaries, at L 0.24 and 0.96, not the shared 0.5). It also breaks the Navy Tint Rule by removing the tint instead of lowering it. These three exceptions belong to Clean alone: every other preset keeps its colours as they were, and a change that gives another preset a monochrome primary is wrong.
+
+**The Rain Rule.** The animated background is the product's signature, so a preset may thin it but may not remove it: `--bg-rain` (how much of the glyph rain) and `--bg-curtain` (how much curtain) are the only two knobs, and both are read by the render worker as numbers.
 
 ## Typography
 

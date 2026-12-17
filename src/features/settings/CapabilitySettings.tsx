@@ -198,12 +198,7 @@ export function CapabilitySettings() {
     };
   }, [providerRevision]);
   return (
-    <section aria-label="Capability services" className="mt-6 space-y-4 border-t pt-5">
-      <h3 className="font-medium">Capability services</h3>
-      <p className="text-sm text-muted-foreground">
-        These service keys are separate from your chat provider. Files leave this device only when
-        you request a capability.
-      </p>
+    <div className="space-y-3 py-3">
       {error && <p role="alert">{error}</p>}
       {profile && (
         <>
@@ -212,6 +207,6 @@ export function CapabilitySettings() {
           ))}
         </>
       )}
-    </section>
+    </div>
   );
 }

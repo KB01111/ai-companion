@@ -16,6 +16,8 @@ vi.mock("@/lib/tauri", () => ({
   },
   errorMessage: String,
 }));
+// Capability services moved into this page; they have their own suite.
+vi.mock("./CapabilitySettings", () => ({ CapabilitySettings: () => null }));
 
 import { noticeStore } from "@/features/notices/notice-store";
 import { setAgentVisual } from "@/graphics/agent-state";

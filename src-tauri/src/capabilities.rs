@@ -56,7 +56,7 @@ pub fn validate_key(key: &str) -> AppResult<String> {
 }
 pub fn credential(secrets: &dyn SecretStore, service: CapabilityService) -> AppResult<String> {
     secrets.get(service.account())?.ok_or_else(|| {
-        AppError::NotConfigured("Set up this capability service in Settings > Providers > Capability services.".into())
+        AppError::NotConfigured("Set up this capability service in Settings > Agent > Capability services.".into())
     })
 }
 pub async fn test_connection(service: CapabilityService, key: &str) -> AppResult<Vec<String>> {

@@ -37,6 +37,10 @@ pub enum Accent {
     Forest,
     Rose,
     Graphite,
+    // Clean: true neutral greys with monochrome actions and one quiet blue for links and focus; the
+    // default for fresh settings. Deliberately a plain comment rather than a doc comment, so the
+    // generated TypeScript union in src/bindings.ts stays a single line.
+    Clean,
 }
 
 /// Bounds for `AppSettings::max_fps` (besides 0 = auto). 1000 is the UI's "unlimited": render on
@@ -208,7 +212,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
-            accent: Accent::Midnight,
+            accent: Accent::Clean,
             text_size: 0,
             sidebar_collapsed: false,
             graphics_enabled: true,
@@ -679,6 +683,8 @@ mod tests {
         assert!(!s.always_on_top);
         assert!(s.notifications);
         assert_eq!(s.presentation, Presentation::Panel);
+        // Fresh settings start on the plain neutral look; an existing choice is never replaced.
+        assert_eq!(s.accent, Accent::Clean);
     }
 
     #[tokio::test]
@@ -687,7 +693,7 @@ mod tests {
         // Settings saved before these fields existed load with the defaults.
         db.with(|c| kv::set(c, KEY, &serde_json::json!({"theme":"light"}))).unwrap();
         let store = SettingsStore::load(db.clone()).unwrap();
-        assert_eq!(store.get().accent, Accent::Midnight);
+        assert_eq!(store.get().accent, Accent::Clean);
         assert!(store.get().ui_effects);
         store
             .patch(SettingsPatch { accent: Some(Accent::Rose), ui_effects: Some(false), ..Default::default() })
@@ -697,6 +703,7 @@ mod tests {
         assert_eq!(restarted.get().accent, Accent::Rose);
         assert!(!restarted.get().ui_effects);
         assert_eq!(serde_json::to_value(Accent::Graphite).unwrap(), "graphite");
+        assert_eq!(serde_json::to_value(Accent::Clean).unwrap(), "clean");
         // An unknown accent in stored JSON is rejected rather than silently becoming another one.
         assert!(serde_json::from_str::<AppSettings>(r#"{"accent":"neon"}"#).is_err());
     }

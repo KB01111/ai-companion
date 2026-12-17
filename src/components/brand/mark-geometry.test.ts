@@ -52,7 +52,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 it("keeps the brand hex values in step with the Midnight logo tokens", () => {
   const tokens = readFileSync("src/styles/tokens.css", "utf8");
   // The brand is the dark Midnight mark; the light theme and the other presets only recolour it.
-  const midnight = /:root\.dark\[data-accent="midnight"\] \{[^}]*\}/.exec(tokens)?.[0] ?? "";
+  // The dark block lists two selectors (the root, and a preview element wearing it), so the match
+  // runs from the first of them to the rule's opening brace.
+  const midnight = /:root\.dark\[data-accent="midnight"\][^{]*\{[^}]*\}/.exec(tokens)?.[0] ?? "";
   const logo = (n: number) => {
     const match = new RegExp(`--logo-${n}:\\s*oklch\\(([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)\\)`).exec(
       midnight,

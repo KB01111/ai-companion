@@ -250,7 +250,7 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
           </DialogHeader>
           {enabled === false && (
             <p role="status">
-              Set up OpenAI in Settings → Providers → Capability services to enable this feature.
+              Set up OpenAI in Settings → Agent → Capability services to enable this feature.
             </p>
           )}
           {open === "voice" ? (

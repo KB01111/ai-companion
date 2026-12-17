@@ -201,7 +201,7 @@ export const events = {
 /**  The colour accent: it sets the hue of the interface and the colours of the aurora and effects. */
 export type Accent = 
 /**  Near-black navy with a vivid blue and a glyph-rain background: the default since the Midnight theme. */
-"midnight" | "aurora" | "ember" | "forest" | "rose" | "graphite";
+"midnight" | "aurora" | "ember" | "forest" | "rose" | "graphite" | "clean";
 
 export type AccountProxyAction = 
 /**  Download (once), configure and start. Replaces any Accounts key and address saved before. */

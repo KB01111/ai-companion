@@ -441,7 +441,7 @@ const ThreadSuggestionItem: FC = () => {
       <SuggestionPrimitive.Trigger send asChild>
         <button
           type="button"
-          className="aui-thread-welcome-suggestion group hover:bg-foreground/[0.03] focus-ring flex w-full items-baseline gap-2.5 rounded-md px-2 py-2 text-start text-sm transition-colors outline-none motion-reduce:transition-none"
+          className="aui-thread-welcome-suggestion group hover:bg-(--row-hover) focus-ring flex w-full items-baseline gap-2.5 rounded-[0.625rem] px-2 py-2 text-start text-sm transition-colors outline-none motion-reduce:transition-none"
         >
           <span
             aria-hidden
@@ -508,7 +508,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false);
         }}
-        className="border-foreground/10 focus-within:border-foreground/25 data-[dragging=true]:border-ring relative flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
+        className="border-(--input) focus-within:border-foreground/25 data-[dragging=true]:border-ring relative flex w-full cursor-text flex-col gap-2 rounded-(--composer-radius) border bg-(--composer-bg) p-(--composer-padding) data-[dragging=true]:border-dashed data-[dragging=true]:bg-[color-mix(in_oklab,var(--color-accent)_50%,var(--color-background))]"
       >
         <ComposerAttachments />
         <ComposerPrimitive.Input

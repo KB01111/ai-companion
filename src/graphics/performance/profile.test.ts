@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { effectiveFps, IDLE_FPS, PROFILES, rendererConfig } from "./profile";
+import {
+  DEFAULT_LOOK,
+  effectiveFps,
+  IDLE_FPS,
+  IDLE_SETTLE,
+  PROFILES,
+  rendererConfig,
+} from "./profile";
 
 describe("graphics profiles", () => {
   it("scales frame rate and resolution down from Ultra to Eco", () => {
@@ -75,6 +82,20 @@ describe("rendererConfig", () => {
     expect(rendererConfig({ ...base, idle: true }).targetFps).toBe(IDLE_FPS);
     expect(rendererConfig({ ...base, maxFps: 10, idle: true }).targetFps).toBe(10);
     expect(effectiveFps(60, 0, true)).toBe(IDLE_FPS);
+  });
+
+  it("settles the rain in an idle window and restores it on activity", () => {
+    expect(rendererConfig(base).settle).toBe(1);
+    expect(rendererConfig({ ...base, idle: true }).settle).toBe(IDLE_SETTLE);
+    // A still picture is never drawn at a settled strength.
+    expect(rendererConfig({ ...base, idle: true, reducedMotion: true }).settle).toBe(1);
+  });
+
+  it("carries the accent's rain and curtains through unchanged", () => {
+    const look = { curtain: 0.18, rain: 0.4 };
+    expect(rendererConfig({ ...base, look }).look).toEqual(look);
+    // Without an accent, the built-in look is Midnight's.
+    expect(rendererConfig(base).look).toEqual(DEFAULT_LOOK);
   });
 
   it("keeps reduced motion static whatever the frame-rate choice", () => {

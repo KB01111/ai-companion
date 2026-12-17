@@ -1,5 +1,6 @@
 import type { Accent, Theme } from "@/bindings";
 import { notify } from "@/features/notices/notice-store";
+import { useResolvedTheme } from "@/graphics/hooks";
 import { errorMessage } from "@/lib/tauri";
 import { Field } from "./Field";
 import { GraphicsSettings } from "./GraphicsSettings";
@@ -13,15 +14,20 @@ const themes: readonly { value: Theme; label: string }[] = [
   { value: "system", label: "System" },
 ];
 
-/** Each swatch wears its own preset (`data-accent`), so it is painted from that preset's real
- * background colours in tokens.css rather than a copy of them. */
-const accents: readonly { value: Accent; label: string }[] = [
-  { value: "midnight", label: "Midnight" },
-  { value: "aurora", label: "Aurora" },
-  { value: "ember", label: "Ember" },
-  { value: "forest", label: "Forest" },
-  { value: "rose", label: "Rose" },
-  { value: "graphite", label: "Graphite" },
+/**
+ * Each card paints its preview from its own preset (`data-accent`), so the surfaces, the action and
+ * the link colour are that preset's real tokens in tokens.css rather than a copy of them; `data-look`
+ * lets a nested card take that preset's dark values. Clean, which fresh settings start on, comes
+ * first; every older preset keeps its colours.
+ */
+const accents: readonly { value: Accent; label: string; hint: string }[] = [
+  { value: "clean", label: "Clean", hint: "Neutral greys, black-and-white actions" },
+  { value: "midnight", label: "Midnight", hint: "Near-black navy, vivid blue" },
+  { value: "aurora", label: "Aurora", hint: "Teal, indigo and orchid" },
+  { value: "ember", label: "Ember", hint: "Warm amber and coral" },
+  { value: "forest", label: "Forest", hint: "Green and moss" },
+  { value: "rose", label: "Rose", hint: "Pink and violet" },
+  { value: "graphite", label: "Graphite", hint: "Quiet, almost colourless" },
 ];
 
 const TEXT_SIZES = [12, 13, 14, 15, 16, 17, 18, 19, 20] as const;
@@ -31,6 +37,7 @@ const save = (patch: Parameters<typeof updateSettings>[0]) =>
 
 export function AppearanceSettings() {
   const { theme, accent, textSize } = useSettings();
+  const resolvedTheme = useResolvedTheme(theme);
   return (
     <div className="space-y-6 pb-4">
       <SettingsGroup title="Look">
@@ -52,20 +59,49 @@ export function AppearanceSettings() {
           label="Accent"
           hint="Colours the interface, the animated background and the effects."
         >
-          <div role="radiogroup" aria-label="Accent" className="flex flex-wrap gap-2">
-            {accents.map((item) => (
+          <div role="radiogroup" aria-label="Accent" className="look-grid">
+            {accents.map((item, index) => (
               <button
                 key={item.value}
                 type="button"
                 role="radio"
                 aria-checked={accent === item.value}
                 aria-label={item.label}
-                title={item.label}
+                tabIndex={accent === item.value ? 0 : -1}
                 onClick={() => save({ accent: item.value })}
-                className="accent-option"
+                onKeyDown={(event) => {
+                  const step =
+                    event.key === "ArrowRight" || event.key === "ArrowDown"
+                      ? 1
+                      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                        ? -1
+                        : 0;
+                  if (step === 0) return;
+                  event.preventDefault();
+                  const next = (index + step + accents.length) % accents.length;
+                  const chosen = accents[next];
+                  if (!chosen) return;
+                  save({ accent: chosen.value });
+                  // Move the focus with the choice; the cards are the group's only children.
+                  const nextCard = event.currentTarget.parentElement?.children[next];
+                  if (nextCard instanceof HTMLElement) nextCard.focus();
+                }}
+                className="look-option"
               >
-                <span aria-hidden className="accent-swatch" data-accent={item.value} />
-                {item.label}
+                <span
+                  aria-hidden
+                  className="look-preview"
+                  data-accent={item.value}
+                  data-look={resolvedTheme}
+                >
+                  <span className="look-preview-pane" />
+                  <span className="look-preview-action" />
+                  <span className="look-preview-link" />
+                </span>
+                <span className="look-option-copy">
+                  <span className="look-option-label">{item.label}</span>
+                  <span className="look-option-hint">{item.hint}</span>
+                </span>
               </button>
             ))}
           </div>

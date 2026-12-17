@@ -17,7 +17,7 @@
           : true;
     root.classList.toggle("dark", dark);
     root.dataset.theme = dark ? "dark" : "light";
-    const accents = ["midnight", "aurora", "ember", "forest", "rose", "graphite"];
+    const accents = ["clean", "midnight", "aurora", "ember", "forest", "rose", "graphite"];
     if (accent && accents.includes(accent)) root.dataset.accent = accent;
   } catch {
     // Storage can be blocked; keep the static defaults in index.html.

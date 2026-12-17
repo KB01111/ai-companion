@@ -40,6 +40,18 @@ it("returns keyboard focus to the composer after Back or Escape", async () => {
   await waitFor(() => expect(input).toHaveFocus());
 });
 
+it("groups the sections and finds one by what it does", async () => {
+  render(<SettingsDialog />);
+  expect(screen.getByText("Model and services")).toBeInTheDocument();
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search settings" }), "tavily");
+  expect(screen.getByRole("tab", { name: "Agent" })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Data" })).not.toBeInTheDocument();
+  await userEvent.clear(screen.getByRole("searchbox", { name: "Search settings" }));
+  await userEvent.type(screen.getByRole("searchbox", { name: "Search settings" }), "zzzz");
+  expect(screen.getByRole("status")).toHaveTextContent("No sections match");
+  expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
+});
+
 it("offers every settings destination in both navigation layouts", async () => {
   render(<SettingsDialog />);
   const select = screen.getByRole("combobox", { name: "Settings section" });

@@ -59,7 +59,7 @@ const params: DrawParams = {
   time: 0,
   effect: 0,
   effectAmount: 0,
-  look: { curtain: 0.42 },
+  look: { curtain: 0.42, rain: 1 },
 };
 
 describe("AuroraRenderer uniforms", () => {

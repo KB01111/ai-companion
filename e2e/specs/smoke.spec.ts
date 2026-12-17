@@ -83,7 +83,9 @@ async function configure(endpoint: string, key = false) {
   await openSettings();
   await settings().$("[role='tab']=Providers").click();
   let card = settings().$("section[aria-label='OpenAI']");
-  // The card has several <details> and two Save buttons (endpoint and key); name each exactly.
+  // A provider row is an accordion: opening it reveals its key, endpoint and Save buttons.
+  await card.$("button[aria-expanded]").click();
+  // The row has several <details> and two Save buttons (endpoint and key); name each exactly.
   await card.$("summary=Advanced: endpoint").click();
   await card.$("input[aria-label='OpenAI endpoint']").setValue(endpoint);
   await card.$("input[aria-label='OpenAI endpoint'] + button").click();

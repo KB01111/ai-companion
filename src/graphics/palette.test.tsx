@@ -9,17 +9,31 @@ import { DEFAULT_LOOK } from "./performance/profile";
 afterEach(() => {
   for (const n of [1, 2, 3]) document.documentElement.style.removeProperty(`--aurora-${n}`);
   document.documentElement.style.removeProperty("--bg-curtain");
+  document.documentElement.style.removeProperty("--bg-rain");
 });
 
 describe("useBackgroundLook", () => {
-  it("uses Midnight's mix until the accent says otherwise, and clamps to 0..1", async () => {
+  it("uses Midnight's look until the accent says otherwise, and clamps to 0..1", async () => {
     const { result } = renderHook(() => useBackgroundLook());
     expect(result.current).toEqual(DEFAULT_LOOK);
     await act(async () => {
       document.documentElement.style.setProperty("--bg-curtain", "3");
+      document.documentElement.style.setProperty("--bg-rain", "-1");
       await Promise.resolve();
     });
-    expect(result.current).toEqual({ curtain: 1 });
+    expect(result.current).toEqual({ curtain: 1, rain: 0 });
+  });
+
+  it("reads a preset that thins the rain, and follows a later accent switch", async () => {
+    document.documentElement.style.setProperty("--bg-rain", "0.4");
+    const { result } = renderHook(() => useBackgroundLook());
+    expect(result.current.rain).toBe(0.4);
+
+    await act(async () => {
+      document.documentElement.style.setProperty("--bg-rain", "1");
+      await Promise.resolve();
+    });
+    expect(result.current.rain).toBe(1);
   });
 });
 

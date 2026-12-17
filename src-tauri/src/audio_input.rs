@@ -194,7 +194,7 @@ pub fn validate_messages(messages: &[Message], native: bool) -> AppResult<()> {
             for part in content {
                 if let UserContent::Audio(audio) = part {
                     if !native {
-                        return Err(AppError::InvalidInput("This model/endpoint has no declared native audio support. Use Transcribe with OpenAI on the attachment (explicit upload using Settings > Providers > Capability services), then retry with its saved transcript. A compatible custom endpoint can instead be declared in model Parameters.".into()));
+                        return Err(AppError::InvalidInput("This model/endpoint has no declared native audio support. Use Transcribe with OpenAI on the attachment (explicit upload using Settings > Agent > Capability services), then retry with its saved transcript. A compatible custom endpoint can instead be declared in model Parameters.".into()));
                     }
                     tokens(audio)?;
                 }

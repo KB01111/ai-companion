@@ -13,6 +13,7 @@ import { useStore } from "@/lib/store";
 import { errorMessage } from "@/lib/tauri";
 import { nativePrimeRuntime } from "@/runtime/native-runtime";
 
+import { CapabilitySettings } from "./CapabilitySettings";
 import { ComputerDrivers } from "./ComputerDrivers";
 import { EngineSettings } from "./EngineSettings";
 import { Field } from "./Field";
@@ -302,11 +303,18 @@ export function AgentSettings() {
         />
       </SettingsGroup>
 
+      <SettingsGroup
+        title="Capability services"
+        description="Separate keys for vision, transcription, speech and web search, apart from your chat provider. Files leave this device only when you request a capability."
+      >
+        <CapabilitySettings />
+      </SettingsGroup>
+
       <SettingsGroup title="Reach">
         <Field
           id="web-search-enabled"
           label="Allow web search"
-          hint="Lets the assistant ask to search the web or read a public page. You approve every request, and private or local addresses are always blocked. Needs a Tavily key under Providers."
+          hint="Lets the assistant ask to search the web or read a public page. You approve every request, and private or local addresses are always blocked. Needs the Tavily key in Capability services."
           control={
             <Switch
               id="web-search-enabled"
