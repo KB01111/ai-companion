@@ -96,7 +96,7 @@ function StartupFailure({ message, onRetry }: { message: string; onRetry: () => 
   );
 }
 
-/** The companion window can shrink to the Helios dot in any boot state, so the dot sits beside it. */
+/** The companion window can shrink to the pill in any boot state, so the pill sits beside it. */
 export function App() {
   const content = <AppContent />;
   if (windowRole() !== "companion") return content;

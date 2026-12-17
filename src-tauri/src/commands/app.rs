@@ -5,14 +5,13 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use tauri_plugin_window_state::AppHandleExt;
 
 use crate::{
     agent::tools::sandbox::{SandboxHandle, SandboxPrefs, SandboxStatus},
     error::{AppError, CmdResult},
     settings::{AppSettings, Presentation, SettingsPatch, SettingsStore},
     windows::{
-        companion::{self, Navigate, WindowController, MAIN, STATE_FLAGS},
+        companion::{self, Navigate, WindowController, MAIN},
         shortcut::{self, ShortcutManager, ShortcutStatus},
     },
 };
@@ -440,7 +439,11 @@ pub fn show_companion(app: AppHandle) {
 
 #[tauri::command]
 #[specta::specta]
-pub async fn hide_companion(app: AppHandle) {
+pub async fn hide_companion(app: AppHandle, pill_only: Option<bool>) {
+    if pill_only == Some(true) {
+        companion::hide_pill(&app);
+        return;
+    }
     if app.state::<Arc<WindowController>>().state(companion::COMPANION).dialog_open() {
         return;
     }
@@ -461,7 +464,6 @@ pub fn open_external(url: String) -> CmdResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn quit_app(app: AppHandle) {
-    let _ = app.save_window_state(STATE_FLAGS);
     crate::quit(&app);
 }
 

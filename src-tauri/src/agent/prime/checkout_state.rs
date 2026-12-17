@@ -330,6 +330,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("original");
         fs::create_dir(&original).unwrap();
+        // CI temp dirs use 8.3 short names; the code under test compares canonical paths.
+        let original = dunce::canonicalize(&original).unwrap();
         fs::write(original.join("file.txt"), "uncommitted original must stay excluded").unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let root = directory.path().join(&id);

@@ -153,6 +153,17 @@ fn analysis_actual_archives_install_and_full_tree_tamper_is_rejected() {
         "verified runtime lease must deny writes on Windows"
     );
     drop(verified);
+    let cpython = &runtime::manifest().archives[0];
+    let base_archive = std::fs::File::open(std::path::Path::new(&downloads).join(&cpython.name)).unwrap();
+    let mut base_zip = zip::ZipArchive::new(base_archive).unwrap();
+    let mut stock_ctypes = Vec::new();
+    std::io::Read::read_to_end(&mut base_zip.by_name("_ctypes.pyd").unwrap(), &mut stock_ctypes).unwrap();
+    let ctypes = root.join("_ctypes.pyd");
+    let headless_ctypes = std::fs::read(&ctypes).unwrap();
+    std::fs::write(&ctypes, stock_ctypes).unwrap();
+    assert!(runtime::verify(&root, &CancellationToken::new()).is_err());
+    std::fs::write(&ctypes, headless_ctypes).unwrap();
+    drop(runtime::verify(&root, &CancellationToken::new()).unwrap());
     std::fs::write(root.join("Lib/extra.pth"), b"import injected").unwrap();
     assert!(runtime::verify(&root, &CancellationToken::new()).is_err());
     std::fs::remove_file(root.join("Lib/extra.pth")).unwrap();
@@ -286,7 +297,7 @@ with open(Path(output_dir)/'result.csv','w',newline='') as stream:
 }
 
 #[tokio::test]
-#[ignore = "Required full-package host qualification: stock CPython _ctypes/OLE currently cannot load under MXC Win32k prohibition. Run explicitly; never count as passed."]
+#[ignore = "Requires locked archives and a real strict Windows process container. The release workflow runs this explicitly."]
 async fn analysis_supplied_packages_generate_every_required_format_in_real_sandbox() {
     use helios_ai_lib::{
         agent::tools::sandbox::default_backend,

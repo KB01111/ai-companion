@@ -1,7 +1,7 @@
 //! Owned-profile fixture only; never shipped as an app command.
 use helios_ai_lib::{
     security::secrets::KeyringStore,
-    storage::{conversations, Db},
+    storage::{agent_profiles::AgentProfileId, conversations, Db},
 };
 fn main() {
     let profile =
@@ -22,12 +22,13 @@ fn main() {
         let cancelled: i64 = c.query_row("SELECT count(*) FROM messages WHERE role='assistant' AND status='incomplete' AND stop_reason='cancelled' AND content_json LIKE '%STREAM_ALPHA%'", [], |row| row.get(0))?;
         assert!(cancelled >= 1, "streamed answer must be saved as incomplete/cancelled before fixture seeding");
         eprintln!("Owned transcript verified: status=incomplete, stop_reason=cancelled, streamed text retained");
-        conversations::create(
+        conversations::create_for_profile(
             c,
             "e2e-approval",
             Some("openai"),
             Some("e2e-local-model"),
             Some(workspace.to_string_lossy().as_ref()),
+            AgentProfileId::Personal,
         )?;
         conversations::rename(c, "e2e-approval", "E2E approval fixture")?;
         conversations::set_model(c, "e2e-approval", "openai", "e2e-local-model", &helios_ai_lib::storage::models::ModelSettings { context_window: Some(32_768), ..Default::default() })?;

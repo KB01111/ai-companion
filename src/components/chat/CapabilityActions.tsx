@@ -38,18 +38,6 @@ export function CapabilityActions() {
   return (
     <>
       <ComposerTool
-        label="Research"
-        menuLabel="Research the web"
-        disabled={busy}
-        title="Research the web: search a query or read a public URL"
-        icon={<MagnifyingGlassIcon className="size-4" />}
-        onClick={() => {
-          setInput(aui.composer().getState().text);
-          setError(undefined);
-          setOpen(true);
-        }}
-      />
-      <ComposerTool
         label="Attach screenshot of primary display"
         menuLabel="Attach a screenshot"
         disabled={busy}
@@ -68,6 +56,18 @@ export function CapabilityActions() {
           })()
             .catch((e) => notify("error", errorMessage(e)))
             .finally(() => setBusy(false));
+        }}
+      />
+      <ComposerTool
+        label="Research"
+        menuLabel="Research the web"
+        disabled={busy}
+        title="Research the web: search a query or read a public URL"
+        icon={<MagnifyingGlassIcon className="size-4" />}
+        onClick={() => {
+          setInput(aui.composer().getState().text);
+          setError(undefined);
+          setOpen(true);
         }}
       />
       <Dialog open={open} onOpenChange={setOpen}>

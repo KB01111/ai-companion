@@ -40,8 +40,7 @@ pub fn configuration(db: &Db, secrets: &dyn SecretStore) -> AppResult<(String, S
     let key = crate::capabilities::credential(secrets, crate::capabilities::CapabilityService::Openai)?;
     let model = profile.vision_model.ok_or_else(|| {
         AppError::NotConfigured(
-            "Choose a vision model in Settings > Agent > Capability services, then retry Describe attachment."
-                .into(),
+            "Choose a vision model in Settings > Agent > Capability services, then retry Describe attachment.".into(),
         )
     })?;
     Ok((key, model))

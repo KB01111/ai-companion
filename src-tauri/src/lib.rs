@@ -284,7 +284,14 @@ async fn bounded_exit(app: &AppHandle) -> crate::error::AppResult<()> {
     if let Some(vectors) = app.try_state::<Arc<vector::VectorStore>>() {
         vectors.shutdown().await;
     }
-    let _ = app.save_window_state(STATE_FLAGS);
+    let (finished, saved) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    // The window-state plugin must query and save geometry on the UI thread.
+    let _ = app.run_on_main_thread(move || {
+        let _ = handle.save_window_state(STATE_FLAGS);
+        let _ = finished.send(());
+    });
+    let _ = saved.await;
     Ok(())
 }
 

@@ -36,6 +36,7 @@ import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { WorkingIndicator } from "@/components/chat/WorkingIndicator";
+import { armSendMorph, playSendMorph } from "@/components/chat/send-morph";
 import { notify } from "@/features/notices/notice-store";
 import { errorMessage } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -71,9 +72,13 @@ import { SquareIcon } from "@phosphor-icons/react/dist/csr/Square";
 import { PlayIcon } from "@phosphor-icons/react/dist/csr/Play";
 import { ThumbsDownIcon } from "@phosphor-icons/react/dist/csr/ThumbsDown";
 import { ThumbsUpIcon } from "@phosphor-icons/react/dist/csr/ThumbsUp";
+import { MessageRail } from "@/components/chat/MessageRail";
+import { SnapshotHost } from "@/features/snapshot/SnapshotHost";
 import {
   createContext,
   useContext,
+  useLayoutEffect,
+  useRef,
   useState,
   type ComponentType,
   type FC,
@@ -126,6 +131,7 @@ export type ThreadComponents = {
   ToolGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   ReasoningGroup?: ComponentType<PropsWithChildren<{ group: ThreadGroupPart }>> | undefined;
   TaskGroup?: ComponentType<{ group: ThreadGroupPart }> | undefined;
+  StarterPrompts?: ComponentType | undefined;
   ComposerExtra?: ComponentType | undefined;
 };
 
@@ -207,7 +213,7 @@ export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, autoFoc
 };
 
 const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, autoFocus }) => {
-  const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
+  const { Welcome = ThreadWelcome, StarterPrompts } = useContext(ThreadComponentsContext);
   const visible = useWindowVisible();
   const observedRun = useDisplayedConversationRun();
   const hasRemoteSnapshot = Boolean(observedRun?.snapshot);
@@ -215,14 +221,14 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
 
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root @container flex h-full flex-col"
+      className="aui-root aui-thread-root @container relative flex h-full flex-col"
       style={{
         ["--thread-max-width" as string]: effectiveEmpty
-          ? "46rem"
+          ? "45rem"
           : "var(--workspace-thread-width, 44rem)",
         ["--composer-bg" as string]: "color-mix(in oklab, var(--color-muted) 30%, transparent)",
-        ["--composer-radius" as string]: "1rem",
-        ["--composer-padding" as string]: "8px",
+        ["--composer-radius" as string]: "1.25rem",
+        ["--composer-padding" as string]: "10px",
       }}
     >
       <ThreadPrimitive.Viewport
@@ -275,11 +281,15 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({ isEmpty, aut
           <Composer autoFocus={autoFocus} />
           {!hasRemoteSnapshot && (
             <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+              {StarterPrompts && <StarterPrompts />}
               <ThreadSuggestions />
             </AuiIf>
           )}
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>
+      {/* The companion stays a single quiet column; the rail belongs to the full window. */}
+      {!effectiveEmpty && windowRole() !== "companion" && <MessageRail />}
+      <SnapshotHost />
     </ThreadPrimitive.Root>
   );
 };
@@ -419,7 +429,7 @@ const ThreadWelcome: FC = () => {
 
 const ThreadSuggestions: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestions flex w-full flex-col">
+    <div className="aui-thread-welcome-suggestions flex w-full flex-col empty:hidden">
       <ThreadPrimitive.Suggestions>{() => <ThreadSuggestionItem />}</ThreadPrimitive.Suggestions>
     </div>
   );
@@ -464,6 +474,13 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
     kind: "rim",
     level: composerRimLevel(visual, focused),
   });
+  const shell = useRef<HTMLDivElement | null>(null);
+  // Remember where the message leaves from, so its bubble can grow out of the composer.
+  const arm = () => {
+    if (blocked) return;
+    const input = shell.current?.querySelector<HTMLTextAreaElement>(".aui-composer-input");
+    armSendMorph(shell.current, input?.value ?? "");
+  };
   return (
     <ComposerPrimitive.Root
       className="aui-composer-root relative flex w-full flex-col"
@@ -476,6 +493,16 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
     >
       <div
         {...rim}
+        ref={(node) => {
+          shell.current = node;
+          rim.ref(node);
+        }}
+        onKeyDownCapture={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) arm();
+        }}
+        onClickCapture={(e) => {
+          if ((e.target as Element).closest(".aui-composer-send")) arm();
+        }}
         data-slot="aui_composer-shell"
         onFocus={() => setFocused(true)}
         onBlur={(e) => {
@@ -491,7 +518,7 @@ const Composer: FC<{ autoFocus: boolean }> = ({ autoFocus }) => {
               e.stopPropagation();
             }
           }}
-          placeholder={windowRole() === "companion" ? "Ask Helios anything…" : "Message Helios…"}
+          placeholder={windowRole() === "companion" ? "Ask Helios…" : "Message Helios…"}
           className="aui-composer-input caret-primary placeholder:text-muted-foreground max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-1 text-base leading-6 outline-none"
           rows={1}
           autoFocus={autoFocus}
@@ -824,16 +851,34 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 );
 
 const UserMessage: FC = () => {
+  const content = useRef<HTMLDivElement>(null);
+  const messageId = useAuiState((s) => s.message.id);
+  // A message the composer just sent grows out of it instead of rising in (see send-morph).
+  useLayoutEffect(() => {
+    const bubble = content.current;
+    if (!bubble) return;
+    let stop: (() => void) | null = null;
+    const frame = requestAnimationFrame(() => {
+      stop = playSendMorph(bubble, bubble.textContent ?? "");
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stop?.();
+    };
+  }, []);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
+      data-message-id={messageId}
       className="aui-arrive grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
       data-role="user"
     >
       <OwnedUserAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
+        <div
+          ref={content}
+          className="aui-user-message-content peer text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
           <MessagePrimitive.Parts components={{ File: UserFilePart, Image: UserImagePart }} />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">

@@ -8,8 +8,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prepare:
-    # Owner provisions this Windows 11 machine with working execution containers,
-    # local model, timestamped Authenticode identity and the protected environment.
+    if: ${{ vars.WINDOWS_CERTIFICATE_THUMBPRINT != '' && vars.UPDATER_PUBLIC_KEY != '' }}
+    # Signed-release only, manual dispatch only. Owner provisions this Windows 11 machine with
+    # working execution containers, local model, timestamped Authenticode identity and the
+    # protected environment. The runner (if ever re-registered) must serve ONLY this workflow,
+    # never PR-triggered jobs; gated/skipped until signing vars are provisioned.
     runs-on: [self-hosted, Windows, X64, ai-companion-release]
     environment: release-preparation
     timeout-minutes: 240
@@ -37,11 +40,53 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # setup-node first WITHOUT cache: on a bare self-hosted runner pnpm/action-setup's
+      # installer needs npm on PATH, so node (which ships npm) must come before pnpm; but
+      # `cache: pnpm` makes setup-node locate the pnpm binary, which does not exist yet
+      # (round-1 run 49048681168: "Unable to locate executable file: pnpm"). The passing
+      # ci.yml harness/update-gateway jobs use setup-node with cache:npm / no pnpm cache.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      # Now pnpm exists, so a second setup-node can enable its cache (pre-round-1 order).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
           cache: pnpm
+      # Hosted images have rustup on PATH already; a self-hosted runner can start without it,
+      # so add rustup's bin folder explicitly before the first cargo invocation.
+      - name: Cargo on PATH for rustup
+        shell: pwsh
+        # $env:USERPROFILE can be unset for the runner service account (round-1 run
+        # 49048681168: Join-Path "Cannot bind argument ... 'Path' because it is null"),
+        # so resolve via CARGO_HOME, then GetFolderPath('UserProfile'), then $HOME.
+        run: |
+          $cargoHome = $env:CARGO_HOME
+          if (-not $cargoHome) {
+            $userProfile = $env:USERPROFILE
+            if (-not $userProfile) { $userProfile = [Environment]::GetFolderPath('UserProfile') }
+            if (-not $userProfile) { $userProfile = $HOME }
+            if (-not $userProfile) { throw 'Cannot resolve user profile for .cargo\bin' }
+            $cargoHome = Join-Path $userProfile '.cargo'
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $cargoHome 'bin')
+      # No rustup on the self-hosted runner at all (round-3 run 49051714521), so
+      # install the toolchain pinned in src-tauri/rust-toolchain.toml before the
+      # first cargo invocation (notices/build/fmt/clippy). Channel is read from
+      # that file; dtolnay/rust-toolchain has no toolchain-file input, hence the
+      # read step.
+      - name: Read pinned Rust channel from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$GITHUB_WORKSPACE/src-tauri/rust-toolchain.toml" | head -n 1)
+          if [ -z "$channel" ]; then echo "No channel in src-tauri/rust-toolchain.toml" >&2; exit 1; fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
+          components: rustfmt, clippy
       - name: Fail closed on missing signing configuration
         shell: pwsh
         run: |
@@ -92,6 +137,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Clippy failed' }
           cargo nextest run --profile ci --features updater
           if ($LASTEXITCODE -ne 0) { throw 'Native/sandbox qualification failed' }
+          cargo nextest run --profile ci --features updater --test analysis_runtime --run-ignored only -E 'test(analysis_supplied_packages_generate_every_required_format_in_real_sandbox)'
+          if ($LASTEXITCODE -ne 0) { throw 'Strict Python output qualification failed' }
           cargo test --lib live_provider_contract_tests::real_provider_matrix -- --ignored
           if ($LASTEXITCODE -ne 0) { throw 'Live provider matrix failed' }
           cargo test --test isolated_credentials -- --ignored --nocapture

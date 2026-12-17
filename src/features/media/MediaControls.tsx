@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { MicrophoneIcon } from "@phosphor-icons/react/dist/csr/Microphone";
 import { ImageIcon } from "@phosphor-icons/react/dist/csr/Image";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -204,25 +203,30 @@ function MediaEditor({ selected }: { selected: string | undefined }) {
   return (
     <>
       <AnalysisControls />
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className={cn(
-          "h-7 rounded-full text-xs text-muted-foreground",
-          session || otherSession ? "px-2.5" : "w-7 p-0",
-        )}
-        aria-label="Voice and dictation"
-        onClick={() => show("voice")}
-      >
-        <MicrophoneIcon className="size-4" />
-        {(session || otherSession) && (
+      {/* A live voice session stays visible in the composer; otherwise voice is a "+" item. */}
+      {session || otherSession ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="composer-chip h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+          aria-label="Voice and dictation"
+          onClick={() => show("voice")}
+        >
+          <MicrophoneIcon className="size-4" />
           <span>
             {(session || otherSession)?.phase}
             {otherSession && !session ? " in another chat" : ""}
           </span>
-        )}
-      </Button>
+        </Button>
+      ) : (
+        <ComposerTool
+          label="Voice and dictation"
+          menuLabel="Voice conversation"
+          icon={<MicrophoneIcon className="size-4" />}
+          onClick={() => show("voice")}
+        />
+      )}
       <ComposerTool
         label="Images"
         menuLabel="Image studio"

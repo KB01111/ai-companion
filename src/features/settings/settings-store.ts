@@ -31,7 +31,7 @@ export type Settings = {
   auroraIntensity: number;
   alwaysOnTop: boolean;
   hideOnBlur: boolean;
-  /** The closed companion stays on screen as the Helios dot. */
+  /** The closed companion stays on screen as a floating pill. */
   companionDot: boolean;
   shortcut: string;
   notifications: boolean;

@@ -1,0 +1,550 @@
+/* Snapshot Toolbar, from the transitions.dev Community (studio id clE2LSYT73E).
+   The motion values below are the original's; only the colours changed. Its --stage-* theme
+   maps onto Helios tokens, so it follows light, dark and every accent preset. */
+.snapshot-wrap {
+  --stage-surface: var(--popover);
+  --stage-raised: color-mix(in oklch, var(--popover) 88%, var(--foreground));
+  --stage-fg: var(--popover-foreground);
+  --stage-muted: color-mix(in oklch, var(--stage-fg) 50%, transparent);
+  --stage-border: color-mix(in oklch, var(--stage-fg) 14%, transparent);
+  --stage-accent: var(--primary);
+  --stage-on-accent: var(--primary-foreground);
+
+  --tabs-dur: 250ms;
+  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dropdown-open-dur: 250ms;
+  --dropdown-close-dur: 150ms;
+  --dropdown-pre-scale: 0.97;
+  --dropdown-closing-scale: 0.99;
+  --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-morph-dur: 180ms;
+  --text-morph-resize-dur: 240ms;
+  --text-morph-blur: 2px;
+  --text-morph-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-morph-stagger: 35ms;
+  --text-morph-rise: 3px;
+  --text-morph-shrink-lag: 60ms;
+  --icon-swap-dur: 250ms;
+  --icon-swap-blur: 2px;
+  --icon-swap-start-scale: 0.25;
+  --icon-swap-ease: ease-in-out;
+  --press-scale: 0.99;
+  --press-dur: 150ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --tt-in-dur: 150ms;
+  --tt-out-dur: 50ms;
+  --tt-scale: 0.98;
+  --tt-delay: 80ms;
+  --tt-in-ease: ease-out;
+  --tt-out-ease: ease-out;
+  --tt-move-dur: 160ms;
+  --tt-move-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tt-bg: var(--stage-raised);
+  --tt-fg: var(--stage-fg);
+  --seg-fill: color-mix(in oklch, var(--stage-fg) 8%, transparent);
+  --opt-hover-fill: color-mix(in oklch, var(--stage-fg) 3%, transparent);
+  --btn-edge-top: color-mix(in oklch, var(--stage-fg) 10%, transparent);
+  --btn-edge-bottom: color-mix(in oklch, var(--stage-fg) 2%, transparent);
+  --btn-edge-top-cap: color-mix(in oklch, white 22%, transparent);
+  --btn-edge-bottom-cap: color-mix(in oklch, white 4%, transparent);
+  --stage-shadow: 0 8px 32px -4px color-mix(in oklch, black 40%, transparent);
+
+  position: fixed;
+  inset-inline-start: 50%;
+  bottom: 7.5rem;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  translate: -50% 0;
+  animation: enter var(--duration-slow) var(--ease-flow) both;
+}
+/* Out of the capture: hidden at once, no fade, so no half-transparent toolbar gets caught. */
+.snapshot-wrap[data-capturing] {
+  visibility: hidden;
+  animation: none;
+}
+.snapshot-wrap button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none;
+}
+.snap-close {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 47px;
+  height: 47px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--stage-surface);
+  color: var(--stage-fg);
+  box-shadow: var(--stage-shadow);
+  cursor: pointer;
+  --press-scale: 0.95;
+  transition:
+    transform var(--press-dur) var(--ease-smooth-out),
+    background-color var(--press-dur) var(--ease-smooth-out);
+}
+.snap-close:active {
+  transform: scale(var(--press-scale));
+}
+.snap-close:focus-visible,
+.snap-bar button:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--stage-surface),
+    0 0 0 4px var(--ring);
+}
+@media (hover: hover) {
+  .snap-close:hover {
+    background: var(--stage-raised);
+  }
+}
+.snapshot-wrap .t-tt-group {
+  position: relative;
+  display: inline-flex;
+}
+.snapshot-wrap .t-tt {
+  position: absolute;
+  bottom: calc(100% + 14px);
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  overflow: hidden;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--tt-bg);
+  color: var(--tt-fg);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  translate: var(--tt-x, 0px) 0;
+  scale: var(--tt-scale);
+  transform-origin: 50% 100%;
+  box-shadow:
+    inset 0 0 0 1px var(--stage-border),
+    0 8px 24px color-mix(in oklch, black 30%, transparent);
+  transition:
+    opacity var(--tt-out-dur) var(--tt-out-ease),
+    scale var(--tt-out-dur) var(--tt-out-ease),
+    translate var(--tt-move-dur) var(--tt-move-ease),
+    width var(--tt-move-dur) var(--tt-move-ease);
+}
+.snapshot-wrap .t-tt[data-show="true"] {
+  opacity: 1;
+  scale: 1;
+  transition:
+    opacity var(--tt-in-dur) var(--tt-in-ease) var(--tt-delay),
+    scale var(--tt-in-dur) var(--tt-in-ease) var(--tt-delay),
+    translate var(--tt-move-dur) var(--tt-move-ease),
+    width var(--tt-move-dur) var(--tt-move-ease);
+}
+.snapshot-wrap .t-tt-text {
+  white-space: nowrap;
+}
+.snap-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 26px;
+  background: var(--stage-surface);
+  color: var(--stage-fg);
+  box-shadow:
+    inset 0 0 0 0.5px var(--stage-border),
+    var(--stage-shadow);
+}
+.snap-bar :where(button) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+  transition:
+    transform var(--press-dur) var(--ease-smooth-out),
+    background-color var(--press-dur) var(--ease-smooth-out),
+    color var(--press-dur) var(--ease-smooth-out);
+}
+.snap-bar button:active {
+  transform: scale(var(--press-scale));
+}
+.snap-modes {
+  position: relative;
+  display: flex;
+  gap: 4px;
+}
+.snapshot-wrap .t-tabs-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 40px;
+  border-radius: 20px;
+  background: var(--seg-fill);
+  pointer-events: none;
+  transition:
+    transform var(--tabs-dur) var(--tabs-ease),
+    width var(--tabs-dur) var(--tabs-ease);
+}
+.snap-mode {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--stage-muted);
+  --press-scale: 0.95;
+}
+.snap-bar .snap-mode.t-tab {
+  transition:
+    transform var(--press-dur) var(--ease-smooth-out),
+    color var(--tabs-dur) var(--tabs-ease);
+}
+.snap-mode[aria-selected="true"] {
+  color: var(--stage-fg);
+}
+.snap-sep {
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--stage-border);
+}
+.snap-opt-wrap {
+  position: relative;
+}
+.snap-opt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 10px 0 14px;
+  border-radius: 20px;
+  font-weight: 500;
+  --press-scale: 0.97;
+}
+.snap-opt-chev {
+  display: inline-flex;
+  flex: none;
+  color: var(--stage-muted);
+}
+.snap-opt[aria-expanded="true"] {
+  background: var(--seg-fill);
+}
+@media (hover: hover) {
+  .snap-mode:not([aria-selected="true"]):hover {
+    color: color-mix(in oklch, var(--stage-fg) 80%, transparent);
+  }
+  .snap-opt:hover {
+    background: var(--opt-hover-fill);
+  }
+  .snap-item:hover {
+    background: color-mix(in oklch, var(--stage-fg) 7%, transparent);
+  }
+  .snap-cap:hover {
+    background: color-mix(in oklch, var(--stage-accent) 88%, white);
+  }
+}
+.snap-cap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px 0 10px;
+  border-radius: 20px;
+  background: var(--stage-accent);
+  color: var(--stage-on-accent);
+  font-weight: 500;
+  box-shadow: 0 0 18px color-mix(in oklch, var(--stage-accent) 35%, transparent);
+  --press-scale: 0.97;
+}
+.snap-bar .snap-cap {
+  transition:
+    transform var(--press-dur) var(--ease-smooth-out),
+    background-color var(--press-dur) var(--ease-smooth-out),
+    color var(--press-dur) var(--ease-smooth-out),
+    padding-right var(--text-morph-resize-dur) var(--text-morph-ease)
+      var(--text-morph-shrink-delay, 0ms);
+}
+.snap-cap[data-snapped] {
+  padding-right: 14px;
+}
+.snap-cap svg {
+  flex: none;
+}
+.snap-close::after,
+.snap-opt::after,
+.snap-cap::after,
+.snapshot-wrap .t-tabs-pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 0.5px;
+  border-radius: inherit;
+  background: linear-gradient(180deg, var(--btn-edge-top), var(--btn-edge-bottom));
+  pointer-events: none;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+.snap-opt::after {
+  opacity: 0;
+  transition: opacity var(--press-dur) var(--ease-smooth-out);
+}
+.snap-opt[aria-expanded="true"]::after {
+  opacity: 1;
+}
+.snap-cap::after {
+  background: linear-gradient(180deg, var(--btn-edge-top-cap), var(--btn-edge-bottom-cap));
+}
+.snap-menu {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  box-sizing: border-box;
+  width: 168px;
+  margin-left: -84px;
+  padding: 6px;
+  border-radius: 22px;
+  background: var(--stage-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--stage-border),
+    0 8px 24px color-mix(in oklch, black 30%, transparent);
+}
+.snap-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px 0 6px;
+  border-radius: 16px;
+  text-align: left;
+}
+.snap-item-ic {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--stage-muted);
+}
+.snap-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snap-item-check {
+  flex: none;
+  opacity: 0;
+  transition: opacity var(--press-dur) var(--ease-smooth-out);
+}
+.snap-item[aria-checked="true"] .snap-item-check {
+  opacity: 1;
+}
+.snapshot-wrap .t-dropdown {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(var(--dropdown-pre-scale));
+  transform-origin: top left;
+  transition:
+    transform var(--dropdown-open-dur) var(--dropdown-ease),
+    opacity var(--dropdown-open-dur) var(--dropdown-ease);
+}
+.snapshot-wrap .t-dropdown[data-origin="bottom-center"] {
+  transform-origin: bottom center;
+}
+.snapshot-wrap .t-dropdown[data-state="open"] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: scale(1);
+}
+.snapshot-wrap .t-dropdown[data-state="closing"] {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(var(--dropdown-closing-scale));
+  transition:
+    transform var(--dropdown-close-dur) var(--dropdown-ease),
+    opacity var(--dropdown-close-dur) var(--dropdown-ease);
+}
+.snapshot-wrap .t-morph {
+  white-space: nowrap;
+}
+.snapshot-wrap .t-morph-swap {
+  display: inline-grid;
+  justify-items: start;
+  overflow-x: clip;
+  overflow-y: visible;
+  vertical-align: bottom;
+  transition: width var(--text-morph-resize-dur) var(--text-morph-ease)
+    var(--text-morph-shrink-delay, 0ms);
+}
+.snapshot-wrap .t-morph-swap > span {
+  grid-area: 1 / 1;
+  white-space: pre;
+}
+.snapshot-wrap .t-morph-ch {
+  display: inline-block;
+  white-space: pre;
+  transition:
+    opacity var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger)),
+    filter var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger)),
+    transform var(--text-morph-dur) var(--text-morph-ease)
+      calc(var(--i, 0) * var(--text-morph-stagger));
+}
+.snapshot-wrap .t-morph-new .t-morph-ch {
+  opacity: 0;
+  filter: blur(var(--text-morph-blur));
+  transform: translateY(var(--text-morph-rise));
+}
+.snapshot-wrap .t-morph-swap.is-morphing .t-morph-old .t-morph-ch {
+  opacity: 0;
+  filter: blur(var(--text-morph-blur));
+  transform: translateY(calc(var(--text-morph-rise) * -1));
+}
+.snapshot-wrap .t-morph-swap.is-morphing .t-morph-new .t-morph-ch {
+  opacity: 1;
+  filter: blur(0);
+  transform: none;
+}
+.snapshot-wrap .t-icon-swap {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.snapshot-wrap .t-icon-swap .t-icon {
+  display: grid;
+  grid-area: 1 / 1;
+  place-items: center;
+  transition:
+    opacity var(--icon-swap-dur) var(--icon-swap-ease),
+    filter var(--icon-swap-dur) var(--icon-swap-ease),
+    transform var(--icon-swap-dur) var(--icon-swap-ease);
+}
+.snapshot-wrap .t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+.snapshot-wrap .t-icon-swap[data-state="b"] .t-icon[data-icon="b"] {
+  opacity: 1;
+  filter: blur(0);
+  transform: scale(1);
+}
+.snapshot-wrap .t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+.snapshot-wrap .t-icon-swap[data-state="b"] .t-icon[data-icon="a"] {
+  opacity: 0;
+  filter: blur(var(--icon-swap-blur));
+  transform: scale(var(--icon-swap-start-scale));
+}
+/* Thumbnail: the capture rises above the bar for as long as Snapped! shows. */
+.snapshot-thumb {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  inset-inline-end: 0;
+  width: 132px;
+  height: auto;
+  border-radius: 12px;
+  box-shadow:
+    0 0 0 1px var(--stage-border),
+    var(--stage-shadow);
+  animation: enter var(--duration-slow) var(--ease-flow) both;
+}
+
+/* Selected Portion: a frozen capture to drag a rectangle over. */
+.portion-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: color-mix(in oklch, var(--background) 82%, transparent);
+  backdrop-filter: blur(8px);
+  outline: none;
+  animation: fade-in var(--duration-base) var(--ease-out) both;
+}
+.portion-picker__hint {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+.portion-picker__stage {
+  display: grid;
+  min-height: 0;
+  place-items: center;
+}
+.portion-picker__canvas {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.portion-picker__canvas img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 8rem);
+  border-radius: 0.5rem;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.portion-picker__selection {
+  position: absolute;
+  border: 1.5px solid var(--primary);
+  border-radius: 2px;
+  box-shadow: 0 0 0 9999px color-mix(in oklch, black 45%, transparent);
+  pointer-events: none;
+}
+.portion-picker__actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snapshot-wrap .t-tabs-pill,
+  .snapshot-wrap .t-tab,
+  .snapshot-wrap .t-dropdown,
+  .snapshot-wrap .t-morph-swap,
+  .snapshot-wrap .t-morph-swap > span,
+  .snapshot-wrap .t-morph-ch,
+  .snapshot-wrap .t-icon-swap .t-icon,
+  .snap-bar button,
+  .snap-close,
+  .snapshot-wrap .t-tt {
+    transition: none !important;
+  }
+  .snap-bar button:active,
+  .snap-close:active {
+    transform: none;
+  }
+  .snap-opt::after {
+    transition: none !important;
+  }
+  .snapshot-wrap,
+  .snapshot-thumb,
+  .portion-picker {
+    animation: none;
+  }
+}

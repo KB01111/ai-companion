@@ -1,5 +1,3 @@
-import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
-import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { ClockCounterClockwiseIcon as History } from "@phosphor-icons/react/dist/csr/ClockCounterClockwise";
 import { PushPinIcon as Pin } from "@phosphor-icons/react/dist/csr/PushPin";
@@ -7,6 +5,13 @@ import { PushPinSlashIcon as PinOff } from "@phosphor-icons/react/dist/csr/PushP
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { NotePencilIcon as SquarePen } from "@phosphor-icons/react/dist/csr/NotePencil";
 import { LogoTile } from "@/components/brand/Logo";
+import { useState } from "react";
+import { DotsThreeIcon } from "@phosphor-icons/react/dist/csr/DotsThree";
+import { ArrowsOutIcon } from "@phosphor-icons/react/dist/csr/ArrowsOut";
+import { ArrowsInIcon } from "@phosphor-icons/react/dist/csr/ArrowsIn";
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
+import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CaptionGlyph } from "@/components/layout/caption-glyph";
 import { SnapLayouts } from "@/components/layout/SnapLayouts";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
@@ -38,6 +43,69 @@ const iconButton = "no-drag chrome-button";
 const safe = (action: Promise<unknown>) =>
   void action.catch((e: unknown) => notify("error", errorMessage(e)));
 
+function CompanionOptions() {
+  const { alwaysOnTop, presentation } = useSettings();
+  const expanded = presentation === "expanded";
+  const [open, setOpen] = useState(false);
+  const item = "w-full justify-start gap-2.5 px-2.5 font-normal";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          className={iconButton}
+          variant="ghost"
+          size="icon"
+          aria-label="Companion options"
+          title="Companion options"
+        >
+          <DotsThreeIcon weight="bold" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label="Companion options"
+        className="w-60 rounded-xl p-1"
+        collisionPadding={8}
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          className={item}
+          onClick={() => {
+            setOpen(false);
+            safe(togglePresentation());
+          }}
+        >
+          {expanded ? <ArrowsInIcon /> : <ArrowsOutIcon />}
+          {expanded ? "Restore compact companion" : "Expand companion"}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={item}
+          aria-pressed={alwaysOnTop}
+          onClick={() => safe(toggleAlwaysOnTop())}
+        >
+          {alwaysOnTop ? <PinOff /> : <Pin />}
+          {alwaysOnTop ? "Unpin from top" : "Keep on top"}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={item}
+          onClick={() => {
+            setOpen(false);
+            openSettings();
+          }}
+        >
+          <Settings /> Settings
+        </Button>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function Titlebar({
   title,
   conversationId,
@@ -47,7 +115,7 @@ export function Titlebar({
   maximized = false,
 }: TitlebarProps) {
   const companion = windowRole() === "companion";
-  const { alwaysOnTop, presentation, companionDot } = useSettings();
+  const { companionDot } = useSettings();
   return (
     <header
       data-tauri-drag-region
@@ -88,21 +156,12 @@ export function Titlebar({
         </div>
       )}
       <div data-tauri-drag-region className="titlebar-title" title={title}>
-        {title}
+        {companion && title === "New conversation" ? "Helios" : title}
       </div>
       <div className="no-drag titlebar-controls">
         <div className="titlebar-actions">
           {companion ? (
             <>
-              <TooltipIconButton
-                tooltip={
-                  presentation === "expanded" ? "Restore compact companion" : "Expand companion"
-                }
-                className={iconButton}
-                onClick={() => safe(togglePresentation())}
-              >
-                {presentation === "expanded" ? <ArrowsInIcon /> : <ArrowsOutIcon />}
-              </TooltipIconButton>
               <TooltipIconButton
                 tooltip="Open in app"
                 className={iconButton}
@@ -116,21 +175,7 @@ export function Titlebar({
               >
                 <ArrowUpRight />
               </TooltipIconButton>
-              <TooltipIconButton
-                tooltip={alwaysOnTop ? "Unpin from top" : "Keep on top"}
-                className={iconButton}
-                aria-pressed={alwaysOnTop}
-                onClick={() => safe(toggleAlwaysOnTop())}
-              >
-                {alwaysOnTop ? <PinOff /> : <Pin />}
-              </TooltipIconButton>
-              <TooltipIconButton
-                tooltip="Settings"
-                className={iconButton}
-                onClick={() => openSettings()}
-              >
-                <Settings />
-              </TooltipIconButton>
+              <CompanionOptions />
             </>
           ) : (
             <>
@@ -148,11 +193,11 @@ export function Titlebar({
         <div className="titlebar-captions">
           {companion && companionDot ? (
             <TooltipIconButton
-              tooltip="Collapse to the dot (Esc)"
+              tooltip="Collapse to the pill (Esc)"
               className="no-drag window-caption window-caption--collapse"
               onClick={() => safe(hideCurrentWindow())}
             >
-              <CaptionGlyph kind="minimize" />
+              <CaretDownIcon />
             </TooltipIconButton>
           ) : companion ? (
             <TooltipIconButton

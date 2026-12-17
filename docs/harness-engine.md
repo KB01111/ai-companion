@@ -27,7 +27,7 @@ What the button does (`src-tauri/src/agent/harness/update.rs`):
 5. Starts the staged sidecar once under the same Node permission restrictions as a real run and requires its `ready` line at this app's protocol version.
 6. Switches `harness-runtime/current.json` over to the new build. Everything before this step happens in a work folder, so a failure, a protocol mismatch or **Cancel** leaves the previous harness untouched. The previous build stays on disk until the next launch, because a chat may still be running from it.
 
-A downloaded runtime lives in `<app data>/harness-runtime/<commit>/` and is verified before it ever starts: the tree must match its manifest exactly (nothing added, missing, linked or resized), and every file's hash must match, with the dependencies hashed in the background just like the bundled runtime's. The manifest digest comes from `current.json`, so this guards against a damaged, partial or modified install; it does not defend against software that can already write to the app data folder as the user. A downloaded runtime that fails its check is not started; chats use the shipped one until **Download and build the latest** rebuilds it. Every check of an installed runtime reads the files again, and a rebuild is checked afresh before it is used.
+A downloaded runtime lives in its own directory under `<app data>/harness-runtime/`. Helios verifies its startup in that directory, then atomically switches `current.json`. Rebuilding the same commit also uses a new directory so existing chats can finish with the previous build. The tree must match its manifest exactly and every file's hash must match. Helios hashes dependencies in the background just like the bundled runtime's. The digest in `current.json` detects inconsistent files. Anyone with write access to the profile can also change that record. A downloaded runtime that fails its check yields to the shipped runtime until **Download and build the latest** succeeds.
 
 The downloaded harness wins over the shipped one while it is present and intact. The dependencies of the downloaded commit come from npm exactly as its `package-lock.json` pins them.
 
@@ -113,6 +113,8 @@ Defined in [`services/harness/src/embedded/protocol.ts`](../services/harness/src
   - the model's request to read a sensitive workspace file waits at Helios's exact approval (also while the user takes time to decide);
   - a rejection reaches the model, and the file never leaves the machine;
   - a streamed answer renders, Stop disconnects a stalled provider stream and keeps its partial text, and every run is audited as `harness`.
+
+  Run `pnpm e2e:harness --download-latest` to exercise the in-app GitHub and npm installer first and repeat the same checks against the downloaded build. The test records the active GitHub commit and removes the downloaded runtime with its isolated profile. This mode needs network access to GitHub and npm.
 
   It passed on 2026-11-29, including three soak runs that held the approval for 150 seconds (`HELIOS_AI_E2E_APPROVAL_HOLD_MS=150000`). It found that the first chat after a fresh build could exceed the old 15-second sidecar startup limit while Defender scanned the runtime (now 60 seconds, and startup failures include the sidecar's own error output).
 

@@ -103,6 +103,7 @@ export interface ConversationServiceOptions {
 	 * collapsing them via `clientSafeDetail`. Always false for network/HTTP transports.
 	 */
 	readonly exposeFailureDetail?: boolean;
+	readonly providerApiKey?: string;
 }
 
 /**
@@ -128,6 +129,7 @@ export class ConversationService implements HarnessPort {
 	private readonly now: () => number;
 	private readonly onClose?: () => Promise<void> | void;
 	private readonly exposeFailureDetail: boolean;
+	private readonly providerApiKey?: string;
 	private readonly logger: Logger;
 	/** Conversation id -> owning tenant, built incrementally for tenant-scoped approval listings. */
 	private readonly tenantIndex = new Map<number, ConversationMetaState["tenant"]>();
@@ -150,6 +152,7 @@ export class ConversationService implements HarnessPort {
 		this.now = options.now ?? (() => Date.now());
 		this.onClose = options.onClose;
 		this.exposeFailureDetail = options.exposeFailureDetail === true;
+		this.providerApiKey = options.providerApiKey?.trim() || undefined;
 
 		if (options.signals) {
 			for (const token of options.signals) {
@@ -513,24 +516,27 @@ export class ConversationService implements HarnessPort {
 		}
 
 		if (settled.status === "unanswered") {
-			// Free-text reason/detail can carry provider errors, paths or SQL: log them, return a stable code only
-			// unless running in local trusted embedded mode (where details are still secret-redacted).
+			// Provider error bodies can echo credentials. Keep diagnostics to stable identifiers and reasons.
+			const reason = clientSafeReason(settled.reason);
 			this.logger.warn("submission_unanswered", {
 				submissionId: String(settled.id),
 				conversationId,
-				reason: settled.reason,
-				detail: settled.detail,
+				reason,
 			});
-			const detail = this.exposeFailureDetail
-				? typeof settled.detail === "string" && settled.detail.trim().length > 0
-					? redactSecrets(settled.detail.trim()).text.slice(0, 1_500)
-					: undefined
-				: clientSafeDetail(settled.detail);
+			let detail: string | undefined;
+			if (this.exposeFailureDetail && typeof settled.detail === "string") {
+				// Replace the entire credential before truncating the provider's error.
+				const key = this.providerApiKey;
+				const sanitized = key ? settled.detail.replaceAll(key, "[REDACTED:api_key]") : settled.detail;
+				detail = redactSecrets(sanitized.trim()).text.slice(0, 1_500) || undefined;
+			} else {
+				detail = clientSafeDetail(settled.detail);
+			}
 			return {
 				submissionId: String(settled.id),
 				conversationId,
 				status: "unanswered",
-				reason: clientSafeReason(settled.reason),
+				reason,
 				...(detail !== undefined ? { detail } : {}),
 			};
 		}

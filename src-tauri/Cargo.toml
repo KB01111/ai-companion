@@ -1,6 +1,6 @@
 [package]
 name = "helios-ai"
-version = "0.3.8"
+version = "0.3.16"
 description = "High-performance Windows 11 AI companion"
 edition = "2021"
 rust-version = "1.95"
@@ -62,7 +62,7 @@ sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "multipart", "form"] }
-rmcp = { version = "=1.4.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.13.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 process-wrap = { version = "=9.1.1", default-features = false, features = ["tokio1", "job-object", "creation-flags", "kill-on-drop"] }
 sse-stream = "=0.2.6"
 cpal = "=0.17.3"

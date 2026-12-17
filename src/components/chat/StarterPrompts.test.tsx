@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
+vi.mock("@/features/settings/providers-store", () => ({ useProviders: () => [{ hasKey: true }] }));
 const setText = vi.hoisted(() => vi.fn());
 vi.mock("@assistant-ui/react", () => ({ useAui: () => ({ composer: () => ({ setText }) }) }));
 

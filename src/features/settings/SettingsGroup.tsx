@@ -21,16 +21,16 @@ export function SettingsGroup({
 }: SettingsGroupProps) {
   return (
     <section aria-label={title} className={cn("settings-group", className)}>
-      <header className="mb-2.5 flex flex-wrap items-center justify-between gap-4 px-1">
+      <header className="mb-1 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+          <h3 className="text-base font-semibold tracking-tight text-foreground">{title}</h3>
           {description && (
             <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
           )}
         </div>
         {aside && <div className="shrink-0">{aside}</div>}
       </header>
-      <div className="settings-card divide-y rounded-xl border bg-card px-4">{children}</div>
+      <div className="settings-card divide-y">{children}</div>
     </section>
   );
 }

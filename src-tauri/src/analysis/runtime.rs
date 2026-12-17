@@ -15,6 +15,7 @@ const MAX_EXPANDED: u64 = 512 * 1024 * 1024;
 const MAX_FILES: usize = 20000;
 const PATHS: &[u8] = b"python313.zip\n.\nLib\n";
 const BOOTSTRAP: &[u8] = include_bytes!("bootstrap.py");
+const HEADLESS_OVERLAYS: &[u8] = include_bytes!("../../../tools/analysis-headless/runtime-overlays.zip");
 struct PendingDownload(PathBuf);
 impl Drop for PendingDownload {
     fn drop(&mut self) {
@@ -33,6 +34,7 @@ pub struct Manifest {
     pub python_version: String,
     pub archives: Vec<Archive>,
     pub files: BTreeMap<String, Payload>,
+    pub overlays: BTreeMap<String, Payload>,
 }
 #[derive(Deserialize)]
 pub struct Archive {
@@ -187,6 +189,7 @@ pub fn deny_workspace_overlap(root: &Path, workspace: Option<&Path>) -> AppResul
 }
 fn expected() -> BTreeMap<String, Payload> {
     let mut files = manifest().files.clone();
+    files.extend(manifest().overlays.clone());
     for (name, bytes) in [("python313._pth", PATHS), ("bootstrap.py", BOOTSTRAP)] {
         files.insert(name.into(), Payload { sha256: hex::encode(Sha256::digest(bytes)), size: bytes.len() as u64 });
     }
@@ -329,6 +332,37 @@ fn verify_archive(path: &Path, archive: &Archive) -> AppResult<()> {
     }
     Ok(())
 }
+
+fn apply_headless_overlays(stage: &Path, mut total: u64, cancel: &CancellationToken) -> AppResult<()> {
+    let manifest = manifest();
+    let mut zip =
+        zip::ZipArchive::new(std::io::Cursor::new(HEADLESS_OVERLAYS)).map_err(|_| invalid("headless archive"))?;
+    if zip.len() != manifest.overlays.len() || manifest.overlays.is_empty() {
+        return Err(invalid("headless archive member count"));
+    }
+    for (name, payload) in &manifest.overlays {
+        check(cancel)?;
+        let relative = safe_relative(name)?;
+        let original = manifest.files.get(name).ok_or_else(|| invalid("headless archive member"))?;
+        total = total
+            .checked_sub(original.size)
+            .and_then(|bytes| bytes.checked_add(payload.size))
+            .filter(|bytes| *bytes <= MAX_EXPANDED)
+            .ok_or_else(|| invalid("expanded bytes"))?;
+        let mut entry = zip.by_name(name.as_str()).map_err(|_| invalid("headless archive member"))?;
+        if entry.is_dir() || entry.is_symlink() || entry.encrypted() || entry.size() != payload.size {
+            return Err(invalid("headless archive member metadata"));
+        }
+        let target = stage.join(relative);
+        fs::remove_file(&target)?;
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).open(target)?;
+        if std::io::copy(&mut entry.by_ref().take(payload.size + 1), &mut out)? != payload.size {
+            return Err(invalid("headless archive member size"));
+        }
+    }
+    Ok(())
+}
+
 pub fn install_archives(profile: &Path, archives: &Path, cancel: &CancellationToken) -> AppResult<()> {
     let parent = profile.join("analysis-runtime");
     fs::create_dir_all(&parent)?;
@@ -374,6 +408,7 @@ pub fn install_archives(profile: &Path, archives: &Path, cancel: &CancellationTo
                 }
             }
         }
+        apply_headless_overlays(&stage, total, cancel)?;
         fs::write(stage.join("python313._pth"), PATHS)?;
         fs::write(stage.join("bootstrap.py"), BOOTSTRAP)?;
         drop(verify(&stage, cancel)?);

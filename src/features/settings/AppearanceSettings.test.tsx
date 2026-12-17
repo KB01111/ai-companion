@@ -1,6 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
+import type * as SettingsStore from "./settings-store";
 
 /*
  * The preset chooser: every accent, the saved one marked, and choosing one saves it. Clean is the
@@ -17,7 +18,7 @@ vi.mock("@/lib/tauri", () => ({
 }));
 // Save through a spy, keeping the real store that the component reads.
 vi.mock("./settings-store", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./settings-store")>();
+  const actual = await importOriginal<typeof SettingsStore>();
   return { ...actual, updateSettings: (patch: unknown) => updateSettings(patch) };
 });
 // The chooser is what this file covers; the background controls have their own tests.
@@ -40,15 +41,7 @@ const presets = () =>
 it("lists every preset, with the saved one chosen", () => {
   render(<AppearanceSettings />);
   const names = presets().map((el) => el.getAttribute("aria-label"));
-  expect(names).toEqual([
-    "Clean",
-    "Midnight",
-    "Aurora",
-    "Ember",
-    "Forest",
-    "Rose",
-    "Graphite",
-  ]);
+  expect(names).toEqual(["Clean", "Midnight", "Aurora", "Ember", "Forest", "Rose", "Graphite"]);
   expect(card("Clean")).toHaveAttribute("aria-checked", "true");
   expect(card("Midnight")).toHaveAttribute("aria-checked", "false");
 });

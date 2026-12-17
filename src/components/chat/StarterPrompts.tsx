@@ -3,6 +3,7 @@ import { CodeIcon } from "@phosphor-icons/react/dist/csr/Code";
 import { LightbulbIcon } from "@phosphor-icons/react/dist/csr/Lightbulb";
 import { ListChecksIcon } from "@phosphor-icons/react/dist/csr/ListChecks";
 import { PencilLineIcon } from "@phosphor-icons/react/dist/csr/PencilLine";
+import { useProviders } from "@/features/settings/providers-store";
 import type { ReactNode } from "react";
 
 /** Each starter is the opening of a message; the user finishes the sentence and sends it. */
@@ -19,16 +20,15 @@ const STARTERS: readonly { label: string; prompt: string; icon: ReactNode }[] = 
  */
 export function StarterPrompts() {
   const aui = useAui();
+  const providers = useProviders();
+  if (!providers.some((p) => p.hasKey)) return null;
   return (
-    <ul
-      aria-label="Ways to start"
-      className="grid w-full grid-cols-2 gap-2 @min-[45rem]:grid-cols-4"
-    >
+    <ul aria-label="Ways to start" className="flex w-full flex-wrap justify-center gap-1">
       {STARTERS.map((starter) => (
         <li key={starter.label}>
           <button
             type="button"
-            className="starter-prompt focus-ring flex h-full min-h-11 w-full items-center gap-2 rounded-xl border border-border bg-card/85 px-3 py-2 text-left text-ui leading-snug text-foreground outline-none hover:border-ring/50 hover:bg-accent [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-link"
+            className="starter-prompt focus-ring flex h-9 items-center gap-2 rounded-xl px-3 text-ui text-muted-foreground outline-none transition-colors duration-150 hover:bg-(--row-hover) hover:text-foreground motion-reduce:transition-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-link"
             onClick={() => {
               aui.composer().setText(starter.prompt);
               requestAnimationFrame(() => {

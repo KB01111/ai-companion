@@ -822,7 +822,7 @@ mod tests {
         assert_eq!(request.inherit_default_environment, Some(false));
         assert!(request.ui.unwrap().disable);
         assert_eq!(request.filesystem.as_ref().unwrap().readonly_paths.len(), assets.files().len());
-        assert_eq!(request.filesystem.unwrap().readwrite_paths, vec![text(scratch.path())]);
+        assert_eq!(request.filesystem.unwrap().readwrite_paths, vec![text(context.scratch())]);
         let environment = request.environment.unwrap();
         let executable_path = &environment.iter().find(|(name, _)| name == "PATH").unwrap().1;
         assert_eq!(
