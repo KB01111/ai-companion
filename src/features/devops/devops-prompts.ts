@@ -56,6 +56,8 @@ export interface AssistAction {
   id: string;
   title: string;
   description: string;
+  /** The button's own words: one verb that names what this action does, not a shared "Ask AI". */
+  verb: string;
   prompt: string;
   tools: readonly string[];
 }
@@ -67,6 +69,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: ["deployment-allCentralized", "deployment-readLogs"],
     title: "Why did my last deploy fail?",
     description: "Reads the newest failed deployment's logs and explains the cause.",
+    verb: "Diagnose",
     prompt:
       "Use deployment-allCentralized to find my most recent failed Dokploy deployment, read its " +
       "logs with deployment-readLogs, explain the root cause in plain language and propose the " +
@@ -77,6 +80,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: ["server-all", "server-getServerMetrics"],
     title: "Check server health",
     description: "CPU, memory and disk on the VPS, plus anything that looks unhealthy.",
+    verb: "Check health",
     prompt:
       "Use server-all and server-getServerMetrics to check the health of my Dokploy server(s). " +
       "Summarise CPU, memory and disk, and flag anything close to a limit. Change nothing.",
@@ -86,6 +90,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: ["project-all", "domain-byApplicationId"],
     title: "Audit my services",
     description: "What runs where, which services are stopped, and what has no domain.",
+    verb: "Audit services",
     prompt:
       "Use project-all and domain-byApplicationId (read-only) to audit my Dokploy services. " +
       "List what is running, what looks stopped or unused, and which services have no domain. " +
@@ -96,6 +101,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: ["deployment-allCentralized"],
     title: "Plan a safe rollback",
     description: "Finds the last good deployment and lays out the steps, without running them.",
+    verb: "Plan rollback",
     prompt:
       "Find the last successful Dokploy deployment of the service I most recently deployed " +
       "(deployment-allCentralized) and write a short rollback plan with the exact steps. Do not " +
@@ -106,6 +112,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: [],
     title: "Write a Dockerfile or compose file",
     description: "Describe your app and get a production-ready setup for Dokploy.",
+    verb: "Write a file",
     prompt:
       "Help me containerise an app for Dokploy. Ask me what the app is and how it runs, then " +
       "write a production-ready Dockerfile or docker-compose file with a healthcheck, and " +
@@ -116,6 +123,7 @@ export const ASSIST_ACTIONS: readonly AssistAction[] = [
     tools: ["application-one", "domain-byApplicationId"],
     title: "Review environment and domains",
     description: "Spots missing variables, exposed secrets and misconfigured domains.",
+    verb: "Review domains",
     prompt:
       "Use application-one and domain-byApplicationId (read-only) on my Dokploy services to " +
       "review environment variables and domains. Flag anything missing, likely exposed or " +

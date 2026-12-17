@@ -22,9 +22,7 @@ interface InstalledPluginsProps {
 function Part({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <h5 className="mb-1 text-caption font-medium tracking-[0.14em] text-muted-foreground uppercase">
-        {title}
-      </h5>
+      <h5 className="mb-1 text-caption font-medium text-muted-foreground">{title}</h5>
       {children}
     </div>
   );

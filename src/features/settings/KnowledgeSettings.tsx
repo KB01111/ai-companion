@@ -335,22 +335,26 @@ export function KnowledgeSettings() {
               });
             }}
           >
-            <Input
-              aria-label="Note title"
-              placeholder="Title"
-              autoFocus
-              maxLength={200}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              className="h-8 text-sm"
-            />
-            <Textarea
-              aria-label="Note text"
-              placeholder="What should your assistant know?"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              className="max-h-64 min-h-24 text-sm"
-            />
+            <label className="block space-y-1 text-xs font-medium">
+              <span>Note title</span>
+              <Input
+                placeholder="For example: brewing notes"
+                autoFocus
+                maxLength={200}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                className="h-8 text-sm"
+              />
+            </label>
+            <label className="block space-y-1 text-xs font-medium">
+              <span>Note text</span>
+              <Textarea
+                placeholder="What should your assistant know?"
+                value={text}
+                onChange={(event) => setText(event.target.value)}
+                className="max-h-64 min-h-24 text-sm"
+              />
+            </label>
             <div className="flex gap-2">
               <Button
                 type="submit"

@@ -40,7 +40,7 @@ export function PluginPresets() {
           type="button"
           variant="ghost"
           size="sm"
-          className="h-7 rounded-full px-2.5 text-xs text-muted-foreground"
+          className="h-7 rounded-md px-2.5 text-xs text-muted-foreground"
           aria-label="Plugin prompts"
         >
           Prompts
@@ -49,9 +49,7 @@ export function PluginPresets() {
       <PopoverContent align="start" className="max-h-80 w-80 space-y-2 overflow-y-auto">
         {plugins.map((p) => (
           <div key={p.id}>
-            <p className="px-1 text-caption font-medium text-muted-foreground uppercase">
-              {p.name}
-            </p>
+            <p className="px-1 text-caption font-medium text-muted-foreground">{p.name}</p>
             {p.presets.map((preset) => (
               <button
                 key={preset.name}
