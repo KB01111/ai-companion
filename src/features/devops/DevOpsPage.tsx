@@ -30,7 +30,7 @@ const GROUPS: readonly {
   {
     id: "plan",
     title: "Plan a change",
-    note: "Works out the steps and waits for you to agree to each one.",
+    note: "Drafts plans and files for you to review. Nothing is deployed.",
     actions: ["rollback", "compose"],
   },
 ];
