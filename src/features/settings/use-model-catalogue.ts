@@ -44,6 +44,8 @@ export function useModelCatalogue(revision: number): ModelCatalogueController {
       }
       if (!request.queued) {
         request.pending = false;
+        // A failed list is not cached: the next ordinary load tries again.
+        if (result.error && requests.current.get(id) === request) requests.current.delete(id);
         setCatalogue((prev) => ({ ...prev, [id]: result }));
         return;
       }

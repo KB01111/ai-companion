@@ -668,7 +668,6 @@ html:not(.dark) .css-dot {
 }
 .workspace-sidebar [data-slot="aui_thread-list-new"]:hover {
   border-color: color-mix(in oklch, var(--foreground) 22%, transparent);
-  background: var(--accent);
 }
 .workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-new"] {
   justify-content: center;
