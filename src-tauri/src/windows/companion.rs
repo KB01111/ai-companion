@@ -132,6 +132,9 @@ pub struct WindowState {
     bar: Mutex<Option<f64>>,
     /// The window currently has the bar's geometry.
     in_bar: AtomicBool,
+    /// The pill is hidden only because the main window is in front; it returns when another app
+    /// takes the foreground. Cleared whenever the companion opens or the user hides the pill.
+    pill_yielded: AtomicBool,
 }
 
 impl WindowState {
@@ -155,6 +158,7 @@ impl WindowState {
             chat_size: Mutex::new(None),
             bar: Mutex::new(None),
             in_bar: AtomicBool::new(false),
+            pill_yielded: AtomicBool::new(false),
         }
     }
 
@@ -303,6 +307,9 @@ pub fn show_for(app: &AppHandle, label: &str) {
         return;
     }
     let Some(w) = app.get_webview_window(label) else { return };
+    if label == COMPANION {
+        ctl.pill_yielded.store(false, Ordering::SeqCst);
+    }
     if !w.is_focused().unwrap_or(false) {
         *ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             crate::platform::windows::foreground_window();
@@ -348,6 +355,9 @@ pub fn hide_for(app: &AppHandle, label: &str) {
     let hidden = if label == COMPANION && dot_enabled(app) { dock(&ctl, &w) } else { w.hide().is_ok() };
     if hidden {
         set_visible(app, label, false, false);
+        if label == COMPANION && ctl.is_docked() && main_in_front(app) {
+            yield_pill(app, true);
+        }
         if restore {
             if let Some(previous) = ctl.previous_focus.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
             {
@@ -651,12 +661,40 @@ fn is_dock_size(size: tauri::PhysicalSize<u32>, scale: f64) -> bool {
         .any(|(w, h)| (size.width as i32 - w).abs() <= 2 && (size.height as i32 - h).abs() <= 2)
 }
 
+fn main_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window(MAIN).is_some_and(|w| w.is_focused().unwrap_or(false))
+}
+
+/// The pill floats above other apps, but the main window already offers everything it does, so
+/// it steps aside while the main window is in front and returns, without taking focus, when
+/// another app comes forward. Only the pill yields: an open companion chat stays where it is.
+pub fn yield_pill(app: &AppHandle, main_active: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let (Some(ctl), Some(w)) = (controller(&handle), window(&handle)) else { return };
+        let Some(hwnd) = w.hwnd().ok().map(|h| h.0 as isize) else { return };
+        if main_active {
+            // Hidden natively so the window keeps its shown state: `show()` still reveals it
+            // and the next `hide()` is not skipped.
+            if ctl.is_docked() && w.is_visible().unwrap_or(false) {
+                crate::platform::windows::show_without_activating(hwnd, false);
+                ctl.pill_yielded.store(true, Ordering::SeqCst);
+            }
+        } else if ctl.pill_yielded.swap(false, Ordering::SeqCst) && ctl.is_docked() && dot_enabled(&handle) {
+            crate::platform::windows::show_without_activating(hwnd, true);
+        }
+    });
+}
+
 /// Keep the dock state so the shortcut still restores the chat at this position.
 pub fn hide_pill(app: &AppHandle) {
     // Check and hide together on the UI thread: a shortcut that expands the chat in between must
     // not have that chat hidden by this earlier, pill-only request.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        if let Some(ctl) = controller(&handle) {
+            ctl.pill_yielded.store(false, Ordering::SeqCst);
+        }
         if let Some(w) = window(&handle).filter(|_| controller(&handle).is_some_and(|ctl| ctl.is_docked())) {
             let _ = w.hide();
         }
@@ -862,6 +900,7 @@ pub fn apply_dot_setting(app: &AppHandle, enabled: bool) {
             hide_for(app, COMPANION);
         }
     } else if ctl.is_docked() {
+        ctl.pill_yielded.store(false, Ordering::SeqCst);
         let _ = w.hide();
         let _ = undock(app, &ctl, &w);
         set_visible(app, COMPANION, false, false);

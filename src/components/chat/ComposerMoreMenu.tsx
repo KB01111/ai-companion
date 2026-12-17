@@ -90,7 +90,7 @@ export function ComposerMoreMenu({ children }: { children: ReactNode }) {
               type="button"
               variant="ghost"
               size="sm"
-              className="composer-morph-menu__close focus-ring size-7 rounded-full p-0 has-[>svg]:px-0 hover:bg-transparent hover:text-foreground active:scale-100"
+              className="composer-morph-menu__close focus-ring size-7 rounded-full p-0 has-[>svg]:px-0 hover:text-foreground active:scale-100"
               aria-label="Close menu"
               onClick={() => setOpen(false)}
             >

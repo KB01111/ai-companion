@@ -48,7 +48,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-[data-slot="aui_user-message-root"]:has(> * > [data-morphing]) {
+/* `.aui-arrive` raises specificity above the rise-in rule in index.css, which comes later. */
+[data-slot="aui_user-message-root"]:has(> * > [data-morphing]),
+[data-slot="aui_user-message-root"].aui-arrive:has(> * > [data-morphing]),
+[data-slot="aui_user-message-root"].aui-arrive[data-morphed] {
   animation: none;
 }
 .aui-user-message-content[data-morphing] {
@@ -224,14 +227,14 @@
       90deg,
       var(--foreground) 0%,
       var(--foreground) 38%,
-      var(--aurora-2) 50%,
+      var(--link) 50%,
       var(--foreground) 62%,
       var(--foreground) 100%
     )
     100% 0 / 300% 100% no-repeat;
   background-clip: text;
   color: transparent;
-  animation: empty-chats-shine 4.5s ease-in-out 1.2s infinite;
+  animation: empty-chats-shine 4.5s var(--ease-in-out) 1.2s infinite;
 }
 @keyframes empty-chats-shine {
   0% {
@@ -249,9 +252,10 @@
   display: flex;
   gap: 3px;
   padding: 0.55rem 0.7rem;
+  border: 1px solid var(--border);
   border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
-  background: var(--primary);
-  box-shadow: 0 6px 16px -6px color-mix(in oklch, var(--primary) 60%, transparent);
+  background: var(--popover);
+  box-shadow: var(--shadow-soft);
   opacity: 0;
   transform: translateY(10px) scale(0.92);
   transform-origin: 0 100%;
@@ -263,8 +267,8 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--primary-foreground);
-  animation: empty-chats-typing 1.2s ease-in-out infinite;
+  background: var(--muted-foreground);
+  animation: empty-chats-typing 1.2s var(--ease-in-out) infinite;
 }
 .empty-chats__dot:nth-child(2) {
   animation-delay: 150ms;

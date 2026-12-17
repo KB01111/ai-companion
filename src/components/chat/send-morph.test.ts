@@ -39,6 +39,12 @@ afterEach(() => {
 it("grows the bubble of the message the composer just sent out of the composer", async () => {
   const composer = element(rect(10, 300, 400, 56));
   const bubble = element(rect(200, 120, 180, 40));
+  const row = document.createElement("div");
+  row.dataset.slot = "aui_user-message-root";
+  const wrapper = document.createElement("div");
+  wrapper.append(bubble);
+  row.append(wrapper);
+  document.body.append(row);
   const { animate, land } = stubAnimate(bubble);
 
   armSendMorph(composer, "Hello  there\n");
@@ -53,6 +59,7 @@ it("grows the bubble of the message the composer just sent out of the composer",
   land();
   await vi.waitFor(() => expect(document.querySelector(".send-morph")).toBeNull());
   expect(bubble.dataset.morphing).toBeUndefined();
+  expect(row).toHaveAttribute("data-morphed", "true");
 });
 
 it("leaves other messages to their ordinary arrival", () => {

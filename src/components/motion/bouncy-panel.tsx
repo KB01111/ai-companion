@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import type { ReactNode } from "react";
-import { EASE_OUT, INSTANT, SPRING_CLOSE, SPRING_OPEN } from "./springs";
+import { DURATION, EASE_FLOW, INSTANT, SPRING_CLOSE, SPRING_OPEN } from "./springs";
 
 /**
  * The body of a disclosure that opens with a weighted spring and closes on a quicker one
@@ -44,14 +44,14 @@ export function BouncyPanel({
             opacity: 1,
             transition: reduce
               ? INSTANT
-              : { height: SPRING_OPEN, opacity: { duration: 0.18, ease: EASE_OUT } },
+              : { height: SPRING_OPEN, opacity: { duration: DURATION.base, ease: EASE_FLOW } },
           }}
           exit={{
             height: 0,
             opacity: 0,
             transition: reduce
               ? INSTANT
-              : { height: SPRING_CLOSE, opacity: { duration: 0.12, ease: EASE_OUT } },
+              : { height: SPRING_CLOSE, opacity: { duration: DURATION.fast, ease: EASE_FLOW } },
           }}
           // Clip only while the height moves, so focus rings inside are not cut at rest.
           style={{ overflow: "hidden" }}

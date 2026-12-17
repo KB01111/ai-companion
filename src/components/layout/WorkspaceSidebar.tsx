@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { ArrowUpRightIcon as ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
 import { CircleIcon as Circle } from "@phosphor-icons/react/dist/csr/Circle";
-import { CommandIcon } from "@phosphor-icons/react/dist/csr/Command";
+import { LightningIcon } from "@phosphor-icons/react/dist/csr/Lightning";
 import { GearSixIcon as Settings } from "@phosphor-icons/react/dist/csr/GearSix";
 import { PuzzlePieceIcon as Puzzle } from "@phosphor-icons/react/dist/csr/PuzzlePiece";
 import { SidebarSimpleIcon } from "@phosphor-icons/react/dist/csr/SidebarSimple";
@@ -180,7 +180,8 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
               shortcut={PALETTE_SHORTCUT}
               onClick={openPalette}
             >
-              <CommandIcon />
+              {/* Not the Mac ⌘ glyph: this is a Windows app, and the palette runs quick actions. */}
+              <LightningIcon />
             </IconAction>
           </div>
         </nav>

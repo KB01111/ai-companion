@@ -1,7 +1,7 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useId, useState } from "react";
 import { cn } from "@/lib/utils";
-import { EASE_OUT, INSTANT, SPRING_LAYOUT } from "./springs";
+import { DURATION, EASE_FLOW, INSTANT, SPRING_LAYOUT } from "./springs";
 
 export interface PreviewRailItem {
   id: string;
@@ -110,10 +110,10 @@ export function PreviewRail({
                             opacity: 0,
                             y: -2,
                             filter: "blur(4px)",
-                            transition: { duration: 0.12, ease: EASE_OUT },
+                            transition: { duration: DURATION.fast, ease: EASE_FLOW },
                           }
                     }
-                    transition={{ duration: reduce ? 0 : 0.18, ease: EASE_OUT }}
+                    transition={{ duration: reduce ? 0 : DURATION.base, ease: EASE_FLOW }}
                   >
                     <p className="preview-rail__title">{item.label}</p>
                     {item.description && (

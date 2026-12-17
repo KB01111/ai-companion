@@ -6,7 +6,7 @@ import { FolderIcon } from "@phosphor-icons/react/dist/csr/Folder";
 import { FolderOpenIcon } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { cn } from "@/lib/utils";
 import { buildTree, folderIds, type TreeNode } from "./file-tree-data";
-import { EASE_OUT, INSTANT, SPRING_LAYOUT, SPRING_SWAP } from "./springs";
+import { EASE_FLOW, INSTANT, SPRING_LAYOUT, SPRING_SWAP } from "./springs";
 
 type Row = { node: TreeNode; depth: number; parent: string | null; pos: number; size: number };
 
@@ -139,7 +139,7 @@ export function FileTree({
                 y: 0,
                 transition: reduce
                   ? INSTANT
-                  : { duration: 0.22, ease: EASE_OUT, delay: Math.min(row.pos * 0.025, 0.1) },
+                  : { duration: 0.22, ease: EASE_FLOW, delay: Math.min(row.pos * 0.025, 0.1) },
               }}
               exit={{ opacity: 0, transition: reduce ? INSTANT : { duration: 0.12 } }}
               transition={reduce ? INSTANT : SPRING_LAYOUT}
@@ -181,7 +181,7 @@ export function FileTree({
                     aria-hidden
                     initial={reduce ? false : { scaleY: 0, opacity: 0 }}
                     animate={{ scaleY: 1, opacity: 1 }}
-                    transition={reduce ? INSTANT : { duration: 0.3, ease: EASE_OUT }}
+                    transition={reduce ? INSTANT : { duration: 0.3, ease: EASE_FLOW }}
                     className="file-tree__branch"
                     style={{ insetInlineStart: 13 + level * INDENT }}
                   />

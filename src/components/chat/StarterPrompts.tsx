@@ -23,7 +23,11 @@ export function StarterPrompts() {
   const providers = useProviders();
   if (!providers.some((p) => p.hasKey)) return null;
   return (
-    <ul aria-label="Ways to start" className="flex w-full flex-wrap justify-center gap-1">
+    <ul
+      aria-label="Ways to start"
+      // Narrow windows (the companion) get an even two-by-two grid instead of three plus one.
+      className="grid w-full grid-cols-2 justify-items-center gap-1 sm:flex sm:flex-wrap sm:justify-center"
+    >
       {STARTERS.map((starter) => (
         <li key={starter.label}>
           <button

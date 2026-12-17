@@ -107,7 +107,7 @@ export function BranchNavigation() {
       <Button
         variant="ghost"
         size="sm"
-        className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
+        className="h-7 gap-1.5 rounded-md px-2.5 text-xs font-normal text-muted-foreground hover:text-foreground"
         disabled={disabled}
         onClick={() =>
           void act(async () => {

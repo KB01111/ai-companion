@@ -32,14 +32,20 @@ export function BounceDot({
   const y = useRef(0);
 
   useLayoutEffect(() => {
-    const root = container.current;
+    // On the first mount this effect runs before the parent's ref is attached (React attaches
+    // refs child-first), so fall back to the dot's own parent. Without it, opening the view
+    // straight onto a later section left the dot parked beside the first row.
+    const root = container.current ?? dot.current?.parentElement ?? null;
     const row = root?.querySelector<HTMLElement>(activeSelector);
     if (!root || !row || !dot.current) return;
     const target = () => row.offsetTop + (row.offsetHeight - DOT) / 2;
+    const place = (value: number) => {
+      if (dot.current) void animate(dot.current, { y: value }, { duration: 0 });
+    };
     const to = target();
     const travel = Math.abs(to - y.current);
     if (!placed.current || reduce || travel < 1) {
-      void animate(dot.current, { y: to }, { duration: 0 });
+      place(to);
     } else {
       // A long jump gets a heavier, slower spring so it lands instead of snapping.
       const long = Math.min(1, Math.max(0, (travel - 48) / 120));
@@ -65,9 +71,8 @@ export function BounceDot({
     if (typeof ResizeObserver === "undefined") return;
     // Rows can move without the selection changing (fonts load, the window narrows).
     const observer = new ResizeObserver(() => {
-      if (!dot.current) return;
       y.current = target();
-      void animate(dot.current, { y: y.current }, { duration: 0 });
+      place(y.current);
     });
     observer.observe(root);
     return () => observer.disconnect();
