@@ -22,6 +22,26 @@ pub fn restore_foreground(handle: isize) {
     }
 }
 
+/// Show or hide a window without activating it, so a reveal never takes the keyboard focus from
+/// the app the user is working in.
+#[cfg(windows)]
+pub fn show_without_activating(handle: isize, shown: bool) {
+    use windows::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{IsWindow, ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE},
+    };
+    let handle = HWND(handle as *mut _);
+    // SAFETY: the opaque handle comes from a live Tauri window and is checked before use.
+    unsafe {
+        if IsWindow(Some(handle)).as_bool() {
+            let _ = ShowWindow(handle, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_without_activating(_handle: isize, _shown: bool) {}
+
 #[cfg(not(windows))]
 pub fn foreground_window() -> Option<isize> {
     None

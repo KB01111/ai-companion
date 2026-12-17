@@ -1,6 +1,7 @@
 /* Snapshot Toolbar, from the transitions.dev Community (studio id clE2LSYT73E).
-   The motion values below are the original's; only the colours changed. Its --stage-* theme
-   maps onto Helios tokens, so it follows light, dark and every accent preset. */
+   Its --stage-* theme, curves, durations, radii and shadows map onto the Helios tokens
+   (tokens.css), so it follows light, dark and every accent preset and moves like the rest of the
+   app. Only the micro-timings with no token (staggers, lags, the 50ms tooltip exit) stay local. */
 .snapshot-wrap {
   --stage-surface: var(--popover);
   --stage-raised: color-mix(in oklch, var(--popover) 88%, var(--foreground));
@@ -10,44 +11,44 @@
   --stage-accent: var(--primary);
   --stage-on-accent: var(--primary-foreground);
 
-  --tabs-dur: 250ms;
-  --tabs-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --dropdown-open-dur: 250ms;
-  --dropdown-close-dur: 150ms;
+  --tabs-dur: var(--duration-slow);
+  --tabs-ease: var(--ease-out);
+  --dropdown-open-dur: var(--duration-slow);
+  --dropdown-close-dur: var(--duration-fast);
   --dropdown-pre-scale: 0.97;
   --dropdown-closing-scale: 0.99;
-  --dropdown-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --text-morph-dur: 180ms;
-  --text-morph-resize-dur: 240ms;
+  --dropdown-ease: var(--ease-out);
+  --text-morph-dur: var(--duration-base);
+  --text-morph-resize-dur: var(--duration-slow);
   --text-morph-blur: 2px;
-  --text-morph-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --text-morph-ease: var(--ease-out);
   --text-morph-stagger: 35ms;
   --text-morph-rise: 3px;
   --text-morph-shrink-lag: 60ms;
-  --icon-swap-dur: 250ms;
+  --icon-swap-dur: var(--duration-slow);
   --icon-swap-blur: 2px;
   --icon-swap-start-scale: 0.25;
-  --icon-swap-ease: ease-in-out;
+  --icon-swap-ease: var(--ease-in-out);
   --press-scale: 0.99;
-  --press-dur: 150ms;
-  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --tt-in-dur: 150ms;
+  --press-dur: var(--duration-fast);
+  --ease-smooth-out: var(--ease-out);
+  --tt-in-dur: var(--duration-fast);
   --tt-out-dur: 50ms;
   --tt-scale: 0.98;
   --tt-delay: 80ms;
-  --tt-in-ease: ease-out;
-  --tt-out-ease: ease-out;
-  --tt-move-dur: 160ms;
-  --tt-move-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --tt-in-ease: var(--ease-out);
+  --tt-out-ease: var(--ease-out);
+  --tt-move-dur: var(--duration-base);
+  --tt-move-ease: var(--ease-out);
   --tt-bg: var(--stage-raised);
   --tt-fg: var(--stage-fg);
   --seg-fill: color-mix(in oklch, var(--stage-fg) 8%, transparent);
   --opt-hover-fill: color-mix(in oklch, var(--stage-fg) 3%, transparent);
   --btn-edge-top: color-mix(in oklch, var(--stage-fg) 10%, transparent);
   --btn-edge-bottom: color-mix(in oklch, var(--stage-fg) 2%, transparent);
-  --btn-edge-top-cap: color-mix(in oklch, white 22%, transparent);
-  --btn-edge-bottom-cap: color-mix(in oklch, white 4%, transparent);
-  --stage-shadow: 0 8px 32px -4px color-mix(in oklch, black 40%, transparent);
+  --btn-edge-top-cap: color-mix(in oklch, var(--stage-on-accent) 22%, transparent);
+  --btn-edge-bottom-cap: color-mix(in oklch, var(--stage-on-accent) 4%, transparent);
+  --stage-shadow: var(--shadow-pop);
 
   position: fixed;
   inset-inline-start: 50%;
@@ -82,7 +83,6 @@
   background: var(--stage-surface);
   color: var(--stage-fg);
   box-shadow: var(--stage-shadow);
-  cursor: pointer;
   --press-scale: 0.95;
   transition:
     transform var(--press-dur) var(--ease-smooth-out),
@@ -94,9 +94,7 @@
 .snap-close:focus-visible,
 .snap-bar button:focus-visible {
   outline: none;
-  box-shadow:
-    0 0 0 2px var(--stage-surface),
-    0 0 0 4px var(--ring);
+  box-shadow: var(--focus-ring);
 }
 @media (hover: hover) {
   .snap-close:hover {
@@ -119,10 +117,10 @@
   width: 0;
   overflow: hidden;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--tt-bg);
   color: var(--tt-fg);
-  font-size: 12px;
+  font-size: var(--text-xs, 0.75rem);
   font-weight: 400;
   line-height: 16px;
   white-space: nowrap;
@@ -133,7 +131,7 @@
   transform-origin: 50% 100%;
   box-shadow:
     inset 0 0 0 1px var(--stage-border),
-    0 8px 24px color-mix(in oklch, black 30%, transparent);
+    var(--shadow-pop);
   transition:
     opacity var(--tt-out-dur) var(--tt-out-ease),
     scale var(--tt-out-dur) var(--tt-out-ease),
@@ -158,7 +156,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px;
-  border-radius: 26px;
+  border-radius: 9999px;
   background: var(--stage-surface);
   color: var(--stage-fg);
   box-shadow:
@@ -171,9 +169,8 @@
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-ui);
   line-height: 20px;
-  cursor: pointer;
   transition:
     transform var(--press-dur) var(--ease-smooth-out),
     background-color var(--press-dur) var(--ease-smooth-out),
@@ -193,7 +190,7 @@
   left: 0;
   width: 0;
   height: 40px;
-  border-radius: 20px;
+  border-radius: 9999px;
   background: var(--seg-fill);
   pointer-events: none;
   transition:
@@ -235,7 +232,7 @@
   gap: 6px;
   height: 40px;
   padding: 0 10px 0 14px;
-  border-radius: 20px;
+  border-radius: 9999px;
   font-weight: 500;
   --press-scale: 0.97;
 }
@@ -258,7 +255,7 @@
     background: color-mix(in oklch, var(--stage-fg) 7%, transparent);
   }
   .snap-cap:hover {
-    background: color-mix(in oklch, var(--stage-accent) 88%, white);
+    background: color-mix(in oklch, var(--stage-accent) 88%, var(--stage-on-accent));
   }
 }
 .snap-cap {
@@ -269,7 +266,7 @@
   gap: 6px;
   height: 40px;
   padding: 0 12px 0 10px;
-  border-radius: 20px;
+  border-radius: 9999px;
   background: var(--stage-accent);
   color: var(--stage-on-accent);
   font-weight: 500;
@@ -323,11 +320,11 @@
   width: 168px;
   margin-left: -84px;
   padding: 6px;
-  border-radius: 22px;
+  border-radius: var(--radius-2xl);
   background: var(--stage-raised);
   box-shadow:
     inset 0 0 0 1px var(--stage-border),
-    0 8px 24px color-mix(in oklch, black 30%, transparent);
+    var(--shadow-pop);
 }
 .snap-item {
   display: flex;
@@ -336,7 +333,7 @@
   width: 100%;
   height: 32px;
   padding: 0 8px 0 6px;
-  border-radius: 16px;
+  border-radius: 9999px;
   text-align: left;
 }
 .snap-item-ic {
@@ -463,7 +460,7 @@
   inset-inline-end: 0;
   width: 132px;
   height: auto;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow:
     0 0 0 1px var(--stage-border),
     var(--stage-shadow);
@@ -506,7 +503,7 @@
   display: block;
   max-width: 100%;
   max-height: calc(100vh - 8rem);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 1px var(--border);
 }
 .portion-picker__selection {

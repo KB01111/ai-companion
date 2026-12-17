@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { DURATION, EASE_OUT } from "@/components/motion/springs";
 import { putConversation, useConversation } from "@/features/conversations/conversation-store";
 import { windowRole } from "@/features/window-controls/window-role";
 import { openSettings } from "@/features/window-controls/window-state";
@@ -151,7 +152,7 @@ export function ModelSelector() {
             initial={reduceMotion ? false : { opacity: 0, y: 8, filter: "blur(3px)" }}
             animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
             exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, filter: "blur(3px)" }}
-            transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.23, 1, 0.32, 1] }}
+            transition={{ duration: reduceMotion ? 0 : DURATION.base, ease: EASE_OUT }}
           >
             {shown}
           </motion.span>

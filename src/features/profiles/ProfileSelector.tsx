@@ -1,3 +1,4 @@
+import { CaretDownIcon } from "@phosphor-icons/react/dist/csr/CaretDown";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useAui, useAuiState } from "@assistant-ui/react";
 import type { AgentProfileId } from "@/bindings";
@@ -48,11 +49,16 @@ function ThreadProfileSelector() {
         value={profile}
         disabled={busy}
         onChange={(event) => void select(event.target.value as AgentProfileId)}
-        className="h-7 max-w-24 rounded-md border-0 bg-transparent px-1 text-xs text-muted-foreground outline-none hover:bg-accent focus-ring disabled:opacity-50"
+        // Same pill, weight and caret as the model picker beside it in the composer.
+        className="h-7 max-w-28 appearance-none rounded-full border-0 bg-transparent ps-2.5 pe-6 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-ring disabled:opacity-50"
       >
         <option value="personal">Personal</option>
         <option value="coding">Coding</option>
       </select>
+      <CaretDownIcon
+        aria-hidden
+        className="pointer-events-none absolute end-2.5 size-3 text-muted-foreground opacity-60"
+      />
       {failure && (
         <span
           role="alert"

@@ -88,9 +88,9 @@
   max-width: 100%;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklch, var(--popover) 92%, transparent);
-  box-shadow: 0 6px 20px -8px color-mix(in oklch, black 30%, transparent);
+  box-shadow: var(--shadow-soft);
   backdrop-filter: blur(12px);
 }
 .preview-rail__title {
