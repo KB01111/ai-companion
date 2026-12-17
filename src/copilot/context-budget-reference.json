@@ -41,13 +41,13 @@
             "enum": [
               "general",
               "agent",
-              "plugins",
               "knowledge",
+              "plugins",
               "providers",
-              "commands",
               "tools",
-              "graphics",
+              "commands",
               "shortcuts",
+              "graphics",
               "data",
               "about"
             ]
