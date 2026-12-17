@@ -7,7 +7,6 @@
 //! code-signed, so this is an integrity check against the release, not publisher
 //! authentication.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,8 @@ use crate::error::{AppError, AppResult};
 
 const REPO: &str = "KB01111/ai-companion";
 const RELEASES_URL: &str = "https://api.github.com/repos/KB01111/ai-companion/releases?per_page=15";
-const ASSET_PREFIX: &str = "https://github.com/KB01111/ai-companion/releases/download/";
+const ASSETS_URL: &str = "https://api.github.com/repos/KB01111/ai-companion/releases/assets";
+static INSTALL_SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 const MAX_INSTALLER_BYTES: u64 = 600 * 1024 * 1024;
 const MAX_NOTES_CHARS: usize = 2000;
 
@@ -27,6 +27,7 @@ const MAX_NOTES_CHARS: usize = 2000;
 #[serde(rename_all = "camelCase")]
 pub struct GithubUpdateStatus {
     pub available: bool,
+    pub release_identity: Option<String>,
     pub version: Option<String>,
     pub notes: Option<String>,
     pub message: String,
@@ -34,6 +35,7 @@ pub struct GithubUpdateStatus {
 
 #[derive(Debug, Deserialize)]
 struct Release {
+    id: u64,
     tag_name: String,
     #[serde(default)]
     draft: bool,
@@ -43,10 +45,26 @@ struct Release {
     assets: Vec<Asset>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Asset {
+    id: u64,
     name: String,
-    browser_download_url: String,
+}
+
+impl Asset {
+    async fn download(&self, client: &reqwest::Client, failure: &str) -> AppResult<reqwest::Response> {
+        // Download by ID: an asset with the same filename can replace this one after the check.
+        let response = client
+            .get(format!("{ASSETS_URL}/{}", self.id))
+            .header("Accept", "application/octet-stream")
+            .send()
+            .await
+            .map_err(|_| AppError::Internal(failure.into()))?;
+        if matches!(response.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE) {
+            return Err(reviewed_release_unavailable());
+        }
+        response.error_for_status().map_err(|_| AppError::Internal(failure.into()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +83,8 @@ impl Kind {
 }
 
 struct Candidate {
+    identity: String,
+    kind: Kind,
     version: semver::Version,
     notes: Option<String>,
     installer: Asset,
@@ -82,7 +102,7 @@ fn client() -> AppResult<reqwest::Client> {
 
 /// The newest non-draft release that is newer than `current` and carries an installer of `kind`
 /// plus its checksum file. Pre-releases count: Preview is the only channel there is.
-fn pick(releases: Vec<Release>, current: &semver::Version, kind: Kind) -> Option<Candidate> {
+fn pick(releases: Vec<Release>, current: &semver::Version, kind: Kind, reviewed: Option<&str>) -> Option<Candidate> {
     releases
         .into_iter()
         .filter(|r| !r.draft)
@@ -96,14 +116,17 @@ fn pick(releases: Vec<Release>, current: &semver::Version, kind: Kind) -> Option
                 n.ends_with(kind.suffix()) && (kind == Kind::Msi || n.contains("setup"))
             })?;
             let sums = r.assets.iter().find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))?;
+            let identity = format!("{}:{}:{}:{}", r.id, r.tag_name, installer.id, sums.id);
+            if reviewed.is_some_and(|reviewed| reviewed != identity) {
+                return None;
+            }
             Some(Candidate {
+                identity,
+                kind,
                 version,
                 notes: r.body.map(|b| b.chars().take(MAX_NOTES_CHARS).collect()),
-                installer: Asset {
-                    name: installer.name.clone(),
-                    browser_download_url: installer.browser_download_url.clone(),
-                },
-                sums: Asset { name: sums.name.clone(), browser_download_url: sums.browser_download_url.clone() },
+                installer: installer.clone(),
+                sums: sums.clone(),
             })
         })
         .max_by(|a, b| a.version.cmp(&b.version))
@@ -111,25 +134,75 @@ fn pick(releases: Vec<Release>, current: &semver::Version, kind: Kind) -> Option
 
 /// `<hex>  <file name>` lines, as written by the release workflow.
 fn expected_hash(sums: &str, file: &str) -> Option<String> {
-    sums.lines().find_map(|line| {
+    let mut entries = sums.lines().filter_map(|line| {
         let (hash, name) = line.split_once(char::is_whitespace)?;
-        (name.trim().trim_start_matches('*') == file && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
-            .then(|| hash.to_ascii_lowercase())
-    })
+        (hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| (hash, name.trim().trim_start_matches('*')))
+    });
+    entries
+        .clone()
+        .find(|(_, name)| *name == file)
+        // GitHub uploaded older manifests' "Helios AI_" installers as "Helios.AI_".
+        .or_else(|| {
+            let suffix = file.strip_prefix("Helios.AI_")?;
+            entries.find(|(_, name)| name.strip_prefix("Helios AI_") == Some(suffix))
+        })
+        .map(|(hash, _)| hash.to_ascii_lowercase())
 }
 
-fn kind_for_install() -> Kind {
-    // A per-user (NSIS) install lives under %LOCALAPPDATA%; anything else came from the MSI.
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let exe = std::env::current_exe().ok();
-    match (local, exe) {
-        (Some(local), Some(exe)) if exe.starts_with(&local) => Kind::Nsis,
-        (None, _) | (_, None) => Kind::Nsis,
-        _ => Kind::Msi,
+fn kind_for_install() -> AppResult<Kind> {
+    #[cfg(windows)]
+    if let Some(kind) = registered_install_kind() {
+        return Ok(kind);
     }
+    Err(AppError::NotConfigured(
+        "This copy does not match a registered Windows installation. Install an update manually from GitHub.".into(),
+    ))
 }
 
-async fn candidate(client: &reqwest::Client) -> AppResult<Option<Candidate>> {
+#[cfg(windows)]
+fn registered_install_kind() -> Option<Kind> {
+    use winreg::{enums::*, RegKey};
+
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let matches_location = |key: &RegKey| {
+        key.get_value::<String, _>("InstallLocation")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .and_then(|path| std::path::Path::new(path.trim_matches('"')).canonicalize().ok())
+            .is_some_and(|path| exe.parent() == Some(path.as_path()))
+    };
+
+    for view in [KEY_WOW64_64KEY, KEY_WOW64_32KEY] {
+        let access = KEY_READ | view;
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        if user
+            .open_subkey_with_flags(format!(r"{UNINSTALL}\AI Companion"), access)
+            .is_ok_and(|key| matches_location(&key))
+        {
+            return Some(Kind::Nsis);
+        }
+        let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+        if let Ok(keys) = machine.open_subkey_with_flags(UNINSTALL, access) {
+            for name in keys.enum_keys().flatten() {
+                let Ok(key) = keys.open_subkey_with_flags(name, access) else { continue };
+                if key.get_value::<u32, _>("WindowsInstaller").ok() == Some(1)
+                    && key
+                        .get_value::<String, _>("DisplayName")
+                        .is_ok_and(|name| name == "Helios AI" || name == "AI Companion")
+                    && matches_location(&key)
+                {
+                    return Some(Kind::Msi);
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn candidate(client: &reqwest::Client, reviewed: Option<&str>) -> AppResult<Option<Candidate>> {
+    let kind = kind_for_install()?;
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .map_err(|_| AppError::Internal("The running version is not a valid version number.".into()))?;
     let response =
@@ -141,19 +214,21 @@ async fn candidate(client: &reqwest::Client) -> AppResult<Option<Candidate>> {
     }
     let releases: Vec<Release> =
         response.json().await.map_err(|_| AppError::Internal("GitHub returned an unreadable release list.".into()))?;
-    Ok(pick(releases, &current, kind_for_install()))
+    Ok(pick(releases, &current, kind, reviewed))
 }
 
 pub async fn check() -> AppResult<GithubUpdateStatus> {
-    Ok(match candidate(&client()?).await? {
+    Ok(match candidate(&client()?, None).await? {
         Some(c) => GithubUpdateStatus {
             available: true,
+            release_identity: Some(c.identity),
             message: format!("Version {} is available.", c.version),
             version: Some(c.version.to_string()),
             notes: c.notes.filter(|n| !n.trim().is_empty()),
         },
         None => GithubUpdateStatus {
             available: false,
+            release_identity: None,
             version: None,
             notes: None,
             message: "You are on the latest release.".into(),
@@ -161,31 +236,29 @@ pub async fn check() -> AppResult<GithubUpdateStatus> {
     })
 }
 
-fn allowed(url: &str) -> bool {
-    url.starts_with(ASSET_PREFIX)
-}
-
-async fn download_text(client: &reqwest::Client, url: &str) -> AppResult<String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| AppError::Internal("The release checksums could not be downloaded.".into()))?;
-    response.text().await.map_err(|_| AppError::Internal("The release checksums could not be read.".into()))
+fn reviewed_release_unavailable() -> AppError {
+    AppError::NotFound(
+        "The reviewed release is no longer available. Check GitHub for updates and confirm again.".into(),
+    )
 }
 
 /// Download, verify and launch the installer, then end this process so it can replace the app.
 /// The caller must already have confirmed with the user and made sure nothing is unsaved.
-pub async fn install(app: &AppHandle) -> AppResult<()> {
+pub async fn install(app: &AppHandle, release_identity: &str) -> AppResult<()> {
+    let slot = INSTALL_SLOT
+        .try_acquire()
+        .map_err(|_| AppError::InvalidInput("An update installation is already in progress.".into()))?;
     let client = client()?;
-    let Some(c) = candidate(&client).await? else {
-        return Err(AppError::NotFound("There is no newer release to install.".into()));
+    let Some(c) = candidate(&client, Some(release_identity)).await? else {
+        return Err(reviewed_release_unavailable());
     };
-    if !allowed(&c.installer.browser_download_url) || !allowed(&c.sums.browser_download_url) {
-        return Err(AppError::Security("The release assets are not hosted by the project's GitHub releases.".into()));
-    }
-    let sums = download_text(&client, &c.sums.browser_download_url).await?;
+    let sums = c
+        .sums
+        .download(&client, "The release checksums could not be downloaded.")
+        .await?
+        .text()
+        .await
+        .map_err(|_| AppError::Internal("The release checksums could not be read.".into()))?;
     let expected = expected_hash(&sums, &c.installer.name)
         .ok_or_else(|| AppError::Security("The release checksums do not list the installer.".into()))?;
 
@@ -199,14 +272,9 @@ pub async fn install(app: &AppHandle) -> AppResult<()> {
     for entry in std::fs::read_dir(&dir)?.flatten() {
         let _ = std::fs::remove_file(entry.path());
     }
-    let path = dir.join(&c.installer.name);
+    let path = dir.join(format!("helios-update{}", c.kind.suffix()));
 
-    let mut response = client
-        .get(&c.installer.browser_download_url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| AppError::Internal("The update could not be downloaded.".into()))?;
+    let mut response = c.installer.download(&client, "The update could not be downloaded.").await?;
     if response.content_length().is_some_and(|n| n > MAX_INSTALLER_BYTES) {
         return Err(AppError::Security("The update installer is larger than expected.".into()));
     }
@@ -244,6 +312,8 @@ pub async fn install(app: &AppHandle) -> AppResult<()> {
         return Err(error);
     }
     tracing::info!("update installer from {REPO} {} launched; exiting", c.version);
+    // Keep other invocations out of the download folder until the process exits.
+    slot.forget();
     app.exit(0);
     Ok(())
 }
@@ -252,7 +322,7 @@ fn launch(path: &std::path::Path) -> AppResult<()> {
     use std::process::Command;
     let mut command = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi")) {
         let mut c = Command::new("msiexec");
-        c.arg("/i").arg(path).arg("/passive");
+        c.arg("/i").arg(path).args(["/passive", "AUTOLAUNCHAPP=1"]);
         c
     } else {
         // /P passive progress, /UPDATE keeps settings, /R relaunches the app afterwards.
@@ -269,13 +339,11 @@ mod tests {
 
     fn release(tag: &str, draft: bool, assets: &[&str]) -> Release {
         Release {
+            id: 1,
             tag_name: tag.into(),
             draft,
             body: None,
-            assets: assets
-                .iter()
-                .map(|n| Asset { name: (*n).into(), browser_download_url: format!("{ASSET_PREFIX}{tag}/{n}") })
-                .collect(),
+            assets: assets.iter().enumerate().map(|(i, n)| Asset { id: i as u64 + 1, name: (*n).into() }).collect(),
         }
     }
 
@@ -293,6 +361,7 @@ mod tests {
             ],
             &current,
             Kind::Nsis,
+            None,
         )
         .unwrap();
         assert_eq!(picked.version.to_string(), "0.3.20");
@@ -303,8 +372,10 @@ mod tests {
     #[test]
     fn needs_the_installer_and_its_checksums() {
         let current = semver::Version::parse("0.3.18").unwrap();
-        assert!(pick(vec![release("v0.3.19", false, &["Helios AI_x64-setup.exe"])], &current, Kind::Nsis).is_none());
-        assert!(pick(vec![release("v0.3.19", false, &FULL)], &current, Kind::Msi)
+        assert!(
+            pick(vec![release("v0.3.19", false, &["Helios AI_x64-setup.exe"])], &current, Kind::Nsis, None).is_none()
+        );
+        assert!(pick(vec![release("v0.3.19", false, &FULL)], &current, Kind::Msi, None)
             .unwrap()
             .installer
             .name
@@ -321,9 +392,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_projects_release_assets_are_allowed() {
-        assert!(allowed("https://github.com/KB01111/ai-companion/releases/download/v1/x.exe"));
-        assert!(!allowed("https://github.com/evil/ai-companion/releases/download/v1/x.exe"));
-        assert!(!allowed("http://github.com/KB01111/ai-companion/releases/download/v1/x.exe"));
+    fn matches_legacy_manifest_names_for_both_installers_and_prefers_the_uploaded_name() {
+        for legacy in &FULL[..2] {
+            let uploaded = legacy.replace(' ', ".");
+            let legacy_hash = "a".repeat(64);
+            let uploaded_hash = "b".repeat(64);
+            let old_manifest = format!("{legacy_hash}  {legacy}\r\n");
+            assert_eq!(expected_hash(&old_manifest, &uploaded), Some(legacy_hash));
+            let new_manifest = format!("{old_manifest}{uploaded_hash}  {uploaded}\n");
+            assert_eq!(expected_hash(&new_manifest, &uploaded), Some(uploaded_hash));
+        }
+    }
+
+    #[test]
+    fn installs_only_the_reviewed_release_and_rejects_replaced_assets_and_drafts() {
+        let current = semver::Version::parse("0.3.18").unwrap();
+        let reviewed = pick(vec![release("v0.3.19", false, &FULL)], &current, Kind::Nsis, None).unwrap();
+        let select = |releases| pick(releases, &current, Kind::Nsis, Some(&reviewed.identity));
+        assert_eq!(
+            select(vec![release("v0.3.20", false, &FULL), release("v0.3.19", false, &FULL)]).unwrap().version,
+            reviewed.version
+        );
+        let mut replaced = release("v0.3.19", false, &FULL);
+        replaced.assets[0].id += 10;
+        assert!(select(vec![replaced, release("v0.3.20", false, &FULL)]).is_none());
+        assert!(select(vec![release("v0.3.19", true, &FULL)]).is_none());
     }
 }

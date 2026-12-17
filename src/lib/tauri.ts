@@ -194,7 +194,8 @@ export const api = {
   quitApp: () => commands.quitApp(),
   checkForUpdates: (install = false) => unwrap(commands.checkForUpdates(install)),
   checkGithubUpdate: () => unwrap(commands.checkGithubUpdate()),
-  installGithubUpdate: () => unwrap(commands.installGithubUpdate()),
+  installGithubUpdate: (releaseIdentity: string) =>
+    unwrap(commands.installGithubUpdate(releaseIdentity)),
 
   listProviders: () => unwrap(commands.listProviders()),
   saveApiKey: (provider: Parameters<typeof commands.saveApiKey>[0], key: string) =>

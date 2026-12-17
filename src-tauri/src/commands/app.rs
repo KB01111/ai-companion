@@ -496,13 +496,13 @@ pub async fn check_github_update() -> CmdResult<crate::github_update::GithubUpda
     Ok(crate::github_update::check().await?)
 }
 
-/// Downloads, verifies and installs the newest GitHub release, then restarts the app. The
+/// Downloads, verifies and installs the reviewed GitHub release, then restarts the app. The
 /// interface only calls this after the user confirms.
 #[tauri::command]
 #[specta::specta]
-pub async fn install_github_update(app: AppHandle) -> CmdResult<()> {
+pub async fn install_github_update(app: AppHandle, release_identity: String) -> CmdResult<()> {
     app.state::<crate::agent::runtime::AgentRuntime>().ensure_saved()?;
-    Ok(crate::github_update::install(&app).await?)
+    Ok(crate::github_update::install(&app, &release_identity).await?)
 }
 
 #[tauri::command]

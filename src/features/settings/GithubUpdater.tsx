@@ -1,5 +1,5 @@
 import { CircleNotchIcon as Loader2 } from "@phosphor-icons/react/dist/csr/CircleNotch";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { GithubUpdateStatus } from "@/bindings";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,23 @@ export function GithubUpdater() {
   const [operation, setOperation] = useState<"check" | "install" | null>(null);
   const [confirming, setConfirming] = useState(false);
   const busy = operation !== null;
+  const installButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+
+  useEffect(() => {
+    if (confirming && !busy) {
+      cancelButton.current?.focus();
+    } else if (!busy && restoreFocus.current) {
+      restoreFocus.current = false;
+      installButton.current?.focus();
+    }
+  }, [confirming, busy]);
+
+  function closeConfirmation() {
+    restoreFocus.current = true;
+    setConfirming(false);
+  }
 
   async function check() {
     if (busy) return;
@@ -30,14 +47,17 @@ export function GithubUpdater() {
   }
 
   async function install() {
-    if (busy) return;
+    if (busy || !status?.releaseIdentity) return;
     setOperation("install");
     try {
       // On success the app exits to let the installer replace it, so this normally never returns.
-      await api.installGithubUpdate();
+      await api.installGithubUpdate(status.releaseIdentity);
     } catch (error) {
       notify("error", errorMessage(error));
-      setConfirming(false);
+      if (error && typeof error === "object" && "code" in error && error.code === "not_found") {
+        setStatus({ ...status, releaseIdentity: null, message: errorMessage(error) });
+      }
+      closeConfirmation();
     } finally {
       setOperation(null);
     }
@@ -55,12 +75,25 @@ export function GithubUpdater() {
               "Looks for the latest Preview release on GitHub. Nothing is installed unless you confirm.")
         }
       >
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void check()}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || confirming}
+          onClick={() => void check()}
+        >
           {operation === "check" && <Loader2 className="animate-spin" />}
           {operation === "check" ? "Checking…" : "Check GitHub for updates"}
         </Button>
         {status?.available && !confirming && (
-          <Button size="sm" disabled={busy} onClick={() => setConfirming(true)}>
+          <Button
+            ref={installButton}
+            size="sm"
+            disabled={busy}
+            aria-disabled={!status.releaseIdentity}
+            onClick={() => {
+              if (status.releaseIdentity) setConfirming(true);
+            }}
+          >
             Install {status.version}…
           </Button>
         )}
@@ -75,9 +108,9 @@ export function GithubUpdater() {
             aria-label="Install update"
             className="space-y-2"
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
+              if (event.key === "Escape" && !busy) {
                 event.stopPropagation();
-                setConfirming(false);
+                closeConfirmation();
               }
             }}
           >
@@ -92,9 +125,10 @@ export function GithubUpdater() {
             </Button>
             <Button
               size="sm"
+              ref={cancelButton}
               variant="outline"
               disabled={busy}
-              onClick={() => setConfirming(false)}
+              onClick={closeConfirmation}
             >
               Cancel
             </Button>
