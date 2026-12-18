@@ -3548,6 +3548,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rig-agent",
  "rig-core",
+ "rig-reqwest",
  "rmcp",
  "roxmltree",
  "rusqlite",
