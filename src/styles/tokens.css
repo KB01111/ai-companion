@@ -52,7 +52,7 @@
   --card-foreground: var(--foreground);
   --popover: oklch(0.995 calc(0.003 * var(--tint-k)) var(--accent-h));
   --popover-foreground: var(--foreground);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.985 0 none);
   --secondary: var(--surface-2);
   --secondary-foreground: oklch(0.28 0.01 260);
   --muted: var(--surface-2);
@@ -63,19 +63,19 @@
   --accent: oklch(0.93 calc(0.022 * var(--tint-k)) var(--accent-h));
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.55 0.2 25);
-  --destructive-foreground: oklch(0.985 0 0);
+  --destructive-foreground: oklch(0.985 0 none);
   --success: oklch(0.52 0.13 160);
   /* Amber, not olive: a warning should read as one at a glance on paper too. */
   --warning: oklch(0.56 0.13 70);
-  --border: oklch(0 0 0 / 9%);
-  --input: oklch(0 0 0 / 12%);
+  --border: oklch(0 0 none / 9%);
+  --input: oklch(0 0 none / 12%);
   --ring: oklch(0.55 calc(0.19 * var(--accent-k)) var(--accent-h));
 
   --shadow-color: oklch(0.2 0.02 260 / 18%);
   --shadow-soft: 0 1px 2px var(--shadow-color), 0 8px 24px -8px var(--shadow-color);
   --shadow-pop: 0 2px 4px var(--shadow-color), 0 16px 40px -12px var(--shadow-color);
 
-  --scroll-thumb: oklch(0 0 0 / 18%);
+  --scroll-thumb: oklch(0 0 none / 18%);
 
   /* The panes over the animated background: mostly opaque so text stays easy to read, with
      enough of the background showing through that the window feels alive. */
@@ -84,7 +84,7 @@
   --composer-surface: color-mix(in oklch, var(--popover) 94%, transparent);
   /* Your own messages: the muted step with a breath of the accent, so they read as yours without
      becoming a second blue (the One Blue Rule keeps solid blue for the primary action). */
-  --user-bubble: color-mix(in oklch, var(--primary) 7%, var(--surface-2));
+  --user-bubble: color-mix(in oklab, var(--primary) 7%, var(--surface-2));
   --user-bubble-edge: color-mix(in oklch, var(--primary) 12%, transparent);
   /* The primary action's lift: a lit top edge and a glow in its own colour. */
   --primary-lift:
@@ -186,7 +186,7 @@
   --card-foreground: var(--foreground);
   --popover: oklch(0.2 calc(0.021 * var(--tint-k)) var(--accent-h));
   --popover-foreground: var(--foreground);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.985 0 none);
   --secondary: var(--surface-2);
   --secondary-foreground: oklch(0.9 0.004 270);
   --muted: var(--surface-2);
@@ -197,13 +197,13 @@
   --destructive-foreground: oklch(0.15 0.01 22);
   --success: oklch(0.74 0.14 160);
   --warning: oklch(0.8 0.14 80);
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 11%);
+  --border: oklch(1 0 none / 8%);
+  --input: oklch(1 0 none / 11%);
   --ring: oklch(0.72 calc(0.15 * var(--accent-k)) var(--accent-h));
 
-  --shadow-color: oklch(0 0 0 / 45%);
-  --scroll-thumb: oklch(1 0 0 / 16%);
-  --edge-light: inset 0 1px 0 oklch(1 0 0 / 5%);
+  --shadow-color: oklch(0 0 none / 45%);
+  --scroll-thumb: oklch(1 0 none / 16%);
+  --edge-light: inset 0 1px 0 oklch(1 0 none / 5%);
   --row-hover: oklch(0.9 0.006 265 / 5%);
   --row-active: color-mix(in oklch, var(--link) 11%, transparent);
   --row-active-edge: color-mix(in oklch, var(--link) 20%, transparent);
@@ -211,7 +211,7 @@
   --veil-main: color-mix(in oklch, var(--background) 88%, transparent);
   --veil-side: color-mix(in oklch, var(--card) 94%, transparent);
   --composer-surface: color-mix(in oklch, var(--surface-2) 92%, transparent);
-  --user-bubble: color-mix(in oklch, var(--primary) 14%, var(--surface-2));
+  --user-bubble: color-mix(in oklab, var(--primary) 14%, var(--surface-2));
   --user-bubble-edge: color-mix(in oklch, var(--link) 14%, transparent);
   --code-number: oklch(0.82 0.11 75);
 }
@@ -322,8 +322,8 @@
   --primary-foreground: oklch(0.2 0 0);
   --ring: oklch(0.74 0.14 250);
   --link: oklch(0.8 0.11 250);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 14%);
+  --border: oklch(1 0 none / 10%);
+  --input: oklch(1 0 none / 14%);
   /* The grey rain may show through the thread pane; the sidebar stays nearly solid. */
   --veil-main: color-mix(in oklch, var(--background) 68%, transparent);
   --logo-1: oklch(0.96 0 0);

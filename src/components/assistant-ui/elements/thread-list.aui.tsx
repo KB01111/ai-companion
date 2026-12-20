@@ -226,7 +226,7 @@ export const ThreadListSearch = forwardRef<
     <div data-slot="aui_thread-list-search" className="relative min-w-0 flex-1">
       <SearchIcon
         data-slot="aui_thread-list-search-icon"
-        className="text-muted-foreground pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2"
+        className="text-muted-foreground pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2"
       />
       <Input
         ref={ref}

@@ -32,14 +32,14 @@ export function WebSearchToggle() {
         "transition-[background-color,border-color,color,scale] duration-150 active:scale-[0.96] motion-reduce:transition-none",
         "focus-ring forced-colors:border-[ButtonText]",
         webSearchEnabled
-          ? "bg-[color-mix(in_oklch,var(--aurora-1)_16%,transparent)] text-foreground"
-          : "text-muted-foreground hover:bg-foreground/[0.06]",
+          ? "bg-[color-mix(in_oklab,var(--link)_16%,transparent)] text-foreground hover:bg-[color-mix(in_oklab,var(--link)_22%,transparent)]"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground dark:hover:bg-accent/50",
       )}
     >
       <span className="relative grid size-4 place-items-center">
         <GlobeIcon
           weight={webSearchEnabled ? "bold" : "regular"}
-          className={cn("size-4 transition-colors", webSearchEnabled && "text-[var(--aurora-1)]")}
+          className={cn("size-4 transition-colors", webSearchEnabled && "text-link")}
         />
         {!webSearchEnabled && (
           <span
