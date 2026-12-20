@@ -821,19 +821,12 @@ html:not(.dark) .css-dot {
     mask-image: none;
   }
 }
-.workspace-sidebar .sidebar-label {
-  opacity: 1;
-  transform: translateX(0);
-  transition:
-    opacity var(--duration-base) var(--ease-out),
-    transform var(--duration-base) var(--ease-out);
-}
 /* Remove every sidebar label from layout when collapsed so icons (new chat, conversations, pages)
    sit dead centre in the rail instead of being pushed aside by hidden text. */
 .workspace-sidebar[data-collapsed="true"] .sidebar-label {
   display: none;
 }
-/* The sidebar's width animates on the same clock as its labels (see Shell.tsx). */
+/* The sidebar's width animates smoothly when expanding or collapsing (see Shell.tsx). */
 .workspace-sidebar-frame {
   transition: width var(--duration-base) var(--ease-out);
 }
