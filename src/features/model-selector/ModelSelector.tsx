@@ -246,7 +246,7 @@ function PickerBody({
 
   return (
     <>
-      <div className="flex gap-1 border-b p-1.5" role="tablist" aria-label="Provider">
+      <div className="flex flex-wrap gap-1 border-b p-1.5" role="tablist" aria-label="Provider">
         {PROVIDER_ORDER.map((id) => {
           const p = providers.find((x) => x.id === id);
           return (
@@ -256,7 +256,7 @@ function PickerBody({
               aria-selected={browsing === id}
               size="sm"
               variant={browsing === id ? "secondary" : "ghost"}
-              className="h-7 flex-1 gap-1 text-xs"
+              className="h-7 gap-1.5 px-2.5 text-xs"
               onClick={() => setBrowsing(id)}
             >
               <span className="truncate">{p?.label ?? id}</span>

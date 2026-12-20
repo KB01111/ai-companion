@@ -77,8 +77,8 @@ export function WorkspaceSidebar({ collapsed, onToggleCollapsed }: WorkspaceSide
       >
         <div
           className={cn(
-            "flex shrink-0 gap-1 px-2 pt-2 pb-1",
-            collapsed ? "flex-col items-stretch" : "items-center",
+            "flex shrink-0 gap-1 px-2 pt-2",
+            collapsed ? "flex-col items-stretch pb-0.5" : "items-center pb-1",
           )}
         >
           {collapsed ? (

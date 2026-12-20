@@ -187,7 +187,7 @@ export function Shell() {
           conversationId={remoteId}
           onToggleHistory={toggleHistory}
           onNewConversation={newConversation}
-          navigationOpen={companion ? historyOpen : !sidebarCollapsed || historyOpen}
+          navigationOpen={historyOpen}
         />
         <div className="app-window-jobs shrink-0 max-h-[32vh] overflow-y-auto">
           <CapabilityJobs />

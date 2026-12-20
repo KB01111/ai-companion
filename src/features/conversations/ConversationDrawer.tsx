@@ -3,6 +3,7 @@ import { useRef, type MouseEvent } from "react";
 import { ThreadList } from "@/components/assistant-ui/elements/thread-list.aui";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { closeSettings } from "@/features/window-controls/window-state";
+import { workspacePageStore } from "@/features/workspace/workspace-page";
 
 interface ConversationDrawerProps {
   open: boolean;
@@ -28,6 +29,7 @@ export function ConversationDrawer({
       )
     ) {
       closeSettings();
+      workspacePageStore.set("chat");
       onClose();
     }
   };
@@ -71,7 +73,10 @@ export function ConversationDrawer({
         <DialogTitle className="flex h-14 shrink-0 items-center border-b px-4 text-base font-semibold tracking-tight">
           Conversations
         </DialogTitle>
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" onClick={closeOnPick}>
+        <div
+          className="conversation-drawer min-h-0 flex-1 overflow-y-auto px-3 py-3"
+          onClick={closeOnPick}
+        >
           <ThreadList />
         </div>
       </DialogContent>

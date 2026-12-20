@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import type { Connector } from "@/bindings";
+import { workspacePageStore } from "@/features/workspace/workspace-page";
 
 import { devopsStore } from "./devops-store";
 import type { DeploymentRecord } from "./dokploy";
@@ -128,4 +129,11 @@ it("keeps a previous connector's deployments out of the selected connector's pag
   render(<DeploymentsPage />);
   expect(screen.getByText(/No deployments loaded yet/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Redeploy/ })).not.toBeInTheDocument();
+});
+
+it("lets the user return to chat from the page header", () => {
+  workspacePageStore.set("deployments");
+  render(<DeploymentsPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Back to chat" }));
+  expect(workspacePageStore.get()).toBe("chat");
 });

@@ -24,9 +24,18 @@ function Tooltip({
 }
 
 function TooltipTrigger({
+  asChild,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />
+  return (
+    <TooltipPrimitive.Trigger
+      // Omit `data-slot` entirely when `asChild` is true; passing `undefined` still overwrites
+      // the child's own `data-slot` during Radix Slot prop merging.
+      {...(asChild ? {} : { "data-slot": "tooltip-trigger" })}
+      asChild={asChild}
+      {...props}
+    />
+  )
 }
 
 function TooltipContent({

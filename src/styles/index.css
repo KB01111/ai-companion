@@ -576,7 +576,7 @@ html:not(.dark) .css-dot {
     box-shadow var(--duration-slow) var(--ease-out);
 }
 [data-slot="aui_composer-shell"]:not([data-gpu-fx="on"]):focus-within {
-  border-color: color-mix(in oklch, var(--ring) 55%, var(--input));
+  border-color: color-mix(in oklab, var(--ring) 55%, var(--input));
 }
 /* The companion's header has no bar of its own, so messages fade out under it instead of
    running into the title and actions. */
@@ -653,8 +653,8 @@ html:not(.dark) .css-dot {
     flex-shrink: 0;
   }
 }
-/* New conversation shares the selection tint. */
-.workspace-sidebar [data-slot="aui_thread-list-new"] {
+/* New conversation shares the selection tint across the sidebar and narrow drawer. */
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-new"] {
   height: 2.25rem;
   gap: 0.5rem;
   padding-inline: 0.625rem;
@@ -666,27 +666,25 @@ html:not(.dark) .css-dot {
     background-color var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out);
 }
-.workspace-sidebar [data-slot="aui_thread-list-new"]:hover {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-new"]:hover {
+  background: var(--row-hover);
   border-color: color-mix(in oklch, var(--foreground) 22%, transparent);
 }
 .workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-new"] {
   justify-content: center;
   padding-inline: 0;
 }
-.workspace-sidebar [data-slot="aui_thread-list-new"]:hover {
-  background: var(--row-hover);
-}
-.workspace-sidebar [data-slot="aui_thread-list-new"] svg {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-new"] svg {
   color: var(--link);
 }
-.workspace-sidebar [data-slot="aui_thread-list-search"] input {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-search"] input {
   border-color: transparent;
   background: color-mix(in oklch, var(--foreground) 5%, transparent);
 }
-.workspace-sidebar [data-slot="aui_thread-list-search"] input:hover {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-search"] input:hover {
   background: color-mix(in oklch, var(--foreground) 7%, transparent);
 }
-/* Navigation rows and icon buttons share one 32px rhythm and one hover/selected vocabulary
+/* Navigation rows and icon buttons share one rhythm and one hover/selected vocabulary
    with the conversation rows, so the column reads as a single list. */
 .workspace-sidebar .sidebar-row {
   height: 2.25rem;
@@ -699,15 +697,16 @@ html:not(.dark) .css-dot {
   font-weight: 400;
 }
 .workspace-sidebar .sidebar-row svg,
-.workspace-sidebar .sidebar-icon svg {
+:is(.workspace-sidebar, .conversation-drawer) .sidebar-icon svg {
   width: 1rem;
   height: 1rem;
   flex-shrink: 0;
 }
-.workspace-sidebar .sidebar-icon {
+:is(.workspace-sidebar, .conversation-drawer) .sidebar-icon {
   width: 2rem;
   height: 2rem;
   flex-shrink: 0;
+  padding: 0;
   border-radius: 0.5rem;
   color: var(--muted-foreground);
 }
@@ -722,25 +721,23 @@ html:not(.dark) .css-dot {
 .workspace-sidebar[data-collapsed="true"] .sidebar-icon {
   height: 2.25rem;
 }
-.workspace-sidebar[data-collapsed="true"] .sidebar-row .sidebar-label {
-  display: none;
-}
 .workspace-sidebar .sidebar-row:hover,
-.workspace-sidebar .sidebar-icon:hover {
+:is(.workspace-sidebar, .conversation-drawer) .sidebar-icon:hover {
   background: var(--row-hover);
   color: var(--foreground);
 }
 .workspace-sidebar .sidebar-row[aria-current="page"] {
   background: var(--row-active);
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
   font-weight: 600;
   color: var(--foreground);
 }
 .workspace-sidebar .sidebar-row[aria-current="page"] svg {
   color: var(--link);
 }
-/* The active conversation is a whole tinted row with a fine accent edge: position and shape say
+/* The active conversation is a whole tinted row with a fine hairline edge: position and shape say
    "selected", not colour alone. Hover is a quieter wash of the same idea. */
-.workspace-sidebar [data-slot="aui_thread-list-item"] {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-item"] {
   position: relative;
   height: 2.25rem;
   border-radius: 0.625rem;
@@ -748,26 +745,30 @@ html:not(.dark) .css-dot {
     background-color var(--duration-base) var(--ease-out),
     box-shadow var(--duration-base) var(--ease-out);
 }
-.workspace-sidebar [data-slot="aui_thread-list-item"]:hover,
-.workspace-sidebar [data-slot="aui_thread-list-item"]:has(:focus-visible) {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-item"]:hover,
+:is(.workspace-sidebar, .conversation-drawer)
+  [data-slot="aui_thread-list-item"]:has(:focus-visible) {
   background: var(--row-hover);
 }
-.workspace-sidebar [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
+:is(.workspace-sidebar, .conversation-drawer)
+  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
   background: var(--row-active);
+  box-shadow: inset 0 0 0 1px var(--row-active-edge);
   font-weight: 600;
 }
 @media (forced-colors: active) {
-  .workspace-sidebar [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
+  :is(.workspace-sidebar, .conversation-drawer)
+    [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"]) {
     forced-color-adjust: none;
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
 }
-.workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-item-trigger"] {
   font-size: 0.875rem;
   color: color-mix(in oklch, var(--foreground) 88%, var(--muted-foreground));
 }
-.workspace-sidebar
+:is(.workspace-sidebar, .conversation-drawer)
   [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])
   [data-slot="aui_thread-list-item-trigger"] {
   color: var(--foreground);
@@ -776,31 +777,10 @@ html:not(.dark) .css-dot {
   justify-content: center;
   padding-inline: 0;
 }
-/* A fine accent edge on the active row springs in from its centre (beui AI Sidebar's selection). */
-.workspace-sidebar [data-slot="aui_thread-list-item"]::before {
-  content: "";
-  position: absolute;
-  inset-block: 0.5rem;
-  left: 0;
-  width: 3px;
-  border-radius: 999px;
-  background: var(--link);
-  scale: 1 0;
-  opacity: 0;
-  transition:
-    scale var(--duration-slow) var(--ease-spring),
-    opacity var(--duration-base) var(--ease-out);
-}
-.workspace-sidebar
-  [data-slot="aui_thread-list-item"][data-active]:not([data-active="false"])::before {
-  scale: 1 1;
-  opacity: 1;
-}
-.workspace-sidebar[data-collapsed="true"] [data-slot="aui_thread-list-item"]::before {
-  display: none;
-}
 /* Long titles glide sideways on hover instead of ending in an ellipsis (measured in thread-list). */
-.workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] {
+:is(.workspace-sidebar, .conversation-drawer)
+  [data-slot="aui_thread-list-item"]:hover
+  [data-overflow] {
   text-overflow: clip;
   mask-image: linear-gradient(
     to right,
@@ -810,7 +790,10 @@ html:not(.dark) .css-dot {
     transparent
   );
 }
-.workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] .thread-title-marquee {
+:is(.workspace-sidebar, .conversation-drawer)
+  [data-slot="aui_thread-list-item"]:hover
+  [data-overflow]
+  .thread-title-marquee {
   display: inline-block;
   animation: title-marquee var(--marquee-duration, 4s) var(--ease-in-out) 0.4s infinite alternate;
 }
@@ -825,13 +808,15 @@ html:not(.dark) .css-dot {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-sidebar
+  :is(.workspace-sidebar, .conversation-drawer)
     [data-slot="aui_thread-list-item"]:hover
     [data-overflow]
     .thread-title-marquee {
     animation: none;
   }
-  .workspace-sidebar [data-slot="aui_thread-list-item"]:hover [data-overflow] {
+  :is(.workspace-sidebar, .conversation-drawer)
+    [data-slot="aui_thread-list-item"]:hover
+    [data-overflow] {
     text-overflow: ellipsis;
     mask-image: none;
   }
@@ -843,18 +828,18 @@ html:not(.dark) .css-dot {
     opacity var(--duration-base) var(--ease-out),
     transform var(--duration-base) var(--ease-out);
 }
+/* Remove every sidebar label from layout when collapsed so icons (new chat, conversations, pages)
+   sit dead centre in the rail instead of being pushed aside by hidden text. */
 .workspace-sidebar[data-collapsed="true"] .sidebar-label {
-  pointer-events: none;
-  opacity: 0;
-  transform: translateX(-0.5rem);
+  display: none;
 }
 /* The sidebar's width animates on the same clock as its labels (see Shell.tsx). */
 .workspace-sidebar-frame {
   transition: width var(--duration-base) var(--ease-out);
 }
-/* Settings keeps its own reading surface over the animated workspace. It is a full reading
-   surface, so the Calm Column Rule applies: no glyph rain behind settings text. */
-.settings-page {
+/* Settings and workspace pages keep their own reading surface over the animated workspace. */
+.settings-page,
+.workspace-page {
   background: var(--background);
 }
 .settings-nav [role="tab"] {
@@ -2403,16 +2388,16 @@ html:not(.dark) .css-dot {
 .app-titlebar .chrome-button:active svg {
   transform: scale(0.9);
 }
-.workspace-sidebar [data-slot="aui_thread-list-new"] svg {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-new"] svg {
   transition: transform var(--duration-slow) var(--ease-spring);
 }
-.workspace-sidebar [data-slot="aui_thread-list-new"]:hover svg {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-new"]:hover svg {
   transform: rotate(90deg);
 }
-.workspace-sidebar [data-slot="aui_thread-list-item-trigger"] {
+:is(.workspace-sidebar, .conversation-drawer) [data-slot="aui_thread-list-item-trigger"] {
   transition: transform var(--duration-base) var(--ease-out);
 }
-.workspace-sidebar
+:is(.workspace-sidebar:not([data-collapsed="true"]), .conversation-drawer)
   [data-slot="aui_thread-list-item"]:hover
   [data-slot="aui_thread-list-item-trigger"] {
   transform: translateX(2px);
@@ -2511,6 +2496,7 @@ html[data-companion-opening="bar"] .app-window[data-window-role="companion"] {
     width: 100%;
     height: 100%;
     padding: 4px;
+    overflow: hidden;
     background: var(--popover);
     color: var(--foreground);
     border: 1px solid color-mix(in oklch, var(--foreground) 18%, transparent);
@@ -2532,7 +2518,6 @@ html[data-companion-opening="bar"] .app-window[data-window-role="companion"] {
   flex: 1 1 0;
   min-width: 0;
   height: 100%;
-  overflow: hidden;
   border-radius: 999px;
   cursor: pointer;
   transition:

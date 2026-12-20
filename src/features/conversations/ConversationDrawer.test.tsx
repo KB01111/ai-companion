@@ -2,10 +2,18 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
+import { workspacePageStore } from "@/features/workspace/workspace-page";
 import { ConversationDrawer } from "./ConversationDrawer";
 
 vi.mock("@/components/assistant-ui/elements/thread-list.aui", () => ({
-  ThreadList: () => <input aria-label="Search threads" />,
+  ThreadList: () => (
+    <>
+      <button type="button" data-slot="aui_thread-list-new">
+        New conversation
+      </button>
+      <input aria-label="Search threads" />
+    </>
+  ),
 }));
 
 function Harness({ fromPill = false }: { fromPill?: boolean }) {
@@ -43,5 +51,14 @@ it("treats conversation history as a dialog and consumes Escape before window hi
   render(<ConversationDrawer open onClose={close} />);
   const dialog = screen.getByRole("dialog", { name: "Conversations" });
   fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("returns to chat and closes the drawer when picking or starting a conversation", () => {
+  const close = vi.fn();
+  workspacePageStore.set("devops");
+  render(<ConversationDrawer open onClose={close} />);
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(workspacePageStore.get()).toBe("chat");
   expect(close).toHaveBeenCalledOnce();
 });

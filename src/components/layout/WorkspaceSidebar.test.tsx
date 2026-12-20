@@ -77,3 +77,11 @@ it("expands and focuses search from the icon rail and keeps footer actions label
     "true",
   );
 });
+
+it("preserves the new-conversation slot through TooltipTrigger when collapsed", () => {
+  vi.spyOn(api, "conversationPage").mockResolvedValue({ conversations: [], nextCursor: null });
+  render(<Harness />);
+  const sidebar = screen.getByRole("complementary", { name: "Conversation navigation" });
+  const newChat = within(sidebar).getByRole("button", { name: "New conversation" });
+  expect(newChat).toHaveAttribute("data-slot", "aui_thread-list-new");
+});
